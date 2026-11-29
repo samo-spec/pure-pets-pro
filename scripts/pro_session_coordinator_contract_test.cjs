@@ -34,11 +34,24 @@ assert(appDelegate.includes('setAPNSTokenForActiveAuths:deviceToken'), 'AppDeleg
 assert(appDelegate.includes('canHandleAuthURL:url') && appDelegate.includes('canHandleAuthNotification:userInfo'), 'AppDelegate must route auth redirects and silent pushes across slots');
 assert(appDelegate.includes('registerNotificationBarrierHandler:') && appDelegate.includes('PPProSessionDidChangeActiveRuntimeNotification'), 'AppDelegate must wire Notification V2 barrier and re-attach auth listener on slot switch');
 assert(appDelegate.includes('PPProSessionCoordinator.shared activeFunctions'), 'AppDelegate Notification V2 callables must use coordinator activeFunctions');
+assert(appDelegate.includes('completeBarrierOnce') && appDelegate.includes('PPProSessionTransitionRecoveryRequiredNotification'), 'AppDelegate must bound Notification V2 barrier duration and lower barrier on recovery');
 
 assert(sceneDelegate.includes('performColdStartRecoveryCheckWithCompletion:'), 'SceneDelegate must run cold-start recovery check');
 assert(sceneDelegate.includes('[PPProSessionCoordinator.shared requiresTransitionRecovery]'), 'SceneDelegate must lock out workspace routes during transition recovery');
 assert(sceneDelegate.includes('canHandleAuthURL:ctx.URL'), 'SceneDelegate must forward auth callback URLs across slots');
 assert(sceneDelegate.includes('slotID:PPProSessionCoordinator.shared.activeSlot.slotID'), 'Remembered identity persistence must include active slot ID');
+assert(
+  sceneDelegate.includes('pp_runOnMainThreadNowOrAsync:') &&
+  sceneDelegate.includes('awaiting_user_auth') &&
+  sceneDelegate.includes('phase == PPProTransitionSuspended') &&
+  sceneDelegate.includes('pp_reconcileTransitionPrivacyCurtainForCurrentState'),
+  'SceneDelegate privacy curtain must synchronize notifications on main thread, dismiss on awaiting_user_auth/idle/recovery, and guard suspend overlay by transition phase'
+);
+assert(
+  coordinatorM.includes('pp_emitPhaseChange:@"awaiting_user_auth"') &&
+  runtimeM.includes('Timed out waiting for pending Firestore writes'),
+  'Coordinator interactive auth staging must dismiss privacy curtain and runtime pending-writes wait must be bounded'
+);
 
 assert(loginVC.includes('beginRememberedAccountSignInOrSwitchToUID:') && loginVC.includes('beginProvisionalSignInFromUID:'), 'AdminLoginViewController must stage sessions through coordinator');
 assert(loginVC.includes('completeAuthenticationForTicket:') && loginVC.includes('handleAuthenticationFailureForTicket:'), 'AdminLoginViewController must commit/fail closed through coordinator');

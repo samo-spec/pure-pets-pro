@@ -202,8 +202,27 @@ static void PPSlotAssignError(NSError **error, NSInteger code) {
     FIRFirestore *db = self.bootstrapFirestore;
     if (!db) { if (completion) completion(PPSlotError(5)); return; }
     FIRUser *user = self.auth.currentUser;
+    __block BOOL finished = NO;
+    void (^deliver)(NSError *) = ^(NSError *err) {
+        dispatch_block_t work = ^{
+            if (finished) return;
+            finished = YES;
+            if (completion) completion(err);
+        };
+        if (NSThread.isMainThread) work();
+        else dispatch_async(dispatch_get_main_queue(), work);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (finished) return;
+        deliver([NSError errorWithDomain:@"PPProFirebaseAccountRuntime"
+                                    code:5
+                                userInfo:@{NSLocalizedDescriptionKey: @"Timed out waiting for pending Firestore writes"}]);
+    });
     [db waitForPendingWritesWithCompletion:^(NSError *error) {
-        if (completion) completion(error ?: ((self.auth.currentUser == user && [self isAuthenticatedSession]) ? nil : PPSlotError(5)));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSError *resultErr = error ?: ((self.auth.currentUser == user && [self isAuthenticatedSession]) ? nil : PPSlotError(5));
+            deliver(resultErr);
+        });
     }];
 }
 

@@ -58,6 +58,9 @@ void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inP
 @property (nonatomic, copy, nullable) NSString *pp_pendingReauthUID;
 @property (nonatomic, assign) BOOL pp_pendingAddAccountMode;
 @property (nonatomic, assign) BOOL pp_coldRestoreAttempted;
+@property (nonatomic, assign) BOOL pp_isColdRestoreInProgress;
+@property (nonatomic, assign) NSUInteger pp_activeManualCurtainCount;
+@property (nonatomic, assign) NSUInteger pp_transitionCurtainGeneration;
 - (void)setRoot:(AppRoot)target animated:(BOOL)animated completion:(void (^ _Nullable)(void))completion;
 - (void)pp_installRoot:(AppRoot)target animated:(BOOL)animated generation:(NSUInteger)generation completion:(void (^ _Nullable)(void))completion;
 - (void)pp_routeAfterDeliveryCompanyPreflightForUID:(NSString *)uid
@@ -74,6 +77,10 @@ void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inP
 - (void)pp_routePendingCompanyDeliveryNotificationIfPossible;
 - (void)pp_presentPendingCompanyDeliveryWithProfile:(PPDeliveryCompanyProfile *)profile;
 - (void)pp_applyNavigationAppearance;
+- (void)pp_runOnMainThreadNowOrAsync:(dispatch_block_t)block;
+- (void)pp_showTransitionPrivacyCurtainWithStatusKey:(nullable NSString *)statusKey;
+- (void)pp_hideTransitionPrivacyCurtain;
+- (void)pp_reconcileTransitionPrivacyCurtainForCurrentState;
 @end
 
 static NSTimeInterval const kPPSplashMinDisplayTime = 0.0;
@@ -245,24 +252,31 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      [[PPProSessionCoordinator shared] performColdStartRecoveryCheckWithCompletion:^(BOOL recoveryRequired,
                                                                                      BOOL cleared,
                                                                                      __unused NSError * _Nullable recoveryError) {
-          dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) checkSelf = weakSelf;
+          if (!checkSelf) return;
+          [checkSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
                if (recoveryRequired && !cleared) {
+                    strongSelf.pp_isColdRestoreInProgress = NO;
                     [strongSelf pp_hideTransitionPrivacyCurtain];
                     [strongSelf pp_applyAdminRoutingForAuthUser:nil animated:NO];
                     return;
                }
                if ([PPProRememberedAccountStore rolloutEnabled] && !strongSelf.pp_coldRestoreAttempted) {
                     strongSelf.pp_coldRestoreAttempted = YES;
+                    strongSelf.pp_isColdRestoreInProgress = YES;
                     [strongSelf pp_showTransitionPrivacyCurtainWithStatusKey:@"restore"];
                     [PPProSessionCoordinator.shared restoreLastActiveSessionOnColdLaunchWithCompletion:^(BOOL restored,
                                                                                                            BOOL requiresReauth,
                                                                                                            NSString * _Nullable uid,
                                                                                                            __unused NSError * _Nullable restoreErr) {
-                         dispatch_async(dispatch_get_main_queue(), ^{
+                         __strong typeof(weakSelf) restoreSelf = weakSelf;
+                         if (!restoreSelf) return;
+                         [restoreSelf pp_runOnMainThreadNowOrAsync:^{
                               __strong typeof(weakSelf) innerSelf = weakSelf;
                               if (!innerSelf) return;
+                              innerSelf.pp_isColdRestoreInProgress = NO;
                               [innerSelf pp_hideTransitionPrivacyCurtain];
                               if (restored) {
                                    [innerSelf pp_applyAdminRoutingForAuthUser:[PPProSessionCoordinator.shared currentUser] animated:YES];
@@ -272,10 +286,10 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                    }
                                    [innerSelf pp_applyAdminRoutingForAuthUser:nil animated:NO];
                               }
-                         });
+                         }];
                     }];
                }
-          });
+          }];
      }];
      [[FUManager shared] startAuthListenerWithChangeBlock:^(FIRUser * _Nullable authUser,
                                                             UserModel * _Nullable userModel) {
@@ -1076,6 +1090,9 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     if (target == AppRootLogin) {
+          [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
+     }
      [self pp_consumePendingNotificationRouteIfPossible];
      
      return;
@@ -1274,6 +1291,9 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     if (target == AppRootLogin) {
+          [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
+     }
      
      if (animated && old) {
           [UIView transitionWithView:self.window
@@ -1375,11 +1395,20 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      [self pp_applyAdminRoutingForAuthUser:[PPProSessionCoordinator.shared currentUser] animated:YES];
 }
 
+- (void)pp_runOnMainThreadNowOrAsync:(dispatch_block_t)block {
+     if (!block) return;
+     if (NSThread.isMainThread) {
+          block();
+     } else {
+          dispatch_async(dispatch_get_main_queue(), block);
+     }
+}
+
 - (void)pp_handleTransitionRecoveryRequired {
-     dispatch_async(dispatch_get_main_queue(), ^{
+     [self pp_runOnMainThreadNowOrAsync:^{
           [self pp_hideTransitionPrivacyCurtain];
           [self pp_applyAdminRoutingForAuthUser:nil animated:YES];
-     });
+     }];
 }
 
 #pragma mark - Transition Privacy Curtain & Workspace Switching
@@ -1400,10 +1429,18 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      return (resolved.length > 0 && ![resolved isEqualToString:key]) ? resolved : kLang(@"Please wait");
 }
 
+static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
+
 - (void)pp_showTransitionPrivacyCurtainWithStatusKey:(nullable NSString *)statusKey {
      if (!self.window) return;
+     self.pp_transitionCurtainGeneration += 1;
      if (!self.pp_transitionPrivacyCurtain) {
+          UIView *existingTagged = [self.window viewWithTag:kPPTransitionPrivacyCurtainTag];
+          if (existingTagged) {
+               [existingTagged removeFromSuperview];
+          }
           UIView *curtain = [[UIView alloc] initWithFrame:self.window.bounds];
+          curtain.tag = kPPTransitionPrivacyCurtainTag;
           curtain.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
           curtain.userInteractionEnabled = YES;
           curtain.accessibilityViewIsModal = YES;
@@ -1497,40 +1534,82 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      }
 }
 
+- (void)pp_reconcileTransitionPrivacyCurtainForCurrentState {
+     if (!self.pp_transitionPrivacyCurtain) return;
+     if (self.pp_isColdRestoreInProgress || self.pp_activeManualCurtainCount > 0) {
+          return;
+     }
+     PPProTransitionPhase phase = [PPProSessionCoordinator shared].transitionPhase;
+     BOOL settledToInteractiveUI = (phase == PPProTransitionIdle ||
+                                    phase == PPProTransitionRecoveryRequired ||
+                                    (phase == PPProTransitionAuthenticating && self.currentRoot == AppRootLogin));
+     if (settledToInteractiveUI) {
+          [self pp_hideTransitionPrivacyCurtain];
+     }
+}
+
 - (void)pp_hideTransitionPrivacyCurtain {
+     self.pp_transitionCurtainGeneration += 1;
      UIView *curtain = self.pp_transitionPrivacyCurtain;
-     if (!curtain) return;
      self.pp_transitionPrivacyCurtain = nil;
      self.pp_transitionCurtainStatusLabel = nil;
+     if (!curtain) {
+          UIView *orphan = [self.window viewWithTag:kPPTransitionPrivacyCurtainTag];
+          if (orphan) {
+               orphan.userInteractionEnabled = NO;
+               [orphan removeFromSuperview];
+          }
+          return;
+     }
+     curtain.userInteractionEnabled = NO;
+     curtain.accessibilityViewIsModal = NO;
      if (UIAccessibilityIsReduceMotionEnabled()) {
           [curtain removeFromSuperview];
      } else {
           [UIView animateWithDuration:0.18 animations:^{
                curtain.alpha = 0.0;
           } completion:^(__unused BOOL finished) {
-               [curtain removeFromSuperview];
+               if (curtain != self.pp_transitionPrivacyCurtain) {
+                    [curtain removeFromSuperview];
+               }
           }];
      }
 }
 
 - (void)pp_handleTransitionWillBegin:(NSNotification *)note {
-     dispatch_async(dispatch_get_main_queue(), ^{
+     [self pp_runOnMainThreadNowOrAsync:^{
+          PPProTransitionPhase phase = [PPProSessionCoordinator shared].transitionPhase;
+          if (phase == PPProTransitionIdle || phase == PPProTransitionRecoveryRequired) {
+               return;
+          }
           NSString *statusKey = [note.userInfo[@"statusKey"] isKindOfClass:NSString.class] ? note.userInfo[@"statusKey"] : @"preflight";
           [self pp_showTransitionPrivacyCurtainWithStatusKey:statusKey];
-     });
+     }];
 }
 
 - (void)pp_handleTransitionPhaseDidChange:(NSNotification *)note {
-     dispatch_async(dispatch_get_main_queue(), ^{
+     [self pp_runOnMainThreadNowOrAsync:^{
           NSString *statusKey = [note.userInfo[@"statusKey"] isKindOfClass:NSString.class] ? note.userInfo[@"statusKey"] : nil;
+          if ([statusKey isEqualToString:@"awaiting_user_auth"]) {
+               [self pp_hideTransitionPrivacyCurtain];
+               return;
+          }
+          PPProTransitionPhase phase = [PPProSessionCoordinator shared].transitionPhase;
+          if ((phase == PPProTransitionIdle || phase == PPProTransitionRecoveryRequired) &&
+              ![statusKey isEqualToString:@"installed"] &&
+              !self.pp_isColdRestoreInProgress &&
+              self.pp_activeManualCurtainCount == 0) {
+               [self pp_hideTransitionPrivacyCurtain];
+               return;
+          }
           if (self.pp_transitionPrivacyCurtain) {
                [self pp_showTransitionPrivacyCurtainWithStatusKey:statusKey];
           }
-     });
+     }];
 }
 
-- (void)pp_handleSessionDidSuspend:(__unused NSNotification *)note {
-     dispatch_async(dispatch_get_main_queue(), ^{
+- (void)pp_handleSessionDidSuspend:(NSNotification *)note {
+     [self pp_runOnMainThreadNowOrAsync:^{
           self.pp_currentRootOwnershipKey = nil;
           self.pp_pendingNotificationRoutePayload = nil;
           self.pp_pendingNotificationEpoch = nil;
@@ -1543,18 +1622,29 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           if (root.presentedViewController && !root.presentedViewController.isBeingDismissed) {
                [root.presentedViewController dismissViewControllerAnimated:NO completion:nil];
           }
-          [self pp_showTransitionPrivacyCurtainWithStatusKey:@"suspended"];
-     });
+          PPProTransitionPhase phase = [PPProSessionCoordinator shared].transitionPhase;
+          NSString *reason = [note.userInfo[@"reason"] isKindOfClass:NSString.class] ? note.userInfo[@"reason"] : @"";
+          BOOL isNonOverlayTeardown = [reason isEqualToString:@"cold_start_recovery"] ||
+               [reason isEqualToString:@"transition_recovery"] ||
+               [reason isEqualToString:@"auth_failure"] ||
+               [reason isEqualToString:@"external_signout"];
+          if (phase == PPProTransitionSuspended && !isNonOverlayTeardown) {
+               [self pp_showTransitionPrivacyCurtainWithStatusKey:@"suspended"];
+          } else {
+               [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
+          }
+     }];
 }
 
 - (void)pp_handleSessionDidCommitOrRollback:(__unused NSNotification *)note {
-     dispatch_async(dispatch_get_main_queue(), ^{
+     [self pp_runOnMainThreadNowOrAsync:^{
           [self pp_hideTransitionPrivacyCurtain];
-     });
+     }];
 }
 
 - (void)beginAddAccountTransitionAnimated:(BOOL)animated {
      NSString *activeUID = [PPProSessionCoordinator.shared activeUID];
+     self.pp_activeManualCurtainCount += 1;
      [self pp_showTransitionPrivacyCurtainWithStatusKey:@"add_account"];
      __weak typeof(self) weakSelf = self;
      [PPProSessionCoordinator.shared beginProvisionalAddAccountFromUID:activeUID
@@ -1562,9 +1652,12 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                                                          __unused NSUUID * _Nullable ticket,
                                                                          __unused id<PPProSessionSlotHandle> _Nullable provisionalSlot,
                                                                          NSError * _Nullable error) {
-          dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) outerSelf = weakSelf;
+          if (!outerSelf) return;
+          [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!allowed) {
                     UIViewController *presenter = [strongSelf pp_topViewController];
@@ -1579,7 +1672,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                strongSelf.pp_pendingReauthUID = nil;
                strongSelf.pp_currentRootOwnershipKey = nil;
                [strongSelf setRoot:AppRootLogin animated:animated];
-          });
+          }];
      }];
 }
 
@@ -1587,6 +1680,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      NSString *safeUID = PPSceneTrimmed(uid);
      if (!safeUID.length) return;
      NSString *activeUID = [PPProSessionCoordinator.shared activeUID];
+     self.pp_activeManualCurtainCount += 1;
      [self pp_showTransitionPrivacyCurtainWithStatusKey:@"preflight"];
      __weak typeof(self) weakSelf = self;
      [PPProSessionCoordinator.shared fastSwitchToRememberedUID:safeUID
@@ -1596,9 +1690,12 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                                                   __unused NSUUID * _Nullable ticket,
                                                                   __unused id<PPProSessionSlotHandle> _Nullable stagedSlot,
                                                                   NSError * _Nullable error) {
-          dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) outerSelf = weakSelf;
+          if (!outerSelf) return;
+          [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                [strongSelf pp_hideTransitionPrivacyCurtain];
                if (switched) {
                     strongSelf.pp_currentRootOwnershipKey = nil;
@@ -1618,18 +1715,22 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                          title:kLang(@"Error")
                                       subtitle:error.localizedDescription ?: kLang(@"StatusLoginFailed")];
                }
-          });
+          }];
      }];
 }
 
 - (void)signOutAllAccountsAnimated:(BOOL)animated {
+     self.pp_activeManualCurtainCount += 1;
      [self pp_showTransitionPrivacyCurtainWithStatusKey:@"sign_out_all"];
      __weak typeof(self) weakSelf = self;
      [PPProSessionCoordinator.shared signOutAllAccountsWithReason:@"sign_out_all"
                                                        completion:^(BOOL signedOutAll, NSError * _Nullable error) {
-          dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) outerSelf = weakSelf;
+          if (!outerSelf) return;
+          [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!signedOutAll) {
                     UIViewController *presenter = [strongSelf pp_topViewController];
@@ -1644,7 +1745,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                strongSelf.pp_pendingAddAccountMode = NO;
                strongSelf.pp_currentRootOwnershipKey = nil;
                [strongSelf setRoot:AppRootLogin animated:animated];
-          });
+          }];
      }];
 }
 
@@ -1657,6 +1758,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      self.pp_skipNextDidBecomeActiveAutoPrompt = NO;
      self.pp_isUnlockPromptRunning = NO;
      [self pp_hideLockOverlay];
+     [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
      [self pp_consumePendingNotificationRouteIfPossible];
 }
 

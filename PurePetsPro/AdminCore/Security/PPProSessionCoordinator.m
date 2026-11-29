@@ -1078,6 +1078,7 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                             }
                         }
                         self.pendingSlot = stagedSlot;
+                        [self pp_emitPhaseChange:@"awaiting_user_auth" userInfo:@{@"targetUID": safeTarget}];
                         if (completion) completion(YES, ticket, stagedSlot, nil);
                     };
 
@@ -1296,6 +1297,7 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                             } else {
                                 // Already on the login portal: keep the Authenticating ticket & staged slot
                                 // open so the user can sign into this exact remembered identity immediately.
+                                [self pp_emitPhaseChange:@"awaiting_user_auth" userInfo:@{@"targetUID": safeTarget}];
                                 if (completion) completion(NO, YES, ticket, stagedSlot, causeErr);
                             }
                         };
@@ -1489,6 +1491,7 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                                 }
                                 self.pendingSlot = provisionalSlot;
                             }
+                            [self pp_emitPhaseChange:@"awaiting_user_auth" userInfo:@{@"mode": mode}];
                             if (completion) completion(YES, ticket, provisionalSlot, nil);
                         };
 
@@ -2122,6 +2125,9 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
             [self suspendAndResetAccountStateForReason:reason ?: @"sign_out" completion:^(NSError * _Nullable error) {
                 void (^finishNoUID)(NSError * _Nullable) = ^(NSError * _Nullable signOutErr) {
                     if (signOutErr) {
+                        [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionTransitionDidRollbackNotification
+                                                                            object:self
+                                                                          userInfo:@{@"reason": @"sign_out_failed"}];
                         if (completion) completion(NO, signOutErr);
                         return;
                     }

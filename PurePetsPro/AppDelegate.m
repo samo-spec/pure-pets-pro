@@ -271,6 +271,7 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
 @property (nonatomic, strong, nullable) id<NSObject> sessionSuspendObserver;
 @property (nonatomic, strong, nullable) id<NSObject> sessionCommitObserver;
 @property (nonatomic, strong, nullable) id<NSObject> sessionRollbackObserver;
+@property (nonatomic, strong, nullable) id<NSObject> sessionRecoveryObserver;
 @property (nonatomic, copy) NSString *apnsTokenHexString;
 @property (nonatomic, assign) BOOL notificationV2RegistrationInFlight;
 @property (nonatomic, assign) BOOL notificationV2RegistrationNeedsForegroundRetry;
@@ -607,13 +608,37 @@ extern BOOL PP_TouchDotsEnabled;
             NSString *mappedReason = [reason isEqualToString:kPPNotificationDeactivationReasonLogout]
                 ? kPPNotificationDeactivationReasonLogout
                 : kPPNotificationDeactivationReasonAccountSwitch;
+            BOOL hasActiveSession = ([PPProSessionCoordinator.shared activeFunctions] != nil &&
+                                     [PPProSessionCoordinator.shared activeUID].length > 0);
+            __block BOOL barrierCompleted = NO;
+            void (^completeBarrierOnce)(NSError * _Nullable) = ^(NSError * _Nullable err) {
+                dispatch_block_t deliver = ^{
+                    if (barrierCompleted) return;
+                    barrierCompleted = YES;
+                    if (done) done(err);
+                };
+                if (NSThread.isMainThread) deliver();
+                else dispatch_async(dispatch_get_main_queue(), deliver);
+            };
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (barrierCompleted) return;
+                DLog(@"[PPNotificationsV2] coordinator barrier timeout | reason=%@ hasActive=%@",
+                      mappedReason, hasActiveSession ? @"yes" : @"no");
+                NSError *timeoutErr = hasActiveSession
+                    ? [NSError errorWithDomain:@"PPNotificationsManager"
+                                          code:408
+                                      userInfo:@{NSLocalizedDescriptionKey: @"Notification deactivation timed out"}]
+                    : nil;
+                completeBarrierOnce(timeoutErr);
+            });
             void (^finishBarrier)(NSError * _Nullable) = ^(NSError * _Nullable deactivateError) {
                 [PPNotifications invalidateLocalDeviceTokenWithCompletion:^(NSError * _Nullable rotErr) {
                     NSError *barrierError = deactivateError ?: rotErr;
-                    if (done) done(barrierError);
+                    completeBarrierOnce(barrierError);
                 }];
             };
-            if ([PPProSessionCoordinator.shared activeFunctions] && [PPProSessionCoordinator.shared activeUID].length > 0) {
+            if (hasActiveSession) {
                 [PPNotifications deactivateNotificationDeviceV2WithReason:mappedReason completion:finishBarrier];
             } else {
                 finishBarrier(nil);
@@ -651,6 +676,14 @@ extern BOOL PP_TouchDotsEnabled;
     }
     if (!self.sessionRollbackObserver) {
         self.sessionRollbackObserver = [[NSNotificationCenter defaultCenter] addObserverForName:PPProSessionTransitionDidRollbackNotification
+                                                                                         object:nil
+                                                                                          queue:NSOperationQueue.mainQueue
+                                                                                     usingBlock:^(__unused NSNotification * _Nonnull note) {
+            [weakSelf pp_endNotificationV2LogoutBarrier];
+        }];
+    }
+    if (!self.sessionRecoveryObserver) {
+        self.sessionRecoveryObserver = [[NSNotificationCenter defaultCenter] addObserverForName:PPProSessionTransitionRecoveryRequiredNotification
                                                                                          object:nil
                                                                                           queue:NSOperationQueue.mainQueue
                                                                                      usingBlock:^(__unused NSNotification * _Nonnull note) {

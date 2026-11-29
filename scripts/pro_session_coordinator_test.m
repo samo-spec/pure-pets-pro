@@ -468,6 +468,111 @@ int main(void) {
         [restartedCoord completeExternalSignOutWithUID:@"UID_A"];
         check(restartedCoord.activeSlot == nil && restartedCoord.activeUID == nil,
               "external sign-out clears active slot and activeUID");
+
+        // 8. Interactive auth handoffs & no-UID sign-out error never leave suspend curtain orphaned
+        NSMutableArray<NSString *> *phaseStatuses = [NSMutableArray array];
+        __block NSInteger rollbackCount = 0;
+        id<NSObject> phaseObs = [[NSNotificationCenter defaultCenter] addObserverForName:PPProSessionTransitionPhaseDidChangeNotification
+                                                                                object:restartedCoord
+                                                                                 queue:nil
+                                                                            usingBlock:^(NSNotification *note) {
+            NSString *k = note.userInfo[@"statusKey"];
+            if ([k isKindOfClass:NSString.class]) [phaseStatuses addObject:k];
+        }];
+        id<NSObject> rbObs = [[NSNotificationCenter defaultCenter] addObserverForName:PPProSessionTransitionDidRollbackNotification
+                                                                             object:restartedCoord
+                                                                              queue:nil
+                                                                         usingBlock:^(__unused NSNotification *note) {
+            rollbackCount += 1;
+        }];
+
+        // 8a. Remembered account sign-in handoff from Login Portal emits awaiting_user_auth
+        [provider rememberUID:@"UID_REAUTH" maskedLabel:@"•••• 9999" method:@"phone" slotID:[NSUUID UUID] error:nil];
+        [phaseStatuses removeAllObjects];
+        stepDone = NO;
+        __block BOOL remAllowed = NO;
+        __block NSUUID *remTicket = nil;
+        [restartedCoord beginRememberedAccountSignInOrSwitchToUID:@"UID_REAUTH"
+                                                          fromUID:nil
+                                                       completion:^(BOOL allowed, NSUUID *t, __unused id<PPProSessionSlotHandle> s, __unused NSError *e) {
+            remAllowed = allowed;
+            remTicket = t;
+            stepDone = YES;
+        }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(remAllowed && restartedCoord.transitionPhase == PPProTransitionAuthenticating && [phaseStatuses.lastObject isEqualToString:@"awaiting_user_auth"],
+              "remembered sign-in handoff emits awaiting_user_auth after suspend");
+        stepDone = NO;
+        [restartedCoord cancelPendingAuthenticationForTicket:remTicket completion:^(__unused BOOL ok, __unused NSError *e) { stepDone = YES; }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(restartedCoord.transitionPhase == PPProTransitionIdle, "remembered handoff cancels cleanly back to Idle");
+
+        // 8b. Fast-switch from login portal (no source UID) requiring reauth emits awaiting_user_auth
+        [phaseStatuses removeAllObjects];
+        stepDone = NO;
+        __block BOOL reauthNeeded = NO;
+        __block NSUUID *fastTicket = nil;
+        [restartedCoord fastSwitchToRememberedUID:@"UID_REAUTH"
+                                          fromUID:nil
+                                       completion:^(BOOL switched, BOOL requiresReauth, NSUUID *t, __unused id<PPProSessionSlotHandle> s, __unused NSError *e) {
+            reauthNeeded = !switched && requiresReauth;
+            fastTicket = t;
+            stepDone = YES;
+        }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(reauthNeeded && restartedCoord.transitionPhase == PPProTransitionAuthenticating && [phaseStatuses.lastObject isEqualToString:@"awaiting_user_auth"],
+              "login-portal fast-switch requiring reauth emits awaiting_user_auth instead of leaving suspend curtain");
+        stepDone = NO;
+        [restartedCoord cancelPendingAuthenticationForTicket:fastTicket completion:^(__unused BOOL ok, __unused NSError *e) { stepDone = YES; }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+
+        // 8c. Provisional add-account from an active session emits awaiting_user_auth
+        NSUUID *activeUUID = [NSUUID UUID];
+        PPMockSlotHandle *activeSlot = [[PPMockSlotHandle alloc] initWithSlotID:activeUUID expectedUID:@"UID_ACT"];
+        activeSlot.currentUID = @"UID_ACT";
+        activeSlot.isAuthorizedSession = YES;
+        stepDone = NO;
+        [restartedCoord completeAuthenticationForTicket:nil
+                                        provisionalSlot:activeSlot
+                                       authenticatedUID:@"UID_ACT"
+                                            expectedUID:nil
+                                            maskedLabel:@"•••• 1234"
+                                                 method:@"phone"
+                                             completion:^(__unused BOOL ok, __unused NSError *e) { stepDone = YES; }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        [phaseStatuses removeAllObjects];
+        stepDone = NO;
+        __block BOOL addAllowed = NO;
+        __block NSUUID *addTicket = nil;
+        [restartedCoord beginProvisionalAddAccountFromUID:@"UID_ACT"
+                                               completion:^(BOOL allowed, NSUUID *t, __unused id<PPProSessionSlotHandle> s, __unused NSError *e) {
+            addAllowed = allowed;
+            addTicket = t;
+            stepDone = YES;
+        }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(addAllowed && [phaseStatuses.lastObject isEqualToString:@"awaiting_user_auth"],
+              "add-account transition from active session emits awaiting_user_auth after suspend");
+        stepDone = NO;
+        [restartedCoord cancelPendingAuthenticationForTicket:addTicket completion:^(__unused BOOL ok, __unused NSError *e) { stepDone = YES; }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+
+        // 8d. signOutActiveAccountWithReason with no activeUID posts rollback if sign-out errors
+        rollbackCount = 0;
+        provider.failDefaultSignOut = YES;
+        stepDone = NO;
+        __block BOOL noUIDSignOutOK = YES;
+        [restartedCoord signOutActiveAccountWithReason:@"sign_out" completion:^(BOOL ok, __unused NSError *e) {
+            noUIDSignOutOK = ok;
+            stepDone = YES;
+        }];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        provider.failDefaultSignOut = NO;
+        check(!noUIDSignOutOK && rollbackCount > 0,
+              "no-UID sign-out failure after suspend emits rollback notification");
+
+        [[NSNotificationCenter defaultCenter] removeObserver:phaseObs];
+        [[NSNotificationCenter defaultCenter] removeObserver:rbObs];
     }
     return 0;
 }

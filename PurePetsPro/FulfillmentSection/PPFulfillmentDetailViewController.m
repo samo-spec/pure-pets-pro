@@ -265,6 +265,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 
 
 @interface PPFulfillmentDetailViewController ()
+
 @property (nonatomic, strong) PPFulfillmentModel *model;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *stack;

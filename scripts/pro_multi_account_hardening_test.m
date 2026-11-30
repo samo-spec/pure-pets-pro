@@ -46,6 +46,8 @@ static void check(BOOL condition, const char *name) {
 @property (nonatomic) BOOL failPendingWrites;
 @property (nonatomic) BOOL failSignOut;
 @property (nonatomic) BOOL failTeardown;
+@property (nonatomic, copy) void (^heldTeardown)(BOOL, NSError *);
+@property (nonatomic) BOOL holdTeardown;
 @property (nonatomic) BOOL failOnDuplicateTeardown;
 @property (nonatomic) NSUInteger teardownCount;
 @property (nonatomic) BOOL teardownCalled;
@@ -75,6 +77,7 @@ static void check(BOOL condition, const char *name) {
 }
 - (void)teardownSlotAppWithCompletion:(void (^ _Nullable)(BOOL deleted, NSError * _Nullable error))completion {
     self.teardownCalled = YES;
+    if (self.holdTeardown) { self.heldTeardown = completion; return; }
     if (self.failTeardown) {
         if (completion) completion(NO, [NSError errorWithDomain:@"Test" code:603 userInfo:nil]);
         return;
@@ -377,6 +380,51 @@ int main(void) {
             check(!removedA && remErr != nil && provider.records.count == 2, "P0-10 keychain remove failure returns error and fails closed");
         }
 
+        // Removing the last saved identity must return control even if Firebase never calls back.
+        {
+            PPTestJournal *journal = [PPTestJournal new];
+            PPTestProvider *provider = [PPTestProvider new];
+            NSUUID *sid = [NSUUID UUID];
+            [provider rememberUID:@"lastUID" maskedLabel:@"l•••@example.invalid" method:@"google.com" slotID:sid error:nil];
+            PPTestSlot *slot = (PPTestSlot *)[provider openSlotForRememberedUID:@"lastUID" error:nil];
+            slot.holdTeardown = YES;
+            PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc]
+                initWithTransitionCoordinator:[[PPProAccountTransitionCoordinator alloc] initWithJournal:journal]
+                fence:[PPProSessionFence new] runtimeProvider:provider];
+            __block NSUInteger callbacks = 0;
+            __block BOOL timedOut = NO;
+            [coord removeRememberedAccountWithUID:@"lastUID" completion:^(BOOL removed, NSError *error) {
+                callbacks++;
+                timedOut = !removed && error != nil;
+            }];
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
+            while (!timedOut && [deadline timeIntervalSinceNow] > 0) {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            }
+            check(timedOut && callbacks == 1 && provider.records.count == 1,
+                  "last account removal times out without forgetting unverified credentials");
+            __block BOOL loginBlocked = NO;
+            [coord beginProvisionalSignInFromUID:nil completion:^(BOOL allowed, NSUUID *ticket, id<PPProSessionSlotHandle> handle, NSError *error) {
+                loginBlocked = !allowed && error != nil;
+            }];
+            check(loginBlocked, "authentication cannot race outstanding account removal");
+            void (^firstFinish)(BOOL, NSError *) = slot.heldTeardown;
+            __block NSUInteger retrySuccess = 0;
+            [coord removeRememberedAccountWithUID:@"lastUID" completion:^(BOOL removed, NSError *error) {
+                if (removed && !error) retrySuccess++;
+            }];
+            check(firstFinish == slot.heldTeardown, "retry joins existing teardown instead of restarting it");
+            firstFinish(YES, nil);
+            firstFinish(YES, nil);
+            check(retrySuccess == 1 && callbacks == 1 && provider.records.count == 0,
+                  "late duplicate callback removes final record exactly once");
+            __block BOOL canLogin = NO;
+            [coord beginProvisionalSignInFromUID:nil completion:^(BOOL allowed, NSUUID *ticket, id<PPProSessionSlotHandle> handle, NSError *error) {
+                canLogin = allowed && !error;
+            }];
+            check(canLogin, "new login available after final remembered account removal");
+        }
+
         // 4. P0-05: Cold-start recovery after mid-switch process kill must tear down BOTH sourceSlotID and provisionalSlotID
         {
             PPTestJournal *journal = [PPTestJournal new];
@@ -403,6 +451,92 @@ int main(void) {
             }];
             check(needsRec && cleared && srcSlot.signOutCalled && srcSlot.teardownCalled && provSlot.signOutCalled && provSlot.teardownCalled && journal.stored == nil,
                   "P0-05 cold-start recovery signs out and tears down all persisted transition slots");
+        }
+
+        // Recovery must never unlock on an unverified teardown, or run two teardowns concurrently.
+        {
+            PPTestJournal *journal = [PPTestJournal new];
+            PPTestProvider *provider = [PPTestProvider new];
+            NSUUID *sid = [NSUUID UUID];
+            PPTestSlot *slot = (PPTestSlot *)[provider openSlotWithID:sid expectedUID:@"recoveryUID" error:nil];
+            journal.stored = @{@"ticket":[NSUUID UUID].UUIDString, @"phase":@(PPProTransitionRecoveryRequired),
+                @"mode":@"add_account", @"sourceUID":@"recoveryUID", @"sourceSlotID":sid.UUIDString,
+                @"targetUID":@"__provisional__"};
+            PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc]
+                initWithTransitionCoordinator:[[PPProAccountTransitionCoordinator alloc] initWithJournal:journal]
+                fence:[PPProSessionFence new] runtimeProvider:provider];
+            slot.failTeardown = YES;
+            __block BOOL reportedFailure = NO;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                reportedFailure = !cleared && error != nil;
+            }];
+            check(reportedFailure && coord.requiresTransitionRecovery && journal.stored != nil,
+                  "recovery teardown error preserves the durable lock");
+        }
+        {
+            PPTestJournal *journal = [PPTestJournal new];
+            PPTestProvider *provider = [PPTestProvider new];
+            NSUUID *sid = [NSUUID UUID];
+            PPTestSlot *slot = (PPTestSlot *)[provider openSlotWithID:sid expectedUID:@"heldUID" error:nil];
+            journal.stored = @{@"ticket":[NSUUID UUID].UUIDString, @"phase":@(PPProTransitionRecoveryRequired),
+                @"mode":@"add_account", @"sourceUID":@"heldUID", @"sourceSlotID":sid.UUIDString,
+                @"targetUID":@"__provisional__"};
+            PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc]
+                initWithTransitionCoordinator:[[PPProAccountTransitionCoordinator alloc] initWithJournal:journal]
+                fence:[PPProSessionFence new] runtimeProvider:provider];
+            slot.holdTeardown = YES;
+            __block NSUInteger completed = 0;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                if (cleared && !error) completed++;
+            }];
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                if (cleared && !error) completed++;
+            }];
+            check(completed == 0 && provider.slotsByID[sid.UUIDString] == slot,
+                  "parallel recovery requests share one teardown");
+            void (^finish)(BOOL, NSError *) = slot.heldTeardown;
+            slot.heldTeardown = nil;
+            finish(YES, nil);
+            check(completed == 2 && !coord.requiresTransitionRecovery && journal.stored == nil,
+                  "shared recovery completes all waiters once");
+        }
+
+        {
+            PPTestJournal *journal = [PPTestJournal new];
+            PPTestProvider *provider = [PPTestProvider new];
+            NSUUID *sid = [NSUUID UUID];
+            PPTestSlot *slot = (PPTestSlot *)[provider openSlotWithID:sid expectedUID:@"timeoutUID" error:nil];
+            journal.stored = @{@"ticket":[NSUUID UUID].UUIDString, @"phase":@(PPProTransitionRecoveryRequired),
+                @"mode":@"add_account", @"sourceUID":@"timeoutUID", @"sourceSlotID":sid.UUIDString,
+                @"targetUID":@"__provisional__"};
+            PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc]
+                initWithTransitionCoordinator:[[PPProAccountTransitionCoordinator alloc] initWithJournal:journal]
+                fence:[PPProSessionFence new] runtimeProvider:provider];
+            slot.holdTeardown = YES;
+            __block NSUInteger callbacks = 0;
+            __block BOOL timedOut = NO;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                callbacks++;
+                timedOut = !cleared && error != nil;
+            }];
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
+            while (!timedOut && [deadline timeIntervalSinceNow] > 0) {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            }
+            check(timedOut && callbacks == 1 && coord.requiresTransitionRecovery && journal.stored != nil,
+                  "missing Firebase callback releases waiter but preserves recovery lock");
+            __block BOOL retryCleared = NO;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                retryCleared = cleared && !error;
+            }];
+            check(provider.slotsByID[sid.UUIDString] == slot && !retryCleared,
+                  "retry after timeout does not reopen a slot still being deleted");
+            void (^finish)(BOOL, NSError *) = slot.heldTeardown;
+            slot.heldTeardown = nil;
+            finish(YES, nil);
+            finish(YES, nil);
+            check(retryCleared && callbacks == 1 && !coord.requiresTransitionRecovery && journal.stored == nil,
+                  "late or duplicate completion cannot deliver twice or reopen a session");
         }
 
         // 5. P1: Sign out all + ActiveWorkBlocker gating + Cold-start active pointer restore

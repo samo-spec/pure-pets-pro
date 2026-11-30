@@ -285,17 +285,16 @@ static NSUInteger const PPRegistryLimit = 8;
     @synchronized(self) {
         NSArray *existing = [self recordsWithError:error];
         if (!existing) return NO;
-        if (![self saveRecords:[self recordsByRemovingUID:uid inRecords:existing] error:error]) return NO;
+        // Clear a matching active pointer before deleting the record. A failed
+        // pointer cleanup must leave the remembered record available for retry.
         NSError *hintReadErr = nil;
         NSDictionary *activeHint = [self activeIdentityHintWithError:&hintReadErr];
         if (hintReadErr) {
             if (error) *error = hintReadErr;
             return NO;
         }
-        if ([activeHint[@"uid"] isEqualToString:uid]) {
-            return [self clearActiveIdentityWithError:error];
-        }
-        return YES;
+        if ([activeHint[@"uid"] isEqualToString:uid] && ![self clearActiveIdentityWithError:error]) return NO;
+        return [self saveRecords:[self recordsByRemovingUID:uid inRecords:existing] error:error];
     }
 }
 

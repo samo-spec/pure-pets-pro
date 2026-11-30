@@ -250,6 +250,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     self.surfaceController.phoneText = self.phoneText ?: @"";
     self.surfaceController.countryCode = self.countryCode ?: @"+974";
     self.surfaceController.isBusy = self.isAuthenticating;
+    self.surfaceController.providerApplicationIntent = self.resumePartnerApplicationAfterAuth;
     self.surfaceController.requiresTransitionRecovery = [PPProSessionCoordinator.shared requiresTransitionRecovery];
     self.surfaceController.isAddAccountFlow = self.isAddAccountFlow;
 #if DEBUG
@@ -323,8 +324,17 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
 }
 
 - (void)proLoginSurfaceDidTapProviderApplication:(PPProLoginSurfaceController *)controller {
+    if (self.isAuthenticating || PPProSessionCoordinator.shared.requiresTransitionRecovery) return;
     self.resumePartnerApplicationAfterAuth = YES;
+    controller.providerApplicationIntent = YES;
     [controller focusLoginFormCard];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, kLang(@"ProLoginProviderIntentTitle"));
+}
+
+- (void)proLoginSurfaceDidCancelProviderApplication:(PPProLoginSurfaceController *)controller {
+    if (self.isAuthenticating) return;
+    self.resumePartnerApplicationAfterAuth = NO;
+    controller.providerApplicationIntent = NO;
 }
 
 - (void)proLoginSurfaceDidTapRecoveryRetry:(PPProLoginSurfaceController *)controller {
@@ -379,14 +389,15 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
         if (!self || self.isAuthenticating) return;
         self.isAuthenticating = YES;
         [self pp_setInteractionEnabled:NO];
-        [PPHUD showIndeterminateIn:self.view title:kLang(@"Please wait") subtitle:nil];
+        self.surfaceController.isRemovingRememberedAccount = YES;
+        // Inline progress only; do not trap the portal behind a global HUD.
 
         [PPProSessionCoordinator.shared removeRememberedAccountWithUID:uid
                                                             completion:^(BOOL removed, NSError * _Nullable error) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [PPHUD dismiss];
                 __strong typeof(weakSelf) innerSelf = weakSelf;
                 if (!innerSelf) return;
+                innerSelf.surfaceController.isRemovingRememberedAccount = NO;
                 innerSelf.isAuthenticating = NO;
                 [innerSelf pp_setInteractionEnabled:YES];
                 [innerSelf pp_refreshSurfaceState];
@@ -458,11 +469,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                     }
                     innerSelf.surfaceController.selectedRememberedAccountUID = uid;
                     [innerSelf pp_refreshSurfaceState];
-                    [innerSelf.surfaceController focusLoginFormCard];
-                    [PPToast toast:kLang(@"ProIdentityReauthenticationHint")
-                             style:PPToastStyleInfo
-                            haptic:YES
-                          duration:2.4];
+                    [innerSelf.surfaceController continueRememberedAccountWithUID:uid];
                     return;
                 }
                 [innerSelf pp_refreshSurfaceState];
@@ -1187,7 +1194,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
             self.isAuthenticating = NO;
             [self pp_setInteractionEnabled:YES];
 
-            if (error && error.code == PPProSessionCoordinatorErrorIdentityMismatch) {
+            if ([error.domain isEqualToString:PPProSessionCoordinatorErrorDomain] && error.code == PPProSessionCoordinatorErrorIdentityMismatch) {
                 // Never bootstrap a different identity chosen by the authentication provider.
                 PPAdminSetLoginInProgress(YES);
                 [self pp_setInteractionEnabled:NO];
@@ -1493,6 +1500,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     PPProviderApplicationStatusViewController *statusController = [[PPProviderApplicationStatusViewController alloc] init];
     statusController.prefersAutoPresentBecomeProvider = self.resumePartnerApplicationAfterAuth;
     self.resumePartnerApplicationAfterAuth = NO;
+    self.surfaceController.providerApplicationIntent = NO;
     [self.navigationController setViewControllers:@[statusController] animated:YES];
 }
 

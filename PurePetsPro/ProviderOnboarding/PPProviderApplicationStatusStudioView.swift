@@ -2,7 +2,7 @@
 //  PPProviderApplicationStatusStudioView.swift
 //  PurePetsPro
 //
-//  First-Principles Category-Defining Invention: SwiftyMax NextGen V9.
+//  First-Principles Category-Defining Invention: SwiftyMax NextGen V10.
 //  The Authoritative Provider Onboarding Cockpit & Application Lifecycle Studio.
 //  Living state radar, real-time review milestone timeline, guided setup checklist,
 //  and seamless partner activation engine.
@@ -36,42 +36,48 @@ public enum PPReviewMilestoneStatus: Hashable, Sendable {
 
 // MARK: - Main SwiftUI Status Studio View
 
+@MainActor
 public struct PPProviderApplicationStatusStudioView: View {
     private let onPresentApply: (PPProviderType) -> Void
     private let onTransitionToDashboard: () -> Void
     private let onClose: () -> Void
+    private let onAutomaticDashboardTransition: (() -> Void)?
 
     // Observed State
     @State private var state: PPProviderOnboardingState? = nil
     @State private var isLoading: Bool = true
     @State private var errorMessage: String? = nil
     @State private var isActivating: Bool = false
-    @State private var activationSuccess: Bool = false
 
     // UI Feedback
-    @State private var pulseBeacon: Bool = false
-    @State private var selectedAppForDetail: PPProviderApplication? = nil
+    @State private var cancelObservation: (() -> Void)?
+    @State private var observationGeneration = UUID()
+    @State private var boundUID = ""
+    @State private var didAutoTransition = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
+    private var palette: PPProPalette { .resolve(colorScheme) }
+    private func text(_ key: String) -> String { Language.get(key, alter: nil) }
 
     public init(
         onPresentApply: @escaping (PPProviderType) -> Void,
         onTransitionToDashboard: @escaping () -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping () -> Void,
+        onAutomaticDashboardTransition: (() -> Void)? = nil
     ) {
         self.onPresentApply = onPresentApply
         self.onTransitionToDashboard = onTransitionToDashboard
         self.onClose = onClose
+        self.onAutomaticDashboardTransition = onAutomaticDashboardTransition
     }
 
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            navigationHeader
             ZStack {
-                // Living Fluid Ambient Background
-                PPStatusBackgroundView(isUnderReview: isCurrentUnderReview)
-
-                if isLoading {
+                palette.canvas.ignoresSafeArea()
+                if isLoading && state == nil {
                     loadingCockpitView
                 } else if let error = errorMessage, state == nil {
                     errorCockpitView(error: error)
@@ -79,59 +85,96 @@ public struct PPProviderApplicationStatusStudioView: View {
                     mainContentScrollView
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(Color(.secondaryLabel))
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text(Language.isRTL() ? "حالة الشريك والاعتماد" : "Partner Status & Onboarding")
-                        .font(PPBrandFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(Color(.label))
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        refreshData()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-            }
-            .onAppear {
-                PPBrandFont.registerIfNeeded()
-                startObservingState()
-            }
         }
+        .background(palette.canvas.ignoresSafeArea())
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .onAppear {
+            PPBrandFont.registerIfNeeded()
+            startObservingState()
+        }
+        .onDisappear { stopObservingState() }
+        .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in
+            state = nil
+            didAutoTransition = false
+            startObservingState()
+        }
+        .accessibilityIdentifier("pro.partner.status")
     }
 
-    // MARK: - State Observation
+    private var navigationHeader: some View {
+        HStack(spacing: 12) {
+            headerControl("xmark", title: text("Close"), action: onClose)
+            Text(text("ProStatus_Navigation"))
+                .font(PPBrandFont.bold(18, relativeTo: .headline))
+                .foregroundStyle(palette.text)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            headerControl("arrow.clockwise", title: text("ProSubscriptions_Refresh"), action: refreshData)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
 
+    private func headerControl(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(palette.accentText)
+                .frame(width: 46, height: 46)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .accessibilityLabel(title)
+    }
+
+    // One account-bound registration. Refresh replaces, never accumulates listeners.
     private func startObservingState() {
+        stopObservingState()
+        let uid = PPDeliveryCompanyService.currentAccountUID()
+        if boundUID != uid { state = nil; didAutoTransition = false }
+        boundUID = uid
+        isActivating = false
         isLoading = true
         errorMessage = nil
-        PPProviderApplicationManager.shared().observeProviderState(forCurrentUser: { newState, error in
+        guard !uid.isEmpty else {
+            isLoading = false
+            errorMessage = text("ProSubscriptions_AccountChanged")
+            return
+        }
+        let generation = observationGeneration
+        let registration = PPProviderApplicationManager.shared().observeProviderState(forCurrentUser: { newState, error in
             DispatchQueue.main.async {
-                self.isLoading = false
-                if let error = error {
-                    self.errorMessage = error.localizedDescription
-                } else if let newState = newState {
-                    self.state = newState
-                    self.errorMessage = nil
-
-                    // If setup is complete and provider is already fully active with no review lifecycle, auto transition if appropriate
-                    if self.isFullyActiveAndReady(newState) {
-                        self.onTransitionToDashboard()
-                    }
+                guard generation == observationGeneration, uid == boundUID,
+                      uid == PPDeliveryCompanyService.currentAccountUID() else { return }
+                if let error {
+                    isLoading = false
+                    errorMessage = error.localizedDescription
+                    return
+                }
+                guard let newState, newState.uid == uid else { return }
+                isLoading = !newState.initialDataAuthoritative
+                state = newState
+                errorMessage = nil
+                if !didAutoTransition, let onAutomaticDashboardTransition,
+                   isFullyActiveAndReady(newState) {
+                    didAutoTransition = true
+                    onAutomaticDashboardTransition()
                 }
             }
         })
+        cancelObservation = { registration.remove() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard generation == observationGeneration, isLoading else { return }
+            isLoading = false
+            errorMessage = text("ProSubscription_LoadFailed")
+        }
+    }
+
+    private func stopObservingState() {
+        observationGeneration = UUID()
+        cancelObservation?()
+        cancelObservation = nil
     }
 
     private func refreshData() {
@@ -180,112 +223,158 @@ public struct PPProviderApplicationStatusStudioView: View {
 
     // MARK: - Main Scrollable Content
 
+    private var hasDriverWorkspace: Bool {
+        !boundUID.isEmpty && boundUID == PPDeliveryCompanyService.currentAccountUID() &&
+        PPDeliveryCompanyService.shared().hasDiscoveredDriverWorkspace
+    }
+
     private var mainContentScrollView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 20) {
-                // 1. Approved Subscriptions (Elevated to top of screen)
-                if !approvedApplications.isEmpty {
-                    approvedSubscriptionsDeck(apps: approvedApplications)
-                }
-
-                // 2. Hero Radar Card
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
                 heroRadarCard
-
-                // 3. Lifecycle Specific Card
-                if let state = state {
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                        .font(PPBrandFont.medium(15, relativeTo: .body))
+                        .foregroundStyle(palette.secondary)
+                }
+                if let state {
                     if state.isBlocked {
                         blockedStateCard
-                    } else if hasChangesRequested(state) {
-                        changesRequestedCard
-                    } else if isCurrentUnderReview {
-                        reviewTimelineCard
-                    } else if state.isSetupRequired() {
-                        guidedSetupCard(state: state)
-                    } else if state.applications.isEmpty && state.eligibleProviderTypes().count > 0 {
-                        readyToApplyCard(state: state)
-                    } else if hasActiveProfile(state) {
-                        activePartnerSuccessCard
+                    } else {
+                        if hasDriverWorkspace || hasActiveProfile(state) {
+                            workspaceSection(state)
+                        }
+                        if state.initialDataAuthoritative && errorMessage == nil {
+                            eligibleTracksSection(state)
+                        } else {
+                            Label(text("ProStatus_VerifyingEligibility"), systemImage: "arrow.clockwise")
+                                .font(PPBrandFont.medium(15, relativeTo: .body))
+                                .foregroundStyle(palette.secondary)
+                        }
+                        if hasChangesRequested(state) { changesRequestedCard.disabled(!state.initialDataAuthoritative || errorMessage != nil) }
+                        if isCurrentUnderReview { reviewTimelineCard }
+                        if state.isSetupRequired() { guidedSetupCard(state: state).disabled(!state.initialDataAuthoritative || errorMessage != nil) }
                     }
+                    if !approvedApplications.isEmpty { approvedSubscriptionsDeck(apps: approvedApplications) }
+                    if !nonApprovedApplications.isEmpty { applicationsHistoryDeck(apps: nonApprovedApplications) }
+                    identityDossierCard
                 }
-
-                // 4. Registered Account Identity Dossier
-                identityDossierCard
-
-                // 5. Remaining / Other Applications Deck (Pending, Under Review, etc.)
-                if !nonApprovedApplications.isEmpty {
-                    applicationsHistoryDeck(apps: nonApprovedApplications)
-                }
-
-                // 6. Contact Support Pill
                 supportActionPill
             }
+            .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
         }
     }
 
-    // MARK: - 1. Hero Radar Card
-
     private var heroRadarCard: some View {
         let info = heroStatusPresentationInfo()
-
-        return VStack(spacing: 16) {
-            // Animated Status Beacon
-            ZStack {
-                Circle()
-                    .fill(info.accentColor.opacity(0.12))
-                    .frame(width: 88, height: 88)
-                    .scaleEffect(pulseBeacon ? 1.08 : 0.95)
-                    .animation(
-                        Animation.easeInOut(duration: 1.8).repeatForever(autoreverses: true),
-                        value: pulseBeacon
-                    )
-
-                Circle()
-                    .fill(info.accentColor.opacity(0.22))
-                    .frame(width: 66, height: 66)
-
-                Image(systemName: info.symbol)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(info.accentColor)
-            }
-            .onAppear { pulseBeacon = true }
-
-            // Titles
-            VStack(spacing: 6) {
-                // Status Pill
-                Text(info.badgeText)
-                    .font(PPBrandFont.bold(11.5, relativeTo: .caption2))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .background(info.accentColor.opacity(0.14))
-                    .foregroundStyle(info.accentColor)
-                    .clipShape(Capsule())
-
-                Text(info.headline)
-                    .font(PPBrandFont.bold(22, relativeTo: .title2))
-                    .foregroundStyle(Color(.label))
-                    .multilineTextAlignment(.center)
-
-                Text(info.subtitle)
-                    .font(PPBrandFont.regular(13.5, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(info.badgeText, systemImage: info.symbol)
+                .font(PPBrandFont.bold(15, relativeTo: .subheadline))
+                .foregroundStyle(palette.accentText)
+            Text(info.headline)
+                .font(PPBrandFont.bold(30, relativeTo: .title))
+                .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+            Text(info.subtitle)
+                .font(PPBrandFont.regular(17, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+            if let name = state?.displayName, !name.isEmpty {
+                Label(name, systemImage: "person.crop.circle")
+                    .font(PPBrandFont.medium(15, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
             }
         }
-        .padding(.vertical, 26)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(info.accentColor.opacity(0.2), lineWidth: 1.2)
-        )
-        .shadow(color: info.accentColor.opacity(0.08), radius: 18, x: 0, y: 8)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func workspaceSection(_ state: PPProviderOnboardingState) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text("ProStatus_WorkspacesTitle"))
+                .font(PPBrandFont.bold(22, relativeTo: .title3))
+                .accessibilityAddTraits(.isHeader)
+            if hasDriverWorkspace {
+                Label(text("ProStatus_DriverAccess"), systemImage: "steeringwheel")
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+                Text(text("ProStatus_DriverSeparate"))
+                    .font(PPBrandFont.regular(15, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            }
+            ForEach(activeTypes(state), id: \.rawValue) { type in
+                Label(PPProviderApplicationManager.localizedTitle(for: type),
+                      systemImage: PPProviderApplicationManager.symbolName(for: type))
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+            }
+            Button(action: onTransitionToDashboard) {
+                Label(text("ProStatus_OpenWorkspace"), systemImage: "arrow.forward")
+                    .font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(Color.white)
+                    .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 15))
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(!state.initialDataAuthoritative || isActivating || errorMessage != nil)
+            .accessibilityIdentifier("pro.partner.openWorkspace")
+        }
+        .foregroundStyle(palette.text)
+        .padding(18)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func activeTypes(_ state: PPProviderOnboardingState) -> [PPProviderType] {
+        let types: [PPProviderType] = [.marketplace, .deliveryCompany, .vet, .pharmacy, .service, .deliverySubscription]
+        return types.filter { PPProviderTypeIsEnabledInProApp($0) && state.isActive(for: $0) }
+    }
+
+    private func eligibleTracksSection(_ state: PPProviderOnboardingState) -> some View {
+        let types = state.eligibleProviderTypes().compactMap { PPProviderType(rawValue: $0.intValue) }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(text("ProStatus_ExpandTitle"))
+                .font(PPBrandFont.bold(22, relativeTo: .title3))
+                .accessibilityAddTraits(.isHeader)
+            Text(text(types.isEmpty ? "ProSubscription_NoFeaturesAvailable" : "ProStatus_ExpandBody"))
+                .font(PPBrandFont.regular(16, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(types, id: \.rawValue) { type in
+                Button {
+                    onPresentApply(type)
+                } label: {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: PPProviderApplicationManager.symbolName(for: type))
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(PPProviderApplicationManager.localizedTitle(for: type))
+                                .font(PPBrandFont.bold(17, relativeTo: .body))
+                                .foregroundStyle(palette.text)
+                            Text(text("ProStatus_Apply"))
+                                .font(PPBrandFont.medium(14, relativeTo: .subheadline))
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward").accessibilityHidden(true)
+                    }
+                    .foregroundStyle(palette.accentText)
+                    .padding(12)
+                    .frame(minHeight: 52)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .disabled(isActivating || !state.initialDataAuthoritative)
+                .accessibilityIdentifier("pro.partner.apply.\(type.rawValue)")
+            }
+        }
+        .foregroundStyle(palette.text)
     }
 
     private struct HeroPresentationInfo {
@@ -338,6 +427,14 @@ public struct PPProviderApplicationStatusStudioView: View {
                 subtitle: Language.isRTL() ? "أكمل خطوات الإعداد لتفعيل المتجر واستقبال الحجوزات والطلبات." : "Complete the remaining steps to start receiving bookings and orders.",
                 symbol: state.isReadyForActivation() ? "checkmark.seal.fill" : "checklist",
                 accentColor: state.isReadyForActivation() ? .green : .accentColor
+            )
+        } else if hasDriverWorkspace {
+            return HeroPresentationInfo(
+                badgeText: text("ProStatus_DriverAccess"),
+                headline: text("ProStatus_WorkspacesTitle"),
+                subtitle: text("ProStatus_DriverSeparate"),
+                symbol: "steeringwheel",
+                accentColor: .accentColor
             )
         } else if hasActiveProfile(state) {
             return HeroPresentationInfo(
@@ -409,16 +506,16 @@ public struct PPProviderApplicationStatusStudioView: View {
                         .font(PPBrandFont.bold(15, relativeTo: .body))
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 48)
+                .frame(minHeight: 48)
                 .background(Color.orange)
                 .foregroundStyle(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: Color.orange.opacity(0.3), radius: 8, x: 0, y: 4)
+
             }
             .buttonStyle(.plain)
         }
         .padding(18)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(palette.surface)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -457,18 +554,9 @@ public struct PPProviderApplicationStatusStudioView: View {
                 )
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: "hourglass")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Color.blue)
-                Text(Language.isRTL() ? "المدة المقدرة للمراجعة: أقل من 24 ساعة عمل." : "Estimated review time: Within 24 business hours.")
-                    .font(PPBrandFont.medium(12, relativeTo: .caption))
-                    .foregroundStyle(Color(.secondaryLabel))
-            }
-            .padding(.top, 4)
         }
         .padding(18)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(palette.surface)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
@@ -535,132 +623,53 @@ public struct PPProviderApplicationStatusStudioView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
+                .frame(minHeight: 50)
                 .background(state.isReadyForActivation() ? Color.green : Color.accentColor)
                 .foregroundStyle(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: (state.isReadyForActivation() ? Color.green : Color.accentColor).opacity(0.3), radius: 8, x: 0, y: 4)
+
             }
             .buttonStyle(.plain)
             .disabled(isActivating)
         }
         .padding(18)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(palette.surface)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func toggleChecklistKey(_ key: String) {
-        guard let current = state?.activationChecklist?[key] as? Bool else {
-            PPProviderApplicationManager.shared().updateChecklistProgress(forKey: key, completed: true) { _, _ in }
-            return
+        guard let state, state.initialDataAuthoritative, !state.isBlocked,
+              boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
+        let uid = boundUID
+        let current = state.activationChecklist?[key] as? Bool ?? false
+        PPProviderApplicationManager.shared().updateChecklistProgress(forKey: key, completed: !current) { _, error in
+            DispatchQueue.main.async {
+                guard uid == boundUID, uid == PPDeliveryCompanyService.currentAccountUID() else { return }
+                if let error { errorMessage = error.localizedDescription }
+            }
         }
-        PPProviderApplicationManager.shared().updateChecklistProgress(forKey: key, completed: !current) { _, _ in }
     }
 
     private func activateAccount() {
+        guard let state, state.initialDataAuthoritative, !state.isBlocked, !isActivating,
+              boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
+        let uid = boundUID
+        let generation = observationGeneration
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         isActivating = true
         PPProviderApplicationManager.shared().activatePartnerAccount { success, error in
             DispatchQueue.main.async {
+                guard generation == observationGeneration, uid == boundUID,
+                      uid == PPDeliveryCompanyService.currentAccountUID() else { return }
                 self.isActivating = false
                 if success {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    self.activationSuccess = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        self.onTransitionToDashboard()
-                    }
+                    self.onTransitionToDashboard()
                 } else if let error = error {
                     self.errorMessage = error.localizedDescription
                 }
             }
         }
-    }
-
-    // MARK: - Ready to Apply Card
-
-    private func readyToApplyCard(state: PPProviderOnboardingState) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 24))
-                    .foregroundStyle(Color.accentColor)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "ابدأ رحلة الشراكة" : "Start Your Partnership")
-                        .font(PPBrandFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(Color(.label))
-                    Text(Language.isRTL() ? "قدّم طلبك الآن للانضمام إلى نخبة مزودي خدمات الحيوانات في قطر." : "Apply now to join verified pet providers across Qatar.")
-                        .font(PPBrandFont.regular(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-            }
-
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                let target = state.eligibleProviderTypes().first.flatMap { PPProviderType(rawValue: $0.intValue) } ?? .deliverySubscription
-                onPresentApply(target)
-            } label: {
-                HStack(spacing: 8) {
-                    Text(Language.isRTL() ? "تقديم طلب شريك جديد" : "Apply as a Partner")
-                        .font(PPBrandFont.bold(15, relativeTo: .body))
-                    Image(systemName: Language.isRTL() ? "arrow.left" : "arrow.right")
-                        .font(.system(size: 14, weight: .bold))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color.accentColor)
-                .foregroundStyle(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: Color.accentColor.opacity(0.3), radius: 8, x: 0, y: 4)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(18)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    // MARK: - Active Partner Success Card
-
-    private var activePartnerSuccessCard: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(Color.green)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "حسابك معتمد ونشط" : "Partner Workspace Active")
-                        .font(PPBrandFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(Color(.label))
-                    Text(Language.isRTL() ? "يمكنك الدخول إلى لوحة التحكم ومتابعة العمليات اليومية." : "You can enter your operational cockpit and start serving customers.")
-                        .font(PPBrandFont.regular(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-                Spacer()
-            }
-
-            Button {
-                onTransitionToDashboard()
-            } label: {
-                HStack(spacing: 8) {
-                    Text(Language.isRTL() ? "فتح لوحة التحكم" : "Open Partner Cockpit")
-                        .font(PPBrandFont.bold(15, relativeTo: .body))
-                    Image(systemName: Language.isRTL() ? "arrow.left" : "arrow.right")
-                        .font(.system(size: 14, weight: .bold))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color.green)
-                .foregroundStyle(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: Color.green.opacity(0.3), radius: 8, x: 0, y: 4)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(18)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     // MARK: - Blocked Card
@@ -711,7 +720,7 @@ public struct PPProviderApplicationStatusStudioView: View {
             }
         }
         .padding(18)
-        .background(Color(.secondarySystemGroupedBackground).opacity(0.85))
+        .background(palette.surface.opacity(0.85))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
@@ -723,7 +732,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Color.green)
-                Text(Language.isRTL() ? "الاشتراكات المعتمدة" : "Approved Subscriptions")
+                Text(text("ProStatus_ApprovedApplications"))
                     .font(PPBrandFont.bold(15, relativeTo: .headline))
                     .foregroundStyle(Color(.label))
                 Spacer()
@@ -775,7 +784,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                     .clipShape(Capsule())
                 }
                 .padding(14)
-                .background(Color(.secondarySystemGroupedBackground))
+                .background(palette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -826,7 +835,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                         .clipShape(Capsule())
                 }
                 .padding(14)
-                .background(Color(.secondarySystemGroupedBackground))
+                .background(palette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
@@ -900,31 +909,6 @@ public struct PPProviderApplicationStatusStudioView: View {
 }
 
 // MARK: - Subviews & Helpers
-
-private struct PPStatusBackgroundView: View {
-    let isUnderReview: Bool
-
-    var body: some View {
-        ZStack {
-            Color(.systemGroupedBackground)
-                .ignoresSafeArea()
-
-            GeometryReader { geo in
-                Circle()
-                    .fill(isUnderReview ? Color.blue.opacity(0.06) : Color.accentColor.opacity(0.06))
-                    .frame(width: geo.size.width * 0.9)
-                    .blur(radius: 60)
-                    .offset(x: -geo.size.width * 0.2, y: -geo.size.height * 0.1)
-
-                Circle()
-                    .fill(Color.green.opacity(0.04))
-                    .frame(width: geo.size.width * 0.8)
-                    .blur(radius: 70)
-                    .offset(x: geo.size.width * 0.3, y: geo.size.height * 0.4)
-            }
-        }
-    }
-}
 
 private struct PPMilestoneRow: View {
     let step: Int
@@ -1027,6 +1011,8 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
     private var onPresentApplyHandler: ((PPProviderType) -> Void)?
     private var onTransitionToDashboardHandler: (() -> Void)?
     private var onCloseHandler: (() -> Void)?
+    @objc public var allowsAutomaticDashboardTransition = true
+    @objc public var onAutomaticDashboardTransition: (() -> Void)?
 
     @objc public init(
         onPresentApply: ((PPProviderType) -> Void)? = nil,
@@ -1062,7 +1048,10 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
                 } else {
                     self?.dismiss(animated: true, completion: nil)
                 }
-            }
+            },
+            onAutomaticDashboardTransition: allowsAutomaticDashboardTransition ? { [weak self] in
+                self?.onAutomaticDashboardTransition?()
+            } : nil
         )
 
         let host = UIHostingController(rootView: studioView)

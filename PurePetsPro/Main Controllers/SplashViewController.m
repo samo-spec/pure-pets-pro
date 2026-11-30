@@ -44,13 +44,10 @@ static UIColor *PPSplashBlendColor(UIColor *c1, UIColor *c2, CGFloat factor) {
 
 #pragma mark - Carrier Geometry Constants
 
-/// Adaptive squircle carrier dimensions
+/// Adaptive circular carrier dimensions
 static const CGFloat PPCarrierSideRegular   = 132.0;
 static const CGFloat PPCarrierSideCompact   = 118.0;
 static const CGFloat PPCarrierSideAccessibility = 104.0;
-
-/// Continuous corner radius for the Apple squircle
-static const CGFloat PPCarrierCornerRadius  = 30.0;
 
 /// Logo optical size inside carrier
 static const CGFloat PPLogoSideRegular      = 78.0;
@@ -69,7 +66,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
 
 #pragma mark - PPProCarrierView
 
-/// Central brand carrier: precision squircle + logo + orbital readiness ring.
+/// Central brand carrier: circular plate + logo + orbital readiness ring.
 /// Three arc segments indicate bootstrap → content → ready phases.
 @interface PPProCarrierView : UIView
 
@@ -125,14 +122,14 @@ static const NSInteger PPSplashPhaseCount   = 3;
     [self.layer addSublayer:haloLayer];
     self.haloLayer = haloLayer;
 
-    // 2. Carrier plate — precision squircle container
+    // 2. Carrier plate — circular container
     //    masksToBounds is NO so the shadow renders; cornerRadius still
     //    rounds the layer's own background and border without clipping.
     UIView *plateView = [[UIView alloc] init];
     plateView.backgroundColor = UIColor.clearColor;
-    plateView.layer.cornerRadius = PPCarrierCornerRadius;
+    plateView.layer.cornerRadius = PPCarrierSideRegular * 0.5;
     if (@available(iOS 13.0, *)) {
-        plateView.layer.cornerCurve = kCACornerCurveContinuous;
+        plateView.layer.cornerCurve = kCACornerCurveCircular;
     }
     plateView.layer.masksToBounds = NO;
     plateView.layer.borderWidth = 0.5;
@@ -208,12 +205,10 @@ static const NSInteger PPSplashPhaseCount   = 3;
                                    center.y - carrierSide * 0.5,
                                    carrierSide, carrierSide);
     self.plateView.frame = plateFrame;
-    CGFloat scaledCorner = PPCarrierCornerRadius * (carrierSide / PPCarrierSideRegular);
-    self.plateView.layer.cornerRadius = scaledCorner;
+    self.plateView.layer.cornerRadius = carrierSide * 0.5;
 
     // Shadow path — must be set here where bounds are valid
-    self.plateView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.plateView.bounds
-                                                                cornerRadius:scaledCorner].CGPath;
+    self.plateView.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.plateView.bounds].CGPath;
 
     // Logo — centered inside carrier
     CGFloat logoSide = (carrierSide >= PPCarrierSideRegular) ? PPLogoSideRegular : PPLogoSideCompact;
@@ -547,8 +542,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
     self.plateView.layer.shadowOffset  = CGSizeMake(0, isDark ? 2.0 : 1.5);
     self.plateView.layer.shadowRadius  = isDark ? 10.0 : 7.0;
     self.plateView.layer.shadowOpacity = isDark ? (highContrast ? 0.32 : 0.22) : (highContrast ? 0.10 : 0.06);
-    self.plateView.layer.shadowPath    = [UIBezierPath bezierPathWithRoundedRect:self.plateView.bounds
-                                                                   cornerRadius:self.plateView.layer.cornerRadius].CGPath;
+    self.plateView.layer.shadowPath    = [UIBezierPath bezierPathWithOvalInRect:self.plateView.bounds].CGPath;
     // Re-enable clipping for content while keeping shadow visible
     // (shadow is drawn by the layer itself; content clips via sublayer masking)
 

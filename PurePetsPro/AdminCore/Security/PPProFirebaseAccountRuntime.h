@@ -2,6 +2,11 @@
 @class FIRAuth, FIRAuthCredential, FIRPhoneAuthProvider, FIRFirestore, FIRFunctions, FIRStorage, FIRUser;
 NS_ASSUME_NONNULL_BEGIN
 
+FOUNDATION_EXPORT NSString * const PPProFirebaseAccountRuntimeErrorDomain;
+typedef NS_ENUM(NSInteger, PPProFirebaseAccountRuntimeErrorCode) {
+    PPProFirebaseAccountRuntimeErrorIdentityMismatch = 6,
+};
+
 /// A named Firebase app is one independent authentication and database namespace.
 /// The session coordinator must verify Pro access and perform all runtime barriers
 /// before installing it. This type never mutates the default Firebase identity.

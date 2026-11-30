@@ -1283,10 +1283,11 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         BOOL canAccessDeliveryCompanyPro = incomingUser.canDeliveryCompanyFeature;
         // A restricted server projection keeps its recovery screen reachable.
         // It grants no task capability; the callables still authorize all work.
-        BOOL hasResolvedDeliveryMembership = strongSelf.isDeliveryCompanyMode &&
-            strongSelf.deliveryCompanyContext.companyID.length > 0 &&
-            (!strongSelf.deliveryCompanyContext.isRestrictedWorkspace ||
-             strongSelf.deliveryCompanyContext.hasServerWorkspaceProjection);
+        BOOL hasResolvedDeliveryMembership = PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace ||
+            (strongSelf.isDeliveryCompanyMode &&
+             strongSelf.deliveryCompanyContext.companyID.length > 0 &&
+             (!strongSelf.deliveryCompanyContext.isRestrictedWorkspace ||
+              strongSelf.deliveryCompanyContext.hasServerWorkspaceProjection));
         BOOL canAccessPro = canAccessAdmin ||
         hasResolvedDeliveryMembership ||
         canAccessDeliveryPro ||
@@ -1719,15 +1720,8 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         self.ownedSubscriptionsNeedRefresh = YES;
         return;
     }
-    // Workforce membership is not a provider agreement and cannot use the
-    // normal-user owner endpoint as staff authorization.
-    if ([[self pp_activeDashboardUser].accountType isEqualToString:@"staff"]) {
-        self.ownedSubscriptions = @[];
-        self.ownedSubscriptionsUID = uid;
-        self.ownedSubscriptionsError = nil;
-        [self pp_refreshCommandCenterSnapshot];
-        return;
-    }
+    // Always ask the owner endpoint. Account type alone is not evidence that
+    // a provider inventory is empty. The server remains the access authority.
     NSUInteger generation = ++self.ownedSubscriptionsGeneration;
     self.isLoadingOwnedSubscriptions = YES;
     self.loadingOwnedSubscriptionsUID = uid;
@@ -1742,6 +1736,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         self.ownedSubscriptionsUID = uid;
         self.ownedSubscriptions = error ? @[] : (records ?: @[]);
         self.ownedSubscriptionsError = error;
+        if (error) DLog(@"[ProSubscriptionInventory] domain=%@ code=%ld", error.domain, (long)error.code);
         [self pp_refreshCommandCenterSnapshot];
         if (self.ownedSubscriptionsNeedRefresh) {
             self.ownedSubscriptionsNeedRefresh = NO;
@@ -1812,6 +1807,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     }
     self.commandLoadedSources |= source;
     if (error) {
+        DLog(@"[ProOperationalData] source=%lu domain=%@ code=%ld", (unsigned long)source, error.domain, (long)error.code);
         self.commandDegradedSources |= source;
     } else {
         self.commandDegradedSources &= ~source;
@@ -4996,11 +4992,23 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         card.isLoading = NO;
         card.status = kLang(accessDenied ? @"ProSubscriptions_AccessDeniedTitle" : @"ProSubscriptions_ReadFailedTitle");
         card.message = [PPProviderApplicationManager subscriptionReadErrorMessage:self.ownedSubscriptionsError];
+        NSMutableArray<NSString *> *confirmedAccess = [NSMutableArray array];
+        if (state.initialDataAuthoritative && !state.isBlocked) {
+            for (PPProviderProfile *profile in state.profilesByType.allValues) {
+                if ([state isActiveForType:profile.providerType]) {
+                    [confirmedAccess addObject:[PPProviderApplicationManager localizedTitleForProviderType:profile.providerType]];
+                }
+            }
+        }
+        if (confirmedAccess.count) {
+            card.detail = [NSString stringWithFormat:kLang(@"ProStatus_ApprovedAccessOnly"), [confirmedAccess componentsJoinedByString:@" · "]];
+        }
+
         card.actionTitle = kLang(@"TryAgain");
         card.actionRoute = @"__retrySubscription";
         if (hasDriverWorkspace) {
             if (!accessDenied) card.message = kLang(@"ProSubscription_DriverLoadFailed");
-            card.detail = kLang(@"ProSubscription_DriverRequirement");
+            if (!confirmedAccess.count) card.detail = kLang(@"ProSubscription_DriverRequirement");
             card.additionalActionTitle = kLang(@"ProSubscription_Manage");
             card.additionalActionRoute = @"__subscription";
         }
@@ -5057,7 +5065,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         card.pendingActionTitle = [NSString stringWithFormat:kLang(@"ProviderSubscriptionCardPendingCountFormat"), (unsigned long)pendingCount];
         card.pendingActionRoute = @"__providerApplicationStatus";
     }
-    if (state.eligibleProviderTypes.count > 0 && ![user.accountType isEqualToString:@"staff"]) card.additionalActionTitle = kLang(@"ProSubscription_AddFeature");
+    if (state.initialDataAuthoritative && state.eligibleProviderTypes.count > 0) card.additionalActionTitle = kLang(@"ProSubscription_AddFeature");
     return card;
 }
 

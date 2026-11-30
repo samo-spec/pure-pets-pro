@@ -39,6 +39,7 @@ public struct PPProviderSubscriptionStudioView: View {
     @State private var lifecycleState: PPProviderOnboardingState?
     @State private var isLoading = true
     @State private var isRefreshing = false
+    @State private var refreshQueued = false
     @State private var errorMessage: String?
     @State private var cancelObservation: (() -> Void)?
     @State private var observationGeneration = UUID()
@@ -80,7 +81,15 @@ public struct PPProviderSubscriptionStudioView: View {
                     ProgressView(text("ProSubscription_Loading"))
                         .font(PPBrandFont.medium(16, relativeTo: .body)).tint(palette.accentText)
                 } else if let errorMessage {
-                    recovery(errorMessage)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            recovery(errorMessage)
+                            if !isDetail {
+                                action("ProSubscription_AddFeature", symbol: "plus.circle") { onApplications(true) }
+                                action("ProSubscriptions_ViewApplications", symbol: "clock") { onApplications(false) }
+                            }
+                        }.padding(20)
+                    }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
@@ -103,31 +112,8 @@ public struct PPProviderSubscriptionStudioView: View {
                 }
             }
             .foregroundStyle(palette.text)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onClose) {
-                        Image(systemName: isDetail
-                              ? (layoutDirection == .rightToLeft ? "chevron.right" : "chevron.left")
-                              : "xmark")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel(text(isDetail ? "ProSubscriptions_Back" : "Close"))
-                }
-                ToolbarItem(placement: .principal) {
-                    Text(text(isDetail ? "ProSubscriptions_DetailsTitle" : "ProSubscriptions_ListTitle"))
-                        .font(PPBrandFont.bold(17, relativeTo: .headline))
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { reloadData() } label: {
-                        if isRefreshing { ProgressView() }
-                        else { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }
-                    }
-                    .disabled(isRefreshing || isSubmitting)
-                    .accessibilityLabel(text("ProSubscriptions_Refresh"))
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { subscriptionHeader }
             .tint(palette.accentText)
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
@@ -143,6 +129,44 @@ public struct PPProviderSubscriptionStudioView: View {
         }
         .sheet(item: $requestIntent, onDismiss: showPendingMessage) { intent in requestComposer(intent) }
         .accessibilityIdentifier(isDetail ? "pro.subscription.detail" : "pro.subscription.inventory")
+    }
+
+    // Custom native chrome avoids the system's circular toolbar containers.
+    private var subscriptionHeader: some View {
+        HStack(spacing: 12) {
+            Button(action: onClose) {
+                subscriptionChromeIcon(isDetail ? "chevron.backward" : "xmark", loading: false)
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .accessibilityLabel(text(isDetail ? "ProSubscriptions_Back" : "Close"))
+            Text(text(isDetail ? "ProSubscriptions_DetailsTitle" : "ProSubscriptions_ListTitle"))
+                .font(PPBrandFont.bold(17, relativeTo: .headline))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Button { reloadData() } label: {
+                subscriptionChromeIcon("arrow.clockwise", loading: isRefreshing)
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(isRefreshing || isSubmitting)
+            .accessibilityLabel(text("ProSubscriptions_Refresh"))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(palette.canvas)
+    }
+
+    private func subscriptionChromeIcon(_ symbol: String, loading: Bool) -> some View {
+        Group {
+            if loading { ProgressView().tint(palette.accentText) }
+            else { Image(systemName: symbol).font(.system(size: 19, weight: .semibold)) }
+        }
+        .foregroundStyle(palette.accentText)
+        .frame(width: 44, height: 44)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.5) }
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func text(_ key: String) -> String { Language.get(key, alter: nil) }
@@ -197,10 +221,29 @@ public struct PPProviderSubscriptionStudioView: View {
                 }
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
             }
-            VStack(spacing: 4) {
-                if !workforceOnly { action("ProSubscription_AddFeature", symbol: "plus.circle") { onApplications(true) } }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(text("ProStatus_ExpandTitle"))
+                    .font(PPBrandFont.bold(22, relativeTo: .title3))
+                    .accessibilityAddTraits(.isHeader)
+                Text(text("ProStatus_ExpandBody"))
+                    .font(PPBrandFont.regular(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { onApplications(true) } label: {
+                    Label(text("ProSubscription_AddFeature"), systemImage: "plus.circle")
+                        .font(PPBrandFont.bold(17, relativeTo: .headline))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(Color.white)
+                        .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .disabled(isRefreshing || isSubmitting || lifecycleState?.isBlocked == true ||
+                    (lifecycleState?.initialDataAuthoritative == true && lifecycleState?.eligibleProviderTypes().isEmpty == true))
+                .accessibilityIdentifier("pro.subscription.applyAdditional")
                 action("ProSubscriptions_ViewApplications", symbol: "clock") { onApplications(false) }
             }
+            .padding(18)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
         }
     }
 
@@ -422,7 +465,7 @@ public struct PPProviderSubscriptionStudioView: View {
             guard generation == observationGeneration, uid == PPDeliveryCompanyService.currentAccountUID(),
                   state?.uid == uid, state?.initialDataAuthoritative == true else { return }
             lifecycleState = state
-            if !isRefreshing { reloadData() }
+            reloadData()
         })
         cancelObservation = { registration.remove() }
         reloadData()
@@ -432,16 +475,20 @@ public struct PPProviderSubscriptionStudioView: View {
         submissionGeneration = UUID()
         cancelObservation?(); cancelObservation = nil
         isRefreshing = false
+        refreshQueued = false
+    }
+    private func drainQueuedRefresh() {
+        guard refreshQueued, !isRefreshing, !isSubmitting else { return }
+        refreshQueued = false
+        reloadData()
     }
     private func reloadData(completion: (() -> Void)? = nil) {
-        guard !isRefreshing, !isSubmitting else { completion?(); return }
+        guard !isRefreshing, !isSubmitting else { refreshQueued = true; completion?(); return }
+        refreshQueued = false
         let uid = boundUID
         guard !uid.isEmpty, uid == PPDeliveryCompanyService.currentAccountUID() else {
             records = []; selectedRecord = nil; isLoading = false
             errorMessage = text("ProSubscriptions_AccountChanged"); completion?(); return
-        }
-        if workforceOnly && selectedProfileID == nil {
-            records = []; isLoading = false; errorMessage = nil; completion?(); return
         }
         isRefreshing = true
         requestGeneration = UUID()
@@ -451,6 +498,7 @@ public struct PPProviderSubscriptionStudioView: View {
                 defer { completion?() }
                 guard generation == requestGeneration, uid == boundUID, uid == PPDeliveryCompanyService.currentAccountUID() else { return }
                 isLoading = false; isRefreshing = false
+                defer { drainQueuedRefresh() }
                 guard let record, record.userID == uid, record.profile.profileID == profileID, error == nil else {
                     selectedRecord = nil; availablePlans = []
                     errorMessage = error.map { PPProviderApplicationManager.subscriptionReadErrorMessage($0 as NSError) }
@@ -470,6 +518,7 @@ public struct PPProviderSubscriptionStudioView: View {
                 defer { completion?() }
                 guard generation == requestGeneration, uid == boundUID, uid == PPDeliveryCompanyService.currentAccountUID() else { return }
                 isLoading = false; isRefreshing = false
+                defer { drainQueuedRefresh() }
                 let filtered = (subscriptions ?? []).filter { $0.userID == uid }
                 records = filtered.sorted { a, b in
                     let aActive = a.subscriptionStatus == "active" || a.operationalStatus == "active"
@@ -555,7 +604,7 @@ public struct PPProviderSubscriptionStudioView: View {
                 return
             }
             guard error == nil, result?["ok"] as? Bool == true else {
-                submissionError = text("ProSubscriptions_RequestFailed"); return
+                submissionError = text("ProSubscriptions_RequestFailed"); drainQueuedRefresh(); return
             }
             pendingMessage = (text("ProSubscriptions_RequestSentTitle"), text("ProSubscriptions_RequestSentBody"))
             requestIntent = nil; reviewedPayload = nil

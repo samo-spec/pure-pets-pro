@@ -4951,12 +4951,13 @@
 "ProIdentityPortalSubtitle" = "Sign in with your own Pure Pets account to access your authorized workspace.";
 
 "ProIdentityRememberedAccounts" = "Remembered accounts";
-"ProIdentityReauthenticationHint" = "Choose an identity, then verify it with your usual sign-in method.";
+"ProIdentityReauthenticationHint" = "Tap a saved account to sign in or verify it with its original method.";
 "ProIdentityUseAnotherAccount" = "Use another account";
-"ProIdentityWrongAccount" = "The authenticated account did not match the selected identity. Please try again.";
+"ProIdentityWrongAccount" = "You signed in with a different account. Use the selected account’s original sign-in method, or choose Use another account.";
 
 "ProIdentitySignInMethods" = "Choose how to sign in";
 "ProIdentityVerifying" = "Verifying your identity…";
+"ProIdentityRecoveryTimeout" = "Session cleanup is still running. Try again. If it persists, close and reopen the app.";
 "ProIdentityRecoveryTitle" = "Session recovery required";
 "ProIdentityRecoveryMessage" = "Sign-out from your previous account could not be verified yet. Retry verification before signing in.";
 "ProIdentityRecoveryRetry" = "Verify & clear session";
@@ -4971,6 +4972,10 @@
 "ProIdentityAddAccountTitle" = "Add another account";
 "ProIdentityAddAccountSubtitle" = "Sign in with another Pure Pets Pro account without losing your active workspace.";
 "ProIdentityCancelAddAccount" = "Return to previous account";
+"ProIdentitySignInAction" = "Sign in";
+"ProIdentitySignInProviderGoogle" = "Google";
+"ProIdentitySignInProviderApple" = "Apple";
+"ProIdentitySignInProviderPhone" = "Mobile";
 "ProIdentitySwitchAction" = "Switch";
 "ProIdentityVerifyAction" = "Verify";
 "ProIdentityStatusActive" = "Ready";
@@ -4990,3 +4995,46 @@
 "ProIdentityTransition_Restore" = "Restoring your workspace…";
 "ProIdentityTransition_AddAccount" = "Preparing add-account flow…";
 "ProIdentityTransition_SignOutAll" = "Signing out all accounts…";
+
+"ProStatus_Navigation" = "Partner status";
+"ProStatus_WorkspacesTitle" = "Your active workspaces";
+"ProStatus_DriverAccess" = "Driver access";
+"ProStatus_DriverSeparate" = "Your fleet access stays separate from provider applications and subscriptions.";
+"ProStatus_OpenWorkspace" = "Open workspace";
+"ProStatus_ExpandTitle" = "Expand your business";
+"ProStatus_ExpandBody" = "Choose another eligible activity and apply for approval. Your existing access stays separate.";
+"ProStatus_Apply" = "Start application";
+"ProStatus_VerifyingEligibility" = "Checking available activities…";
+"ProStatus_ApprovedApplications" = "Approved applications";
+
+"ProIdentityRemovalTimeout" = "Account cleanup is still running. Try removing it again. If it remains unfinished, close and reopen the app.";
+"ProIdentityRemovalPending" = "Finish removing the saved account before signing in or switching accounts.";
+
+"ProLoginProviderIntentTitle" = "Partner application mode";
+"ProLoginProviderIntentBody" = "Choose a sign-in method below. After verification, we will open your eligible partner activities.";
+"ProLoginProviderIntentCancel" = "Return to regular sign-in";
+"ProLoginProviderIntroTitle" = "Start your partnership";
+"ProLoginProviderIntroBody" = "Apply to offer products or services through Pure Pets Pro. Your account and eligible activities will be verified first.";
+"ProLoginProviderStepIdentity" = "Verify your identity";
+"ProLoginProviderStepIdentityBody" = "Sign in with your own account using mobile, Apple or Google.";
+"ProLoginProviderStepActivity" = "Choose your activity and plan";
+"ProLoginProviderStepActivityBody" = "Review the available partner tracks, choose a plan and complete the required details.";
+"ProLoginProviderStepReview" = "Submit for approval";
+
+"ProDocumentScanSinglePage" = "Attach one page per credential. Scan the required page again; multiple pages were not attached.";
+"ProDocumentScanUnavailable" = "Document scanning is unavailable on this device. You can select a clear photo instead.";
+"ProDocumentCameraDenied" = "Allow camera access for Pure Pets Pro in Settings, or use Pick Photo.";
+"ProDocumentUploadFailed" = "The document could not be uploaded. Your previous attachment is unchanged. Please try again.";
+"ProDocumentScanAction" = "Scan document";
+"ProDocumentScanHint" = "Scan one page with all corners visible. The scanner automatically detects and straightens the document.";
+"ProDocumentScanFailed" = "The scanner could not finish. Try again or select a clear photo.";
+"ProDocumentInvalidImage" = "This photo could not be opened. Choose another image.";
+"ProDocumentSessionChanged" = "Your session has changed. Reopen the application before attaching documents.";
+"ProDocumentUploadTimeout" = "The document upload timed out. Please try again.";
+
+"ProStatus_ExitTitle" = "Return to sign-in?";
+"ProStatus_ExitMessage" = "Sign out of this session. Your submitted application will remain available when you sign in again.";
+"ProStatus_ExitPending" = "Sign-out is still in progress. Your application has not been removed.";
+"ProStatus_ApprovedAccessOnly" = "Confirmed activity access: %@. Subscription terms could not be verified.";
+
+"ProIdentityRemovingAccount" = "Removing saved account…";

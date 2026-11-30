@@ -10,6 +10,7 @@
 #import "Language.h"
 #import "PPS.h"
 #import "PPProInAppNotificationPresenter.h"
+#import "UIViewController+PPNavBar.h"
 
 /// Triage lens.
 ///
@@ -195,6 +196,28 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
         [self fetchNotificationsShowToast:NO];
     }
 
+}
+
+// The persistent Inbox tab has no controller to pop at its root.
+- (void)onBack {
+    UINavigationController *nav = self.navigationController;
+    UITabBarController *tabs = self.tabBarController;
+    if (nav.viewControllers.count == 1 &&
+        nav.viewControllers.firstObject == self &&
+        tabs.selectedViewController == nav &&
+        nav.tabBarItem.tag == 2 &&
+        !nav.presentingViewController &&
+        !self.presentingViewController) {
+        for (UIViewController *controller in tabs.viewControllers) {
+            if (controller.tabBarItem.tag == 0) {
+                tabs.selectedViewController = controller;
+                return;
+            }
+        }
+    }
+
+    // Pushed and modal inboxes retain the shared navigation contract.
+    [super onBack];
 }
 
 - (void)viewDidAppear:(BOOL)animated {

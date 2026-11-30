@@ -4,6 +4,7 @@
 
 #if !defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
 #import "PPFirebaseCompat.h"
+#import "Language.h"
 #import "PPProFirebaseAccountRuntime.h"
 #import "PPImageCacheHelper.h"
 #import "SDImageCache.h"
@@ -23,6 +24,20 @@ NSString * const PPProSessionAccountListDidChangeNotification = @"PPProSessionAc
 
 static NSTimeInterval const PPProPendingWritesTimeoutSeconds = 6.0;
 static NSTimeInterval const PPProAsyncTeardownTimeoutSeconds = 4.0;
+#if defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
+static NSTimeInterval const PPProRecoveryWaitTimeoutSeconds = 0.15;
+#else
+static NSTimeInterval const PPProRecoveryWaitTimeoutSeconds = 15.0;
+#endif
+typedef void (^PPProRecoveryCompletion)(BOOL, NSError * _Nullable);
+static NSString *PPProRemovalText(NSString *key) {
+#if defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
+    return NSLocalizedString(key, nil);
+#else
+    return [Language get:key alter:nil];
+#endif
+}
+
 static NSString * const PPProScopedDefaultsPrefix = @"pp_acct.";
 
 static NSError *PPWrapCoordinatorError(PPProSessionCoordinatorErrorCode code,
@@ -191,6 +206,11 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProSessionTeardownHandler> *teardownHandlers;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProAsyncSessionTeardownHandler> *asyncTeardownHandlers;
 @property (nonatomic, copy, nullable) PPProNotificationBarrierHandler notificationBarrierHandler;
+@property (nonatomic, strong, nullable) NSMutableArray<PPProRecoveryCompletion> *recoveryWaiters;
+@property (nonatomic, strong, nullable) NSUUID *recoveryAttempt;
+@property (nonatomic, strong, nullable) NSUUID *removalAttempt;
+@property (nonatomic, copy, nullable) NSString *removalUID;
+@property (nonatomic, strong, nullable) NSMutableArray<PPProRecoveryCompletion> *removalWaiters;
 @end
 
 @implementation PPProSessionCoordinator
@@ -484,6 +504,13 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                 return;
             }
             [targetRuntime authenticateCredential:credential completion:^(FIRUser * _Nullable user, NSError * _Nullable error) {
+                // Normalize only the named-slot mismatch. A failed sign-out or
+                // unrelated SDK error must retain its original recovery semantics.
+                if ([error.domain isEqualToString:PPProFirebaseAccountRuntimeErrorDomain] &&
+                    error.code == PPProFirebaseAccountRuntimeErrorIdentityMismatch) {
+                    if (completion) completion(nil, nil, PPWrapCoordinatorError(PPProSessionCoordinatorErrorIdentityMismatch, nil, error));
+                    return;
+                }
                 if (error || !user.uid.length) {
                     if (completion) completion(nil, nil, error ?: PPCoordinatorError(PPProSessionCoordinatorErrorIdentityMismatch, nil));
                     return;
@@ -644,6 +671,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                                         reason:(NSString *)reason
                                     completion:(void (^)(BOOL, NSString * _Nullable, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         NSString *syncReason = nil;
         if ([self hasBlockingActiveWorkWithReason:&syncReason]) {
             if (completion) completion(NO, syncReason, PPCoordinatorError(PPProSessionCoordinatorErrorActiveWorkBlocked, syncReason));
@@ -978,6 +1009,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                                           fromUID:(nullable NSString *)sourceUID
                                        completion:(void (^)(BOOL, NSUUID * _Nullable, id<PPProSessionSlotHandle> _Nullable, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         if (self.transitionCoordinator.phase == PPProTransitionRecoveryRequired) {
             if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionRequired, nil));
             return;
@@ -995,6 +1030,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
         }
 
         void (^startSwitch)(void) = ^{
+            if (self.removalAttempt) {
+                if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+                return;
+            }
             NSError *journalError = nil;
             NSUUID *ticket = [self.transitionCoordinator beginFromUID:effectiveSource
                                                             targetUID:safeTarget
@@ -1136,6 +1175,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                           fromUID:(nullable NSString *)sourceUID
                        completion:(void (^)(BOOL, BOOL, NSUUID * _Nullable, id<PPProSessionSlotHandle> _Nullable, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         if (self.transitionCoordinator.phase == PPProTransitionRecoveryRequired) {
             if (completion) completion(NO, NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionRequired, nil));
             return;
@@ -1183,6 +1226,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
         }
 
         void (^startFastSwitch)(void) = ^{
+            if (self.removalAttempt) {
+                if (completion) completion(NO, NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+                return;
+            }
             NSError *journalError = nil;
             NSUUID *ticket = [self.transitionCoordinator beginFromUID:effectiveSource
                                                             targetUID:safeTarget
@@ -1406,6 +1453,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                                     mode:(NSString *)mode
                               completion:(void (^)(BOOL, NSUUID * _Nullable, id<PPProSessionSlotHandle> _Nullable, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         if (self.transitionCoordinator.phase == PPProTransitionRecoveryRequired) {
             if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionRequired, nil));
             return;
@@ -1417,6 +1468,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
         NSString *safeSource = [sourceUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (safeSource.length > 0) {
             [self preflightAccountTransitionForTargetUID:nil reason:mode completion:^(BOOL allowed, __unused NSString * _Nullable blockReason, NSError * _Nullable preflightErr) {
+                if (self.removalAttempt) {
+                    if (completion) completion(NO, nil, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+                    return;
+                }
                 if (!allowed) {
                     if (completion) completion(NO, nil, nil, preflightErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorActiveWorkBlocked, nil));
                     return;
@@ -1959,6 +2014,10 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
 
 - (void)restoreLastActiveSessionOnColdLaunchWithCompletion:(void (^)(BOOL, BOOL, NSString * _Nullable, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, NO, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         if (![self pp_isMultiAccountRuntime]) {
             if (completion) completion(NO, NO, nil, nil);
             return;
@@ -2110,6 +2169,10 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
 - (void)signOutActiveAccountWithReason:(NSString *)reason
                             completion:(void (^)(BOOL, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.removalAttempt) {
+            if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
         if (self.transitionCoordinator.phase == PPProTransitionRecoveryRequired) {
             if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionRequired, nil));
             return;
@@ -2177,6 +2240,10 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
             return;
         }
         [self preflightAccountTransitionForTargetUID:nil reason:reason ?: @"sign_out" completion:^(BOOL allowed, __unused NSString * _Nullable blockReason, NSError * _Nullable preflightErr) {
+            if (self.removalAttempt) {
+                if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+                return;
+            }
             if (!allowed) {
                 if (completion) completion(NO, preflightErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorActiveWorkBlocked, nil));
                 return;
@@ -2272,8 +2339,16 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
 - (void)signOutAllAccountsWithReason:(NSString *)reason
                           completion:(void (^)(BOOL, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
+        if (self.recoveryAttempt || self.removalAttempt) {
+            if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, nil));
+            return;
+        }
         NSString *safeReason = reason ?: @"sign_out_all";
         [self preflightAccountTransitionForTargetUID:nil reason:safeReason completion:^(BOOL allowed, __unused NSString * _Nullable blockReason, NSError * _Nullable preflightErr) {
+            if (self.recoveryAttempt || self.removalAttempt) {
+                if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, nil));
+                return;
+            }
             if (!allowed) {
                 if (completion) completion(NO, preflightErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorActiveWorkBlocked, nil));
                 return;
@@ -2557,70 +2632,138 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
 
 - (void)performColdStartRecoveryCheckWithCompletion:(void (^)(BOOL, BOOL, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
-        if (self.transitionCoordinator.phase != PPProTransitionRecoveryRequired) {
+        if (!self.requiresTransitionRecovery) {
             if (completion) completion(NO, NO, nil);
             return;
         }
-        [self suspendAndResetAccountStateForReason:@"cold_start_recovery" completion:^(__unused NSError *barrierErr) {
-            [self retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError * _Nullable error) {
-                if (completion) completion(YES, cleared, error);
-            }];
+        [self retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+            if (completion) completion(YES, cleared, error);
         }];
     }];
 }
 
 - (void)retryTransitionRecoverySignOutWithCompletion:(void (^)(BOOL, NSError * _Nullable))completion {
     [self pp_dispatchMain:^{
-        if (self.transitionCoordinator.phase != PPProTransitionRecoveryRequired) {
+        if (self.removalAttempt) {
+            if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
+        if (!self.requiresTransitionRecovery) {
             if (completion) completion(YES, nil);
             return;
         }
-        [self pp_runTeardownHandlersWithReason:@"transition_recovery"];
+        // Keep the underlying operation single-flight even when its UI waiter times out.
+        // Firebase teardown cannot be cancelled; reopening the same named app while deletion
+        // is outstanding could invalidate a newly authenticated session.
+        BOOL starting = self.recoveryAttempt == nil;
+        if (starting) {
+            self.recoveryAttempt = [NSUUID UUID];
+            self.recoveryWaiters = [NSMutableArray array];
+        }
+        NSUUID *attempt = self.recoveryAttempt;
+        if (completion) {
+            __block BOOL delivered = NO;
+            PPProRecoveryCompletion waiter = ^(BOOL cleared, NSError *error) {
+                if (delivered) return;
+                delivered = YES;
+                completion(cleared, error);
+            };
+            waiter = [waiter copy];
+            [self.recoveryWaiters addObject:waiter];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(PPProRecoveryWaitTimeoutSeconds * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (delivered || ![self.recoveryAttempt isEqual:attempt]) return;
+                [self.recoveryWaiters removeObjectIdenticalTo:waiter];
+                NSLog(@"[ProSessionRecovery] waiting for outstanding cleanup");
+                waiter(NO, PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed,
+                    NSLocalizedString(@"ProIdentityRecoveryTimeout", nil)));
+            });
+        }
+        if (!starting) return;
+        NSLog(@"[ProSessionRecovery] start");
+        __block BOOL suspensionFinished = NO;
+        [self suspendAndResetAccountStateForReason:@"transition_recovery" completion:^(NSError *barrierError) {
+            if (suspensionFinished || ![self.recoveryAttempt isEqual:attempt]) return;
+            suspensionFinished = YES;
+            // Recovery is already locked and has no authorized runtime. Preserve
+            // the existing cold-start best-effort notification cleanup policy;
+            // verified local sign-out and cache teardown are still mandatory.
+            if (barrierError) NSLog(@"[ProSessionRecovery] notification cleanup errorCode=%ld", (long)barrierError.code);
+            NSMutableArray *slots = [[self pp_collectRecoverySlotsFromJournal] mutableCopy];
+            [self pp_processRecoverySlots:slots completion:^(BOOL cleared, NSError *error) {
+                [self pp_finishRecoveryAttempt:attempt cleared:cleared error:error];
+            }];
+        }];
+    }];
+}
 
-        NSMutableArray<id<PPProSessionSlotHandle>> *slots = [[self pp_collectRecoverySlotsFromJournal] mutableCopy];
-        [self pp_processRecoverySlots:slots completion:completion];
+- (void)pp_finishRecoveryAttempt:(NSUUID *)attempt cleared:(BOOL)cleared error:(NSError *)error {
+    [self pp_dispatchMain:^{
+        if (![self.recoveryAttempt isEqual:attempt]) return;
+        NSArray<PPProRecoveryCompletion> *waiters = [self.recoveryWaiters copy];
+        self.recoveryAttempt = nil;
+        self.recoveryWaiters = nil;
+        if (!cleared) [self pp_notifyRecoveryRequiredWithReason:@"recovery_cleanup_failed"];
+        NSLog(@"[ProSessionRecovery] finished cleared=%d errorCode=%ld", cleared, (long)error.code);
+        for (PPProRecoveryCompletion waiter in waiters) waiter(cleared, error);
     }];
 }
 
 - (void)pp_processRecoverySlots:(NSMutableArray<id<PPProSessionSlotHandle>> *)slots
                      completion:(void (^)(BOOL, NSError * _Nullable))completion {
     if (slots.count == 0) {
-        [self.runtimeProvider signOutDefaultAuthWithCompletion:^(NSError * _Nullable defaultErr) {
-            if (defaultErr) {
-                [self pp_notifyRecoveryRequiredWithReason:@"recovery_default_signout_failed"];
-                if (completion) completion(NO, defaultErr);
-                return;
-            }
-            self.pendingSlot = nil;
-            self.activeSlot = nil;
-            if ([self.runtimeProvider respondsToSelector:@selector(clearActiveIdentityWithError:)]) {
-                [self.runtimeProvider clearActiveIdentityWithError:nil];
-            }
-            NSError *clearErr = nil;
-            BOOL cleared = [self.transitionCoordinator clearAfterVerifiedSignOut:&clearErr];
-            if (cleared) {
-                self.activeTransitionTicket = nil;
-                self.sessionGeneration += 1;
-                [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionDidChangeActiveRuntimeNotification object:self];
-                [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionTransitionDidRollbackNotification object:self];
-            } else {
-                [self pp_notifyRecoveryRequiredWithReason:@"recovery_journal_clear_failed"];
-            }
-            if (completion) completion(cleared, clearErr);
+        __block BOOL defaultFinished = NO;
+        [self.runtimeProvider signOutDefaultAuthWithCompletion:^(NSError *defaultErr) {
+            [self pp_dispatchMain:^{
+                if (defaultFinished) return;
+                defaultFinished = YES;
+                if (defaultErr || [self.runtimeProvider defaultAuthCurrentUID].length > 0) {
+                    completion(NO, defaultErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed, nil));
+                    return;
+                }
+                NSError *clearErr = nil;
+                if ([self.runtimeProvider respondsToSelector:@selector(clearActiveIdentityWithError:)] &&
+                    ![self.runtimeProvider clearActiveIdentityWithError:&clearErr]) {
+                    completion(NO, clearErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorJournalFailure, nil));
+                    return;
+                }
+                BOOL cleared = [self.transitionCoordinator clearAfterVerifiedSignOut:&clearErr];
+                if (cleared) {
+                    self.pendingSlot = nil;
+                    self.activeSlot = nil;
+                    self.activeTransitionTicket = nil;
+                    self.sessionGeneration += 1;
+                    [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionDidChangeActiveRuntimeNotification object:self];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionTransitionDidRollbackNotification object:self];
+                }
+                completion(cleared, clearErr);
+            }];
         }];
         return;
     }
-
     id<PPProSessionSlotHandle> slot = slots.firstObject;
     [slots removeObjectAtIndex:0];
-    [slot signOutAndInvalidate:YES completion:^(NSError * _Nullable slotSignOutErr) {
-        if (slotSignOutErr) {
-            [self pp_notifyRecoveryRequiredWithReason:@"recovery_slot_signout_failed"];
-            if (completion) completion(NO, slotSignOutErr);
-            return;
-        }
-        [slot teardownSlotAppWithCompletion:^(__unused BOOL deleted, __unused NSError *teardownErr) {
-            [self pp_processRecoverySlots:slots completion:completion];
+    __block BOOL signedOut = NO;
+    [slot signOutAndInvalidate:YES completion:^(NSError *slotSignOutErr) {
+        [self pp_dispatchMain:^{
+            if (signedOut) return;
+            signedOut = YES;
+            if (slotSignOutErr) {
+                completion(NO, slotSignOutErr);
+                return;
+            }
+            __block BOOL tornDown = NO;
+            [slot teardownSlotAppWithCompletion:^(BOOL deleted, NSError *teardownErr) {
+                [self pp_dispatchMain:^{
+                    if (tornDown) return;
+                    tornDown = YES;
+                    if (teardownErr || !deleted) {
+                        completion(NO, teardownErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed, nil));
+                        return;
+                    }
+                    [self pp_processRecoverySlots:slots completion:completion];
+                }];
+            }];
         }];
     }];
 }
@@ -2633,36 +2776,97 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
             if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, @"Missing UID"));
             return;
         }
-        if ([self.activeUID isEqualToString:safeUID] || [self.pendingSlot.expectedUID isEqualToString:safeUID]) {
+        if (self.recoveryAttempt || self.transitionCoordinator.phase != PPProTransitionIdle ||
+            (self.removalAttempt && ![self.removalUID isEqualToString:safeUID])) {
+            if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, PPProRemovalText(@"ProIdentityRemovalPending")));
+            return;
+        }
+        if ([self.activeUID isEqualToString:safeUID] || [self.pendingSlot.expectedUID isEqualToString:safeUID] ||
+            [[self.runtimeProvider defaultAuthCurrentUID] isEqualToString:safeUID]) {
             if (completion) completion(NO, PPCoordinatorError(PPProSessionCoordinatorErrorAccountActive, @"Sign out of the active account before removing it"));
             return;
         }
-        id<PPProSessionSlotHandle> slot = [self pp_isMultiAccountRuntime]
-            ? [self.runtimeProvider openSlotForRememberedUID:safeUID error:nil]
-            : nil;
+        BOOL starting = self.removalAttempt == nil;
+        if (starting) {
+            self.removalAttempt = [NSUUID UUID];
+            self.removalUID = safeUID;
+            self.removalWaiters = [NSMutableArray array];
+        }
+        NSUUID *attempt = self.removalAttempt;
+        if (completion) {
+            __block BOOL delivered = NO;
+            PPProRecoveryCompletion waiter = [^(BOOL removed, NSError *error) {
+                if (delivered) return;
+                delivered = YES;
+                completion(removed, error);
+            } copy];
+            [self.removalWaiters addObject:waiter];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(PPProRecoveryWaitTimeoutSeconds * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (delivered || ![self.removalAttempt isEqual:attempt]) return;
+                [self.removalWaiters removeObjectIdenticalTo:waiter];
+                NSLog(@"[ProAccountRemoval] cleanup callback pending");
+                waiter(NO, PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed, PPProRemovalText(@"ProIdentityRemovalTimeout")));
+            });
+        }
+        if (!starting) return;
+        NSLog(@"[ProAccountRemoval] start");
+        NSError *readErr = nil;
+        NSArray *records = [self.runtimeProvider rememberedRecordsWithError:&readErr];
+        if (readErr || !records) {
+            [self pp_finishRemoval:attempt removed:NO error:readErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorJournalFailure, nil)];
+            return;
+        }
+        NSDictionary *record = nil;
+        for (NSDictionary *candidate in records) {
+            if ([candidate[@"uid"] isEqualToString:safeUID]) { record = candidate; break; }
+        }
+        // A known slot must be cleaned successfully. Opening failure is not proof of deletion.
+        NSError *openErr = nil;
+        id<PPProSessionSlotHandle> slot = nil;
+        if (record[@"slotID"] && [self pp_isMultiAccountRuntime]) {
+            slot = [self.runtimeProvider openSlotForRememberedUID:safeUID error:&openErr];
+            if (!slot) {
+                [self pp_finishRemoval:attempt removed:NO error:openErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, nil)];
+                return;
+            }
+        }
         void (^finishRemoval)(void) = ^{
+            if (![self.removalAttempt isEqual:attempt]) return;
             NSError *remErr = nil;
             BOOL removed = [self.runtimeProvider removeRememberedUID:safeUID error:&remErr];
             if (removed) {
                 [PPProSessionCoordinator purgeScopedDefaultsForUID:safeUID];
                 [[NSNotificationCenter defaultCenter] postNotificationName:PPProSessionAccountListDidChangeNotification
-                                                                    object:self
-                                                                  userInfo:@{@"removedUID": safeUID}];
+                                                                    object:self userInfo:@{@"removedUID": safeUID}];
             }
-            if (completion) completion(removed, remErr);
+            [self pp_finishRemoval:attempt removed:removed error:remErr ?: (removed ? nil : PPCoordinatorError(PPProSessionCoordinatorErrorJournalFailure, nil))];
         };
         if (slot) {
             [slot teardownSlotAppWithCompletion:^(BOOL deleted, NSError * _Nullable teardownErr) {
-                if (teardownErr || !deleted) {
-                    if (completion) completion(NO, teardownErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorPendingWritesUnconfirmed, nil));
-                    return;
-                }
-                finishRemoval();
+                [self pp_dispatchMain:^{
+                    if (![self.removalAttempt isEqual:attempt]) return;
+                    if (teardownErr || !deleted) {
+                        [self pp_finishRemoval:attempt removed:NO error:teardownErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorPendingWritesUnconfirmed, nil)];
+                        return;
+                    }
+                    finishRemoval();
+                }];
             }];
         } else {
             finishRemoval();
         }
     }];
+}
+
+- (void)pp_finishRemoval:(NSUUID *)attempt removed:(BOOL)removed error:(NSError *)error {
+    if (![self.removalAttempt isEqual:attempt]) return;
+    NSArray<PPProRecoveryCompletion> *waiters = [self.removalWaiters copy];
+    self.removalAttempt = nil;
+    self.removalUID = nil;
+    self.removalWaiters = nil;
+    NSLog(@"[ProAccountRemoval] finished removed=%d errorCode=%ld", removed, (long)error.code);
+    for (PPProRecoveryCompletion waiter in waiters) waiter(removed, error);
 }
 
 #pragma mark - Scoped Preferences & Media Cache Teardown

@@ -12,3 +12,19 @@ assert(!auth.includes('3.0 * NSEC_PER_SEC'), 'OTP resend must follow actual comp
 assert(auth.includes('verifyAction.enabled = NO'), 'Incomplete code must not dismiss OTP entry');
 assert(!auth.includes('stringForKey:kPPDefaultsVerificationIDKey'), 'Do not restore an old unscoped OTP challenge');
 console.log('PASS login reviewer regression contracts');
+
+const route = ui.slice(ui.indexOf('@objc(continueRememberedAccountWithUID:)'), ui.indexOf('private struct PPProIdentityGateView:'));
+assert(route.includes('model.selectedRememberedAccountUID = uid'), 'Remembered action must bind the selected UID before invoking authentication');
+assert(route.includes('case "google.com":') && route.includes('proLoginSurfaceDidTapGoogle(self)'), 'Google remembered account must start Google verification');
+assert(route.includes('case "apple.com":') && route.includes('proLoginSurfaceDidTapApple(self)'), 'Apple remembered account must start Apple verification');
+assert(route.includes('case "phone":') && route.includes('focusLoginFormCard()'), 'Phone remembered account must reveal its number-entry step');
+assert(route.includes('model.requiresTransitionRecovery') && route.includes('model.isBusy'), 'Remembered action must respect busy and recovery locks');
+const rows = ui.slice(ui.indexOf('private var rememberedAccountSection:'), ui.indexOf('private var authenticationPanel:'));
+assert(rows.includes('onReauthenticateAccount(uid)'), 'Non-ready account row must invoke actual reauthentication, not only select');
+assert(rows.includes('ProIdentitySignInAction') && rows.includes('rememberedProviderTitle'), 'Non-ready row must have visible sign-in action and provider context');
+assert(auth.includes('continueRememberedAccountWithUID:uid'), 'Fast-switch fallback must reach the same verification route');
+for (const lang of ['ar','en']) {
+  const strings = fs.readFileSync(path.join(root, lang+'.lproj/Localizable.strings'),'utf8');
+  for (const key of ['ProIdentitySignInAction','ProIdentitySignInProviderGoogle','ProIdentitySignInProviderApple','ProIdentitySignInProviderPhone']) assert(strings.includes('"'+key+'"'), lang+' missing '+key);
+}
+console.log('PASS remembered account actionable reauthentication contracts');

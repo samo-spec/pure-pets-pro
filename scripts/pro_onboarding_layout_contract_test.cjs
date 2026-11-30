@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname,'../PurePetsPro/ProviderOnboarding/PPBecomePartnerStudioSheet.swift'),'utf8');
+assert(source.includes('.environment(\\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)'));
+assert(source.includes('.safeAreaInset(edge: .bottom, spacing: 0)'));
+assert(source.includes('proxy.scrollTo("partner.step.top", anchor: .top)'));
+assert(source.includes('Image(systemName: "arrow.backward")') && source.includes('return "arrow.forward"'));
+assert(!source.includes('PPWrappingHStack'));
+assert(source.includes('plan.localizedPriceLine()') && !source.includes('String(format: "%.0f", plan.priceAmount)'));
+assert(source.includes('planRequestID == requestID'));
+assert(source.includes('eligibleTypes.contains(selectedType)'));
+assert(source.includes('reviewSection(.credentials)') && source.includes('attachmentStatus(crDocURL)') && source.includes('attachmentStatus(licenseDocURL)'));
+assert(source.includes('reviewSection(.archetype)') && source.includes('reviewSection(.plan)') && source.includes('reviewSection(.identity)'));
+assert(source.includes('Button(Language.isRTL() ? "تعديل" : "Edit")'));
+assert(!source.includes('within 24 business hours'));
+console.log('PASS onboarding direction, safe-area navigation, plan fidelity and review contracts');

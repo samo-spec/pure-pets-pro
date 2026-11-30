@@ -17,3 +17,12 @@ assert(gate.includes('pro.login.country.search') || swift.includes('pro.login.co
 const service = fs.readFileSync(path.join(root, 'PurePetsPro/ServiceSection/PPProviderServicesReinventionView.swift'),'utf8');
 assert(!service.includes('PPServiceManager.sharedManager()'), 'Swift imported singleton name must match SDK');
 console.log('PASS native login source contracts and compile regression guard');
+
+const auth = fs.readFileSync(path.join(root, 'PurePetsPro/AdminCore/Auth/AdminLoginViewController.m'), 'utf8');
+assert(gate.includes('showProviderIntroduction = true'), 'Provider CTA must open a visible onboarding introduction');
+assert(gate.includes('.sheet(isPresented: $showProviderIntroduction, onDismiss:'), 'Provider introduction must have a dismissal-owned continuation');
+assert(gate.includes('pro.login.providerIntroduction.continue') && gate.includes('pro.login.providerIntent.cancel'), 'Onboarding must offer explicit continuation and cancellation');
+assert(gate.includes('if model.providerApplicationIntent') && gate.includes('onProviderApplication()'), 'Sign-in must visibly reflect the confirmed onboarding intent');
+assert(auth.includes('controller.providerApplicationIntent = YES') && auth.includes('controller.providerApplicationIntent = NO'), 'UIKit must keep intent and visible sign-in state synchronized');
+assert(auth.includes('statusController.prefersAutoPresentBecomeProvider = self.resumePartnerApplicationAfterAuth'), 'Verified sign-in resumes the real provider application');
+console.log('PASS provider introduction, explicit continuation and cancellation contracts');

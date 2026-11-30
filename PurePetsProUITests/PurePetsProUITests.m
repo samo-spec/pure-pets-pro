@@ -94,13 +94,52 @@
     XCTAssertEqual(accounts.count, 2u);
     XCUIElement *first = [accounts elementBoundByIndex:0];
     XCTAssertTrue(first.exists);
+    XCTAssertTrue([first.label containsString:@"تسجيل الدخول"]);
+    XCTAssertTrue([first.label containsString:@"Google"]);
     [first tap];
     XCTAssertTrue(first.selected);
+    XCUIElement *second = [accounts elementBoundByIndex:1];
+    XCTAssertTrue([second.label containsString:@"تسجيل الدخول"]);
+    XCTAssertTrue([second.label containsString:@"الجوال"]);
+    if (!second.hittable) [app swipeUp];
+    [second tap];
+    XCTAssertTrue([app.buttons[@"pro.login.country"] waitForExistenceWithTimeout:8]);
+    XCTAssertTrue(second.selected);
     XCUIElement *other = app.buttons[@"pro.login.anotherAccount"];
-    if (!other.hittable) [app swipeUp];
+    if (!other.hittable) [app swipeDown];
     [other tap];
     XCTAssertFalse(first.selected);
+    XCTAssertFalse(second.selected);
     [self pp_attachPortalScreenshot:app name:@"Identity Portal Arabic remembered accounts"];
+}
+
+- (void)testProviderIntroductionAndCancelableApplicationIntent {
+    for (NSString *language in @[@"en", @"ar"]) {
+        XCUIApplication *app = [self pp_launchPortalWithFixtures:NO language:language];
+        XCUIElement *entry = app.buttons[@"pro.login.providerApplication"];
+        XCTAssertTrue([entry waitForExistenceWithTimeout:15]);
+        if (!entry.hittable) [app swipeUp];
+        [entry tap];
+        XCUIElement *title = app.staticTexts[@"pro.login.providerIntroduction.title"];
+        XCUIElement *proceed = app.buttons[@"pro.login.providerIntroduction.continue"];
+        XCTAssertTrue([title waitForExistenceWithTimeout:8]);
+        XCTAssertTrue(proceed.exists);
+        [self pp_attachPortalScreenshot:app name:[@"Provider introduction " stringByAppendingString:language]];
+        [app.buttons[@"pro.login.providerIntroduction.close"] tap];
+        XCTAssertTrue([entry waitForExistenceWithTimeout:8]);
+        XCTAssertFalse(app.buttons[@"pro.login.providerIntent.cancel"].exists);
+        if (!entry.hittable) [app swipeUp];
+        [entry tap];
+        XCTAssertTrue([proceed waitForExistenceWithTimeout:8]);
+        [proceed tap];
+        XCUIElement *cancel = app.buttons[@"pro.login.providerIntent.cancel"];
+        XCTAssertTrue([cancel waitForExistenceWithTimeout:8]);
+        XCTAssertTrue(app.buttons[@"pro.login.google"].exists);
+        XCTAssertTrue(app.buttons[@"pro.login.apple"].exists);
+        [cancel tap];
+        XCTAssertFalse(cancel.exists);
+        [app terminate];
+    }
 }
 
 @end

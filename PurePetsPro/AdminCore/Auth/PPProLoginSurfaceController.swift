@@ -388,6 +388,7 @@ private struct PPPhoneNumberTextField: UIViewRepresentable {
     func proLoginSurfaceDidTapSupport(_ controller: PPProLoginSurfaceController)
     func proLoginSurfaceDidTapLanguage(_ controller: PPProLoginSurfaceController)
     func proLoginSurfaceDidTapProviderApplication(_ controller: PPProLoginSurfaceController)
+    @objc optional func proLoginSurfaceDidCancelProviderApplication(_ controller: PPProLoginSurfaceController)
     func proLoginSurfaceDidTapRecoveryRetry(_ controller: PPProLoginSurfaceController)
     func proLoginSurface(_ controller: PPProLoginSurfaceController, didRequestRemoveRememberedAccount uid: String)
     @objc optional func proLoginSurface(_ controller: PPProLoginSurfaceController, didRequestQuickSwitchToUID uid: String)
@@ -405,11 +406,13 @@ private final class PPProLoginSurfaceModel: ObservableObject {
     @Published var phoneText = ""
     @Published var countryCode = "+974"
     @Published var isBusy = false
+    @Published var isRemovingRememberedAccount = false
     @Published var isPhoneContinueEnabled = false
     @Published var showsAppleButton = true
     @Published var isRTL = Language.isRTL()
     @Published var refreshToken = UUID()
     @Published var loginFormFocusToken = 0
+    @Published var providerApplicationIntent = false
 }
 
 @MainActor
@@ -418,6 +421,11 @@ public final class PPProLoginSurfaceController: UIViewController {
     public weak var delegate: PPProLoginSurfaceControllerDelegate?
 
     public var presentationTestMode = false
+    public var providerApplicationIntent: Bool {
+        get { model.providerApplicationIntent }
+        set { model.providerApplicationIntent = newValue }
+    }
+
 
     public var rememberedAccounts: [[String: String]] = [] {
         didSet {
@@ -468,6 +476,10 @@ public final class PPProLoginSurfaceController: UIViewController {
         didSet {
             if model.isBusy != isBusy { model.isBusy = isBusy }
         }
+    }
+
+    public var isRemovingRememberedAccount: Bool = false {
+        didSet { model.isRemovingRememberedAccount = isRemovingRememberedAccount }
     }
 
     public var isPhoneContinueEnabled: Bool = false {
@@ -541,6 +553,10 @@ public final class PPProLoginSurfaceController: UIViewController {
                 guard let self else { return }
                 self.delegate?.proLoginSurfaceDidTapProviderApplication(self)
             },
+            onCancelProviderApplication: { [weak self] in
+                guard let self else { return }
+                self.delegate?.proLoginSurfaceDidCancelProviderApplication?(self)
+            },
             onRecoveryRetry: { [weak self] in
                 guard let self else { return }
                 self.delegate?.proLoginSurfaceDidTapRecoveryRetry(self)
@@ -548,6 +564,9 @@ public final class PPProLoginSurfaceController: UIViewController {
             onRemoveRememberedAccount: { [weak self] uid in
                 guard let self else { return }
                 self.delegate?.proLoginSurface(self, didRequestRemoveRememberedAccount: uid)
+            },
+            onReauthenticateAccount: { [weak self] uid in
+                self?.continueRememberedAccount(uid: uid)
             },
             onQuickSwitchAccount: { [weak self] uid in
                 guard let self else { return }
@@ -587,6 +606,29 @@ public final class PPProLoginSurfaceController: UIViewController {
     public func focusLoginFormCard() {
         model.loginFormFocusToken &+= 1
     }
+
+    // One action for a remembered identity, including fast-switch fallback.
+    // Bind the UID before calling the existing authentication owner; the owner
+    // still verifies credentials, the expected UID and Pro eligibility.
+    @objc(continueRememberedAccountWithUID:)
+    public func continueRememberedAccount(uid: String) {
+        guard !model.isBusy, !model.requiresTransitionRecovery,
+              let account = model.rememberedAccounts.first(where: { $0["uid"] == uid }) else { return }
+        model.selectedRememberedAccountUID = uid
+        switch account["method"] ?? "" {
+        case "google.com":
+            guard !model.presentationTestMode else { return }
+            delegate?.proLoginSurfaceDidTapGoogle(self)
+        case "apple.com":
+            guard !model.presentationTestMode else { return }
+            delegate?.proLoginSurfaceDidTapApple(self)
+        case "phone":
+            // Stored labels are masked, never reconstruct or auto-submit a phone number.
+            focusLoginFormCard()
+        default:
+            focusLoginFormCard()
+        }
+    }
 }
 
 private struct PPProIdentityGateView: View {
@@ -599,8 +641,10 @@ private struct PPProIdentityGateView: View {
     let onSupport: () -> Void
     let onLanguage: () -> Void
     let onProviderApplication: () -> Void
+    let onCancelProviderApplication: () -> Void
     let onRecoveryRetry: () -> Void
     let onRemoveRememberedAccount: (String) -> Void
+    let onReauthenticateAccount: (String) -> Void
     let onQuickSwitchAccount: (String) -> Void
     let onCancelAddAccount: () -> Void
     let onSignOutAll: () -> Void
@@ -610,6 +654,8 @@ private struct PPProIdentityGateView: View {
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var phoneFocused = false
     @State private var showCountryPicker = false
+    @State private var showProviderIntroduction = false
+    @State private var continueAfterProviderIntroduction = false
     @State private var handledFocusToken = 0
     @AccessibilityFocusState private var authenticationFocused: Bool
 
@@ -649,12 +695,22 @@ private struct PPProIdentityGateView: View {
                 guard token != 0, token != handledFocusToken else { return }
                 handledFocusToken = token
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
-                    proxy.scrollTo("authentication-panel", anchor: .center)
+                    proxy.scrollTo("authentication-panel", anchor: .top)
                 }
                 authenticationFocused = true
             }
         }
         .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
+        .sheet(isPresented: $showProviderIntroduction, onDismiss: {
+            let shouldContinue = continueAfterProviderIntroduction
+            continueAfterProviderIntroduction = false
+            if shouldContinue && !interactionsDisabled { onProviderApplication() }
+        }) {
+            providerIntroduction
+                .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private var utilityBar: some View {
@@ -839,21 +895,20 @@ private struct PPProIdentityGateView: View {
                             if canSwitch {
                                 onQuickSwitchAccount(uid)
                             } else {
-                                model.selectedRememberedAccountUID = uid
-                                UIAccessibility.post(notification: .announcement, argument: localized("ProIdentityReauthSelectedAnnouncement"))
+                                onReauthenticateAccount(uid)
                             }
                         } label: {
                             Group {
                                 if sizeCategory.isAccessibilityCategory {
                                     VStack(alignment: .leading, spacing: 10) {
                                         rememberedAccountInfo(account: account, canSwitch: canSwitch, needsReauthBadge: needsReauthBadge, successColor: successColor, warningColor: warningColor)
-                                        rememberedAccountTrailingControl(selected: selected, canSwitch: canSwitch, successColor: successColor)
+                                        rememberedAccountTrailingControl(account: account, selected: selected, canSwitch: canSwitch, successColor: successColor)
                                     }
                                 } else {
                                     HStack(spacing: 12) {
                                         rememberedAccountInfo(account: account, canSwitch: canSwitch, needsReauthBadge: needsReauthBadge, successColor: successColor, warningColor: warningColor)
                                         Spacer(minLength: 4)
-                                        rememberedAccountTrailingControl(selected: selected, canSwitch: canSwitch, successColor: successColor)
+                                        rememberedAccountTrailingControl(account: account, selected: selected, canSwitch: canSwitch, successColor: successColor)
                                     }
                                 }
                             }
@@ -971,8 +1026,17 @@ private struct PPProIdentityGateView: View {
         }
     }
 
+    private func rememberedProviderTitle(_ account: [String: String]) -> String {
+        switch account["method"] ?? "" {
+        case "google.com": return localized("ProIdentitySignInProviderGoogle")
+        case "apple.com": return localized("ProIdentitySignInProviderApple")
+        case "phone": return localized("ProIdentitySignInProviderPhone")
+        default: return ""
+        }
+    }
+
     @ViewBuilder
-    private func rememberedAccountTrailingControl(selected: Bool, canSwitch: Bool, successColor: Color) -> some View {
+    private func rememberedAccountTrailingControl(account: [String: String], selected: Bool, canSwitch: Bool, successColor: Color) -> some View {
         if canSwitch {
             Text(localized("ProIdentitySwitchAction"))
                 .font(PPProType.bold(12, relativeTo: .caption))
@@ -982,14 +1046,37 @@ private struct PPProIdentityGateView: View {
                 .background(successColor, in: Capsule())
                 .accessibilityHidden(true)
         } else {
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(selected ? palette.accent : palette.secondary)
-                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localized("ProIdentitySignInAction"))
+                        .font(PPProType.bold(14, relativeTo: .subheadline))
+                    let provider = rememberedProviderTitle(account)
+                    if !provider.isEmpty {
+                        Text(provider)
+                            .font(PPProType.medium(11, relativeTo: .caption))
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(palette.accent)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1)
+            }
         }
     }
 
     private var authenticationPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if model.providerApplicationIntent {
+                providerIntentBanner
+            }
             Text(localized("ProIdentitySignInMethods"))
                 .font(PPProType.bold(21, relativeTo: .title3))
                 .foregroundStyle(palette.text)
@@ -1000,7 +1087,7 @@ private struct PPProIdentityGateView: View {
             if model.isBusy {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text(localized("ProIdentityVerifying")).font(PPProType.regular(15))
+                    Text(localized(model.isRemovingRememberedAccount ? "ProIdentityRemovingAccount" : "ProIdentityVerifying")).font(PPProType.regular(15))
                 }
                 .foregroundStyle(palette.secondary)
                 .accessibilityIdentifier("pro.login.busy")
@@ -1136,7 +1223,11 @@ private struct PPProIdentityGateView: View {
     }
 
     private var providerAccess: some View {
-        Button(action: onProviderApplication) {
+        Button {
+            phoneFocused = false
+            continueAfterProviderIntroduction = false
+            showProviderIntroduction = true
+        } label: {
             HStack(alignment: .center, spacing: 14) {
                 Image(systemName: "building.2.crop.circle")
                     .font(.system(size: 27, weight: .medium))
@@ -1155,12 +1246,142 @@ private struct PPProIdentityGateView: View {
                 Image(systemName: isRTL ? "chevron.left" : "chevron.right")
                     .foregroundStyle(palette.secondary).accessibilityHidden(true)
             }
-            .frame(minHeight: 52)
+            .padding(16)
+            .frame(minHeight: 64)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18).strokeBorder(palette.hairline.opacity(0.5))
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PPProHomeControlStyle())
         .disabled(interactionsDisabled)
         .accessibilityIdentifier("pro.login.providerApplication")
+    }
+
+    private var providerIntentBanner: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(localized("ProLoginProviderIntentTitle"), systemImage: "briefcase")
+                .font(PPProType.bold(17, relativeTo: .headline))
+                .foregroundStyle(palette.accentText)
+                .accessibilityAddTraits(.isHeader)
+            Text(localized("ProLoginProviderIntentBody"))
+                .font(PPProType.regular(15))
+                .foregroundStyle(palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: onCancelProviderApplication) {
+                Text(localized("ProLoginProviderIntentCancel"))
+                    .font(PPProType.medium(15, relativeTo: .subheadline))
+                    .foregroundStyle(palette.accentText)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .disabled(interactionsDisabled)
+            .accessibilityIdentifier("pro.login.providerIntent.cancel")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("pro.login.providerIntent")
+    }
+
+    private var providerIntroduction: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(localized("ProLoginProviderEyebrow"))
+                    .font(PPProType.medium(14, relativeTo: .subheadline))
+                    .foregroundStyle(palette.secondary)
+                Spacer()
+                Button {
+                    continueAfterProviderIntroduction = false
+                    showProviderIntroduction = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.text)
+                        .frame(width: 46, height: 46)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localized("Close"))
+                .accessibilityIdentifier("pro.login.providerIntroduction.close")
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Image(systemName: "building.2")
+                        .font(.system(size: 30, weight: .medium))
+                        .foregroundStyle(palette.accentText)
+                        .frame(width: 64, height: 64)
+                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 20))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(localized("ProLoginProviderIntroTitle"))
+                            .font(PPProType.bold(32, relativeTo: .largeTitle))
+                            .foregroundStyle(palette.text)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("pro.login.providerIntroduction.title")
+                        Text(localized("ProLoginProviderIntroBody"))
+                            .font(PPProType.regular(17))
+                            .foregroundStyle(palette.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 16) {
+                        providerIntroductionStep("1", title: "ProLoginProviderStepIdentity", detail: "ProLoginProviderStepIdentityBody")
+                        Divider()
+                        providerIntroductionStep("2", title: "ProLoginProviderStepActivity", detail: "ProLoginProviderStepActivityBody")
+                        Divider()
+                        providerIntroductionStep("3", title: "ProLoginProviderStepReview", detail: "ProLoginProviderNote")
+                    }
+                    .padding(18)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    continueAfterProviderIntroduction = true
+                    showProviderIntroduction = false
+                } label: {
+                    Label(localized("ProLoginProviderCTA"), systemImage: "arrow.forward")
+                        .font(PPProType.bold(18, relativeTo: .headline))
+                        .foregroundStyle(Color.white)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .disabled(interactionsDisabled)
+                .accessibilityIdentifier("pro.login.providerIntroduction.continue")
+            }
+            .padding(24)
+            .background(palette.canvas)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+    }
+
+    private func providerIntroductionStep(_ number: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(number)
+                .font(PPProType.bold(16, relativeTo: .body))
+                .foregroundStyle(palette.accentText)
+                .frame(width: 36, height: 36)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localized(title))
+                    .font(PPProType.bold(17, relativeTo: .headline))
+                    .foregroundStyle(palette.text)
+                Text(localized(detail))
+                    .font(PPProType.regular(15))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var securityNote: some View {

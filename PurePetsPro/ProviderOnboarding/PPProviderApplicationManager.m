@@ -1037,8 +1037,10 @@ static BOOL PPProviderBool(id value) {
 
 - (void)pp_callSubscriptionFunction:(NSString *)name payload:(NSDictionary *)payload
                          completion:(void(^)(NSDictionary *, NSError *))completion {
-    NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    PPProSessionCoordinator *coordinator = PPProSessionCoordinator.shared;
+    NSString *uid = coordinator.activeUID ?: @"";
+    NSUInteger sessionGeneration = coordinator.sessionGeneration;
+    FIRFunctions *functions = [coordinator activeFunctions];
     if (!uid.length || !functions) {
         dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, PPProviderError(kLang(@"Please login first"))); });
         return;
@@ -1047,7 +1049,7 @@ static BOOL PPProviderBool(id value) {
     callable.timeoutInterval = 20;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) {
+            if (sessionGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:uid]) {
                 completion(nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged")));
             } else {
                 NSDictionary *payload = PPSafeDict(result.data);
@@ -1112,7 +1114,10 @@ static BOOL PPProviderBool(id value) {
         if (error || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) {
             completion(nil, error ?: PPProviderError(kLang(@"ProSubscriptions_AccountChanged"))); return;
         }
-        NSArray *items = [result[@"partners"] isKindOfClass:NSArray.class] ? result[@"partners"] : @[];
+        if (![result[@"partners"] isKindOfClass:NSArray.class]) {
+            completion(nil, PPProviderError(kLang(@"ProSubscription_LoadFailed"))); return;
+        }
+        NSArray *items = result[@"partners"];
         for (id item in items) {
             if (![item isKindOfClass:NSDictionary.class]) continue;
             PPProviderOwnedSubscription *owned = [self pp_ownedSubscriptionFromDictionary:item uid:uid];

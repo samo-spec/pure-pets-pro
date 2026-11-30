@@ -156,7 +156,8 @@ static BOOL PPProSubscriptionIsActive(id value) {
             if (!end || end.timeIntervalSinceNow <= 0) return NO;
         }
         status = value[@"status"];
-        if (!status) return !schemaVersion;
+        if (schemaVersion) return [status isKindOfClass:NSString.class] && [status isEqualToString:@"active"];
+        if (!status) return YES;
     }
     return [status isKindOfClass:NSString.class] &&
            [@[@"active", @"approved", @"trial"] containsObject:status];

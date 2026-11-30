@@ -2,7 +2,7 @@
 //  PPProviderApplicationStatusViewController.m
 //  PurePetsPro
 //
-//  First-Principles Category-Defining Reinvention: SwiftyMax NextGen V9.
+//  First-Principles Category-Defining Reinvention: SwiftyMax NextGen V10.
 //  Hosts the sovereign SwiftUI Provider Onboarding Cockpit (PPProviderApplicationStatusStudioView).
 //  Preserves 100% binary and API compatibility for existing UIKit callers.
 //
@@ -16,12 +16,16 @@
 #import "PPFirebaseCompat.h"
 #import "PPAlertHelper.h"
 #import "SceneDelegate.h"
+#import "PPDeliveryCompanyService.h"
+#import "UserManager.h"
 
 @interface PPProviderApplicationStatusViewController () <PPBecomeProviderBottomSheetViewControllerDelegate>
 @property (nonatomic, strong) PPProviderApplicationStatusStudioHostingController *hostingController;
 @property (nonatomic, strong) id<FIRListenerRegistration> applicationIntentListener;
 @property (nonatomic, assign) NSUInteger applicationIntentGeneration;
 @property (nonatomic, assign) BOOL isResolvingApplicationIntent;
+@property (nonatomic, copy) NSString *actorUID;
+@property (nonatomic, assign) BOOL isClosingStatus;
 @end
 
 @implementation PPProviderApplicationStatusViewController
@@ -30,6 +34,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.actorUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     self.view.backgroundColor = [UIColor ppBackground];
     self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
@@ -42,17 +47,18 @@
     } onTransitionToDashboard:^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
-        [strongSelf pp_transitionToDashboard];
+        [strongSelf pp_openWorkspaceExplicitly];
     } onClose:^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
-        if (strongSelf.navigationController && strongSelf.navigationController.viewControllers.firstObject != strongSelf) {
-            [strongSelf.navigationController popViewControllerAnimated:YES];
-        } else {
-            [strongSelf dismissViewControllerAnimated:YES completion:nil];
-        }
+        [strongSelf pp_closeStatusExplicitly];
     }];
 
+    self.hostingController.allowsAutomaticDashboardTransition = !self.suppressAutoDashboardTransition && !self.prefersAutoPresentBecomeProvider;
+    self.hostingController.onAutomaticDashboardTransition = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        [self pp_transitionToDashboard];
+    };
     self.hostingController.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
     [self addChildViewController:self.hostingController];
@@ -107,7 +113,7 @@
 
 - (void)pp_presentBecomeProviderWithType:(PPProviderType)type {
     NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (!uid.length || self.isResolvingApplicationIntent || self.presentedViewController) return;
+    if (!uid.length || ![uid isEqualToString:self.actorUID] || self.isResolvingApplicationIntent || self.presentedViewController) return;
     SceneDelegate *sceneDelegate = (SceneDelegate *)self.view.window.windowScene.delegate;
     if ([sceneDelegate isKindOfClass:SceneDelegate.class]) [sceneDelegate cancelPendingProAccessRouting];
     self.isResolvingApplicationIntent = YES;
@@ -137,7 +143,12 @@
                 return;
             }
             NSArray<NSNumber *> *eligibleTypes = state.eligibleProviderTypes;
-            PPProviderType preferredType = [eligibleTypes containsObject:@(type)] ? type : eligibleTypes.firstObject.integerValue;
+            if (type != PPProviderTypeUnspecified && ![eligibleTypes containsObject:@(type)]) {
+                [PPAlertHelper showInfoIn:self title:kLang(@"ProSubscription_Title")
+                                subtitle:kLang(@"ProSubscription_NoFeaturesAvailable")];
+                return;
+            }
+            PPProviderType preferredType = type == PPProviderTypeUnspecified ? eligibleTypes.firstObject.integerValue : type;
             PPBecomeProviderBottomSheetViewController *sheet = [[PPBecomeProviderBottomSheetViewController alloc]
                                                                 initWithState:state
                                                                 eligibleProviderTypes:eligibleTypes
@@ -155,6 +166,52 @@
     });
 }
 
+- (void)pp_closeStatusExplicitly {
+    if (self.isClosingStatus || self.presentedViewController) return;
+    [self pp_cancelApplicationIntent];
+    self.prefersAutoPresentBecomeProvider = NO;
+    UINavigationController *nav = self.navigationController;
+    if (nav && nav.viewControllers.firstObject != self) {
+        [nav popViewControllerAnimated:YES];
+        return;
+    }
+    if (nav.presentingViewController || self.presentingViewController) {
+        [(nav.presentingViewController ? nav : self) dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
+    // A login-origin status controller is the navigation root: dismiss has
+    // no presenter. Leave through the existing verified sign-out owner.
+    NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (!uid.length || ![uid isEqualToString:self.actorUID]) return;
+    __weak typeof(self) weakSelf = self;
+    [PPAlertHelper showConfirmationIn:self title:kLang(@"ProStatus_ExitTitle")
+                              subtitle:kLang(@"ProStatus_ExitMessage")
+                           placeholder:nil confirmButton:kLang(@"LogOut")
+                          cancelButton:kLang(@"Cancel") confirmBlock:^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || self.isClosingStatus || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
+        self.isClosingStatus = YES;
+        SceneDelegate *scene = (SceneDelegate *)self.view.window.windowScene.delegate;
+        if ([scene isKindOfClass:SceneDelegate.class]) [scene cancelPendingProAccessRouting];
+        [PPHUD showIndeterminateIn:self.view title:kLang(@"Please wait") subtitle:nil];
+        [UserManager.shared signOutWithCompletion:^(NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [PPHUD dismiss];
+                self.isClosingStatus = NO;
+                if (error && self.view.window) {
+                    [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:error.localizedDescription ?: kLang(@"StatusLoginFailed")];
+                }
+                // UserManager publishes the verified auth change to SceneDelegate.
+            });
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!self.isClosingStatus || !self.view.window) return;
+            [PPHUD dismiss];
+            [PPAlertHelper showInfoIn:self title:kLang(@"ProStatus_ExitTitle") subtitle:kLang(@"ProStatus_ExitPending")];
+        });
+    } cancelBlock:nil];
+}
+
 - (void)pp_transitionToDashboard {
     if (self.suppressAutoDashboardTransition || self.prefersAutoPresentBecomeProvider ||
         self.isResolvingApplicationIntent || self.presentedViewController) {
@@ -170,6 +227,31 @@
     if ([sceneDelegate isKindOfClass:SceneDelegate.class]) {
         [sceneDelegate updateRootForUser:[PPProSessionCoordinator.shared currentUser] animated:YES];
     }
+}
+
+- (void)pp_openWorkspaceExplicitly {
+    if (self.isResolvingApplicationIntent || self.presentedViewController || !self.view.window) return;
+    FIRUser *user = [PPProSessionCoordinator.shared currentUser];
+    if (!user.uid.length || ![user.uid isEqualToString:self.actorUID] || PPProSessionCoordinator.shared.requiresTransitionRecovery) return;
+    SceneDelegate *sceneDelegate = (SceneDelegate *)self.view.window.windowScene.delegate;
+    if (![sceneDelegate isKindOfClass:SceneDelegate.class]) return;
+    UINavigationController *nav = self.navigationController;
+    // Returning to the existing authenticated dashboard is navigation, not a new grant.
+    if ([nav.viewControllers.firstObject isKindOfClass:AdminDashboardViewController.class]) {
+        [nav popToRootViewControllerAnimated:YES];
+        return;
+    }
+    UITabBarController *tabs = self.tabBarController;
+    for (UIViewController *lane in tabs.viewControllers) {
+        if ([lane isKindOfClass:UINavigationController.class] &&
+            [((UINavigationController *)lane).viewControllers.firstObject isKindOfClass:AdminDashboardViewController.class]) {
+            [nav popToRootViewControllerAnimated:NO];
+            tabs.selectedViewController = lane;
+            [(UINavigationController *)lane popToRootViewControllerAnimated:YES];
+            return;
+        }
+    }
+    [sceneDelegate updateRootForUser:user animated:YES];
 }
 
 #pragma mark - PPBecomeProviderBottomSheetViewControllerDelegate

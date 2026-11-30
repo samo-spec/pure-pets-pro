@@ -4980,12 +4980,13 @@
 "ProIdentityPortalSubtitle" = "سجّل الدخول بحسابك الخاص في بيور بيتس للوصول إلى مساحة العمل المصرّح بها.";
 
 "ProIdentityRememberedAccounts" = "الحسابات المحفوظة";
-"ProIdentityReauthenticationHint" = "اختر الحساب ثم تحقّق منه باستخدام طريقة تسجيل الدخول المعتادة.";
+"ProIdentityReauthenticationHint" = "اضغط على الحساب المحفوظ لتسجيل الدخول أو التحقق باستخدام طريقته الأصلية.";
 "ProIdentityUseAnotherAccount" = "استخدام حساب آخر";
-"ProIdentityWrongAccount" = "الحساب الذي تم التحقق منه لا يطابق الحساب المحدد. يرجى المحاولة مجدداً.";
+"ProIdentityWrongAccount" = "لقد سجلت الدخول بحساب مختلف. استخدم طريقة تسجيل الدخول الأصلية للحساب المحدد، أو اختر استخدام حساب آخر.";
 
 "ProIdentitySignInMethods" = "اختر طريقة تسجيل الدخول";
 "ProIdentityVerifying" = "جارٍ التحقق من هويتك…";
+"ProIdentityRecoveryTimeout" = "لا يزال إنهاء الجلسة جارياً. أعد المحاولة، وإذا استمرت المشكلة أغلق التطبيق وافتحه مجدداً.";
 "ProIdentityRecoveryTitle" = "يلزم إكمال إنهاء الجلسة السابقة";
 "ProIdentityRecoveryMessage" = "تعذّر التحقق من تسجيل الخروج من حسابك السابق بعد. أعد المحاولة قبل تسجيل الدخول.";
 "ProIdentityRecoveryRetry" = "التحقق ومسح الجلسة";
@@ -5000,6 +5001,10 @@
 "ProIdentityAddAccountTitle" = "إضافة حساب آخر";
 "ProIdentityAddAccountSubtitle" = "سجّل الدخول بحساب آخر في بيور بيتس برو مع الحفاظ على مساحتك النشطة.";
 "ProIdentityCancelAddAccount" = "العودة للحساب السابق";
+"ProIdentitySignInAction" = "تسجيل الدخول";
+"ProIdentitySignInProviderGoogle" = "Google";
+"ProIdentitySignInProviderApple" = "Apple";
+"ProIdentitySignInProviderPhone" = "الجوال";
 "ProIdentitySwitchAction" = "تبديل";
 "ProIdentityVerifyAction" = "تحقّق";
 "ProIdentityStatusActive" = "جاهز";
@@ -5019,3 +5024,46 @@
 "ProIdentityTransition_Restore" = "جارٍ استعادة مساحة العمل…";
 "ProIdentityTransition_AddAccount" = "جارٍ تجهيز إضافة حساب جديد…";
 "ProIdentityTransition_SignOutAll" = "جارٍ تسجيل الخروج من جميع الحسابات…";
+
+"ProStatus_Navigation" = "حالة الشريك";
+"ProStatus_WorkspacesTitle" = "مساحات عملك النشطة";
+"ProStatus_DriverAccess" = "صلاحية السائق";
+"ProStatus_DriverSeparate" = "تظل صلاحيات الأسطول مستقلة عن طلبات الشراكة والاشتراكات.";
+"ProStatus_OpenWorkspace" = "فتح مساحة العمل";
+"ProStatus_ExpandTitle" = "وسّع نطاق أعمالك";
+"ProStatus_ExpandBody" = "اختر نشاطاً آخر متاحاً وقدّم طلباً للاعتماد. تظل صلاحياتك الحالية مستقلة.";
+"ProStatus_Apply" = "بدء طلب الانضمام";
+"ProStatus_VerifyingEligibility" = "جارٍ التحقق من الأنشطة المتاحة…";
+"ProStatus_ApprovedApplications" = "الطلبات المعتمدة";
+
+"ProIdentityRemovalTimeout" = "لا يزال تنظيف الحساب جارياً. أعد محاولة إزالته، وإذا استمرت المشكلة أغلق التطبيق وافتحه مجدداً.";
+"ProIdentityRemovalPending" = "أكمل إزالة الحساب المحفوظ قبل تسجيل الدخول أو تبديل الحسابات.";
+
+"ProLoginProviderIntentTitle" = "وضع تقديم طلب الشراكة";
+"ProLoginProviderIntentBody" = "اختر طريقة تسجيل الدخول أدناه. بعد التحقق سنعرض لك أنشطة الشراكة المتاحة.";
+"ProLoginProviderIntentCancel" = "العودة إلى تسجيل الدخول العادي";
+"ProLoginProviderIntroTitle" = "ابدأ شراكتك";
+"ProLoginProviderIntroBody" = "قدّم طلباً لعرض منتجاتك أو خدماتك عبر بيور بيتس برو. سنتحقق أولاً من حسابك والأنشطة المتاحة لك.";
+"ProLoginProviderStepIdentity" = "تحقق من هويتك";
+"ProLoginProviderStepIdentityBody" = "سجّل الدخول بحسابك الخاص باستخدام الجوال أو Apple أو Google.";
+"ProLoginProviderStepActivity" = "اختر نشاطك وباقتك";
+"ProLoginProviderStepActivityBody" = "راجع مسارات الشراكة المتاحة، واختر الباقة وأكمل البيانات المطلوبة.";
+"ProLoginProviderStepReview" = "أرسل الطلب للاعتماد";
+
+"ProDocumentScanSinglePage" = "أرفق صفحة واحدة لكل مستند. أعد مسح الصفحة المطلوبة؛ لم تُرفق الصفحات المتعددة.";
+"ProDocumentScanUnavailable" = "المسح الضوئي للمستندات غير متاح على هذا الجهاز. يمكنك اختيار صورة واضحة بدلاً من ذلك.";
+"ProDocumentCameraDenied" = "اسمح لبيور بيتس برو بالوصول إلى الكاميرا من الإعدادات، أو اختر صورة.";
+"ProDocumentUploadFailed" = "تعذّر رفع المستند. لم يتغير المرفق السابق. يرجى إعادة المحاولة.";
+"ProDocumentScanAction" = "مسح المستند ضوئياً";
+"ProDocumentScanHint" = "امسح صفحة واحدة مع إظهار جميع الزوايا. يتعرّف الماسح على المستند ويصحّح منظوره تلقائياً.";
+"ProDocumentScanFailed" = "تعذّر إكمال المسح. حاول مجدداً أو اختر صورة واضحة.";
+"ProDocumentInvalidImage" = "تعذّر فتح هذه الصورة. اختر صورة أخرى.";
+"ProDocumentSessionChanged" = "تغيّرت جلسة حسابك. أعد فتح الطلب قبل إرفاق المستندات.";
+"ProDocumentUploadTimeout" = "انتهت مهلة رفع المستند. يرجى إعادة المحاولة.";
+
+"ProStatus_ExitTitle" = "العودة إلى تسجيل الدخول؟";
+"ProStatus_ExitMessage" = "سجّل الخروج من هذه الجلسة. سيبقى طلبك المرسل متاحاً عند تسجيل الدخول مجدداً.";
+"ProStatus_ExitPending" = "لا يزال تسجيل الخروج جارياً. لم يُحذف طلبك.";
+"ProStatus_ApprovedAccessOnly" = "صلاحيات النشاط المؤكدة: %@. تعذّر التحقق من شروط الاشتراك.";
+
+"ProIdentityRemovingAccount" = "جارٍ إزالة الحساب المحفوظ…";

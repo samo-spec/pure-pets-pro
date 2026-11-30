@@ -163,4 +163,66 @@ check('new Arabic and English copy is unique and format-compatible', () => {
   }
 });
 
+check('driver application entry is independent from subscription owner account type', () => {
+  const inventory = section(studio, 'private var inventory:', 'private func inventoryRow');
+  assert(!inventory.includes('if !workforceOnly'));
+  assert(inventory.includes('pro.subscription.applyAdditional'));
+  assert(dashboard.includes('state.initialDataAuthoritative && state.eligibleProviderTypes.count > 0'));
+  assert(!dashboard.includes('state.eligibleProviderTypes.count > 0 && ![user.accountType'));
+  assert(status.includes('state.isBlocked || state.eligibleProviderTypes.count == 0'));
+});
+check('manual workspace CTA is separate from automatic routing suppression', () => {
+  const manual = section(status, '- (void)pp_openWorkspaceExplicitly {', '#pragma mark - PPBecome');
+  assert(!manual.includes('suppressAutoDashboardTransition'));
+  assert(manual.includes('popToRootViewControllerAnimated:'));
+  assert(manual.includes('updateRootForUser:'));
+  assert(status.includes('allowsAutomaticDashboardTransition'));
+});
+check('status exposes eligible tracks regardless of existing approved or pending applications', () => {
+  const view = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationStatusStudioView.swift');
+  assert(view.includes('eligibleTracksSection'));
+  assert(view.includes('state.initialDataAuthoritative'));
+  assert(view.includes('onPresentApply(type)'));
+  assert(view.includes('cancelObservation = { registration.remove() }'));
+  assert(view.includes('generation == observationGeneration'));
+  assert(!view.includes('repeatForever'));
+});
+check('root onboarding status has an explicit safe exit', () => {
+  const close = section(status, '- (void)pp_closeStatusExplicitly {', '- (void)pp_transitionToDashboard {');
+  assert(close.includes('popViewControllerAnimated:'));
+  assert(close.includes('presentingViewController'));
+  assert(close.includes('signOutWithCompletion:'));
+  assert(close.includes('ProStatus_ExitMessage'));
+});
+check('staff inventory is not falsely reported as confirmed empty', () => {
+  const fetch = section(dashboard, '- (void)pp_refreshOwnedSubscriptions {', '- (BOOL)pp_shouldObserveProviderFulfillmentForUser:');
+  assert(!fetch.includes('self.ownedSubscriptionsUID = uid;\n        self.ownedSubscriptionsError = nil;'));
+  assert(fetch.includes('fetchOwnedSubscriptionsWithCompletion:'));
+  assert(!studio.includes('if workforceOnly && selectedProfileID == nil'));
+  assert(dashboard.includes('ProStatus_ApprovedAccessOnly'));
+  assert(dashboard.includes('[ProOperationalData]'));
+});
+
+
+check('subscription chrome is semi-square and refresh events are not lost', () => {
+  assert(studio.includes('private var subscriptionHeader: some View'));
+  assert(studio.includes('RoundedRectangle(cornerRadius: 14, style: .continuous)'));
+  assert(studio.includes('.toolbar(.hidden, for: .navigationBar)'));
+  assert(studio.includes('refreshQueued = true'));
+  assert(studio.includes('drainQueuedRefresh()'));
+});
+
+check('managed terms require active status while legacy terms retain compatibility', () => {
+  const gate = section(read('PurePetsPro/AppManager.m'), 'static BOOL PPProSubscriptionIsActive', 'static BOOL PPUserDocAllowsProAccess');
+  assert(gate.includes('if (schemaVersion) return [status isKindOfClass:NSString.class] && [status isEqualToString:@"active"]'));
+  assert(gate.includes('@"approved", @"trial"'));
+});
+check('subscription service rejects outdated sessions and malformed successful reads', () => {
+  const service = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationManager.m');
+  const call = section(service, '- (void)pp_callSubscriptionFunction:', '- (PPProviderOwnedSubscription *)pp_ownedSubscriptionFromDictionary:');
+  assert(call.includes('sessionGeneration != coordinator.sessionGeneration'));
+  const inventory = section(service, '- (void)pp_fetchOwnedSubscriptionsAfter:', '- (void)fetchSubscriptionOptionsForProfileID:');
+  assert(inventory.includes('![result[@"partners"] isKindOfClass:NSArray.class]'));
+  assert(inventory.includes('completion(nil, PPProviderError'));
+});
 console.log(`PASS ${passed} subscription/access source contracts. Native build, rendering and runtime are UNVERIFIED.`);

@@ -1468,6 +1468,7 @@ private struct PPStudioTextField: View {
 }
 
 private struct PPStudioDocumentUploadCard: View {
+    
     let title: String
     let numberPlaceholder: String
     @Binding var number: String

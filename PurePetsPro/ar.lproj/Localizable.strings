@@ -3116,7 +3116,7 @@
 
 /* Notification Command Cockpit NextGen V6 Additions */
 "NotificationSettings_SendDiagnosticTest" = "إرسال تنبيه تجريبي";
-"NotificationSettings_DiagnosticSentToast" = "تم إرسال إشعار تجريبي بنجاح إلى هذا الجهاز.";
+"NotificationSettings_DiagnosticSentToast" = "تمت جدولة إشعار تجريبي محلي.";
 "NotificationSettings_ActiveChannelsCount" = "%d من %d قنوات نشطة";
 "NotificationSettings_ChannelActive" = "مفعلة";
 "NotificationSettings_ChannelDisabled" = "متوقفة";
@@ -5067,3 +5067,44 @@
 "ProStatus_ApprovedAccessOnly" = "صلاحيات النشاط المؤكدة: %@. تعذّر التحقق من شروط الاشتراك.";
 
 "ProIdentityRemovingAccount" = "جارٍ إزالة الحساب المحفوظ…";
+
+"ProIdentityRemoveAccountAccessibility" = "إزالة الحساب المحفوظ %@";
+
+"ProSettings_ProfileTitle" = "الحساب والإعدادات الشخصية";
+"ProSettings_FacilityTitle" = "استوديو ملف المنشأة";
+"ProSettings_Save" = "حفظ";
+"ProSettings_Saved" = "محفوظ";
+"ProSettings_Saving" = "جارٍ الحفظ…";
+"ProSettings_SessionControls" = "إدارة الحسابات";
+"ProSettings_AccountEmail" = "بريد الحساب";
+"ProSettings_StorefrontPreview" = "معاينة واجهة المتجر";
+"ProSettings_StorefrontDraft" = "معاينة تعديلاتك الحالية، وليست عرضاً مباشراً للعملاء.";
+"ProSettings_StorefrontName" = "اسم المنشأة";
+"ProSettings_StorefrontNoCover" = "لا توجد صورة غلاف بعد";
+"ProSettings_CoverNumber" = "الغلاف %d";
+"ProSettings_UploadingMedia" = "جارٍ رفع الصور…";
+"ProSettings_NoUnsavedChanges" = "لا توجد تغييرات غير محفوظة";
+
+"ProSettings_SaveUnconfirmed" = "لم يؤكد الخادم عملية الحفظ. حدّث البيانات قبل المحاولة مرة أخرى.";
+
+"NotificationSettings_LocalTestBody" = "هذا اختبار إشعار محلي.";
+
+"ProIdentityRecoveryInProgress" = "جارٍ تأمين الجلسة السابقة…";
+
+// Sovereign home account menu
+"ProHome_AccountMenu_Switch" = "تبديل الحساب";
+"ProHome_AccountMenu_Close" = "إغلاق";
+
+"SOV11_Journey_ShowAll" = "عرض جميع المراحل";
+"SOV11_Journey_ShowLess" = "طي المراحل";
+"SOV11_Journey_Expanded" = "موسع";
+"SOV11_Journey_Collapsed" = "مطوي";
+"SOV11_Journey_Recorded" = "المراحل التي تم بلوغها: %ld من %ld";
+"SOV11_Journey_Current" = "المرحلة الحالية";
+"SOV11_Journey_Reached" = "تم بلوغها";
+"SOV11_Journey_Upcoming" = "لم يتم بلوغها";
+"SOV11_Item_Quantity" = "الكمية: %ld";
+"SOV11_Notes_Empty" = "ملاحظات التوصيل الاختيارية. تُرسل مع إجراء التوصيل عند توفره.";
+"SOV11_Payment_Failed" = "فشل الدفع";
+"SOV11_Payment_Refunded" = "تم رد المبلغ";
+"SOV11_Payment_Cancelled" = "تم إلغاء الدفع";

@@ -80,6 +80,10 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 
 @property (nonatomic, assign) UNAuthorizationStatus authorizationStatus;
 @property (nonatomic, assign) BOOL didRunEntranceAnimation;
+@property (nonatomic, assign) NSUInteger preferenceSessionGeneration;
+@property (nonatomic, copy) NSString *preferenceUID;
+@property (nonatomic, assign) NSUInteger permissionReadGeneration;
+@property (nonatomic, assign) BOOL permissionReadComplete;
 
 @end
 
@@ -96,6 +100,8 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     self.view.backgroundColor = AppBackgroundClr;
     self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
 
+    self.preferenceUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    self.preferenceSessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     [self pp_setupHierarchy];
     [self pp_refreshSystemPermissionState];
 }
@@ -104,6 +110,8 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:NO animated:NO];
     [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto button:nil title:kLang(@"NotificationSettings") showBack:YES];
+    self.preferenceUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    self.preferenceSessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     [self pp_refreshSystemPermissionState];
     [self pp_applySwitchStatesAnimated:NO];
 }
@@ -274,78 +282,24 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 #pragma mark - Section Builders
 
 - (UIView *)pp_buildHeroSection {
-    UIView *card = [self pp_surfaceCardWithCornerRadius:24.0];
-    card.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
-
-    UIView *iconSurface = [[UIView alloc] init];
-    iconSurface.translatesAutoresizingMaskIntoConstraints = NO;
-    iconSurface.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.10];
-    iconSurface.layer.cornerRadius = 23.0;
-    iconSurface.layer.cornerCurve = kCACornerCurveContinuous;
-    [card addSubview:iconSurface];
-
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bell.badge.fill"
-                                                                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold]]];
-    iconView.translatesAutoresizingMaskIntoConstraints = NO;
-    iconView.tintColor = AppPrimaryClr;
-    iconView.isAccessibilityElement = NO;
-    [iconSurface addSubview:iconView];
-
-    UIView *eyebrowCapsule = [[UIView alloc] init];
-    eyebrowCapsule.translatesAutoresizingMaskIntoConstraints = NO;
-    eyebrowCapsule.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.09];
-    eyebrowCapsule.layer.cornerRadius = 10.0;
-    eyebrowCapsule.layer.cornerCurve = kCACornerCurveContinuous;
-    [card addSubview:eyebrowCapsule];
-
-    UILabel *eyebrow = [self pp_labelWithText:kLang(@"NotificationSettings_Eyebrow")
-                                         font:PPFontBold(10.5)
-                                        color:AppPrimaryClr
-                                        lines:1];
-    eyebrow.text = [eyebrow.text uppercaseString];
-    [eyebrowCapsule addSubview:eyebrow];
-
+    // Editorial introduction; the permission card is the primary decision surface.
+    UIView *wrapper = [[UIView alloc] init];
+    wrapper.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *stack = [self pp_verticalStackWithSpacing:7.0];
+    [wrapper addSubview:stack];
     UILabel *title = [self pp_labelWithText:kLang(@"NotificationSettings_HeroTitle")
-                                       font:PPFontBold(24.0)
-                                      color:PrimaryTextClr
-                                      lines:2];
-    [card addSubview:title];
-
-    UILabel *subtitle = [self pp_labelWithText:kLang(@"NotificationSettings_HeroSubtitle")
-                                          font:PPFontRegular(13.5)
-                                         color:[SeconderyTextClr colorWithAlphaComponent:0.86]
-                                         lines:0];
-    [card addSubview:subtitle];
-
+                                      font:PPFontBold(26.0) color:PrimaryTextClr lines:0];
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [stack addArrangedSubview:title];
+    [stack addArrangedSubview:[self pp_labelWithText:kLang(@"NotificationSettings_HeroSubtitle")
+                                              font:PPFontRegular(15.0) color:SeconderyTextClr lines:0]];
     [NSLayoutConstraint activateConstraints:@[
-        [iconSurface.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
-        [iconSurface.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
-        [iconSurface.widthAnchor constraintEqualToConstant:46.0],
-        [iconSurface.heightAnchor constraintEqualToConstant:46.0],
-
-        [iconView.centerXAnchor constraintEqualToAnchor:iconSurface.centerXAnchor],
-        [iconView.centerYAnchor constraintEqualToAnchor:iconSurface.centerYAnchor],
-
-        [eyebrowCapsule.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
-        [eyebrowCapsule.leadingAnchor constraintEqualToAnchor:iconSurface.trailingAnchor constant:12.0],
-        [eyebrowCapsule.heightAnchor constraintEqualToConstant:20.0],
-
-        [eyebrow.leadingAnchor constraintEqualToAnchor:eyebrowCapsule.leadingAnchor constant:8.0],
-        [eyebrow.trailingAnchor constraintEqualToAnchor:eyebrowCapsule.trailingAnchor constant:-8.0],
-        [eyebrow.centerYAnchor constraintEqualToAnchor:eyebrowCapsule.centerYAnchor],
-
-        [title.topAnchor constraintEqualToAnchor:eyebrowCapsule.bottomAnchor constant:6.0],
-        [title.leadingAnchor constraintEqualToAnchor:iconSurface.trailingAnchor constant:12.0],
-        [title.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
-
-        // Subtitle full-width baseline fix (eliminates "-كم" text clipping bug)
-        [subtitle.topAnchor constraintEqualToAnchor:iconSurface.bottomAnchor constant:12.0],
-        [subtitle.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
-        [subtitle.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
-        [subtitle.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0]
+        [stack.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:4.0],
+        [stack.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:4.0],
+        [stack.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-4.0],
+        [stack.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4.0]
     ]];
-
-    return card;
+    return wrapper;
 }
 
 - (UIView *)pp_buildStatusCard {
@@ -354,7 +308,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 
     UIView *iconSurface = [[UIView alloc] init];
     iconSurface.translatesAutoresizingMaskIntoConstraints = NO;
-    iconSurface.layer.cornerRadius = 21.0;
+    iconSurface.layer.cornerRadius = 14.0;
     iconSurface.layer.cornerCurve = kCACornerCurveContinuous;
     [card addSubview:iconSurface];
 
@@ -374,7 +328,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     self.statusTitleLabel = [self pp_labelWithText:kLang(@"NotificationSettings_CheckingStatus")
                                               font:PPFontBold(16.0)
                                              color:PrimaryTextClr
-                                             lines:2];
+                                             lines:0];
     [card addSubview:self.statusTitleLabel];
 
     self.statusBodyLabel = [self pp_labelWithText:kLang(@"NotificationSettings_CheckingStatusSubtitle")
@@ -386,7 +340,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     // Action Buttons Row (iOS Settings + Diagnostic Test)
     UIStackView *actionsRow = [[UIStackView alloc] init];
     actionsRow.translatesAutoresizingMaskIntoConstraints = NO;
-    actionsRow.axis = UILayoutConstraintAxisHorizontal;
+    actionsRow.axis = UILayoutConstraintAxisVertical;
     actionsRow.spacing = 10.0;
     actionsRow.distribution = UIStackViewDistributionFill;
     actionsRow.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
@@ -395,7 +349,9 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     self.statusActionButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.statusActionButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.statusActionButton.titleLabel.font = PPFontBold(13.0);
-    self.statusActionButton.layer.cornerRadius = 16.0;
+    self.statusActionButton.layer.cornerRadius = 12.0;
+    self.statusActionButton.titleLabel.numberOfLines = 0;
+    self.statusActionButton.titleLabel.textAlignment = NSTextAlignmentCenter;
     self.statusActionButton.layer.cornerCurve = kCACornerCurveContinuous;
     self.statusActionButton.contentEdgeInsets = UIEdgeInsetsMake(0.0, 14.0, 0.0, 14.0);
     [self.statusActionButton setTitle:kLang(@"NotificationSettings_OpenIOSSettings") forState:UIControlStateNormal];
@@ -405,7 +361,9 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     self.diagnosticTestButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.diagnosticTestButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.diagnosticTestButton.titleLabel.font = PPFontMedium(13.0);
-    self.diagnosticTestButton.layer.cornerRadius = 16.0;
+    self.diagnosticTestButton.layer.cornerRadius = 12.0;
+    self.diagnosticTestButton.titleLabel.numberOfLines = 0;
+    self.diagnosticTestButton.titleLabel.textAlignment = NSTextAlignmentCenter;
     self.diagnosticTestButton.layer.cornerCurve = kCACornerCurveContinuous;
     self.diagnosticTestButton.backgroundColor = [AppBackgroundClr colorWithAlphaComponent:0.80];
     self.diagnosticTestButton.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
@@ -441,17 +399,22 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
         [self.statusTitleLabel.leadingAnchor constraintEqualToAnchor:self.statusBeaconDot.trailingAnchor constant:8.0],
         [self.statusTitleLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
 
-        [self.statusBodyLabel.topAnchor constraintEqualToAnchor:self.statusTitleLabel.bottomAnchor constant:6.0],
-        [self.statusBodyLabel.leadingAnchor constraintEqualToAnchor:self.statusBeaconDot.leadingAnchor],
+        [self.statusBodyLabel.topAnchor constraintGreaterThanOrEqualToAnchor:iconSurface.bottomAnchor constant:10.0],
+        [self.statusBodyLabel.topAnchor constraintGreaterThanOrEqualToAnchor:self.statusTitleLabel.bottomAnchor constant:10.0],
+        [self.statusBodyLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
         [self.statusBodyLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
 
         [actionsRow.topAnchor constraintEqualToAnchor:self.statusBodyLabel.bottomAnchor constant:14.0],
-        [actionsRow.leadingAnchor constraintEqualToAnchor:self.statusBeaconDot.leadingAnchor],
-        [actionsRow.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-18.0],
-        [actionsRow.heightAnchor constraintEqualToConstant:36.0],
+        [actionsRow.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+        [actionsRow.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+        [self.statusActionButton.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
+        [self.diagnosticTestButton.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
         [actionsRow.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0]
     ]];
 
+    NSLayoutConstraint *preferredBodyTop = [self.statusBodyLabel.topAnchor constraintEqualToAnchor:self.statusTitleLabel.bottomAnchor constant:10.0];
+    preferredBodyTop.priority = UILayoutPriorityDefaultHigh;
+    preferredBodyTop.active = YES;
     [self pp_updateStatusCardForCurrentAuthorization];
     return card;
 }
@@ -658,7 +621,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     UIView *iconSurface = [[UIView alloc] init];
     iconSurface.translatesAutoresizingMaskIntoConstraints = NO;
     iconSurface.backgroundColor = [accentColor colorWithAlphaComponent:0.10];
-    iconSurface.layer.cornerRadius = 18.0;
+    iconSurface.layer.cornerRadius = 12.0;
     iconSurface.layer.cornerCurve = kCACornerCurveContinuous;
     [row addSubview:iconSurface];
 
@@ -672,7 +635,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     UILabel *titleLabel = [self pp_labelWithText:title
                                             font:PPFontBold(15.0)
                                            color:PrimaryTextClr
-                                           lines:2];
+                                           lines:0];
     [titleLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [titleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [row addSubview:titleLabel];
@@ -680,7 +643,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     UILabel *subtitleLabel = [self pp_labelWithText:subtitle
                                                font:PPFontRegular(12.5)
                                               color:[SeconderyTextClr colorWithAlphaComponent:0.80]
-                                              lines:3];
+                                              lines:0];
     [subtitleLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [subtitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [row addSubview:subtitleLabel];
@@ -705,7 +668,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
         [row.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor],
         [row.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor],
         [row.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-        [row.heightAnchor constraintGreaterThanOrEqualToConstant:74.0],
+        [row.heightAnchor constraintGreaterThanOrEqualToConstant:76.0],
 
         [iconSurface.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:18.0],
         [iconSurface.topAnchor constraintEqualToAnchor:row.topAnchor constant:17.0],
@@ -750,9 +713,9 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 
 - (void)pp_switchChanged:(UISwitch *)sender {
     NSString *key = sender.accessibilityIdentifier;
-    if (key.length == 0) return;
+    if (key.length == 0 || !sender.enabled || ![self pp_preferencesBelongToCurrentSession]) return;
 
-    NSString *scopedKey = [PPProSessionCoordinator scopedDefaultsKey:key forUID:[PPProSessionCoordinator.shared activeUID]];
+    NSString *scopedKey = [PPProSessionCoordinator scopedDefaultsKey:key forUID:self.preferenceUID];
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:scopedKey];
     [self pp_applySwitchStatesAnimated:YES];
 
@@ -793,22 +756,26 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 }
 
 - (void)pp_permissionActionTapped {
+    if (!self.permissionReadComplete || ![self pp_preferencesBelongToCurrentSession]) return;
     if (@available(iOS 10.0, *)) {
         UIImpactFeedbackGenerator *impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
         [impact impactOccurred];
     }
 
     if (self.authorizationStatus == UNAuthorizationStatusNotDetermined) {
+        NSUInteger permissionSession = self.preferenceSessionGeneration;
         UNAuthorizationOptions options = UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge;
         [[UNUserNotificationCenter currentNotificationCenter] requestAuthorizationWithOptions:options
                                                                              completionHandler:^(BOOL granted, NSError * _Nullable error) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (permissionSession != PPProSessionCoordinator.shared.sessionGeneration || ![self pp_preferencesBelongToCurrentSession]) return;
                 if (granted) {
                     [[UIApplication sharedApplication] registerForRemoteNotifications];
                     [PPAlertHelper showSuccessIn:self
                                            title:kLang(@"Success")
                                         subtitle:kLang(@"NotificationSettings_PermissionEnabledToast")];
                 }
+                if (error) [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"NotificationSettings_PermissionErrorToast")];
                 [self pp_refreshSystemPermissionState];
             });
         }];
@@ -822,6 +789,7 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 }
 
 - (void)pp_sendDiagnosticNotification {
+    if (!self.permissionReadComplete || ![self pp_preferencesBelongToCurrentSession] || self.authorizationStatus == UNAuthorizationStatusDenied || self.authorizationStatus == UNAuthorizationStatusNotDetermined) return;
     if (@available(iOS 10.0, *)) {
         UIImpactFeedbackGenerator *impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [impact impactOccurred];
@@ -830,22 +798,27 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
     content.title = @"Pure Pets Pro";
     content.subtitle = kLang(@"NotificationSettings_DiagnosticPromptTitle") ?: @"Test Alert";
-    content.body = kLang(@"NotificationSettings_DiagnosticSentToast") ?: @"Pro notification test successful.";
+    content.body = kLang(@"NotificationSettings_LocalTestBody");
     content.sound = [UNNotificationSound defaultSound];
     // Addressed to the signed-in account like every Notifications V2 push, so
     // the account filter keeps it for this login only.
     NSString *diagnosticUID = [[PPProSessionCoordinator.shared activeUID] ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (diagnosticUID.length > 0) content.userInfo = @{@"targetUid": diagnosticUID};
+    if (diagnosticUID.length == 0) return;
+    content.userInfo = @{@"targetUid": diagnosticUID};
+    NSUInteger diagnosticGeneration = self.preferenceSessionGeneration;
 
     UNTimeIntervalNotificationTrigger *trigger = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:1.5 repeats:NO];
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"PPProDiagnosticPulse" content:content trigger:trigger];
 
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:request withCompletionHandler:^(NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (diagnosticGeneration != PPProSessionCoordinator.shared.sessionGeneration || ![self pp_preferencesBelongToCurrentSession]) return;
             if (!error) {
                 [PPAlertHelper showSuccessIn:self
                                        title:kLang(@"Success")
                                     subtitle:kLang(@"NotificationSettings_DiagnosticSentToast")];
+            } else {
+                [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"NotificationSettings_PermissionErrorToast")];
             }
         });
     }];
@@ -865,11 +838,17 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 #pragma mark - Permission State
 
 - (void)pp_refreshSystemPermissionState {
+    NSUInteger generation = ++self.permissionReadGeneration;
+    self.permissionReadComplete = NO;
+    self.statusActionButton.enabled = NO;
+    self.diagnosticTestButton.enabled = NO;
     self.statusTitleLabel.text = kLang(@"NotificationSettings_CheckingStatus");
     self.statusBodyLabel.text = kLang(@"NotificationSettings_CheckingStatusSubtitle");
 
     [[UNUserNotificationCenter currentNotificationCenter] getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings * _Nonnull settings) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.permissionReadGeneration || ![self pp_preferencesBelongToCurrentSession]) return;
+            self.permissionReadComplete = YES;
             self.authorizationStatus = settings.authorizationStatus;
             [self pp_updateStatusCardForCurrentAuthorization];
         });
@@ -911,6 +890,8 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
             break;
     }
 
+    self.statusActionButton.enabled = self.permissionReadComplete && [self pp_preferencesBelongToCurrentSession];
+    self.diagnosticTestButton.enabled = self.statusActionButton.enabled && self.authorizationStatus != UNAuthorizationStatusDenied && self.authorizationStatus != UNAuthorizationStatusNotDetermined;
     self.statusTitleLabel.text = title;
     self.statusBodyLabel.text = body;
     self.statusBeaconDot.backgroundColor = accent;
@@ -931,8 +912,14 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 
 #pragma mark - Preferences & States
 
+- (BOOL)pp_preferencesBelongToCurrentSession {
+    return self.preferenceUID.length > 0 &&
+        [self.preferenceUID isEqualToString:[PPProSessionCoordinator.shared activeUID]] &&
+        self.preferenceSessionGeneration == PPProSessionCoordinator.shared.sessionGeneration;
+}
+
 - (BOOL)pp_boolForPreferenceKey:(NSString *)key defaultValue:(BOOL)defaultValue {
-    NSString *scopedKey = [PPProSessionCoordinator scopedDefaultsKey:key forUID:[PPProSessionCoordinator.shared activeUID]];
+    NSString *scopedKey = [PPProSessionCoordinator scopedDefaultsKey:key forUID:self.preferenceUID];
     id value = [[NSUserDefaults standardUserDefaults] objectForKey:scopedKey];
     if (value == nil) return defaultValue;
     return [[NSUserDefaults standardUserDefaults] boolForKey:scopedKey];
@@ -942,20 +929,23 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     BOOL masterEnabled = [self pp_boolForPreferenceKey:kPPProNotifMasterPreferenceKey defaultValue:YES];
     BOOL soundEnabled = [self pp_boolForPreferenceKey:kPPProNotifSoundPreferenceKey defaultValue:YES];
 
+    BOOL currentSession = [self pp_preferencesBelongToCurrentSession];
+    self.masterSwitch.enabled = currentSession;
     [self.masterSwitch setOn:masterEnabled animated:animated];
     [self.soundSwitch setOn:soundEnabled animated:animated];
-    self.soundSwitch.enabled = masterEnabled;
+    self.soundSwitch.enabled = currentSession && masterEnabled;
 
     __block NSInteger activeCount = 0;
     [self.categorySwitches enumerateKeysAndObjectsUsingBlock:^(NSString *key, UISwitch *toggle, BOOL *stop) {
-        toggle.enabled = masterEnabled;
+        toggle.enabled = currentSession && masterEnabled;
         BOOL isOn = [self pp_boolForPreferenceKey:key defaultValue:YES];
         [toggle setOn:isOn animated:animated];
         if (isOn) activeCount++;
     }];
 
     NSString *summaryFormat = kLang(@"NotificationSettings_ActiveChannelsCount") ?: @"%d of %d active";
-    self.categorySummaryPill.text = [NSString stringWithFormat:summaryFormat, (int)activeCount, (int)self.categorySwitches.count];
+    NSInteger effectiveCount = masterEnabled && currentSession ? activeCount : 0;
+    self.categorySummaryPill.text = [NSString stringWithFormat:summaryFormat, (int)effectiveCount, (int)self.categorySwitches.count];
 
     void (^animations)(void) = ^{
         self.soundSwitch.superview.alpha = masterEnabled ? 1.0 : 0.44;
@@ -964,8 +954,8 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
         }
     };
 
-    if (animated) {
-        [UIView animateWithDuration:0.25 animations:animations];
+    if (animated && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:0.18 animations:animations];
     } else {
         animations();
     }
@@ -977,12 +967,12 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
     UIView *card = [[UIView alloc] init];
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.backgroundColor = AppForgroundColr;
-    card.layer.cornerRadius = radius;
+    card.layer.cornerRadius = MIN(radius, 20.0);
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
     card.layer.borderColor = [PrimaryTextClr colorWithAlphaComponent:0.07].CGColor;
     card.layer.shadowColor = UIColor.blackColor.CGColor;
-    card.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.04 : 0.06);
+    card.layer.shadowOpacity = 0.0;
     card.layer.shadowRadius = 20.0;
     card.layer.shadowOffset = CGSizeMake(0.0, 10.0);
     return card;
@@ -1018,28 +1008,9 @@ static NSString * const kPPProNotifCategoryGeneralKey    = @"pp_notif_cat_genera
 #pragma mark - Entrance Animation
 
 - (void)pp_runEntranceAnimationIfNeeded {
-    if (self.didRunEntranceAnimation) return;
     self.didRunEntranceAnimation = YES;
-
-    if (UIAccessibilityIsReduceMotionEnabled()) {
-        self.iphoneStack.alpha = 1.0;
-        self.ipadContainer.alpha = 1.0;
-        return;
-    }
-
-    UIView *activeTarget = self.isIPadLayoutActive ? self.ipadContainer : self.iphoneStack;
-    activeTarget.alpha = 0.0;
-    activeTarget.transform = CGAffineTransformMakeTranslation(0.0, 12.0);
-
-    [UIView animateWithDuration:0.42
-                          delay:0.05
-         usingSpringWithDamping:0.86
-          initialSpringVelocity:0.4
-                        options:UIViewAnimationOptionCurveEaseOut
-                     animations:^{
-        activeTarget.alpha = 1.0;
-        activeTarget.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    self.iphoneStack.alpha = 1.0;
+    self.ipadContainer.alpha = 1.0;
 }
 
 @end

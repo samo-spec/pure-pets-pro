@@ -763,10 +763,14 @@ private struct PPProIdentityGateView: View {
             }
             Button(action: onRecoveryRetry) {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .semibold))
-                        .accessibilityHidden(true)
-                    Text(localized("ProIdentityRecoveryRetry"))
+                    if model.isBusy {
+                        ProgressView().tint(.white).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    Text(localized(model.isBusy ? "ProIdentityRecoveryInProgress" : "ProIdentityRecoveryRetry"))
                         .font(PPProType.bold(16))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -856,171 +860,159 @@ private struct PPProIdentityGateView: View {
         }
     }
 
+    // Identity roster: one shared surface, one account action per row, and
+    // separate destructive controls. Session truth remains in the existing model.
     private var rememberedAccountSection: some View {
         let hasQuickSwitchable = model.rememberedAccounts.contains(where: isQuickSwitchEligible)
         let showSignOutAll = model.rememberedAccounts.count > 1 || hasQuickSwitchable
+        let accounts = model.rememberedAccounts.compactMap { account -> String? in account["uid"] }
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(localized("ProIdentityRememberedAccounts"))
-                    .font(PPProType.bold(21, relativeTo: .title3))
+                    .font(PPProType.bold(23, relativeTo: .title2))
                     .foregroundStyle(palette.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                Text("\(model.rememberedAccounts.count)")
-                    .font(PPProType.bold(12, relativeTo: .caption))
+                Text(model.rememberedAccounts.count, format: .number)
+                    .font(PPProType.medium(15, relativeTo: .subheadline))
                     .monospacedDigit()
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(palette.accentSoft, in: Capsule())
+                    .foregroundStyle(palette.secondary)
                     .accessibilityHidden(true)
             }
             Text(localized("ProIdentityReauthenticationHint"))
                 .font(PPProType.regular(15))
                 .foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(model.rememberedAccounts.compactMap { item -> String? in item["uid"] }, id: \.self) { uid in
-                if let account = model.rememberedAccounts.first(where: { $0["uid"] == uid }) {
-                    let selected = model.selectedRememberedAccountUID == uid
-                    let canSwitch = isQuickSwitchEligible(account)
-                    let sessionStatus = account["sessionStatus"] ?? ""
-                    let needsReauthBadge = !sessionStatus.isEmpty && !canSwitch
-                    let successColor = Color(uiColor: .ppSuccess)
-                    let warningColor = Color(uiColor: .ppWarning)
 
-                    HStack(spacing: 8) {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            if canSwitch {
-                                onQuickSwitchAccount(uid)
-                            } else {
-                                onReauthenticateAccount(uid)
-                            }
-                        } label: {
-                            Group {
-                                if sizeCategory.isAccessibilityCategory {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        rememberedAccountInfo(account: account, canSwitch: canSwitch, needsReauthBadge: needsReauthBadge, successColor: successColor, warningColor: warningColor)
-                                        rememberedAccountTrailingControl(account: account, selected: selected, canSwitch: canSwitch, successColor: successColor)
-                                    }
-                                } else {
-                                    HStack(spacing: 12) {
-                                        rememberedAccountInfo(account: account, canSwitch: canSwitch, needsReauthBadge: needsReauthBadge, successColor: successColor, warningColor: warningColor)
-                                        Spacer(minLength: 4)
-                                        rememberedAccountTrailingControl(account: account, selected: selected, canSwitch: canSwitch, successColor: successColor)
-                                    }
-                                }
-                            }
-                            .padding(12)
-                            .frame(minHeight: 54)
-                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(selected ? palette.accent : (canSwitch ? successColor.opacity(0.35) : palette.hairline), lineWidth: selected ? 2 : 1)
-                            }
+            VStack(spacing: 0) {
+                ForEach(accounts, id: \.self) { uid in
+                    if let account = model.rememberedAccounts.first(where: { $0["uid"] == uid }) {
+                        if uid != accounts.first {
+                            Divider().padding(.horizontal, 14)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(interactionsDisabled)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier(canSwitch ? "pro.login.quickSwitchAccount" : "pro.login.rememberedAccount")
-
-                        Button {
-                            onRemoveRememberedAccount(uid)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(palette.secondary)
-                                .frame(minWidth: 44, minHeight: 54)
-                                .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(palette.hairline, lineWidth: 1)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(interactionsDisabled)
-                        .accessibilityLabel(localized("ProIdentityRemoveAccount"))
-                        .accessibilityIdentifier("pro.login.removeRememberedAccount")
+                        rememberedIdentityRow(account: account, uid: uid)
                     }
                 }
+                Divider().padding(.horizontal, 14)
+                rememberedAccountActions(showSignOutAll: showSignOutAll)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
             }
-            HStack(spacing: 12) {
-                Button {
-                    model.selectedRememberedAccountUID = nil
-                    model.loginFormFocusToken &+= 1
-                } label: {
-                    Label(localized("ProIdentityUseAnotherAccount"), systemImage: "person.badge.plus")
-                        .font(PPProType.medium(16))
-                        .foregroundStyle(palette.accent)
-                        .frame(minHeight: 44, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .disabled(interactionsDisabled)
-                .accessibilityIdentifier("pro.login.anotherAccount")
-
-                Spacer(minLength: 8)
-
-                if showSignOutAll {
-                    Button {
-                        onSignOutAll()
-                    } label: {
-                        Text(localized("ProIdentitySignOutAll"))
-                            .font(PPProType.medium(14))
-                            .foregroundStyle(Color.red)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(interactionsDisabled)
-                    .accessibilityIdentifier("pro.login.signOutAll")
-                }
+            .padding(.vertical, 4)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    .allowsHitTesting(false)
             }
         }
     }
 
-    @ViewBuilder
-    private func rememberedAccountInfo(
-        account: [String: String],
-        canSwitch: Bool,
-        needsReauthBadge: Bool,
-        successColor: Color,
-        warningColor: Color
-    ) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(palette.accentSoft)
-                    .frame(width: 38, height: 38)
-                Image(systemName: methodSymbol(for: account))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-            }
-            .accessibilityHidden(true)
+    private func rememberedIdentityRow(account: [String: String], uid: String) -> some View {
+        let selected = model.selectedRememberedAccountUID == uid
+        let canSwitch = isQuickSwitchEligible(account)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(account["label"] ?? "")
-                    .font(PPProType.medium(17))
-                    .foregroundStyle(palette.text)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: .center, spacing: 6) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 if canSwitch {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(successColor)
-                            .frame(width: 6, height: 6)
-                        Text(localized("ProIdentityStatusActive"))
-                            .font(PPProType.bold(11, relativeTo: .caption))
-                            .foregroundStyle(successColor)
+                    onQuickSwitchAccount(uid)
+                } else {
+                    onReauthenticateAccount(uid)
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    if !sizeCategory.isAccessibilityCategory {
+                        Image(systemName: methodSymbol(for: account))
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(selected ? palette.accentText : palette.secondary)
+                            .frame(width: 36, height: 36)
+                            .background(selected ? palette.accentSoft : palette.canvas,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityHidden(true)
                     }
-                } else if needsReauthBadge {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(warningColor)
-                            .frame(width: 6, height: 6)
-                        Text(localized("ProIdentityStatusReauth"))
-                            .font(PPProType.bold(11, relativeTo: .caption))
-                            .foregroundStyle(warningColor)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(account["label"] ?? "")
+                            .font(PPProType.bold(17, relativeTo: .body))
+                            .foregroundStyle(palette.text)
+                            .environment(\.layoutDirection, .leftToRight)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if sizeCategory.isAccessibilityCategory {
+                            VStack(alignment: .leading, spacing: 6) {
+                                rememberedAccountStatus(account: account, canSwitch: canSwitch)
+                                rememberedAccountAction(canSwitch: canSwitch)
+                            }
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) {
+                                    rememberedAccountStatus(account: account, canSwitch: canSwitch)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    Spacer(minLength: 4)
+                                    rememberedAccountAction(canSwitch: canSwitch)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                VStack(alignment: .leading, spacing: 7) {
+                                    rememberedAccountStatus(account: account, canSwitch: canSwitch)
+                                    rememberedAccountAction(canSwitch: canSwitch)
+                                }
+                            }
+                        }
                     }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .background(selected ? palette.accentSoft : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(interactionsDisabled)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier(canSwitch ? "pro.login.quickSwitchAccount" : "pro.login.rememberedAccount")
+
+            // Keep removal independently discoverable without a competing card.
+            Button(role: .destructive) {
+                onRemoveRememberedAccount(uid)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(palette.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(interactionsDisabled)
+            .accessibilityLabel(String(format: localized("ProIdentityRemoveAccountAccessibility"), account["label"] ?? ""))
+            .accessibilityIdentifier("pro.login.removeRememberedAccount")
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 8)
+        .padding(.vertical, 3)
+    }
+
+    private func rememberedAccountStatus(account: [String: String], canSwitch: Bool) -> some View {
+        let provider = rememberedProviderTitle(account)
+        let needsReauthBadge = !(account["sessionStatus"] ?? "").isEmpty && !canSwitch
+        return VStack(alignment: .leading, spacing: 3) {
+            if !provider.isEmpty {
+                Text(provider)
+                    .font(PPProType.medium(13, relativeTo: .footnote))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if canSwitch || needsReauthBadge {
+                HStack(spacing: 5) {
+                    Image(systemName: canSwitch ? "checkmark.circle.fill" : "lock.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(uiColor: canSwitch ? .ppSuccess : .ppWarning))
+                        .accessibilityHidden(true)
+                    Text(localized(canSwitch ? "ProIdentityStatusActive" : "ProIdentityStatusReauth"))
+                        .font(PPProType.medium(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.secondary)
                 }
             }
         }
@@ -1035,41 +1027,62 @@ private struct PPProIdentityGateView: View {
         }
     }
 
-    @ViewBuilder
-    private func rememberedAccountTrailingControl(account: [String: String], selected: Bool, canSwitch: Bool, successColor: Color) -> some View {
-        if canSwitch {
-            Text(localized("ProIdentitySwitchAction"))
-                .font(PPProType.bold(12, relativeTo: .caption))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(successColor, in: Capsule())
-                .accessibilityHidden(true)
-        } else {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(localized("ProIdentitySignInAction"))
-                        .font(PPProType.bold(14, relativeTo: .subheadline))
-                    let provider = rememberedProviderTitle(account)
-                    if !provider.isEmpty {
-                        Text(provider)
-                            .font(PPProType.medium(11, relativeTo: .caption))
-                    }
-                }
+    private func rememberedAccountAction(canSwitch: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(localized(canSwitch ? "ProIdentitySwitchAction" : "ProIdentitySignInAction"))
+                .font(PPProType.bold(15, relativeTo: .subheadline))
                 .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 10, weight: .semibold))
-                    .accessibilityHidden(true)
+            Image(systemName: "chevron.forward")
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(palette.accentText)
+    }
+
+    private func rememberedAccountActions(showSignOutAll: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                rememberedAnotherAccountButton
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 6)
+                if showSignOutAll {
+                    rememberedSignOutAllButton
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
-            .foregroundStyle(palette.accent)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                rememberedAnotherAccountButton
+                if showSignOutAll { rememberedSignOutAllButton }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rememberedAnotherAccountButton: some View {
+        Button {
+            model.selectedRememberedAccountUID = nil
+            model.loginFormFocusToken &+= 1
+        } label: {
+            Label(localized("ProIdentityUseAnotherAccount"), systemImage: "person.badge.plus")
+                .font(PPProType.medium(15))
+                .foregroundStyle(palette.accentText)
+                .frame(minHeight: 44, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .disabled(interactionsDisabled)
+        .accessibilityIdentifier("pro.login.anotherAccount")
+    }
+
+    private var rememberedSignOutAllButton: some View {
+        Button(role: .destructive) { onSignOutAll() } label: {
+            Text(localized("ProIdentitySignOutAll"))
+                .font(PPProType.medium(14))
+                .foregroundStyle(Color(uiColor: .ppError))
+                .frame(minHeight: 44, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .disabled(interactionsDisabled)
+        .accessibilityIdentifier("pro.login.signOutAll")
     }
 
     private var authenticationPanel: some View {
@@ -1954,6 +1967,10 @@ final class PPProCommandCenterStore: ObservableObject {
     @objc optional func commandCenterSurfaceDidRequestLanguageChange(_ controller: PPProCommandCenterSurfaceController)
     @objc optional func commandCenterSurfaceDidRequestLogout(_ controller: PPProCommandCenterSurfaceController)
     @objc optional func commandCenterSurfaceDidRequestChangePhoto(_ controller: PPProCommandCenterSurfaceController)
+    @objc optional func commandCenterSurfaceAccountSwitcherSnapshot(_ controller: PPProCommandCenterSurfaceController) -> [String: Any]
+    @objc optional func commandCenterSurface(_ controller: PPProCommandCenterSurfaceController, didRequestSwitchAccountUID uid: String, expectedActiveUID: String)
+    @objc optional func commandCenterSurface(_ controller: PPProCommandCenterSurfaceController, didRequestAddAccountForActiveUID expectedActiveUID: String)
+
 }
 
 @MainActor
@@ -2129,6 +2146,18 @@ public final class PPProCommandCenterSurfaceController: UIViewController {
             onChangePhoto: { [weak self] in
                 guard let self else { return }
                 self.delegate?.commandCenterSurfaceDidRequestChangePhoto?(self)
+            },
+            onAccountRoster: { [weak self] in
+                guard let self else { return [:] }
+                return self.delegate?.commandCenterSurfaceAccountSwitcherSnapshot?(self) ?? [:]
+            },
+            onSwitchAccount: { [weak self] uid, expectedUID in
+                guard let self else { return }
+                self.delegate?.commandCenterSurface?(self, didRequestSwitchAccountUID: uid, expectedActiveUID: expectedUID)
+            },
+            onAddAccount: { [weak self] expectedUID in
+                guard let self else { return }
+                self.delegate?.commandCenterSurface?(self, didRequestAddAccountForActiveUID: expectedUID)
             }
         )
 
@@ -5495,7 +5524,7 @@ private struct PPProWorkspaceBand: View {
                             .foregroundStyle(Color.white)
                     }
                     .frame(width: isPad ? 38 : 32, height: isPad ? 38 : 32)
-                    .shadow(color: theme.accent.opacity(palette.isDark ? 0.35 : 0.20), radius: 4, x: 0, y: 2)
+
                     .accessibilityHidden(true)
 
                     Spacer(minLength: 0)
@@ -5525,20 +5554,20 @@ private struct PPProWorkspaceBand: View {
                     Text(capability.title)
                         .font(PPProType.bold(isPad ? 15 : 13, relativeTo: .subheadline))
                         .foregroundStyle(palette.text)
-                        .lineLimit(2)
+                        .lineLimit(nil)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !capability.subtitle.isEmpty {
                         Text(capability.subtitle)
-                            .font(PPProType.regular(isPad ? 11 : 10, relativeTo: .caption2))
+                            .font(PPProType.regular(12, relativeTo: .caption))
                             .foregroundStyle(palette.secondary)
-                            .lineLimit(isPad ? 3 : 1)
+                            .lineLimit(nil)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text(localized("PulseCommand_CapabilityReady", alter: isRTL ? "جاهز للعمل" : "Operational"))
-                            .font(PPProType.regular(isPad ? 11 : 10, relativeTo: .caption2))
+                            .font(PPProType.regular(12, relativeTo: .caption))
                             .foregroundStyle(palette.secondary.opacity(0.75))
                             .lineLimit(1)
                     }
@@ -5554,7 +5583,7 @@ private struct PPProWorkspaceBand: View {
                 RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.8)
             )
-            .shadow(color: palette.shadow, radius: 4, x: 0, y: 2)
+
             .opacity(isDisabled ? 0.48 : 1)
         }
         .buttonStyle(PPProCommandPressStyle())
@@ -5744,70 +5773,71 @@ private struct PPProSubscriptionHomeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // The whole summary is one selection control. Secondary actions are
-            // siblings, so neither touch nor VoiceOver has nested buttons.
-            Button { onRoute(summary.actionRoute) } label: {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(summary.title)
-                                .font(PPProType.medium(15, relativeTo: .subheadline))
-                                .foregroundStyle(palette.secondary)
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                if summary.isLoading { ProgressView().tint(palette.accentText) }
-                                Text(summary.status)
-                                    .font(PPProType.bold(summary.subscriptionCount > 0 ? 30 : 22, relativeTo: .title2))
-                                    .foregroundStyle(palette.text)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: summary.symbolName)
-                            .font(.system(size: 23, weight: .medium))
-                            .foregroundStyle(palette.accentText)
-                            .frame(width: 48, height: 48)
-                            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 16))
-                            .accessibilityHidden(true)
-                    }
-                    if !summary.message.isEmpty {
-                        Text(summary.message)
-                            .font(PPProType.regular(16, relativeTo: .body))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: summary.actionRoute == "__retrySubscription" ? "exclamationmark.shield" : summary.symbolName)
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(palette.accentText)
+                        .frame(width: 46, height: 46)
+                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 13))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(summary.title)
+                            .font(PPProType.medium(13, relativeTo: .caption))
                             .foregroundStyle(palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if summary.subscriptionCount > 0 {
-                        if sizeCategory.isAccessibilityCategory || visibleMetricCount > 3 {
-                            VStack(alignment: .leading, spacing: 10) { metrics }
-                        } else {
-                            HStack(alignment: .top, spacing: 16) { metrics }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if summary.isLoading { ProgressView().tint(palette.accentText) }
+                            Text(summary.status)
+                                .font(PPProType.bold(19, relativeTo: .headline))
+                                .foregroundStyle(palette.text)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    if !summary.detail.isEmpty {
-                        Text(summary.detail)
-                            .font(PPProType.medium(14, relativeTo: .subheadline))
-                            .foregroundStyle(palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 10) {
-                        Text(summary.actionTitle)
-                            .font(PPProType.bold(16, relativeTo: .headline))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Image(systemName: layoutDirection == .rightToLeft ? "arrow.left" : "arrow.right")
-                            .font(.system(size: 15, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(palette.accentText)
-                    .frame(minHeight: 44)
+                    Spacer(minLength: 0)
                 }
-                .padding(sizeCategory.isAccessibilityCategory ? 18 : 22)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                if !summary.message.isEmpty {
+                    Text(summary.message)
+                        .font(PPProType.regular(14, relativeTo: .body))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if summary.subscriptionCount > 0 {
+                    if sizeCategory.isAccessibilityCategory || visibleMetricCount > 3 {
+                        VStack(alignment: .leading, spacing: 10) { metrics }
+                    } else {
+                        HStack(alignment: .top, spacing: 12) { metrics }
+                    }
+                }
+                if !summary.detail.isEmpty {
+                    Text(summary.detail)
+                        .font(PPProType.medium(13, relativeTo: .subheadline))
+                        .foregroundStyle(palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.accentSoft.opacity(0.60), in: RoundedRectangle(cornerRadius: 12))
+                }
+                Button { onRoute(summary.actionRoute) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: summary.actionRoute == "__retrySubscription" ? "arrow.clockwise" : "rectangle.stack")
+                            .accessibilityHidden(true)
+                        Text(summary.actionTitle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: layoutDirection == .rightToLeft ? "arrow.left" : "arrow.right").accessibilityHidden(true)
+                    }
+                    .font(PPProType.bold(14, relativeTo: .headline))
+                    .foregroundStyle(palette.accentText)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .disabled(summary.isLoading)
+                .accessibilityIdentifier("pro.home.subscription.manage")
             }
-            .buttonStyle(PPProHomeControlStyle())
-            .disabled(summary.isLoading)
-            .accessibilityHint(Language.get("ProSubscriptions_ChooseHint", alter: nil))
-            .accessibilityIdentifier("pro.home.subscription.manage")
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if summary.pendingCount > 0 || !summary.additionalActionTitle.isEmpty {
                 Rectangle().fill(palette.hairline).frame(height: 1).padding(.horizontal, 22)
@@ -5880,11 +5910,25 @@ struct PPProPulseView: View {
     var onLogout: (() -> Void)? = nil
     var onChangePhoto: (() -> Void)? = nil
 
+    var onAccountRoster: (() -> [String: Any])? = nil
+    var onSwitchAccount: ((String, String) -> Void)? = nil
+    var onAddAccount: ((String) -> Void)? = nil
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+
+    private enum AccountMenuAction {
+        case profile, photo, language, logout, addAccount
+        case switchAccount(String)
+    }
+    @State private var accountMenuPresented = false
+    @State private var accountMenuActiveUID = ""
+    @State private var accountMenuRoster: [[String: String]] = []
+    @State private var accountMenuSwitcherEnabled = false
+    @State private var pendingAccountMenuAction: AccountMenuAction?
 
     @State private var appeared = false
     @State private var isOnScreen = false
@@ -6020,11 +6064,6 @@ struct PPProPulseView: View {
             reconcileDriverHomeStore()
             appeared = true
             syncRootTabBarBadges()
-            if allowsWorkspaceMotion {
-                withAnimation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true)) {
-                    navBarSeparatorShimmer = true
-                }
-            }
             guard !bootStalled else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootPatience) {
                 bootStalled = true
@@ -6041,6 +6080,12 @@ struct PPProPulseView: View {
         .onChange(of: hasDeliveryCapability) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: driverWorkspaceRoute) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in reconcileDriverHomeStore() }
+        .onChange(of: PPProSessionCoordinator.shared().activeUID) { _, currentUID in
+            if accountMenuPresented, currentUID != accountMenuActiveUID {
+                pendingAccountMenuAction = nil
+                accountMenuPresented = false
+            }
+        }
         .transaction { transaction in
             if reduceMotion || !isOnScreen || scenePhase != .active {
                 transaction.animation = nil
@@ -6065,7 +6110,7 @@ struct PPProPulseView: View {
 
     private var phoneContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: PPProPulseRhythm.spineGap) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 commandBar
                     .padding(.horizontal, PPProPulseRhythm.screenMargin)
 
@@ -6219,55 +6264,190 @@ struct PPProPulseView: View {
     }
 
     private var avatarMenu: some View {
-        Menu {
-            Button {
-                onProfile()
-            } label: {
-                Label(
-                    localized("PulseCommand_Action_Profile", alter: isRTL ? "الملف الشخصي والإعدادات" : "Profile & Settings"),
-                    systemImage: "person.crop.circle"
-                )
-            }
-
-            if let onChangePhoto = onChangePhoto {
-                Button {
-                    onChangePhoto()
-                } label: {
-                    Label(
-                        localized("PulseCommand_Action_ChangePhoto", alter: isRTL ? "تغيير الصورة الشخصية" : "Change Profile Photo"),
-                        systemImage: "camera"
-                    )
-                }
-            }
-
-            if let onLanguage = onLanguage {
-                Button {
-                    onLanguage()
-                } label: {
-                    Label(
-                        localized("PulseCommand_Action_Language", alter: isRTL ? "تغيير لغة التطبيق" : "Change App Language"),
-                        systemImage: "globe"
-                    )
-                }
-            }
-
-            Divider()
-
-            if let onLogout = onLogout {
-                Button(role: .destructive) {
-                    onLogout()
-                } label: {
-                    Label(
-                        localized("Logout", alter: isRTL ? "تسجيل الخروج" : "Log Out"),
-                        systemImage: "rectangle.portrait.and.arrow.right"
-                    )
-                }
-            }
+        Button {
+            guard !accountMenuPresented else { return }
+            let state = onAccountRoster?() ?? [:]
+            accountMenuActiveUID = PPProSessionCoordinator.shared().activeUID ?? ""
+            accountMenuSwitcherEnabled = (state["enabled"] as? Bool == true)
+                && (state["activeUID"] as? String == accountMenuActiveUID)
+                && !accountMenuActiveUID.isEmpty
+            accountMenuRoster = accountMenuSwitcherEnabled ? (state["accounts"] as? [[String: String]] ?? []) : []
+            pendingAccountMenuAction = nil
+            accountMenuPresented = true
         } label: {
             avatarContainer
         }
+        .buttonStyle(PPProCommandPressStyle())
         .accessibilityLabel(localized("ProHome_AccountOptions"))
         .accessibilityValue(snapshot.displayName)
+        .accessibilityIdentifier("pro.home.accountMenu")
+        .sheet(isPresented: $accountMenuPresented, onDismiss: performAccountMenuAction) {
+            sovereignAccountMenu
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationContentInteraction(.scrolls)
+                .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
+        }
+    }
+
+    private var sovereignAccountMenu: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .center, spacing: 12) {
+                    PPProAvatarView(urlString: snapshot.avatarURLString, fallback: avatarInitials)
+                        .frame(width: 52, height: 52)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(localized("ProHome_AccountOptions"))
+                            .font(PPProType.medium(14, relativeTo: .subheadline))
+                            .foregroundStyle(palette.secondary)
+                        Text(snapshot.displayName.isEmpty ? localized("PulseCommand_BrandName") : snapshot.displayName)
+                            .font(PPProType.bold(24, relativeTo: .title2))
+                            .foregroundStyle(palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    Spacer(minLength: 0)
+                    Button { accountMenuPresented = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.text)
+                            .frame(width: 44, height: 44)
+                            .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localized("ProHome_AccountMenu_Close"))
+                }
+                .padding(16)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 22))
+
+                if accountMenuSwitcherEnabled {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(localized("ProHome_AccountMenu_Switch"))
+                            .font(PPProType.bold(19, relativeTo: .headline))
+                            .foregroundStyle(palette.text)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(accountMenuRoster, id: \.self) { account in
+                            if let uid = account["uid"], let label = account["label"], !uid.isEmpty, !label.isEmpty {
+                                let isCurrent = uid == accountMenuActiveUID
+                                let isReady = ["active", "available"].contains(account["sessionStatus"] ?? "")
+                                accountMenuRow(
+                                    title: label,
+                                    subtitle: localized(isCurrent ? "ProIdentityCurrentAccountBadge" : (isReady ? "ProIdentityStatusActive" : "ProIdentityStatusReauth")),
+                                    symbol: isCurrent ? "checkmark.seal" : "person.crop.circle",
+                                    trailing: isCurrent ? "checkmark" : "chevron.forward",
+                                    accent: isCurrent,
+                                    enabled: !isCurrent && onSwitchAccount != nil,
+                                    identifier: "pro.home.accountMenu.switch"
+                                ) { chooseAccountMenuAction(.switchAccount(uid)) }
+                            }
+                        }
+                        if onAddAccount != nil {
+                            accountMenuRow(title: localized("ProIdentityAddAccountTitle"), symbol: "person.badge.plus",
+                                           accent: true, identifier: "pro.home.accountMenu.add") {
+                                chooseAccountMenuAction(.addAccount)
+                            }
+                        }
+                    }
+                }
+
+                VStack(spacing: 4) {
+                    accountMenuRow(title: localized("PulseCommand_Action_Profile"), symbol: "person.crop.circle", identifier: "pro.home.accountMenu.profile") {
+                        chooseAccountMenuAction(.profile)
+                    }
+                    if onChangePhoto != nil {
+                        accountMenuRow(title: localized("PulseCommand_Action_ChangePhoto"), symbol: "camera", identifier: "pro.home.accountMenu.photo") {
+                            chooseAccountMenuAction(.photo)
+                        }
+                    }
+                    if onLanguage != nil {
+                        accountMenuRow(title: localized("PulseCommand_Action_Language"), symbol: "globe", identifier: "pro.home.accountMenu.language") {
+                            chooseAccountMenuAction(.language)
+                        }
+                    }
+                }
+                if onLogout != nil {
+                    accountMenuRow(title: localized("Logout"), symbol: "rectangle.portrait.and.arrow.right",
+                                   destructive: true, identifier: "pro.home.accountMenu.logout") {
+                        chooseAccountMenuAction(.logout)
+                    }
+                }
+            }
+            .padding(20)
+            .padding(.top, 12)
+        }
+        .background(palette.canvas.ignoresSafeArea())
+    }
+
+    private func accountMenuRow(title: String, subtitle: String? = nil, symbol: String,
+                                trailing: String = "chevron.forward", accent: Bool = false,
+                                destructive: Bool = false, enabled: Bool = true, identifier: String,
+                                action: @escaping () -> Void) -> some View {
+        let tint: Color = destructive ? Color(uiColor: .ppError) : palette.accentText
+        return Button(role: destructive ? .destructive : nil, action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 42, height: 42)
+                    .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(PPProType.bold(17, relativeTo: .body))
+                        .foregroundStyle(destructive ? tint : palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(PPProType.medium(13, relativeTo: .footnote))
+                            .foregroundStyle(palette.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: trailing)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(accent ? palette.accentSoft : palette.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(palette.hairline, lineWidth: 0.7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PPProCommandPressStyle())
+        .disabled(!enabled)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func chooseAccountMenuAction(_ action: AccountMenuAction) {
+        guard accountMenuPresented, pendingAccountMenuAction == nil else { return }
+        pendingAccountMenuAction = action
+        accountMenuPresented = false
+    }
+
+    private func performAccountMenuAction() {
+        let action = pendingAccountMenuAction
+        let expectedUID = accountMenuActiveUID
+        let switcherEnabled = accountMenuSwitcherEnabled
+        pendingAccountMenuAction = nil
+        accountMenuRoster = []
+        accountMenuActiveUID = ""
+        accountMenuSwitcherEnabled = false
+        guard let action, !expectedUID.isEmpty,
+              PPProSessionCoordinator.shared().activeUID == expectedUID else { return }
+        switch action {
+        case .profile: onProfile()
+        case .photo: onChangePhoto?()
+        case .language: onLanguage?()
+        case .logout: onLogout?()
+        case .switchAccount(let uid):
+            guard switcherEnabled, uid != expectedUID else { return }
+            onSwitchAccount?(uid, expectedUID)
+        case .addAccount:
+            guard switcherEnabled else { return }
+            onAddAccount?(expectedUID)
+        }
     }
 
     private var avatarContainer: some View {
@@ -6292,6 +6472,7 @@ struct PPProPulseView: View {
                     Image(systemName: "globe")
                         .font(.system(size: 18, weight: .medium))
                         .frame(minWidth: 44, minHeight: 44)
+                        .background(palette.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(localized("PulseCommand_Action_Language"))
@@ -6300,6 +6481,7 @@ struct PPProPulseView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 18, weight: .medium))
                     .frame(minWidth: 44, minHeight: 44)
+                    .background(palette.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(localized("Settings"))
@@ -6343,27 +6525,18 @@ struct PPProPulseView: View {
     }
 
     private var commandBar: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        avatarMenu
-                        Spacer(minLength: 12)
-                        headerActionCluster
-                    }
-                    accountIdentity
-                }
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    avatarMenu
-                    accountIdentity
-                    headerActionCluster
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                avatarMenu
+                Spacer(minLength: 4)
+                headerActionCluster
             }
-
-            navBarSeparator
+            accountIdentity
         }
-        .padding(.vertical, 6)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(palette.hairline, lineWidth: 0.8))
         .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
     }
 
@@ -6509,7 +6682,7 @@ struct PPProPulseView: View {
             } else if snapshot.isOperationalLoading {
                 streamingState
                     .transition(.opacity)
-            } else if scope.hasCapabilities {
+            } else if scope.hasCapabilities && !snapshot.isOperationalDegraded {
                 allClearNotice
                     .transition(.opacity)
             }
@@ -6605,7 +6778,6 @@ struct PPProPulseView: View {
                     Text(localized("PulseCommand_DegradedSubtitle"))
                         .font(PPProType.regular(11, relativeTo: .caption))
                         .foregroundStyle(palette.secondary)
-                        .lineLimit(isAccessibilitySize ? 6 : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)

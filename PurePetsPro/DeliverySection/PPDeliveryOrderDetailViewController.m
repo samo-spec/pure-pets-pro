@@ -18,10 +18,10 @@
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
 
-static CGFloat const kCardCornerRadius  = 24.0;
+static CGFloat const kCardCornerRadius  = 16.0;
 static CGFloat const kCardPadding       = 16.0;
-static CGFloat const kSectionSpacing    = 16.0;
-static CGFloat const kContentPadding    = 20.0;
+static CGFloat const kSectionSpacing    = 12.0;
+static CGFloat const kContentPadding    = 16.0;
 static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL20262214";
 
 @interface PPDeliveryOrderDetailViewController () <CLLocationManagerDelegate>
@@ -35,6 +35,7 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 @property (nonatomic, strong) MKMapView *deliveryMapView;
 @property (nonatomic, strong) UILabel *deliveryDistanceLabel;
 @property (nonatomic, strong) UITextView *notesTextView;
+@property (nonatomic, copy) NSString *lastRenderedNotes;
 @property (nonatomic, strong) UIButton   *actionButton;
 @property (nonatomic, strong) UIButton   *reportIssueButton;
 
@@ -234,9 +235,11 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     _scrollView = [[UIScrollView alloc] init];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.alwaysBounceVertical = YES;
+    _scrollView.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    _scrollView.contentInset = UIEdgeInsetsMake(0, 0, 140, 0);
-    _scrollView.scrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 140, 0);
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    _scrollView.contentInset = UIEdgeInsetsMake(0, 0, 12, 0);
+    _scrollView.scrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 12, 0);
     [self.view addSubview:_scrollView];
 
     _stackView = [[UIStackView alloc] init];
@@ -250,13 +253,13 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [_scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
 
-        [_stackView.topAnchor constraintEqualToAnchor:_scrollView.topAnchor constant:kContentPadding],
-        [_stackView.leadingAnchor constraintEqualToAnchor:_scrollView.leadingAnchor constant:kContentPadding],
-        [_stackView.trailingAnchor constraintEqualToAnchor:_scrollView.trailingAnchor constant:-kContentPadding],
-        [_stackView.bottomAnchor constraintEqualToAnchor:_scrollView.bottomAnchor constant:-kContentPadding],
-        [_stackView.widthAnchor constraintEqualToAnchor:_scrollView.widthAnchor constant:-2 * kContentPadding],
+        [_stackView.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor constant:kContentPadding],
+        [_stackView.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor constant:kContentPadding],
+        [_stackView.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor constant:-kContentPadding],
+        [_stackView.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor constant:-kContentPadding],
+        [_stackView.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor constant:-2 * kContentPadding],
     ]];
 }
 
@@ -276,12 +279,12 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     }
 
     [self addHeroHeader];
+    [self addTimelineSection];
+    [self addPaymentSection];
+    [self addOrderItemsSection];
     [self addCustomerInfoSection];
     [self addDeliveryLocationSection];
     [self addMarketplaceProviderSection];
-    [self addOrderItemsSection];
-    [self addPaymentSection];
-    [self addTimelineSection];
     [self addDeliveryNotesSection];
     [self setupFloatingActionBar];
 }
@@ -290,6 +293,8 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     // Remove floating bar so buildSections can re-create it
     [_floatingActionBar removeFromSuperview];
     _floatingActionBar = nil;
+    self.actionButton = nil;
+    self.reportIssueButton = nil;
     [self buildSections];
 }
 
@@ -302,36 +307,11 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     card.layer.cornerRadius = kCardCornerRadius;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.shadowColor = AppShadowColor.CGColor;
-    card.layer.shadowOpacity = 0.06;
+    card.layer.shadowOpacity = 0;
     card.layer.shadowOffset = CGSizeMake(0, 6);
     card.layer.shadowRadius = 16;
-    card.layer.borderWidth = 0.5;
+    card.layer.borderWidth = 0;
     card.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-
-    // Inner container for clipping the accent stripe
-    UIView *innerClip = [[UIView alloc] init];
-    innerClip.translatesAutoresizingMaskIntoConstraints = NO;
-    innerClip.clipsToBounds = YES;
-    innerClip.layer.cornerRadius = kCardCornerRadius;
-    innerClip.layer.cornerCurve = kCACornerCurveContinuous;
-    innerClip.userInteractionEnabled = NO;
-    [card addSubview:innerClip];
-
-    // Left accent stripe (inside inner clip so it doesn't poke out)
-    UIView *stripe = [[UIView alloc] init];
-    stripe.translatesAutoresizingMaskIntoConstraints = NO;
-    stripe.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.25];
-    [innerClip addSubview:stripe];
-    [NSLayoutConstraint activateConstraints:@[
-        [innerClip.topAnchor constraintEqualToAnchor:card.topAnchor],
-        [innerClip.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-        [innerClip.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [innerClip.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
-        [stripe.leadingAnchor constraintEqualToAnchor:innerClip.leadingAnchor],
-        [stripe.topAnchor constraintEqualToAnchor:innerClip.topAnchor constant:16],
-        [stripe.bottomAnchor constraintEqualToAnchor:innerClip.bottomAnchor constant:-16],
-        [stripe.widthAnchor constraintEqualToConstant:4],
-    ]];
 
     if (builder) builder(card);
     return card;
@@ -356,9 +336,12 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
     UILabel *lbl = [[UILabel alloc] init];
     lbl.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl.font = PPFontBold(12);
-    lbl.textColor = AppPrimaryClr;
-    lbl.text = [text uppercaseString];
+    lbl.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline] scaledFontForFont:PPFontBold(16)];
+    lbl.adjustsFontForContentSizeCategory = YES;
+    lbl.accessibilityTraits |= UIAccessibilityTraitHeader;
+    lbl.numberOfLines = 0;
+    lbl.textColor = PrimaryTextClr;
+    lbl.text = text;
     [row addArrangedSubview:lbl];
 
     return row;
@@ -383,7 +366,8 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
     UILabel *lbl = [[UILabel alloc] init];
     lbl.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl.font = font;
+    lbl.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
+    lbl.adjustsFontForContentSizeCategory = YES;
     lbl.textColor = textColor;
     lbl.text = text;
     lbl.numberOfLines = 0;
@@ -395,7 +379,8 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 - (UILabel *)valueLabel:(NSString *)text font:(UIFont *)font color:(UIColor *)color {
     UILabel *lbl = [[UILabel alloc] init];
     lbl.translatesAutoresizingMaskIntoConstraints = NO;
-    lbl.font = font;
+    lbl.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
+    lbl.adjustsFontForContentSizeCategory = YES;
     lbl.textColor = color;
     lbl.text = text;
     lbl.numberOfLines = 0;
@@ -405,182 +390,40 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 #pragma mark - Hero Header
 
 - (void)addHeroHeader {
-    UIColor *statusColor = [self colorForStatus:self.order.deliveryStatus];
-
-    UIView *header = [[UIView alloc] init];
-    header.translatesAutoresizingMaskIntoConstraints = NO;
-    header.layer.cornerRadius = kCardCornerRadius;
-    header.layer.cornerCurve = kCACornerCurveContinuous;
-    header.clipsToBounds = YES;
+    UIView *header = [UIView new];
     header.backgroundColor = AppForgroundColr;
-
-    // Shadow (applied on a wrapper since clipsToBounds clips shadows)
-    UIView *shadowHost = [[UIView alloc] init];
-    shadowHost.translatesAutoresizingMaskIntoConstraints = NO;
-    shadowHost.backgroundColor = UIColor.clearColor;
-    shadowHost.layer.cornerRadius = kCardCornerRadius;
-    shadowHost.layer.cornerCurve = kCACornerCurveContinuous;
-    shadowHost.layer.shadowColor = AppShadowColor.CGColor;
-    shadowHost.layer.shadowOpacity = 0.06;
-    shadowHost.layer.shadowOffset = CGSizeMake(0, 6);
-    shadowHost.layer.shadowRadius = 16;
-    [shadowHost addSubview:header];
-
-    // Subtle border matching cell pattern
-    header.layer.borderWidth = 0.5;
-    header.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-
-    // Left accent stripe — status-colored vertical bar (like cell)
-    UIView *accentStripe = [[UIView alloc] init];
-    accentStripe.translatesAutoresizingMaskIntoConstraints = NO;
-    accentStripe.backgroundColor = statusColor;
-    accentStripe.layer.cornerRadius = 2;
-    accentStripe.clipsToBounds = YES;
-    [header addSubview:accentStripe];
-
-    // Decorative floating orbs — status tinted
-    CGFloat orbInfo[][4] = { {50, -10, 10, 0.07}, {35, 200, 5, 0.05}, {25, 120, 120, 0.06} };
-    for (int i = 0; i < 3; i++) {
-        UIView *orb = [[UIView alloc] init];
-        orb.translatesAutoresizingMaskIntoConstraints = NO;
-        CGFloat sz = orbInfo[i][0];
-        orb.backgroundColor = [statusColor colorWithAlphaComponent:orbInfo[i][3]];
-        orb.layer.cornerRadius = sz / 2.0;
-        [header addSubview:orb];
-        [NSLayoutConstraint activateConstraints:@[
-            [orb.widthAnchor constraintEqualToConstant:sz],
-            [orb.heightAnchor constraintEqualToConstant:sz],
-            [orb.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:orbInfo[i][1]],
-            [orb.topAnchor constraintEqualToAnchor:header.topAnchor constant:orbInfo[i][2]],
-        ]];
-    }
-
+    header.layer.cornerRadius = 16;
+    header.layer.cornerCurve = kCACornerCurveContinuous;
     UIStackView *stack = [[UIStackView alloc] init];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 6;
+    stack.spacing = 5;
     [header addSubview:stack];
-
-    // Order number large
-    UILabel *orderNum = [self valueLabel:[NSString stringWithFormat:kLang(@"OrderNumber"), [self.order bestOrderNumber]]
-                                    font:PPFontBold(24)
-                                   color:PrimaryTextClr];
+    [stack addArrangedSubview:[self valueLabel:kLang(@"OrderDetails") font:PPFontMedium(12) color:SeconderyTextClr]];
+    NSString *reference = [self.order bestOrderNumber];
+    UILabel *orderNum = [self valueLabel:reference.length ? reference : @"—" font:PPFontBold(24) color:PrimaryTextClr];
+    orderNum.accessibilityTraits |= UIAccessibilityTraitHeader;
+    orderNum.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    orderNum.textAlignment = [Language alignmentForCurrentLanguage];
     [stack addArrangedSubview:orderNum];
-
-    // Customer name
-    UILabel *name = [self valueLabel:self.order.customerName.length ? self.order.customerName : @"—"
-                                font:PPFontMedium(15)
-                               color:SeconderyTextClr];
-    [stack addArrangedSubview:name];
-
-    // Order date (if available)
     if (self.order.createdAt) {
-        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.locale = [NSLocale localeWithLocaleIdentifier:Language.isRTL ? @"ar" : @"en"];
         df.dateStyle = NSDateFormatterMediumStyle;
         df.timeStyle = NSDateFormatterShortStyle;
-        UILabel *dateLbl = [self valueLabel:[df stringFromDate:self.order.createdAt]
-                                       font:PPFontRegular(12)
-                                      color:[SeconderyTextClr colorWithAlphaComponent:0.7]];
-        [stack addArrangedSubview:dateLbl];
+        [stack addArrangedSubview:[self valueLabel:[df stringFromDate:self.order.createdAt] font:PPFontRegular(12) color:SeconderyTextClr]];
     }
-
-    // Status pill — translucent semantic color bg, colored text (like cell)
-    UIView *pillContainer = [[UIView alloc] init];
-    pillContainer.translatesAutoresizingMaskIntoConstraints = NO;
-
-    UIView *pill = [[UIView alloc] init];
-    pill.translatesAutoresizingMaskIntoConstraints = NO;
-    pill.backgroundColor = [statusColor colorWithAlphaComponent:0.15];
-    pill.layer.cornerRadius = 12;
-    pill.layer.cornerCurve = kCACornerCurveContinuous;
-    [pillContainer addSubview:pill];
-
-    UILabel *pillLabel = [[UILabel alloc] init];
-    pillLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    pillLabel.font = PPFontBold(11);
-    pillLabel.textColor = statusColor;
-    pillLabel.text = [self.order displayStatus];
-    [pill addSubview:pillLabel];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [pill.leadingAnchor constraintEqualToAnchor:pillContainer.leadingAnchor],
-        [pill.topAnchor constraintEqualToAnchor:pillContainer.topAnchor],
-        [pill.bottomAnchor constraintEqualToAnchor:pillContainer.bottomAnchor],
-        [pill.heightAnchor constraintEqualToConstant:24],
-        [pillLabel.topAnchor constraintEqualToAnchor:pill.topAnchor constant:4],
-        [pillLabel.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor constant:-4],
-        [pillLabel.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:12],
-        [pillLabel.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-12],
-    ]];
-
-    [stack addArrangedSubview:pillContainer];
-
-    // Branch badge — if branch is set
-    NSString *branchDisplay = (self.order.branchName.length > 0) ? self.order.branchName : self.order.branchID;
-    if (branchDisplay.length > 0) {
-        UIView *branchContainer = [[UIView alloc] init];
-        branchContainer.translatesAutoresizingMaskIntoConstraints = NO;
-
-        UIView *branchPill = [[UIView alloc] init];
-        branchPill.translatesAutoresizingMaskIntoConstraints = NO;
-        branchPill.backgroundColor = [[UIColor ppWarning] colorWithAlphaComponent:0.15];
-        branchPill.layer.cornerRadius = 12;
-        branchPill.layer.cornerCurve = kCACornerCurveContinuous;
-        [branchContainer addSubview:branchPill];
-
-        UIImageView *branchIcon = [[UIImageView alloc] init];
-        branchIcon.translatesAutoresizingMaskIntoConstraints = NO;
-        branchIcon.contentMode = UIViewContentModeScaleAspectFit;
-        branchIcon.tintColor = [UIColor ppWarning];
-        UIImageSymbolConfiguration *branchIconCfg = [UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold];
-        branchIcon.image = [[UIImage systemImageNamed:@"building.2.fill"] imageWithConfiguration:branchIconCfg];
-        [branchPill addSubview:branchIcon];
-
-        UILabel *branchPillLabel = [[UILabel alloc] init];
-        branchPillLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        branchPillLabel.font = PPFontBold(11);
-        branchPillLabel.textColor = [UIColor ppWarning];
-        branchPillLabel.text = [NSString stringWithFormat:@"%@: %@", kLang(@"Branch"), branchDisplay];
-        [branchPill addSubview:branchPillLabel];
-
-        [NSLayoutConstraint activateConstraints:@[
-            [branchPill.leadingAnchor constraintEqualToAnchor:branchContainer.leadingAnchor],
-            [branchPill.topAnchor constraintEqualToAnchor:branchContainer.topAnchor],
-            [branchPill.bottomAnchor constraintEqualToAnchor:branchContainer.bottomAnchor],
-            [branchPill.heightAnchor constraintEqualToConstant:24],
-            [branchIcon.leadingAnchor constraintEqualToAnchor:branchPill.leadingAnchor constant:10],
-            [branchIcon.centerYAnchor constraintEqualToAnchor:branchPill.centerYAnchor],
-            [branchIcon.widthAnchor constraintEqualToConstant:14],
-            [branchIcon.heightAnchor constraintEqualToConstant:14],
-            [branchPillLabel.leadingAnchor constraintEqualToAnchor:branchIcon.trailingAnchor constant:4],
-            [branchPillLabel.centerYAnchor constraintEqualToAnchor:branchPill.centerYAnchor],
-            [branchPillLabel.trailingAnchor constraintEqualToAnchor:branchPill.trailingAnchor constant:-12],
-        ]];
-
-        [stack addArrangedSubview:branchContainer];
+    NSString *branch = self.order.branchName.length ? self.order.branchName : self.order.branchID;
+    if (branch.length) {
+        [stack addArrangedSubview:[self infoRowWithIcon:@"building.2" iconColor:AppPrimaryClr text:branch font:PPFontMedium(13) textColor:PrimaryTextClr]];
     }
-
     [NSLayoutConstraint activateConstraints:@[
-        // Header pinned inside shadow host
-        [header.topAnchor constraintEqualToAnchor:shadowHost.topAnchor],
-        [header.leadingAnchor constraintEqualToAnchor:shadowHost.leadingAnchor],
-        [header.trailingAnchor constraintEqualToAnchor:shadowHost.trailingAnchor],
-        [header.bottomAnchor constraintEqualToAnchor:shadowHost.bottomAnchor],
-
-        // Left accent stripe
-        [accentStripe.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
-        [accentStripe.topAnchor constraintEqualToAnchor:header.topAnchor constant:16],
-        [accentStripe.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-16],
-        [accentStripe.widthAnchor constraintEqualToConstant:4],
-
-        // Content stack — offset for accent stripe
-        [stack.topAnchor constraintEqualToAnchor:header.topAnchor constant:kCardPadding + 6],
-        [stack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:kCardPadding + 6],
-        [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-kCardPadding],
-        [stack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-kCardPadding - 4],
+        [stack.topAnchor constraintEqualToAnchor:header.topAnchor constant:14],
+        [stack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [stack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-14]
     ]];
-
-    [self.stackView addArrangedSubview:shadowHost];
+    [self.stackView addArrangedSubview:header];
 }
 
 #pragma mark - Customer Info Section
@@ -621,12 +464,6 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [stack addArrangedSubview:nameLabel];
         [stack setCustomSpacing:3 afterView:nameLabel];
 
-        UILabel *orderRef = [weakSelf valueLabel:[NSString stringWithFormat:kLang(@"OrderNumber"), [order bestOrderNumber]]
-                                            font:PPFontRegular(13)
-                                           color:[SeconderyTextClr colorWithAlphaComponent:0.7]];
-        [stack addArrangedSubview:orderRef];
-        [stack setCustomSpacing:16 afterView:orderRef];
-
         // ── Separator ──
         UIView *sep1 = [[UIView alloc] init];
         sep1.translatesAutoresizingMaskIntoConstraints = NO;
@@ -666,7 +503,7 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
             UIStackView *actionRow = [[UIStackView alloc] init];
             actionRow.translatesAutoresizingMaskIntoConstraints = NO;
-            actionRow.axis = UILayoutConstraintAxisHorizontal;
+            actionRow.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
             actionRow.spacing = 10;
             actionRow.distribution = UIStackViewDistributionFillEqually;
             [stack addArrangedSubview:actionRow];
@@ -731,6 +568,8 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     btn.layer.cornerCurve = kCACornerCurveContinuous;
     btn.tintColor = color;
     btn.titleLabel.font = PPFontBold(12);
+    btn.titleLabel.numberOfLines = 0;
+    btn.titleLabel.adjustsFontForContentSizeCategory = YES;
     [btn setTitle:title forState:UIControlStateNormal];
     if (iconName.length) {
         UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
@@ -739,7 +578,7 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
     }
     btn.contentEdgeInsets = UIEdgeInsetsMake(10, 8, 10, 8);
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [btn.heightAnchor constraintEqualToConstant:46].active = YES;
+    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:46].active = YES;
     return btn;
 }
 
@@ -1290,68 +1129,44 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
 - (UIView *)createItemRow:(PPDeliveryOrderItem *)item {
     UIStackView *row = [[UIStackView alloc] init];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.spacing = 10;
-    row.alignment = UIStackViewAlignmentCenter;
-
-    // Spacing
-    UIView *rowPadding = [[UIView alloc] init];
-    rowPadding.translatesAutoresizingMaskIntoConstraints = NO;
-    [row addArrangedSubview:rowPadding];
-    [rowPadding.widthAnchor constraintEqualToConstant:0].active = YES;
-
-    // Quantity badge — filled circle
-    UILabel *qty = [[UILabel alloc] init];
-    qty.translatesAutoresizingMaskIntoConstraints = NO;
-    qty.font = PPFontBold(11);
-    qty.textColor = UIColor.whiteColor;
-    qty.backgroundColor = AppPrimaryClr;
-    qty.textAlignment = NSTextAlignmentCenter;
-    qty.layer.cornerRadius = 13;
-    qty.clipsToBounds = YES;
-    qty.text = [NSString stringWithFormat:@"%ld", (long)item.quantity];
-    [qty.widthAnchor constraintEqualToConstant:26].active = YES;
-    [qty.heightAnchor constraintEqualToConstant:26].active = YES;
-    [row addArrangedSubview:qty];
-
-    // Name
-    UILabel *name = [[UILabel alloc] init];
-    name.translatesAutoresizingMaskIntoConstraints = NO;
-    name.font = PPFontMedium(14);
-    name.textColor = PrimaryTextClr;
-    name.text = item.name;
-    name.numberOfLines = 2;
-    [name setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [row addArrangedSubview:name];
-
-    // Price
-    NSNumberFormatter *fmt = [[NSNumberFormatter alloc] init];
-    fmt.numberStyle = NSNumberFormatterDecimalStyle;
+    row.axis = UILayoutConstraintAxisVertical;
+    row.spacing = 5;
+    row.layoutMargins = UIEdgeInsetsMake(8, 0, 8, 0);
+    row.layoutMarginsRelativeArrangement = YES;
+    [row addArrangedSubview:[self valueLabel:item.name ?: @"—" font:PPFontBold(15) color:PrimaryTextClr]];
+    if (item.variant.length) [row addArrangedSubview:[self valueLabel:item.variant font:PPFontRegular(12) color:SeconderyTextClr]];
+    NSNumberFormatter *fmt = [NSNumberFormatter new];
+    fmt.numberStyle = NSNumberFormatterCurrencyStyle;
+    fmt.currencyCode = self.order.currencyCode.length ? self.order.currencyCode : @"QAR";
     fmt.maximumFractionDigits = 2;
-    UILabel *price = [[UILabel alloc] init];
-    price.translatesAutoresizingMaskIntoConstraints = NO;
-    price.font = PPFontBold(13);
-    price.textColor = SeconderyTextClr;
-    price.text = [fmt stringFromNumber:@(item.price * item.quantity)];
-    [price setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [row addArrangedSubview:price];
-
-    // Row has vertical padding
-    UIView *wrapper = [[UIView alloc] init];
-    wrapper.translatesAutoresizingMaskIntoConstraints = NO;
-    [wrapper addSubview:row];
-    [NSLayoutConstraint activateConstraints:@[
-        [row.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:8],
-        [row.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor],
-        [row.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor],
-        [row.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-8],
-    ]];
-
-    return wrapper;
+    NSString *lineTotal = [fmt stringFromNumber:@(item.price * item.quantity)] ?: @"—";
+    NSString *quantity = [NSString stringWithFormat:kLang(@"SOV11_Item_Quantity"), (long)item.quantity];
+    [row addArrangedSubview:[self detailRow:quantity value:lineTotal bold:NO]];
+    return row;
 }
 
 #pragma mark - Payment Section
+
+static NSString *PPDeliveryDisplayPaymentStatus(PPDeliveryOrderModel *order, UIColor **color) {
+    NSString *state = order.paymentStatus.lowercaseString ?: @"";
+    if (order.fulfillmentVersion == 1 ? [order hasValidServerCashCollectionReceipt] : order.paymentCollectedAt != nil) {
+        *color = [UIColor ppSuccess];
+        return kLang(@"Deliv_PaymentCollected");
+    }
+    if ([state isEqualToString:@"paid"]) {
+        *color = [UIColor ppSuccess];
+        return kLang(@"Paid");
+    }
+    if ([state hasPrefix:@"pending"] || [state isEqualToString:@"unpaid"]) {
+        *color = [UIColor ppWarning];
+        return kLang(@"Deliv_PaymentPending");
+    }
+    *color = SeconderyTextClr;
+    if ([state isEqualToString:@"failed"] || [state isEqualToString:@"refunded"] || [state isEqualToString:@"cancelled"] || [state isEqualToString:@"canceled"]) {
+        return kLang([state isEqualToString:@"failed"] ? @"SOV11_Payment_Failed" : [state isEqualToString:@"refunded"] ? @"SOV11_Payment_Refunded" : @"SOV11_Payment_Cancelled");
+    }
+    return [Language isRTL] ? @"غير مؤكدة" : @"Unverified";
+}
 
 - (void)addPaymentSection {
     PPDeliveryOrderModel *order = self.order;
@@ -1375,9 +1190,12 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [stack addArrangedSubview:[self sectionTitleWithIcon:payIcon text:kLang(@"Deliv_PaymentDetails")]];
 
         // Total
-        [stack addArrangedSubview:[self detailRow:kLang(@"TotalAmount")
-                                            value:[order formattedTotal]
-                                             bold:YES]];
+        [stack addArrangedSubview:[self valueLabel:kLang(@"TotalAmount") font:PPFontMedium(13) color:SeconderyTextClr]];
+        [stack addArrangedSubview:[self valueLabel:[order formattedTotal] font:PPFontBold(29) color:PrimaryTextClr]];
+        UIView *divider = [UIView new];
+        divider.backgroundColor = [SeconderyTextClr colorWithAlphaComponent:0.12];
+        [divider.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES;
+        [stack addArrangedSubview:divider];
 
         // The order-level fee is informational; it must not be added again
         // to the total or charged again during cash collection.
@@ -1399,19 +1217,8 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [stack addArrangedSubview:[self detailRow:kLang(@"PaymentMethod") value:methodDisplay bold:NO]];
 
         // Payment status with semantic indicator
-        NSString *payDisplay;
-        UIColor *payStatusColor;
-        if ([order.paymentStatus.lowercaseString containsString:@"pending"]) {
-            payDisplay = kLang(@"Deliv_PaymentPending");
-            payStatusColor = [UIColor ppWarning];
-        } else {
-            payDisplay = kLang(@"Paid");
-            payStatusColor = [UIColor ppSuccess];
-        }
-        if (order.paymentCollectedAt) {
-            payDisplay = kLang(@"Deliv_PaymentCollected");
-            payStatusColor = [UIColor ppQuickActionServices];
-        }
+        UIColor *payStatusColor = nil;
+        NSString *payDisplay = PPDeliveryDisplayPaymentStatus(order, &payStatusColor);
 
         UIView *statusRow = [self detailRowWithStatusDot:kLang(@"PaymentStatus")
                                                    value:payDisplay
@@ -1424,62 +1231,27 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
 - (UIView *)detailRow:(NSString *)label value:(NSString *)value bold:(BOOL)bold {
     UIStackView *row = [[UIStackView alloc] init];
-    row.axis = UILayoutConstraintAxisHorizontal;
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    row.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    row.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentFirstBaseline;
     row.spacing = 8;
-    row.distribution = UIStackViewDistributionFill;
-
-    UILabel *keyLbl = [[UILabel alloc] init];
-    keyLbl.font = PPFontRegular(14);
-    keyLbl.textColor = SeconderyTextClr;
-    keyLbl.text = label;
-    [keyLbl setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-    [row addArrangedSubview:keyLbl];
-
-    UILabel *valLbl = [[UILabel alloc] init];
-    valLbl.font = bold ? PPFontBold(15) : PPFontMedium(14);
-    valLbl.textColor = PrimaryTextClr;
-    valLbl.text = value;
-    valLbl.textAlignment = NSTextAlignmentRight;
-    [row addArrangedSubview:valLbl];
-
+    UILabel *key = [self valueLabel:label font:PPFontRegular(13) color:SeconderyTextClr];
+    UILabel *val = [self valueLabel:value font:bold ? PPFontBold(15) : PPFontMedium(14) color:PrimaryTextClr];
+    [row addArrangedSubview:key]; [row addArrangedSubview:val];
+    if (!large) {
+        [val setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [key setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [val.widthAnchor constraintLessThanOrEqualToAnchor:row.widthAnchor multiplier:0.55].active = YES;
+    }
     return row;
 }
 
 - (UIView *)detailRowWithStatusDot:(NSString *)label value:(NSString *)value dotColor:(UIColor *)dotColor {
-    UIStackView *row = [[UIStackView alloc] init];
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.spacing = 8;
-    row.distribution = UIStackViewDistributionFill;
-
-    UILabel *keyLbl = [[UILabel alloc] init];
-    keyLbl.font = PPFontRegular(14);
-    keyLbl.textColor = SeconderyTextClr;
-    keyLbl.text = label;
-    [keyLbl setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-    [row addArrangedSubview:keyLbl];
-
-    // Value with dot
-    UIStackView *valStack = [[UIStackView alloc] init];
-    valStack.axis = UILayoutConstraintAxisHorizontal;
-    valStack.spacing = 6;
-    valStack.alignment = UIStackViewAlignmentCenter;
-
-    UIView *dot = [[UIView alloc] init];
-    dot.translatesAutoresizingMaskIntoConstraints = NO;
-    dot.backgroundColor = dotColor;
-    dot.layer.cornerRadius = 4;
-    [dot.widthAnchor constraintEqualToConstant:8].active = YES;
-    [dot.heightAnchor constraintEqualToConstant:8].active = YES;
-    [valStack addArrangedSubview:dot];
-
-    UILabel *valLbl = [[UILabel alloc] init];
-    valLbl.font = PPFontMedium(14);
-    valLbl.textColor = dotColor;
-    valLbl.text = value;
-    [valStack addArrangedSubview:valLbl];
-
-    [row addArrangedSubview:valStack];
-
+    UIStackView *row = (UIStackView *)[self detailRow:label value:value bold:YES];
+    row.layoutMargins = UIEdgeInsetsMake(10, 10, 10, 10);
+    row.layoutMarginsRelativeArrangement = YES;
+    row.backgroundColor = [dotColor colorWithAlphaComponent:0.09];
+    row.layer.cornerRadius = 10;
     return row;
 }
 
@@ -1502,7 +1274,7 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
         [stack addArrangedSubview:[self sectionTitleWithIcon:@"clock.arrow.circlepath" text:kLang(@"Deliv_Timeline")]];
 
-        self.timelineView = [[PPDeliveryStatusTimelineView alloc] init];
+        if (!self.timelineView) self.timelineView = [[PPDeliveryStatusTimelineView alloc] init];
         self.timelineView.translatesAutoresizingMaskIntoConstraints = NO;
         [self.timelineView configureWithOrder:self.order];
         [stack addArrangedSubview:self.timelineView];
@@ -1530,11 +1302,18 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 
         [stack addArrangedSubview:[self sectionTitleWithIcon:@"note.text" text:kLang(@"Deliv_NotesSection")]];
 
+        NSString *draftNotes = self.notesTextView.text;
+        BOOL hasDraft = draftNotes != nil && ![draftNotes isEqualToString:self.lastRenderedNotes ?: @""];
+        self.lastRenderedNotes = self.order.notes ?: @"";
         self.notesTextView = [[UITextView alloc] init];
         self.notesTextView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.notesTextView.font = PPFontRegular(14);
+        self.notesTextView.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontRegular(14)];
         self.notesTextView.textColor = PrimaryTextClr;
-        self.notesTextView.text = self.order.notes.length ? self.order.notes : @"";
+        self.notesTextView.text = hasDraft ? draftNotes : self.lastRenderedNotes;
+        self.notesTextView.adjustsFontForContentSizeCategory = YES;
+        self.notesTextView.accessibilityLabel = kLang(@"Deliv_NotesSection");
+        UILabel *hint = [self valueLabel:kLang(@"SOV11_Notes_Empty") font:PPFontRegular(12) color:SeconderyTextClr];
+        [stack addArrangedSubview:hint];
         self.notesTextView.backgroundColor = [SeconderyTextClr colorWithAlphaComponent:0.04];
         self.notesTextView.layer.cornerRadius = 14;
         self.notesTextView.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1550,6 +1329,16 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
 }
 
 #pragma mark - Floating Action Bar
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat overlap = self.floatingActionBar ? MAX(0, CGRectGetMaxY(self.scrollView.frame) - CGRectGetMinY(self.floatingActionBar.frame)) : 0;
+    CGFloat bottom = overlap + 12;
+    if (fabs(self.scrollView.contentInset.bottom - bottom) > 0.5) {
+        self.scrollView.contentInset = UIEdgeInsetsMake(0, 0, bottom, 0);
+        self.scrollView.scrollIndicatorInsets = self.scrollView.contentInset;
+    }
+}
 
 - (void)setupFloatingActionBar {
     PPDeliveryOrderModel *order = self.order;
@@ -1660,6 +1449,12 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [self.reportIssueButton addTarget:self action:@selector(reportIssue) forControlEvents:UIControlEventTouchUpInside];
         [self.reportIssueButton.heightAnchor constraintEqualToConstant:50].active = YES;
         [_floatingActionStack addArrangedSubview:self.reportIssueButton];
+    }
+
+    if (_floatingActionStack.arrangedSubviews.count == 0) {
+        [_floatingActionBar removeFromSuperview];
+        _floatingActionBar = nil;
+        return;
     }
 
     [NSLayoutConstraint activateConstraints:@[
@@ -1775,11 +1570,12 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         btn.tintColor = UIColor.whiteColor;
     }
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [btn.heightAnchor constraintEqualToConstant:54].active = YES;
+    btn.titleLabel.numberOfLines = 0;
+    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:54].active = YES;
 
     // Shadow
     btn.layer.shadowColor = color.CGColor;
-    btn.layer.shadowOpacity = 0.3;
+    btn.layer.shadowOpacity = 0;
     btn.layer.shadowOffset = CGSizeMake(0, 4);
     btn.layer.shadowRadius = 8;
 

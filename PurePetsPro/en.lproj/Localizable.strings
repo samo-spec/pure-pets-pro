@@ -3086,7 +3086,7 @@
 
 /* Notification Command Cockpit NextGen V6 Additions */
 "NotificationSettings_SendDiagnosticTest" = "Send test notification";
-"NotificationSettings_DiagnosticSentToast" = "Test notification sent successfully to this device.";
+"NotificationSettings_DiagnosticSentToast" = "Local test notification scheduled.";
 "NotificationSettings_ActiveChannelsCount" = "%d of %d active channels";
 "NotificationSettings_ChannelActive" = "Active";
 "NotificationSettings_ChannelDisabled" = "Off";
@@ -5038,3 +5038,44 @@
 "ProStatus_ApprovedAccessOnly" = "Confirmed activity access: %@. Subscription terms could not be verified.";
 
 "ProIdentityRemovingAccount" = "Removing saved account…";
+
+"ProIdentityRemoveAccountAccessibility" = "Remove saved account %@";
+
+"ProSettings_ProfileTitle" = "User Profile & Account";
+"ProSettings_FacilityTitle" = "Company & Facility Studio";
+"ProSettings_Save" = "Save";
+"ProSettings_Saved" = "Saved";
+"ProSettings_Saving" = "Saving…";
+"ProSettings_SessionControls" = "Account controls";
+"ProSettings_AccountEmail" = "Account email";
+"ProSettings_StorefrontPreview" = "Storefront preview";
+"ProSettings_StorefrontDraft" = "Preview of your current edits, not a live customer view.";
+"ProSettings_StorefrontName" = "Facility name";
+"ProSettings_StorefrontNoCover" = "No cover photo yet";
+"ProSettings_CoverNumber" = "Cover %d";
+"ProSettings_UploadingMedia" = "Uploading photos…";
+"ProSettings_NoUnsavedChanges" = "No unsaved changes";
+
+"ProSettings_SaveUnconfirmed" = "The server did not confirm this save. Refresh before trying again.";
+
+"NotificationSettings_LocalTestBody" = "This is a local notification test.";
+
+"ProIdentityRecoveryInProgress" = "Securing previous session…";
+
+// Sovereign home account menu
+"ProHome_AccountMenu_Switch" = "Switch account";
+"ProHome_AccountMenu_Close" = "Close";
+
+"SOV11_Journey_ShowAll" = "Show all milestones";
+"SOV11_Journey_ShowLess" = "Show less";
+"SOV11_Journey_Expanded" = "Expanded";
+"SOV11_Journey_Collapsed" = "Collapsed";
+"SOV11_Journey_Recorded" = "Stages reached: %ld of %ld";
+"SOV11_Journey_Current" = "Current stage";
+"SOV11_Journey_Reached" = "Reached";
+"SOV11_Journey_Upcoming" = "Not reached";
+"SOV11_Item_Quantity" = "Quantity: %ld";
+"SOV11_Notes_Empty" = "Optional delivery notes. Submitted with a delivery action when available.";
+"SOV11_Payment_Failed" = "Payment failed";
+"SOV11_Payment_Refunded" = "Refunded";
+"SOV11_Payment_Cancelled" = "Payment cancelled";

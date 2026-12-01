@@ -5,6 +5,10 @@
 
 #import "PPVetManager.h"
 #import "PPVetModel.h"
+#import "MainKindsArrayManager.h"
+#import "MainKindsModel.h"
+#import "SubKindModel.h"
+#import "Language.h"
 #import "PPFirebaseCompat.h"
 #import "PetAccessory.h"
 #import "PPProviderMarketplaceManager.h"
@@ -107,6 +111,42 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 }
 
 @implementation PPVetMedicineModel
+
+// Existing taxonomy is the only source of species and breed choices.
++ (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshot {
+    NSMutableArray *result = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (MainKindsModel *kind in [MainKindsArrayManager.shared.MainKindsArray copy]) {
+        if (kind.ID <= 0) continue;
+        NSString *identifier = [NSString stringWithFormat:@"%ld", (long)kind.ID];
+        if ([seen containsObject:identifier]) continue;
+        [seen addObject:identifier];
+        NSMutableArray *breeds = [NSMutableArray array];
+        NSMutableSet *breedIDs = [NSMutableSet set];
+        for (SubKindModel *breed in [kind.SubKindsArray copy]) {
+            if (breed.ID <= 0 || (breed.MainKindID > 0 && breed.MainKindID != kind.ID)) continue;
+            NSString *breedID = [NSString stringWithFormat:@"%ld", (long)breed.ID];
+            if ([breedIDs containsObject:breedID]) continue;
+            [breedIDs addObject:breedID];
+            [breeds addObject:@{@"id":breedID, @"ar":breed.SubKindNameAr ?: @"", @"en":breed.SubKindNameEn ?: @""}];
+        }
+        [result addObject:@{@"id":identifier, @"ar":kind.KindNameAr ?: @"", @"en":kind.KindNameEn ?: @"", @"breeds":breeds.copy}];
+    }
+    return result.copy;
+}
+
++ (NSString *)localizedAnimalTarget:(NSString *)target {
+    for (NSDictionary *kind in [self taxonomySnapshot]) {
+        if ([target isEqualToString:kind[@"id"]] ||
+            [target caseInsensitiveCompare:kind[@"ar"]] == NSOrderedSame ||
+            [target caseInsensitiveCompare:kind[@"en"]] == NSOrderedSame) {
+            NSString *name = [Language isRTL] ? kind[@"ar"] : kind[@"en"];
+            NSString *fallback = [Language isRTL] ? kind[@"en"] : kind[@"ar"];
+            return name.length ? name : (fallback.length ? fallback : target);
+        }
+    }
+    return target;
+}
 
 - (instancetype)init {
     self = [super init];
@@ -741,32 +781,32 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 }
 
 - (void)fetchMedicinesForUserID:(NSString *)userID completion:(void (^)(NSArray<PPVetMedicineModel *> * _Nullable, NSError * _Nullable))completion {
-    NSString *safeUserID = userID ?: @"";
-    if (safeUserID.length == 0) {
-        if (completion) completion(@[], nil);
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = [userID copy];
+    NSUInteger generation = session.sessionGeneration;
+    if (!uid.length || ![session.activeUID isEqualToString:uid] || session.isTransitionInProgress || session.isSuspendedOrLocked) {
+        if (completion) completion(nil, PPVetError(401, @"Provider session unavailable."));
         return;
     }
-    [[[self medicineCol] queryWhereField:@"accessKindType" isEqualTo:@(PPVetMedicineAccessKindType)]
-     getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+    [[[self medicineCol] queryWhereField:@"ownerID" isEqualTo:uid]
+     getDocumentsWithSource:FIRFirestoreSourceServer completion:^(FIRQuerySnapshot *snap, NSError *error) {
         if (!completion) return;
-        if (error) {
-            completion(nil, error);
+        if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] || session.isTransitionInProgress || session.isSuspendedOrLocked) {
+            completion(nil, PPVetError(401, @"Provider session changed."));
             return;
         }
-        NSMutableArray<PPVetMedicineModel *> *items = [NSMutableArray array];
+        if (error) { completion(nil,error); return; }
+        NSMutableArray *items = [NSMutableArray array];
         for (FIRDocumentSnapshot *doc in snap.documents) {
             NSDictionary *data = doc.data ?: @{};
-            if (!PPVetManagerIsMedicineDocument(data)) {
-                continue;
-            }
-            NSString *ownerID = PPVetManagerOwnerIdentifierForDocument(data);
-            NSString *userId = PPVetManagerSafeString(data[@"userId"]);
-            if (!([ownerID isEqualToString:safeUserID] || [userId isEqualToString:safeUserID])) {
-                continue;
-            }
+            if (![data[@"ownerID"] isEqual:uid] || ![data[@"accessKindType"] isEqual:@4]) continue;
+            NSString *source = PPVetManagerSafeString(data[@"source"]);
+            BOOL legacy = !source.length && [data[@"providerType"] isEqual:@"pharmacy"] && [data[@"listingType"] isEqual:@"medicine"];
+            if (![source isEqualToString:@"provider_marketplace"] && !legacy) continue;
+            if ([data[@"isBlocked"] isEqual:@YES] || [data[@"isDeleted"] isEqual:@YES]) continue;
             [items addObject:[PPVetMedicineModel fromDictionary:data withID:doc.documentID]];
         }
-        completion(items.copy, nil);
+        completion(items.copy,nil);
     }];
 }
 
@@ -877,7 +917,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         fields[key] = model[key] ?: @"";
     }
     fields[@"wholesalePrice"] = medicine.wholesalePrice ?: NSNull.null;
-    if (medicine.expiryDate) fields[@"expiryDate"] = @(medicine.expiryDate.timeIntervalSince1970);
+    fields[@"expiryDate"] = medicine.expiryDate ? @(medicine.expiryDate.timeIntervalSince1970) : NSNull.null;
     if (medicine.medicineID.length > 0) fields[@"expectedRevision"] = @(medicine.revision);
     return fields.copy;
 }

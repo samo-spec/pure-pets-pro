@@ -1,0 +1,13 @@
+const fs=require('node:fs'), assert=require('node:assert/strict');
+const s=fs.readFileSync('PurePetsPro/AdminCore/Auth/PPProLoginSurfaceController.swift','utf8');
+const home=s.slice(s.indexOf('struct PPProPulseView: View'),s.indexOf('private struct PPProMoreDestinationView:'));
+const card=s.slice(s.indexOf('private struct PPProSubscriptionHomeCard: View'),s.indexOf('struct PPProPulseView: View'));
+assert.match(home,/scope\.hasCapabilities && !snapshot\.isOperationalDegraded/);
+assert.match(home,/activate\("__retryCommandData"\)/);
+assert.match(home,/PPProLensRail\(/);
+assert.match(home,/The official root UITabBarController owns bottom navigation/);
+assert.match(card,/Button \{ onRoute\(summary\.actionRoute\) \}/);
+assert.match(card,/summary\.detail/);
+assert.match(card,/summary\.pendingActionRoute/);
+assert.match(card,/summary\.additionalActionRoute/);
+console.log('Pro home V10 source contracts passed');

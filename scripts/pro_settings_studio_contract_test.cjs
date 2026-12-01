@@ -1,0 +1,18 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = p => fs.readFileSync(path.join(__dirname, '..', 'PurePetsPro', p), 'utf8');
+const profile = read('Main Controllers/PPProProfileSettingsView.swift');
+const facility = read('Main Controllers/PPProviderProfileEditorView.swift');
+const notifications = read('NotificationsSection/NotificationSettingsViewController.m');
+const owner = read('Main Controllers/PPProviderProfileEditorViewController.m');
+assert(profile.includes('let nameEdited =') && profile.includes('guard canSave, !isSaving, let onSave'));
+assert(!profile.includes('App Check Active'));
+assert(profile.includes('private func accountRosterRow(') && profile.includes('ViewThatFits(in: .horizontal)'));
+assert(!facility.includes('Text("5.0")') && !facility.includes('Open for Orders') && !facility.includes('All facility profile data is verified & saved'));
+assert(facility.includes('private var storefrontPreviewHeader') && facility.includes('.safeAreaInset(edge: .bottom'));
+assert(owner.includes('saveGeneration != PPProSessionCoordinator.shared.sessionGeneration'));
+assert(notifications.includes('preferenceSessionGeneration') && notifications.includes('if (diagnosticUID.length == 0) return;'));
+assert(notifications.includes('UIAccessibilityIsReduceMotionEnabled()'));
+assert(notifications.includes('effectiveCount'));
+console.log('PASS three settings studio source regression contracts');

@@ -1,0 +1,13 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const d=fs.readFileSync('PurePetsPro/DeliverySection/PPDeliveryOrderDetailViewController.m','utf8');
+const t=fs.readFileSync('PurePetsPro/DeliverySection/PPDeliveryStatusTimelineView.m','utf8');
+assert.match(t,/SOV11_Journey_ShowAll/);
+assert.doesNotMatch(t,/repeatCount = HUGE_VALF/);
+assert.doesNotMatch(t,/reachedCount = MAX\(reachedCount, 1\)/);
+assert.match(d,/contentLayoutGuide/);
+assert.match(d,/SOV11_Notes_Empty/);
+assert.match(d,/draftNotes/);
+assert.match(d,/pp_canRevealExactDeliveryLocation/);
+assert.match(d,/hasValidServerCashCollectionReceipt/);
+assert.match(d,/recordedDeliveryFee/);
+console.log('Sovereign delivery detail source contracts passed');

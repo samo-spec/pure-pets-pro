@@ -161,7 +161,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     self.hasReceivedInboxSnapshot = NO;
     self.hasAppeared = NO;
 
-    [self pp_setupBackgroundGlows];
+    // A single quiet canvas keeps attention on the inbox.
     [self setupCommandBar];
     [self setupTableView];
     [self setupSearchView];
@@ -325,7 +325,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     // sites, so it always lives inside the tab bar container and must respect the
     // bottom safe area.
     self.tableView.contentInset = UIEdgeInsetsMake(0, 0, PPSpaceBase, 0);
-    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
+    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     self.tableView.sectionHeaderTopPadding = 0.0;
     [self.tableView registerClass:NotificationCell.class forCellReuseIdentifier:[NotificationCell reuseId]];
 
@@ -372,7 +372,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
 
     UIView *bar = [[UIView alloc] init];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
-    bar.backgroundColor = UIColor.clearColor;
+    bar.backgroundColor = AppForgroundColr;
     bar.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     [self.view addSubview:bar];
     self.commandBar = bar;
@@ -407,7 +407,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     rail.translatesAutoresizingMaskIntoConstraints = NO;
     rail.showsHorizontalScrollIndicator = NO;
     rail.alwaysBounceHorizontal = YES;
-    rail.clipsToBounds = NO;
+    rail.clipsToBounds = YES;
     rail.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     [bar addSubview:rail];
     self.lensRail = rail;
@@ -438,10 +438,10 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
         chip.titleLabel.adjustsFontForContentSizeCategory = YES;
         chip.titleLabel.numberOfLines = 1;
         chip.contentEdgeInsets = UIEdgeInsetsMake(0, PPSpaceMD, 0, PPSpaceMD);
-        PPApplyContinuousCorners(chip, PPCornerSmall);
+        PPApplyContinuousCorners(chip, 12.0);
         chip.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
         [chip addTarget:self action:@selector(pp_lensChipTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [chip.heightAnchor constraintGreaterThanOrEqualToConstant:PPTouchTargetMin - 8.0].active = YES;
+        [chip.heightAnchor constraintGreaterThanOrEqualToConstant:PPTouchTargetMin].active = YES;
         [stack addArrangedSubview:chip];
         [buttons addObject:chip];
     }
@@ -537,7 +537,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
 
         [chip setTitle:label forState:UIControlStateNormal];
         [chip setTitleColor:selected ? UIColor.whiteColor : PrimaryTextClr forState:UIControlStateNormal];
-        chip.backgroundColor = selected ? AppPrimaryClr : AppForgroundColr;
+        chip.backgroundColor = selected ? AppPrimaryClr : [SeconderyTextClr colorWithAlphaComponent:0.07];
         chip.layer.borderWidth = selected ? 0.0 : 1.0 / UIScreen.mainScreen.scale;
         chip.layer.borderColor = PPHairlineColor().CGColor;
         chip.accessibilityLabel = label;
@@ -567,7 +567,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
 }
 
 - (void)setupSearchView {
-    CGFloat searchHeight = 52.0;
+    CGFloat searchHeight = 44.0;
     // Only the search field scrolls now. Identity and the lens rail live in the
     // pinned command bar, so this header is 76pt instead of 214pt and the first
     // notification is visible on first paint.
@@ -580,7 +580,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     self.searchView.translatesAutoresizingMaskIntoConstraints = NO;
 
     // Visual & behavior config (best practices)
-    self.searchView.cornerRadius = searchHeight/2.0;
+    self.searchView.cornerRadius = 13.0;
     self.searchView.blurEnabled = NO;
     self.searchView.shadowEnabled = NO;
     self.searchView.debounceInterval = 0.16;
@@ -714,7 +714,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     CGFloat height = [self.searchContainer systemLayoutSizeFittingSize:targetSize
                                          withHorizontalFittingPriority:UILayoutPriorityRequired
                                                verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
-    height = MAX(height, 76.0);
+    height = MAX(height, 64.0);
 
     CGRect frame = self.searchContainer.frame;
     if (fabs(frame.size.width - width) > 0.5 || fabs(frame.size.height - height) > 0.5) {
@@ -816,7 +816,11 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     }
 
     self.headerTitleLabel.text = kLang(@"Inbox");
-    if (unreadCount > 0) {
+    if (!self.hasReceivedInboxSnapshot || self.inboxError) {
+        self.unreadBadgeLabel.text = [Language isRTL] ? @"غير متحقق" : @"Not verified";
+        self.unreadBadgeView.backgroundColor = [SeconderyTextClr colorWithAlphaComponent:0.08];
+        self.unreadBadgeLabel.textColor = SeconderyTextClr;
+    } else if (unreadCount > 0) {
         self.unreadBadgeLabel.text = [NSString stringWithFormat:kLang(@"NotificationsUnreadFormat"), (unsigned long)unreadCount];
         self.unreadBadgeView.backgroundColor = AppPrimaryClrWithAlpha(0.10);
         self.unreadBadgeLabel.textColor = AppPrimaryClr;
@@ -918,6 +922,7 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
     if (self.isLoading) return;
     self.isLoading = YES;
     self.hasReceivedInboxSnapshot = NO;
+    [self pp_updateHeaderMetrics];
     DLog(@"Fetching notifications...");
     [self pp_updateEmptyState];
 
@@ -1338,8 +1343,8 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
 
     UIView *pill = [[UIView alloc] init];
     pill.translatesAutoresizingMaskIntoConstraints = NO;
-    pill.backgroundColor = AppForgroundColr;
-    pill.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    pill.backgroundColor = UIColor.clearColor;
+    pill.layer.borderWidth = 0;
     pill.layer.borderColor = PPHairlineColor().CGColor;
     PPApplyContinuousCorners(pill, PPCornerSmall);
     [container addSubview:pill];

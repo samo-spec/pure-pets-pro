@@ -6,6 +6,7 @@
 #import "PPMarketplaceBranchesViewController.h"
 #import "PPPharmacyMedicinesViewController.h"
 #import "PPFirebaseCompat.h"
+#import "PPProSessionCoordinator.h"
 #import "PPToast.h"
 #import "PPHUD.h"
 #import "PPAlertHelper.h"
@@ -3196,6 +3197,11 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 @property (nonatomic, strong) UIButton *inventoryEmptyAction;
 @property (nonatomic, assign) BOOL loadFailed;
 @property (nonatomic, strong) PPProviderMarketInventoryHostingController *nextgenCockpitVC;
+@property (nonatomic, copy) NSString *inventoryUID;
+@property (nonatomic, assign) NSUInteger inventoryGeneration;
+@property (nonatomic, strong) NSUUID *inventoryEpoch;
+@property (nonatomic, assign) BOOL inventoryVisible;
+@property (nonatomic, assign) BOOL inventoryMutating;
 
 @end
 
@@ -3215,7 +3221,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.activeSort = PPProviderMarketSortNewest;
     self.inventoryKind = 1;
 
-    // NextGen V9 Reinvented Living Inventory Cockpit as Authoritative Primary View
+    // Sovereign V11: one server-backed inventory owner.
     self.nextgenCockpitVC = [[PPProviderMarketInventoryHostingController alloc] init];
     [self addChildViewController:self.nextgenCockpitVC];
     self.nextgenCockpitVC.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3231,21 +3237,54 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     __weak typeof(self) ws = self;
     self.nextgenCockpitVC.onAddProductRequested = ^{
         __strong typeof(ws) self = ws;
-        PPProviderMarketItemEditorViewController *editorVC = [[PPProviderMarketItemEditorViewController alloc] initForCreate];
-        [self.navigationController pushViewController:editorVC animated:YES];
+        if (![self inventoryCanAct]) return;
+        [self addTapped];
     };
-
-    [self startListening];
+    self.nextgenCockpitVC.onEditProductRequested = ^(NSString *itemID) {
+        __strong typeof(ws) self = ws;
+        if (![self inventoryCanAct]) return;
+        [self openEditorForItem:[self scopedItemWithID:itemID]];
+    };
+    self.nextgenCockpitVC.onOfferRequested = ^(NSString *itemID) {
+        __strong typeof(ws) self = ws;
+        if (![self inventoryCanAct]) return;
+        PPProviderMarketItem *item = [self scopedItemWithID:itemID];
+        if (item) [self openEditorForItem:item];
+    };
+    self.nextgenCockpitVC.onBranchesRequested = ^{
+        __strong typeof(ws) self = ws;
+        if ([self inventoryCanAct]) [self openBranchesTapped];
+    };
+    self.nextgenCockpitVC.onRefreshRequested = ^{
+        __strong typeof(ws) self = ws;
+        if (!self.inventoryMutating) [self startListening];
+    };
+    self.nextgenCockpitVC.onCommandRequested = ^(NSString *action, NSArray<NSString *> *ids, NSInteger value) {
+        [ws runInventoryCommand:action ids:ids value:value];
+    };
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (NSString *name in @[PPProSessionTransitionWillBeginNotification, PPProSessionDidSuspendNotification,
+                             PPProSessionTransitionRecoveryRequiredNotification]) {
+        [nc addObserver:self selector:@selector(inventorySessionInvalidated:) name:name object:nil];
+    }
+    for (NSString *name in @[PPProSessionDidChangeActiveRuntimeNotification, PPProSessionDidCommitNotification,
+                             PPProSessionTransitionDidRollbackNotification]) {
+        [nc addObserver:self selector:@selector(inventorySessionChanged:) name:name object:nil];
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:YES animated:animated];
     [IQKeyboardManager sharedManager].enable = NO;
+    self.inventoryVisible = YES;
+    [self startListening];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    self.inventoryVisible = NO;
+    [self invalidateInventorySession];
     [self.navigationController setNavigationBarHidden:NO animated:animated];
     [IQKeyboardManager sharedManager].enable = YES;
 }
@@ -3889,27 +3928,73 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 
 // MARK: - Data Synchronization
 
-- (void)startListening {
+- (void)invalidateInventorySession {
     [self.listener remove];
     self.listener = nil;
+    self.inventoryEpoch = [NSUUID UUID];
+    self.inventoryUID = nil;
+    self.inventoryMutating = NO;
+    self.hasLoaded = NO;
     self.loadFailed = NO;
-    NSString *uid = [PPProSessionCoordinator.shared activeUID];
-    if (!uid) {
-        self.hasLoaded = YES;
-        [self updateUI];
+    self.items = @[];
+    self.filteredItems = @[];
+    self.displayGroups = @[];
+    [self.nextgenCockpitVC resetInventory:@"loading" message:@""];
+}
+
+- (void)inventorySessionInvalidated:(NSNotification *)notification {
+    if (NSThread.isMainThread) [self invalidateInventorySession];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self invalidateInventorySession]; });
+}
+
+- (void)inventorySessionChanged:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self invalidateInventorySession];
+        if (self.inventoryVisible) [self startListening];
+    });
+}
+
+- (BOOL)inventoryEpochMatches:(NSUUID *)epoch {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    return self.inventoryVisible && epoch && [self.inventoryEpoch isEqual:epoch] &&
+        self.inventoryUID.length > 0 && [session.activeUID isEqualToString:self.inventoryUID] &&
+        session.sessionGeneration == self.inventoryGeneration && !session.isTransitionInProgress && !session.isSuspendedOrLocked;
+}
+
+- (BOOL)inventoryCanAct {
+    return [self inventoryEpochMatches:self.inventoryEpoch] && self.hasLoaded && !self.loadFailed && !self.inventoryMutating;
+}
+
+- (PPProviderMarketItem *)scopedItemWithID:(NSString *)itemID {
+    if (![self inventoryEpochMatches:self.inventoryEpoch]) return nil;
+    for (PPProviderMarketItem *item in self.items) {
+        if ([item.itemID isEqualToString:itemID] && [item.ownerID isEqualToString:self.inventoryUID]) return item;
+    }
+    return nil;
+}
+
+- (void)startListening {
+    [self invalidateInventorySession];
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = session.activeUID;
+    if (!self.inventoryVisible || !uid.length || session.isTransitionInProgress || session.isSuspendedOrLocked) {
+        [self.nextgenCockpitVC resetInventory:@"error" message:kLang(@"Market_LoadError")];
         return;
     }
-    [self.spinner startAnimating];
+    self.inventoryUID = uid;
+    self.inventoryGeneration = session.sessionGeneration;
+    NSUUID *epoch = self.inventoryEpoch;
     __weak typeof(self) ws = self;
-    self.listener = [[PPProviderMarketplaceManager sharedManager] observeMarketItemsForOwnerID:uid onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
+    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
         __strong typeof(ws) self = ws;
-        [self.spinner stopAnimating];
-        [self.refreshControl endRefreshing];
+        if (![self inventoryEpochMatches:epoch]) return;
         self.hasLoaded = YES;
+        self.loadFailed = error != nil;
         if (error) {
-            self.loadFailed = YES;
-            [self updateUI];
-            [PPToast toast:kLang(@"Market_LoadError") style:PPToastStyleError haptic:NO duration:3.0];
+            self.items = @[];
+            self.filteredItems = @[];
+            self.displayGroups = @[];
+            [self.nextgenCockpitVC resetInventory:@"error" message:kLang(@"Market_LoadError")];
             return;
         }
         self.items = items ?: @[];
@@ -3918,15 +4003,93 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (void)handleRefresh {
-    // Re-trigger listener fetch
-    [self startListening];
+    if (!self.inventoryMutating) [self startListening];
+}
+
+// Serial, explicitly partial batch commands. No local stock or visibility writes.
+- (void)runInventoryCommand:(NSString *)action ids:(NSArray<NSString *> *)ids value:(NSInteger)value {
+    if (![self inventoryCanAct] || !ids.count || ids.count > 250 ||
+        [NSSet setWithArray:ids].count != ids.count ||
+        ![@[@"stock", @"delta", @"archive", @"publish", @"duplicate"] containsObject:action]) {
+        [self.nextgenCockpitVC finishInventoryCommand:NO message:kLang(@"Market_LoadError")];
+        return;
+    }
+    NSMutableArray<PPProviderMarketItem *> *records = [NSMutableArray array];
+    for (NSString *itemID in ids) {
+        PPProviderMarketItem *item = [self scopedItemWithID:itemID];
+        if (!item || ([action isEqualToString:@"duplicate"] && item.belongsToVariantFamily)) {
+            [self.nextgenCockpitVC finishInventoryCommand:NO message:[Language isRTL] ? @"تعذر التحقق من المنتج أو خياراته." : @"Product or variant ownership could not be verified."];
+            return;
+        }
+        [records addObject:item];
+    }
+    self.inventoryMutating = YES;
+    [self executeInventoryCommand:action records:records index:0 value:value epoch:self.inventoryEpoch];
+}
+
+- (void)executeInventoryCommand:(NSString *)action records:(NSArray<PPProviderMarketItem *> *)records
+                           index:(NSUInteger)index value:(NSInteger)value epoch:(NSUUID *)epoch {
+    if (![self inventoryEpochMatches:epoch]) return;
+    if (index == records.count) {
+        self.inventoryMutating = NO;
+        [self startListening];
+        [self.nextgenCockpitVC finishInventoryCommand:YES message:[Language isRTL] ? @"تم تأكيد التغييرات من الخادم." : @"Changes confirmed by the server."];
+        return;
+    }
+    PPProviderMarketItem *item = records[index];
+    PPProviderMarketplaceManager *manager = PPProviderMarketplaceManager.sharedManager;
+    __weak typeof(self) ws = self;
+    void (^completion)(BOOL, NSString *, NSError *) = ^(BOOL ok, NSString *message, NSError *error) {
+        __strong typeof(ws) self = ws;
+        if (![self inventoryEpochMatches:epoch]) return;
+        if (!ok || error) {
+            self.inventoryMutating = NO;
+            [self startListening];
+            NSString *detail = [Language isRTL] ? [NSString stringWithFormat:@"تم تأكيد %lu من %lu. تعذر تأكيد الباقي؛ تحقق قبل إعادة المحاولة.", (unsigned long)index, (unsigned long)records.count] :
+                [NSString stringWithFormat:@"%lu of %lu confirmed. Remaining changes unconfirmed; reload before retrying.", (unsigned long)index, (unsigned long)records.count];
+            [self.nextgenCockpitVC finishInventoryCommand:NO message:detail];
+            return;
+        }
+        [self executeInventoryCommand:action records:records index:index + 1 value:value epoch:epoch];
+    };
+    if ([action isEqualToString:@"stock"] || [action isEqualToString:@"delta"]) {
+        NSInteger quantity = value;
+        if ([action isEqualToString:@"delta"]) {
+            if ((value > 0 && item.quantity > NSIntegerMax - value) ||
+                (value < 0 && item.quantity < -value)) {
+                completion(NO, nil, nil); return;
+            }
+            quantity = item.quantity + value;
+        }
+        if (quantity < 0) { completion(NO, nil, nil); return; }
+        // Existing revision-checked transaction; stale quantities cannot overwrite newer stock.
+        [manager updateMarketItem:item.itemID fields:@{@"quantity": @(quantity), @"expectedRevision": @(item.revision)} completion:completion];
+    } else if ([action isEqualToString:@"archive"]) {
+        [manager archiveMarketItemWithID:item.itemID completion:completion];
+    } else if ([action isEqualToString:@"publish"]) {
+        [manager publishMarketItemWithID:item.itemID completion:completion];
+    } else if ([action isEqualToString:@"duplicate"]) {
+        // New standalone draft, never duplicate inventory units, identifiers or family membership.
+        NSDictionary *fields = @{@"name": item.name ?: @"", @"nameEn": item.nameEn ?: @"",
+            @"desc": item.desc ?: @"", @"descEn": item.descEn ?: @"",
+            @"price": @(item.price), @"quantity": @0, @"accessKindType": @(item.accessKindType),
+            @"petMainCategoryID": @(item.petMainCategoryID), @"petSubCategoryID": @(item.petSubCategoryID),
+            @"imageURLsArray": item.imageURLsArray ?: @[], @"showInAppMarket": @NO, @"isPublished": @NO,
+            @"commandId": NSUUID.UUID.UUIDString};
+        [manager createMarketItem:fields completion:^(BOOL ok, NSString *newID, NSString *message, NSError *error) {
+            completion(ok && newID.length > 0, message, error);
+        }];
+    }
 }
 
 // MARK: - Filtering & Sorting Logic
 
 - (void)updateUI {
-    if (self.nextgenCockpitVC && self.items.count > 0) {
-        [self.nextgenCockpitVC updateWithItems:self.items];
+    if (self.nextgenCockpitVC) {
+        if ([self inventoryEpochMatches:self.inventoryEpoch] && self.hasLoaded && !self.loadFailed) {
+            [self.nextgenCockpitVC updateWithItems:self.items ?: @[]];
+        }
+        return;
     }
     [self applyFilterAndSearch];
     [self updateTelemetryHUD];
@@ -4356,6 +4519,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self.listener remove];
 }
 

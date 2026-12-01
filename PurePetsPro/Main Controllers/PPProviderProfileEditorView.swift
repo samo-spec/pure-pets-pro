@@ -176,14 +176,14 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
     }
 
     var canSave: Bool {
-        !editedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !editedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!snapshot.hasActiveProfile || (!editedPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !editedCityID.isEmpty))
     }
 
     func saveTriggered() {
-        guard canSave, !isSaving, !isUploadingMedia else { return }
+        guard canSave, !isSaving, !isUploadingMedia, let onSave else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         isSaving = true
-        onSave?(
+        onSave(
             editedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
             editedPhone.trimmingCharacters(in: .whitespacesAndNewlines),
             editedCityID,
@@ -206,46 +206,19 @@ public struct PPProviderProfileEditorView: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad && geometry.size.width > 680
-            let availableWidth = geometry.size.width
-
-            ZStack(alignment: .top) {
-                Color(uiColor: .ppBackground)
-                    .ignoresSafeArea()
-
-                // Ambient Radial Atmospheric Lighting (Bounded & Clipped)
-                ambientAtmosphericLighting(width: availableWidth, height: geometry.size.height)
-
-                VStack(spacing: 0) {
-                    // Sovereign Navigation Bar
-                    sovereignNavigationBar
-                        .frame(width: availableWidth)
-
-                    if isPad {
-                        iPadSpatialCockpitLayout(geometry: geometry)
-                            .frame(width: availableWidth)
-                    } else {
-                        iPhoneSensoryDeckLayout(width: availableWidth)
-                    }
+            VStack(spacing: 0) {
+                sovereignNavigationBar
+                if UIDevice.current.userInterfaceIdiom == .pad && geometry.size.width > 760 {
+                    iPadSpatialCockpitLayout(geometry: geometry)
+                } else {
+                    iPhoneSensoryDeckLayout(width: geometry.size.width)
                 }
-                .frame(width: availableWidth)
-
-                // Sticky Command Save Dock
-                VStack {
-                    Spacer()
-                    stickyCommandDock
-                        .frame(width: availableWidth)
-                }
-                .frame(width: availableWidth)
-                .ignoresSafeArea(.keyboard, edges: .bottom)
             }
-            .frame(width: availableWidth, height: geometry.size.height, alignment: .top)
-            .clipped()
+            .safeAreaInset(edge: .bottom, spacing: 0) { stickyCommandDock }
+            .background(Color(uiColor: .ppBackground))
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
-        .onAppear {
-            PPBrandFont.registerIfNeeded()
-        }
+        .onAppear { PPBrandFont.registerIfNeeded() }
     }
 
     // MARK: - Ambient Atmospheric Lighting
@@ -305,7 +278,7 @@ public struct PPProviderProfileEditorView: View {
                 userProfileGatewayCard
 
                 // Generous Breathing Space for Sticky Save Dock
-                Spacer().frame(height: 96)
+                Spacer().frame(height: 24)
             }
             .frame(width: cardWidth)
             .padding(.horizontal, 16)
@@ -325,7 +298,7 @@ public struct PPProviderProfileEditorView: View {
                     brandIdentityCard
                     geographicPresenceCard
                     userProfileGatewayCard
-                    Spacer().frame(height: 96)
+                    Spacer().frame(height: 24)
                 }
                 .padding(.top, 4)
             }
@@ -335,7 +308,7 @@ public struct PPProviderProfileEditorView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 18) {
                     liveStorefrontMirrorCard
-                    Spacer().frame(height: 96)
+                    Spacer().frame(height: 24)
                 }
                 .padding(.top, 4)
             }
@@ -348,412 +321,148 @@ public struct PPProviderProfileEditorView: View {
 
     private var sovereignNavigationBar: some View {
         HStack(spacing: 12) {
-            // Circular Glass Back Button
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.onDismiss?()
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(Color(uiColor: .ppSurface))
-                        .frame(width: 40, height: 40)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.85), lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.04), radius: 5, y: 2)
-
-                    Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                }
+            Button { viewModel.onDismiss?() } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .frame(width: 44, height: 44)
+                    .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 14))
             }
-            .buttonStyle(PlainButtonStyle())
-            .accessibilityLabel(Language.get("Back", alter: "رجوع"))
-
-            // Title & Subtitle Stack with Badge
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(Language.isRTL() ? "استوديو ملف المنشأة" : "Company & Facility Studio")
-                        .font(PPFont.bold(17, relativeTo: .headline))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-
-                    Text("FACILITY")
-                        .font(.system(size: 9, weight: .black))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(uiColor: .ppPrimary), Color.purple.opacity(0.85)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule()
-                        )
-                        .shadow(color: Color(uiColor: .ppPrimary).opacity(0.3), radius: 3, y: 1)
-                }
-
-                Text(Language.isRTL()
-                     ? "الهوية التجارية والمعرض • دولة قطر"
-                     : "Commercial brand and showcase • Qatar"
-                )
-                .font(PPFont.regular(11, relativeTo: .caption2))
-                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                .lineLimit(1)
-            }
-            .layoutPriority(1)
-
-            Spacer(minLength: 4)
-
-            // Trailing Adaptive Action / Status Pill
-            if viewModel.hasEdits {
-                Button {
-                    viewModel.saveTriggered()
-                } label: {
-                    HStack(spacing: 5) {
-                        if viewModel.isSaving {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.7)
-                        } else {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                            Text(Language.isRTL() ? "حفظ" : "Save")
-                                .font(PPFont.bold(12, relativeTo: .caption))
-                        }
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        LinearGradient(
-                            colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimary).opacity(0.88)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: Capsule()
-                    )
-                    .shadow(color: Color(uiColor: .ppPrimary).opacity(0.35), radius: 4, y: 1.5)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(viewModel.isSaving || viewModel.isUploadingMedia)
-            } else if !viewModel.snapshot.providerTypeTitle.isEmpty {
-                // Controlled Non-Clipping Facility Badge
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color(uiColor: .ppPrimary))
-                        .frame(width: 5, height: 5)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Language.get("Back", alter: nil))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Language.get("ProSettings_FacilityTitle", alter: nil))
+                    .font(PPFont.bold(21, relativeTo: .title2))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .accessibilityAddTraits(.isHeader)
+                if !viewModel.snapshot.providerTypeTitle.isEmpty {
                     Text(viewModel.snapshot.providerTypeTitle)
-                        .font(PPFont.bold(10.5, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(PPFont.medium(13, relativeTo: .footnote))
+                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4.5)
-                .background(Color(uiColor: .ppPrimary).opacity(0.12), in: Capsule())
-                .lineLimit(1)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity)
-        .background(Color.clear)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .ppBackground))
     }
 
     // MARK: - 1. Live Customer Storefront Hologram (Mirrors Consumer App)
 
+    private var storefrontPreviewHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(Language.get("ProSettings_StorefrontPreview", alter: nil), systemImage: "eye")
+                .font(PPFont.bold(19, relativeTo: .headline))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
+            Text(Language.get("ProSettings_StorefrontDraft", alter: nil))
+                .font(PPFont.regular(14, relativeTo: .subheadline))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var liveStorefrontMirrorCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Header with Live Pulse Beacon
-            HStack(spacing: 8) {
+            storefrontPreviewHeader
+            let covers = viewModel.snapshot.coverURLs
+            let activeCover = covers.indices.contains(viewModel.selectedCoverIndex) ? covers[viewModel.selectedCoverIndex] : covers.first
+            VStack(alignment: .leading, spacing: 0) {
                 ZStack {
-                    Circle()
-                        .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                        .frame(width: 32, height: 32)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(Language.isRTL() ? "معاينة واجهة المنشأة في تطبيق العملاء" : "Customer Storefront Simulator")
-                            .font(PPFont.bold(14.5, relativeTo: .headline))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                        HStack(spacing: 3) {
-                            Circle().fill(Color.green).frame(width: 5, height: 5)
-                            Text(Language.isRTL() ? "مباشر في قطر" : "LIVE QATAR")
-                                .font(.system(size: 8.5, weight: .heavy))
-                                .foregroundColor(.green)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                    }
-
-                    Text(Language.isRTL()
-                         ? "محاكاة واقعية لما يظهر للعملاء في تطبيق بيور بتس قطر."
-                         : "Real-time preview of how customers in Qatar see this storefront."
-                    )
-                    .font(PPFont.regular(10.5, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                }
-                Spacer()
-            }
-
-            // Customer Perspective Showcase Vessel
-            VStack(spacing: 0) {
-                // 16:9 Living Cover Stage
-                ZStack(alignment: .bottomLeading) {
-                    let covers = viewModel.snapshot.coverURLs
-                    let activeCoverUrl = covers.indices.contains(viewModel.selectedCoverIndex)
-                        ? covers[viewModel.selectedCoverIndex]
-                        : covers.first
-
-                    if let activeCover = activeCoverUrl, let url = URL(string: activeCover), !activeCover.isEmpty {
+                    if let activeCover, let url = URL(string: activeCover), !activeCover.isEmpty {
                         AsyncImage(url: url) { phase in
                             switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            case .empty:
-                                ZStack {
-                                    simulatorCoverArtisticPlaceholder
-                                    ProgressView()
-                                }
-                            default:
-                                simulatorCoverArtisticPlaceholder
+                            case .success(let image): image.resizable().scaledToFill()
+                            case .empty: simulatorCoverArtisticPlaceholder.overlay { ProgressView() }
+                            default: simulatorCoverArtisticPlaceholder
                             }
                         }
                         .id(activeCover)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 175)
-                        .clipped()
-                    } else {
-                        simulatorCoverArtisticPlaceholder
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 175)
-                    }
-
-                    // Scrim Vignette Gradient for Crisp Typography
-                    LinearGradient(
-                        colors: [Color.clear, Color.black.opacity(0.4), Color.black.opacity(0.85)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-
-                    // Top Floating Status Badges
-                    VStack {
-                        HStack {
-                            // Operational Status Pill with Glowing Emerald Beacon
-                            HStack(spacing: 5) {
-                                Circle().fill(Color.green).frame(width: 6, height: 6)
-                                Text(Language.isRTL() ? "مفتوح ويستقبل الطلبات" : "Open for Orders")
-                                    .font(PPFont.bold(10, relativeTo: .caption2))
-                                    .foregroundColor(.white)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background {
-                                Capsule().fill(.ultraThinMaterial)
-                                    .overlay(Capsule().fill(Color.black.opacity(0.55)))
-                            }
-
-                            Spacer()
-
-                            // Rating Simulation Pill
-                            HStack(spacing: 3) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 9.5))
-                                    .foregroundColor(.yellow)
-                                Text("5.0")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundColor(.white)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background {
-                                Capsule().fill(.ultraThinMaterial)
-                                    .overlay(Capsule().fill(Color.black.opacity(0.55)))
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
-
-                    // Superimposed Brand Logo & Title on Cover
-                    HStack(spacing: 11) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.white)
-                                .frame(width: 54, height: 54)
-                                .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
-
-                            if let avatarStr = viewModel.snapshot.avatarURL, let url = URL(string: avatarStr), !avatarStr.isEmpty {
-                                AsyncImage(url: url) { phase in
-                                    switch phase {
-                                    case .success(let img):
-                                        img.resizable().scaledToFill()
-                                    case .empty:
-                                        ZStack {
-                                            facilityAvatarFallback
-                                            ProgressView().scaleEffect(0.75)
-                                        }
-                                    default:
-                                        facilityAvatarFallback
-                                    }
-                                }
-                                .id(avatarStr)
-                                .frame(width: 48, height: 48)
-                                .clipShape(Circle())
-                            } else {
-                                facilityAvatarFallback
-                                    .frame(width: 48, height: 48)
-                            }
-                        }
-
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            HStack(spacing: 5) {
-                                Text(viewModel.editedDisplayName.isEmpty
-                                     ? (Language.isRTL() ? "اسم المنشأة التجاري" : "Commercial Trade Name")
-                                     : viewModel.editedDisplayName
-                                )
-                                .font(PPFont.bold(15.5, relativeTo: .headline))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color(uiColor: .ppPrimary))
-                            }
-
-                            HStack(spacing: 6) {
-                                if !viewModel.editedCityTitle.isEmpty {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "mappin.circle.fill")
-                                            .font(.system(size: 9.5))
-                                        Text(viewModel.editedCityTitle)
-                                            .font(PPFont.bold(10.5, relativeTo: .caption2))
-                                    }
-                                    .foregroundColor(.white.opacity(0.95))
-                                }
-
-                                Text("•")
-                                    .foregroundColor(.white.opacity(0.5))
-
-                                Text(viewModel.snapshot.providerTypeTitle.isEmpty
-                                     ? (Language.isRTL() ? "مزود معتمد في قطر" : "Qatar Verified")
-                                     : viewModel.snapshot.providerTypeTitle
-                                )
-                                .font(PPFont.medium(10, relativeTo: .caption2))
-                                .foregroundColor(.white.opacity(0.85))
-                                .lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(11)
+                    } else { simulatorCoverArtisticPlaceholder }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 175)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-                // Customer Action Bar Simulator
-                HStack(spacing: 10) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "phone.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                        Text(viewModel.editedPhone.isEmpty ? "+974 XXXXXXXX" : viewModel.editedPhone)
-                            .font(PPFont.bold(11.5, relativeTo: .caption))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-                            .environment(\.layoutDirection, .leftToRight)
-                    }
-
-                    Spacer()
-
+                .frame(height: 164)
+                .clipped()
+                if covers.count > 1 {
                     HStack(spacing: 4) {
-                        Image(systemName: "bag.fill")
-                            .font(.system(size: 11))
-                        Text(Language.isRTL() ? "تصفح الخدمات والمنتجات" : "Browse Store")
-                            .font(PPFont.bold(11, relativeTo: .caption2))
+                        ForEach(covers.indices, id: \.self) { index in
+                            Button { viewModel.selectedCoverIndex = index } label: {
+                                Circle()
+                                    .fill(index == viewModel.selectedCoverIndex ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppTextSecondary).opacity(0.25))
+                                    .frame(width: 7, height: 7)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(format: Language.get("ProSettings_CoverNumber", alter: nil), index + 1))
+                            .accessibilityAddTraits(index == viewModel.selectedCoverIndex ? .isSelected : [])
+                        }
                     }
-                    .foregroundColor(Color(uiColor: .ppPrimary))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color(uiColor: .ppPrimary).opacity(0.12), in: Capsule())
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color(uiColor: .ppElevatedSurface))
+                HStack(alignment: .center, spacing: 12) {
+                    Group {
+                        if let avatar = viewModel.snapshot.avatarURL, let url = URL(string: avatar), !avatar.isEmpty {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let image) = phase { image.resizable().scaledToFill() }
+                                else { facilityAvatarFallback }
+                            }
+                        } else { facilityAvatarFallback }
+                    }
+                    .frame(width: 54, height: 54)
+                    .clipShape(RoundedRectangle(cornerRadius: 15))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(viewModel.editedDisplayName.isEmpty ? Language.get("ProSettings_StorefrontName", alter: nil) : viewModel.editedDisplayName)
+                            .font(PPFont.bold(21, relativeTo: .title2))
+                            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !viewModel.editedCityTitle.isEmpty {
+                            Label(viewModel.editedCityTitle, systemImage: "mappin")
+                                .font(PPFont.medium(13, relativeTo: .footnote))
+                                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                        }
+                        if !viewModel.snapshot.providerTypeTitle.isEmpty {
+                            Text(viewModel.snapshot.providerTypeTitle)
+                                .font(PPFont.medium(13, relativeTo: .footnote))
+                                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                if !viewModel.editedPhone.isEmpty {
+                    Divider().padding(.horizontal, 14)
+                    Label(viewModel.editedPhone, systemImage: "phone")
+                        .font(PPFont.medium(15, relativeTo: .body))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        .environment(\.layoutDirection, .leftToRight)
+                        .padding(14)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1)
-            )
-
-            // Reassurance Footer Note
-            HStack(spacing: 5) {
-                Image(systemName: "info.circle.fill")
-                    .font(.system(size: 10))
-                    .foregroundColor(Color(uiColor: .ppPrimary))
-                Text(Language.isRTL()
-                     ? "تتحدث هذه المعاينة فورياً مع كل تعديل تجريه في بيانات المنشأة."
-                     : "This preview updates instantly with your edits below."
-                )
-                .font(PPFont.regular(10, relativeTo: .caption2))
-                .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            .padding(.horizontal, 2)
+            .background(Color(uiColor: .ppSurface))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 8, y: 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Artistic Empty State for Storefront Cover
 
     private var simulatorCoverArtisticPlaceholder: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .ppPrimary).opacity(colorScheme == .dark ? 0.45 : 0.28),
-                    Color.purple.opacity(colorScheme == .dark ? 0.35 : 0.18),
-                    Color(uiColor: .ppBackground)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            VStack(spacing: 7) {
-                ZStack {
-                    Circle()
-                        .fill(Color(uiColor: .ppPrimary).opacity(0.15))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                Text(Language.isRTL()
-                     ? "صورة الغلاف تمنح متجرك حضوراً مميزاً أمام العملاء"
-                     : "Cover photos give your storefront a standout presence"
-                )
-                .font(PPFont.medium(11.5, relativeTo: .caption))
-                .foregroundColor(Color(uiColor: .ppTextPrimary))
+        VStack(spacing: 8) {
+            Image(systemName: "photo.on.rectangle")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(Color(uiColor: .ppAccentText))
+            Text(Language.get("ProSettings_StorefrontNoCover", alter: nil))
+                .font(PPFont.medium(15, relativeTo: .subheadline))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-            }
-            .padding(.bottom, 24)
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .ppElevatedSurface))
     }
 
     // MARK: - 2. Integrated Visual Identity & Media Studio
@@ -1049,8 +758,8 @@ public struct PPProviderProfileEditorView: View {
         .padding(14)
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 8, y: 2)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     private var coverThumbnailFallback: some View {
@@ -1161,7 +870,7 @@ public struct PPProviderProfileEditorView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(Language.isRTL() ? "تصنيف المنشأة المعتمد في المنصة" : "Platform Verified Classification")
+                        Text(Language.isRTL() ? "تصنيف المنشأة" : "Facility classification")
                             .font(PPFont.medium(10.5, relativeTo: .caption2))
                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                         Text(viewModel.snapshot.providerTypeTitle)
@@ -1177,8 +886,8 @@ public struct PPProviderProfileEditorView: View {
         .padding(14)
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 8, y: 2)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     // MARK: - 4. Geographic Coverage & Qatar City Selector
@@ -1233,8 +942,8 @@ public struct PPProviderProfileEditorView: View {
         .padding(14)
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 8, y: 2)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     // MARK: - 5. Dedicated Personal User Profile Bridge Card
@@ -1292,7 +1001,7 @@ public struct PPProviderProfileEditorView: View {
             .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1)
+                    .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5)
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.04), radius: 6, y: 2)
         }
@@ -1328,75 +1037,40 @@ public struct PPProviderProfileEditorView: View {
     // MARK: - Intelligent Sticky Command Save Dock
 
     private var stickyCommandDock: some View {
-        VStack(spacing: 0) {
-            Divider().overlay(Color(uiColor: .ppSurfaceBorder).opacity(0.7))
-
-            if viewModel.hasEdits {
-                // Active Saving Button
-                Button {
-                    viewModel.saveTriggered()
-                } label: {
+        VStack(spacing: 8) {
+            Divider()
+            if viewModel.isUploadingMedia {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(Language.get("ProSettings_UploadingMedia", alter: nil))
+                        .font(PPFont.medium(15, relativeTo: .subheadline))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            } else if viewModel.hasEdits || viewModel.isSaving {
+                Button { viewModel.saveTriggered() } label: {
                     HStack(spacing: 8) {
-                        if viewModel.isSaving {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.85)
-                            Text(Language.isRTL() ? "جارٍ حفظ بيانات المنشأة..." : "Saving Facility Profile...")
-                                .font(PPFont.bold(15, relativeTo: .headline))
-                        } else {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 16, weight: .bold))
-                            Text(Language.isRTL() ? "اعتماد وحفظ بيانات المنشأة" : "Save Facility Changes")
-                                .font(PPFont.bold(15, relativeTo: .headline))
-                        }
+                        if viewModel.isSaving { ProgressView().tint(.white) }
+                        Text(Language.get(viewModel.isSaving ? "ProSettings_Saving" : "ProSettings_Save", alter: nil))
+                            .font(PPFont.bold(17, relativeTo: .headline))
                     }
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(
-                        LinearGradient(
-                            colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimary).opacity(0.88)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .shadow(
-                        color: Color(uiColor: .ppPrimary).opacity(0.35),
-                        radius: 8,
-                        y: 3
-                    )
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color(uiColor: .ppPrimary), in: RoundedRectangle(cornerRadius: 14))
                 }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(viewModel.isSaving || viewModel.isUploadingMedia)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
+                .buttonStyle(.plain)
+                .disabled(!viewModel.canSave || viewModel.isSaving || viewModel.isUploadingMedia)
             } else {
-                // Certified & Saved Reassurance Capsule (Eliminates ugly disabled grey slab)
-                HStack(spacing: 7) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.green)
-
-                    Text(Language.isRTL() ? "جميع بيانات المنشأة معتمدة ومحفوظة رسمياً" : "All facility profile data is verified & saved")
-                        .font(PPFont.bold(12.5, relativeTo: .subheadline))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(Color(uiColor: .ppSurface).opacity(0.90), in: Capsule())
-                .overlay(Capsule().stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
+                Label(Language.get("ProSettings_NoUnsavedChanges", alter: nil), systemImage: "checkmark.circle")
+                    .font(PPFont.medium(15, relativeTo: .subheadline))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .background(
-            Color(uiColor: .ppBackground).opacity(0.94)
-                .background(.ultraThinMaterial)
-        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background(Color(uiColor: .ppBackground))
     }
+
 }
 
 // MARK: - Hosting Controller & Bridge

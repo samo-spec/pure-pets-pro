@@ -342,12 +342,11 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     if (PPProIdentityPortalPresentationTest() || self.isAuthenticating) return;
     self.isAuthenticating = YES;
     [self pp_setInteractionEnabled:NO];
-    [PPHUD showIndeterminateIn:self.view title:kLang(@"Please wait") subtitle:nil];
+    // Recovery status is presented inline by the login surface.
 
     __weak typeof(self) weakSelf = self;
     [PPProSessionCoordinator.shared retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [PPHUD dismiss];
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
             self.isAuthenticating = NO;

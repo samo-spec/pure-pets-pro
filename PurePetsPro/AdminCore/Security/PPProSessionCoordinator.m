@@ -768,11 +768,18 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
             @synchronized (self) {
                 barrier = self.notificationBarrierHandler;
             }
+            __block BOOL suspensionDelivered = NO;
             void (^finishSuspension)(NSError * _Nullable) = ^(NSError * _Nullable barrierError) {
+                if (suspensionDelivered) return;
+                suspensionDelivered = YES;
                 [self pp_runTeardownHandlersWithReason:reason];
                 if (completion) completion(barrierError);
             };
             if (barrier) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(7.0 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (!suspensionDelivered) finishSuspension(PPCoordinatorError(PPProSessionCoordinatorErrorNotificationBarrierFailed, nil));
+                });
                 barrier(reason ?: @"session_teardown", ^(NSError * _Nullable barrierError) {
                     [self pp_dispatchMain:^{
                         finishSuspension(barrierError);
@@ -2407,7 +2414,12 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
 
             // Staged transition (e.g. Add Account / Re-auth) or RecoveryRequired: run full slot/journal teardown safely.
             NSUUID *existingTicket = self.activeTransitionTicket;
-            NSArray<id<PPProSessionSlotHandle>> *recoverySlots = [self pp_collectRecoverySlotsFromJournal];
+            NSError *collectionError = nil;
+            NSArray<id<PPProSessionSlotHandle>> *recoverySlots = [self pp_collectRecoverySlotsFromJournalWithError:&collectionError];
+            if (!recoverySlots || collectionError) {
+                if (completion) completion(NO, collectionError ?: PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, nil));
+                return;
+            }
             [self pp_waitForPendingWritesOnCurrentSessionWithCompletion:^(NSError * _Nullable writeError) {
                 if (writeError) {
                     if (existingTicket) {
@@ -2583,7 +2595,7 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
                                                       userInfo:@{@"reason": reason ?: @"recovery_required"}];
 }
 
-- (NSArray<id<PPProSessionSlotHandle>> *)pp_collectRecoverySlotsFromJournal {
+- (NSArray<id<PPProSessionSlotHandle>> *)pp_collectRecoverySlotsFromJournalWithError:(NSError **)error {
     NSMutableArray<id<PPProSessionSlotHandle>> *slots = [NSMutableArray array];
     NSMutableSet<NSString *> *seenSlotIDs = [NSMutableSet set];
 
@@ -2614,16 +2626,40 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
                         expected = t;
                     }
                 }
+                NSError *openError = nil;
                 id<PPProSessionSlotHandle> opened = [self.runtimeProvider respondsToSelector:@selector(openSlotWithID:expectedUID:error:)]
-                    ? [self.runtimeProvider openSlotWithID:uuid expectedUID:expected error:nil]
+                    ? [self.runtimeProvider openSlotWithID:uuid expectedUID:expected error:&openError]
                     : nil;
+                if (!opened || openError || ![opened.slotID isEqual:uuid]) {
+                    if (error) *error = openError ?: PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, nil);
+                    return nil;
+                }
                 addSlot(opened);
             }
         }
         for (NSString *uidKey in @[@"sourceUID", @"targetUID"]) {
             NSString *uid = [record[uidKey] isKindOfClass:NSString.class] ? record[uidKey] : nil;
             if (uid.length > 0 && ![uid isEqualToString:PPProTransitionProvisionalTargetUID] && ![uid hasPrefix:@"__"]) {
-                addSlot([self.runtimeProvider openSlotForRememberedUID:uid error:nil]);
+                // Inspect the registry before opening any named app. Do not
+                // instantiate a second wrapper for the same journaled slot.
+                NSError *recordsError = nil;
+                NSArray *records = [self.runtimeProvider rememberedRecordsWithError:&recordsError];
+                if (!records || recordsError) {
+                    if (error) *error = recordsError ?: PPCoordinatorError(PPProSessionCoordinatorErrorJournalFailure, nil);
+                    return nil;
+                }
+                for (NSDictionary *entry in records) {
+                    if (![entry[@"uid"] isEqual:uid] || !entry[@"slotID"]) continue;
+                    NSString *slotString = entry[@"slotID"];
+                    if ([seenSlotIDs containsObject:slotString]) continue;
+                    NSError *openError = nil;
+                    id<PPProSessionSlotHandle> opened = [self.runtimeProvider openSlotForRememberedUID:uid error:&openError];
+                    if (!opened || openError || ![opened.slotID.UUIDString isEqual:slotString]) {
+                        if (error) *error = openError ?: PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, nil);
+                        return nil;
+                    }
+                    addSlot(opened);
+                }
             }
         }
     }
@@ -2689,7 +2725,12 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
             // the existing cold-start best-effort notification cleanup policy;
             // verified local sign-out and cache teardown are still mandatory.
             if (barrierError) NSLog(@"[ProSessionRecovery] notification cleanup errorCode=%ld", (long)barrierError.code);
-            NSMutableArray *slots = [[self pp_collectRecoverySlotsFromJournal] mutableCopy];
+            NSError *collectionError = nil;
+            NSMutableArray *slots = [[self pp_collectRecoverySlotsFromJournalWithError:&collectionError] mutableCopy];
+            if (!slots || collectionError) {
+                [self pp_finishRecoveryAttempt:attempt cleared:NO error:collectionError ?: PPCoordinatorError(PPProSessionCoordinatorErrorSlotUnavailable, nil)];
+                return;
+            }
             [self pp_processRecoverySlots:slots completion:^(BOOL cleared, NSError *error) {
                 [self pp_finishRecoveryAttempt:attempt cleared:cleared error:error];
             }];
@@ -2743,27 +2784,19 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
     }
     id<PPProSessionSlotHandle> slot = slots.firstObject;
     [slots removeObjectAtIndex:0];
-    __block BOOL signedOut = NO;
-    [slot signOutAndInvalidate:YES completion:^(NSError *slotSignOutErr) {
+    // Full slot teardown owns the pending-write barrier, Firestore termination,
+    // verified Auth sign-out and cache purge. A separate sign-out here bypasses
+    // that barrier and may deliver a credential change to a live Firestore client.
+    __block BOOL tornDown = NO;
+    [slot teardownSlotAppWithCompletion:^(BOOL deleted, NSError *teardownErr) {
         [self pp_dispatchMain:^{
-            if (signedOut) return;
-            signedOut = YES;
-            if (slotSignOutErr) {
-                completion(NO, slotSignOutErr);
+            if (tornDown) return;
+            tornDown = YES;
+            if (teardownErr || !deleted) {
+                completion(NO, teardownErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed, nil));
                 return;
             }
-            __block BOOL tornDown = NO;
-            [slot teardownSlotAppWithCompletion:^(BOOL deleted, NSError *teardownErr) {
-                [self pp_dispatchMain:^{
-                    if (tornDown) return;
-                    tornDown = YES;
-                    if (teardownErr || !deleted) {
-                        completion(NO, teardownErr ?: PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed, nil));
-                        return;
-                    }
-                    [self pp_processRecoverySlots:slots completion:completion];
-                }];
-            }];
+            [self pp_processRecoverySlots:slots completion:completion];
         }];
     }];
 }

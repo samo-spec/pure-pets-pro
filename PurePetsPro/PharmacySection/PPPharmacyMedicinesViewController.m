@@ -482,10 +482,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     UIView *heroCard = [[UIView alloc] init];
     heroCard.translatesAutoresizingMaskIntoConstraints = NO;
     heroCard.backgroundColor = [UIColor ppSurfaceElevated];
-    heroCard.layer.borderWidth = 1.0;
+    heroCard.layer.borderWidth = 0;
     heroCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(heroCard, PPCornerHero);
-    PPApplyCardShadow(heroCard);
+    heroCard.layer.shadowOpacity = 0;
     [contentView addSubview:heroCard];
     
     self.heroImageView = [[UIImageView alloc] init];
@@ -500,10 +500,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     UIView *metaCard = [[UIView alloc] init];
     metaCard.translatesAutoresizingMaskIntoConstraints = NO;
     metaCard.backgroundColor = [UIColor ppSurfaceElevated];
-    metaCard.layer.borderWidth = 1.0;
+    metaCard.layer.borderWidth = 0;
     metaCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(metaCard, PPCornerCard);
-    PPApplyCardShadow(metaCard);
+    metaCard.layer.shadowOpacity = 0;
     [contentView addSubview:metaCard];
     
     UIView *catPill = [[UIView alloc] init];
@@ -548,10 +548,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     UIView *stockCard = [[UIView alloc] init];
     stockCard.translatesAutoresizingMaskIntoConstraints = NO;
     stockCard.backgroundColor = [UIColor ppSurfaceElevated];
-    stockCard.layer.borderWidth = 1.0;
+    stockCard.layer.borderWidth = 0;
     stockCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(stockCard, PPCornerCard);
-    PPApplyCardShadow(stockCard);
+    stockCard.layer.shadowOpacity = 0;
     [contentView addSubview:stockCard];
     
     UILabel *stockHeader = [[UILabel alloc] init];
@@ -596,10 +596,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     UIView *descCard = [[UIView alloc] init];
     descCard.translatesAutoresizingMaskIntoConstraints = NO;
     descCard.backgroundColor = [UIColor ppSurfaceElevated];
-    descCard.layer.borderWidth = 1.0;
+    descCard.layer.borderWidth = 0;
     descCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(descCard, PPCornerCard);
-    PPApplyCardShadow(descCard);
+    descCard.layer.shadowOpacity = 0;
     [contentView addSubview:descCard];
     
     UILabel *descHeader = [[UILabel alloc] init];
@@ -622,10 +622,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     UIView *animalsCard = [[UIView alloc] init];
     animalsCard.translatesAutoresizingMaskIntoConstraints = NO;
     animalsCard.backgroundColor = [UIColor ppSurfaceElevated];
-    animalsCard.layer.borderWidth = 1.0;
+    animalsCard.layer.borderWidth = 0;
     animalsCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(animalsCard, PPCornerCard);
-    PPApplyCardShadow(animalsCard);
+    animalsCard.layer.shadowOpacity = 0;
     [contentView addSubview:animalsCard];
     
     UILabel *animalsHeader = [[UILabel alloc] init];
@@ -638,7 +638,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     
     self.animalTagsStack = [[UIStackView alloc] init];
     self.animalTagsStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.animalTagsStack.axis = UILayoutConstraintAxisHorizontal;
+    self.animalTagsStack.axis = UILayoutConstraintAxisVertical;
     self.animalTagsStack.spacing = 8;
     self.animalTagsStack.alignment = UIStackViewAlignmentCenter;
     [animalsCard addSubview:self.animalTagsStack];
@@ -811,8 +811,9 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     self.visibilityStatusLabel.text = isAvailable ? ([Language isRTL] ? @"متاح للطلب في الصيدلية" : @"Available in Pharmacy") : ([Language isRTL] ? @"غير متاح للعملاء حالياً" : @"Currently Unavailable");
     
     self.stockValueLabel.text = [NSString stringWithFormat:@"%ld %@", (long)MAX(0, self.medicine.stockQuantity), kLang(@"Pharmacy_Field_Quantity")];
-    float progress = (float)self.medicine.stockQuantity / 50.0f;
-    self.stockProgressView.progress = MIN(1.0, MAX(0.0, progress));
+
+    self.stockProgressView.progress = 0;
+    self.stockProgressView.hidden = YES;
     if (self.medicine.stockQuantity == 0) {
         self.stockProgressView.progressTintColor = [UIColor ppError];
         self.stockStatusLabel.textColor = [UIColor ppError];
@@ -820,11 +821,11 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     } else if (self.medicine.stockQuantity <= 5) {
         self.stockProgressView.progressTintColor = [UIColor ppWarning];
         self.stockStatusLabel.textColor = [UIColor ppWarning];
-        self.stockStatusLabel.text = [Language isRTL] ? @"تحذير: المخزون أوشك على النفاد (أقل من ٥ وحدات)." : @"Warning: Low stock level.";
+        self.stockStatusLabel.text = [Language isRTL] ? @"تنبيه: المخزون ٥ وحدات أو أقل." : @"Warning: Low stock level.";
     } else {
         self.stockProgressView.progressTintColor = [UIColor ppSuccess];
         self.stockStatusLabel.textColor = [UIColor ppSuccess];
-        self.stockStatusLabel.text = [Language isRTL] ? @"حالة المخزون ممتازة ومستقرة." : @"Inventory level healthy.";
+        self.stockStatusLabel.text = [Language isRTL] ? @"أكثر من ٥ وحدات في المخزون." : @"More than 5 units in stock.";
     }
     
     self.descLabel.text = self.medicine.medicineDescription.length ? self.medicine.medicineDescription : ([Language isRTL] ? @"لا يوجد وصف طبي مضاف لهذا المستحضر." : @"No medical description provided.");
@@ -836,7 +837,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         [self.animalTagsStack removeArrangedSubview:sub];
         [sub removeFromSuperview];
     }
-    NSArray *animals = self.medicine.animalTypes.count ? self.medicine.animalTypes : @[[Language isRTL] ? @"جميع الحيوانات" : @"All Animals"];
+    NSArray *animals = self.medicine.animalTypes.count ? self.medicine.animalTypes : @[[Language isRTL] ? @"الفصائل غير محددة" : @"Species not specified"];
     for (NSString *animal in animals) {
         UIView *tag = [[UIView alloc] init];
         tag.backgroundColor = [UIColor ppSurface];
@@ -846,7 +847,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         
         UILabel *lbl = [[UILabel alloc] init];
         lbl.translatesAutoresizingMaskIntoConstraints = NO;
-        lbl.text = animal;
+        lbl.text = [PPVetMedicineModel localizedAnimalTarget:animal];
+        lbl.numberOfLines = 0;
         lbl.font = [Styling fontMedium:12.0];
         lbl.textColor = [UIColor ppTextSecondary];
         [tag addSubview:lbl];
@@ -1007,10 +1009,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     _cardSurface = [[UIView alloc] init];
     _cardSurface.translatesAutoresizingMaskIntoConstraints = NO;
     _cardSurface.backgroundColor = [UIColor ppSurfaceElevated];
-    _cardSurface.layer.borderWidth = 1.0;
+    _cardSurface.layer.borderWidth = 0;
     _cardSurface.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(_cardSurface, PPCornerCard);
-    PPApplyCardShadow(_cardSurface);
+    _cardSurface.layer.shadowOpacity = 0;
     [self.contentView addSubview:_cardSurface];
     
     // Thumbnail Image
@@ -1120,7 +1122,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         [_stockDecrementButton.leadingAnchor constraintEqualToAnchor:_stockStepperContainer.leadingAnchor],
         [_stockDecrementButton.topAnchor constraintEqualToAnchor:_stockStepperContainer.topAnchor],
         [_stockDecrementButton.bottomAnchor constraintEqualToAnchor:_stockStepperContainer.bottomAnchor],
-        [_stockDecrementButton.widthAnchor constraintEqualToConstant:28],
+        [_stockDecrementButton.widthAnchor constraintEqualToConstant:44],
 
         [_stockPillButton.leadingAnchor constraintEqualToAnchor:_stockDecrementButton.trailingAnchor],
         [_stockPillButton.topAnchor constraintEqualToAnchor:_stockStepperContainer.topAnchor],
@@ -1130,7 +1132,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         [_stockIncrementButton.trailingAnchor constraintEqualToAnchor:_stockStepperContainer.trailingAnchor],
         [_stockIncrementButton.topAnchor constraintEqualToAnchor:_stockStepperContainer.topAnchor],
         [_stockIncrementButton.bottomAnchor constraintEqualToAnchor:_stockStepperContainer.bottomAnchor],
-        [_stockIncrementButton.widthAnchor constraintEqualToConstant:28],
+        [_stockIncrementButton.widthAnchor constraintEqualToConstant:44],
     ]];
     
     // Visibility Pill Button
@@ -1200,26 +1202,27 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         [_priceLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
         [_priceLabel.trailingAnchor constraintEqualToAnchor:_cardSurface.trailingAnchor constant:-14],
         
-        [divider.topAnchor constraintEqualToAnchor:_medicineImageView.bottomAnchor constant:14],
+        [divider.topAnchor constraintGreaterThanOrEqualToAnchor:_medicineImageView.bottomAnchor constant:12],
+        [divider.topAnchor constraintGreaterThanOrEqualToAnchor:_priceLabel.bottomAnchor constant:10],
         [divider.leadingAnchor constraintEqualToAnchor:_cardSurface.leadingAnchor constant:14],
         [divider.trailingAnchor constraintEqualToAnchor:_cardSurface.trailingAnchor constant:-14],
         [divider.heightAnchor constraintEqualToConstant:0.8],
         
         [_stockStepperContainer.topAnchor constraintEqualToAnchor:divider.bottomAnchor constant:10],
         [_stockStepperContainer.leadingAnchor constraintEqualToAnchor:_cardSurface.leadingAnchor constant:14],
-        [_stockStepperContainer.heightAnchor constraintEqualToConstant:36],
+        [_stockStepperContainer.heightAnchor constraintEqualToConstant:44],
         [_stockStepperContainer.bottomAnchor constraintEqualToAnchor:_cardSurface.bottomAnchor constant:-12],
         
         [_visibilityPillButton.centerYAnchor constraintEqualToAnchor:_stockStepperContainer.centerYAnchor],
         [_visibilityPillButton.leadingAnchor constraintEqualToAnchor:_stockStepperContainer.trailingAnchor constant:8],
-        [_visibilityPillButton.heightAnchor constraintEqualToConstant:36],
-        [_visibilityPillButton.widthAnchor constraintEqualToAnchor:_stockStepperContainer.widthAnchor],
+        [_visibilityPillButton.heightAnchor constraintEqualToConstant:44],
+        [_visibilityPillButton.widthAnchor constraintEqualToAnchor:_stockStepperContainer.widthAnchor multiplier:0.65],
         
         [_detailsPillButton.centerYAnchor constraintEqualToAnchor:_stockStepperContainer.centerYAnchor],
         [_detailsPillButton.leadingAnchor constraintEqualToAnchor:_visibilityPillButton.trailingAnchor constant:8],
         [_detailsPillButton.trailingAnchor constraintEqualToAnchor:_cardSurface.trailingAnchor constant:-14],
-        [_detailsPillButton.heightAnchor constraintEqualToConstant:36],
-        [_detailsPillButton.widthAnchor constraintEqualToAnchor:_stockStepperContainer.widthAnchor]
+        [_detailsPillButton.heightAnchor constraintEqualToConstant:44],
+        [_detailsPillButton.widthAnchor constraintEqualToAnchor:_visibilityPillButton.widthAnchor]
     ]];
 }
 
@@ -1265,7 +1268,9 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     if (medicine.dosageForm.length > 0) [snippets addObject:medicine.dosageForm];
     if (medicine.packSize.length > 0) [snippets addObject:medicine.packSize];
     if (medicine.animalTypes.count > 0) {
-        [snippets addObject:[NSString stringWithFormat:@"🐾 %@", [medicine.animalTypes componentsJoinedByString:@" · "]]];
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSString *target in medicine.animalTypes) [names addObject:[PPVetMedicineModel localizedAnimalTarget:target]];
+        [snippets addObject:[names componentsJoinedByString:@" · "]];
     }
     if (snippets.count > 0) {
         _animalsSnippetLabel.text = [snippets componentsJoinedByString:@" · "];
@@ -1320,6 +1325,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 @interface PPPharmacyMedicinesViewController () <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray<PPVetMedicineModel *> *allMedicines;
+@property (nonatomic, assign) NSUInteger inventoryRequestGeneration;
 @property (nonatomic, strong) NSArray<PPVetMedicineModel *> *filteredMedicines;
 @property (nonatomic, strong) NSArray<PPProviderMarketDisplayGroup *> *medicineGroups;
 @property (nonatomic, strong) NSDictionary<NSString *, PPVetMedicineModel *> *medicineByID;
@@ -1394,6 +1400,9 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     [self setupTableView];
     [self setupTableHeader];
     [self setupEmptyState];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_inventorySessionChanged:) name:PPProSessionTransitionWillBeginNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_inventorySessionChanged:) name:PPProSessionDidSuspendNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_inventorySessionChanged:) name:PPProSessionDidChangeActiveRuntimeNotification object:nil];
     
     [self pp_reloadMedicines];
 }
@@ -1454,7 +1463,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     addBtn.backgroundColor = [UIColor ppPrimary];
     [addBtn setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];
     addBtn.tintColor = UIColor.whiteColor;
-    PPApplyContinuousCorners(addBtn, 22.0);
+    PPApplyContinuousCorners(addBtn, 13.0);
     PPApplyButtonShadow(addBtn);
     [addBtn addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
     
@@ -1472,7 +1481,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     refreshBtn.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     [refreshBtn setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:UIControlStateNormal];
     refreshBtn.tintColor = [UIColor ppTextPrimary];
-    PPApplyContinuousCorners(refreshBtn, 22.0);
+    PPApplyContinuousCorners(refreshBtn, 13.0);
     [refreshBtn addTarget:self action:@selector(pp_reloadMedicines) forControlEvents:UIControlEventTouchUpInside];
     
     [NSLayoutConstraint activateConstraints:@[
@@ -1512,94 +1521,56 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 - (void)setupTableHeader {
     BOOL isPad = (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad);
     CGFloat hMargin = isPad ? 24.0 : 16.0;
-    CGFloat cockpitHeight = isPad ? 140.0 : 200.0;
-    CGFloat headerHeight = isPad ? 260.0 : 340.0;
-    
-    _tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, headerHeight)];
+    CGFloat cockpitHeight = 172.0;
+    CGFloat headerHeight = 302.0;
+    _tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,headerHeight)];
     _tableHeaderView.backgroundColor = UIColor.clearColor;
-    
-    // 1. Cockpit Card
-    UIView *cockpitCard = [[UIView alloc] init];
+    UIView *cockpitCard = [UIView new];
     cockpitCard.translatesAutoresizingMaskIntoConstraints = NO;
-    cockpitCard.backgroundColor = [UIColor ppSurfaceElevated];
-    cockpitCard.layer.borderWidth = 1.0;
-    cockpitCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(cockpitCard, PPCornerCard);
-    PPApplyCardShadow(cockpitCard);
+    cockpitCard.backgroundColor = UIColor.ppSurfaceElevated;
+    PPApplyContinuousCorners(cockpitCard,18);
     [_tableHeaderView addSubview:cockpitCard];
-    
-    UILabel *cockpitTitle = [[UILabel alloc] init];
+
+    UILabel *cockpitTitle = [UILabel new];
     cockpitTitle.translatesAutoresizingMaskIntoConstraints = NO;
-    cockpitTitle.text = kLang(@"Pharmacy_Section_Title");
-    cockpitTitle.font = [Styling fontBold:20.0];
-    cockpitTitle.textColor = [UIColor ppTextPrimary];
+    cockpitTitle.text = [Language isRTL] ? @"قيمة مخزون الصيدلية" : @"Pharmacy stock value";
+    cockpitTitle.font = [Styling fontMedium:13.0];
+    cockpitTitle.textColor = UIColor.ppTextSecondary;
     cockpitTitle.textAlignment = Language.alignmentForCurrentLanguage;
     [cockpitCard addSubview:cockpitTitle];
-    
-    UILabel *cockpitSubtitle = [[UILabel alloc] init];
+
+    UILabel *cockpitSubtitle = [UILabel new];
     cockpitSubtitle.translatesAutoresizingMaskIntoConstraints = NO;
-    cockpitSubtitle.text = kLang(@"Pharmacy_Manage_Subtitle");
-    cockpitSubtitle.font = [Styling fontMedium:12.5];
-    cockpitSubtitle.textColor = [UIColor ppTextSecondary];
+    cockpitSubtitle.text = [Language isRTL] ? @"قيمة البيع للمخزون المسجل" : @"Retail value of recorded stock";
+    cockpitSubtitle.font = [Styling fontMedium:11.5];
+    cockpitSubtitle.textColor = UIColor.ppTextSecondary;
     cockpitSubtitle.textAlignment = Language.alignmentForCurrentLanguage;
     [cockpitCard addSubview:cockpitSubtitle];
-    
-    // 4 KPI Tiles Grid (iPad: 1 Row x 4 Cols, iPhone: 2 Rows x 2 Cols)
-    UIStackView *gridStack = [[UIStackView alloc] init];
+
+    self.valuationLabel = [UILabel new];
+    self.valuationLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.valuationLabel.text = @"—";
+    self.valuationLabel.font = [Styling fontBold:26.0];
+    self.valuationLabel.textColor = UIColor.ppTextPrimary;
+    self.valuationLabel.textAlignment = Language.alignmentForCurrentLanguage;
+    self.valuationLabel.adjustsFontSizeToFitWidth = YES;
+    self.valuationLabel.minimumScaleFactor = 0.75;
+    [cockpitCard addSubview:self.valuationLabel];
+
+    UIStackView *gridStack = [UIStackView new];
     gridStack.translatesAutoresizingMaskIntoConstraints = NO;
-    gridStack.spacing = 8;
+    gridStack.axis = UILayoutConstraintAxisHorizontal;
     gridStack.distribution = UIStackViewDistributionFillEqually;
+    gridStack.spacing = 6;
     [cockpitCard addSubview:gridStack];
-    
-    self.totalCountLabel = [[UILabel alloc] init];
-    UIView *tile1 = [self makeKpiTileWithTitle:[Language isRTL] ? @"إجمالي الأدوية" : @"Total Medicines"
-                                     valueLabel:self.totalCountLabel
-                                       iconName:@"pills.fill"
-                                     tintColor:[UIColor ppPrimary]];
-    
-    self.valuationLabel = [[UILabel alloc] init];
-    UIView *tile2 = [self makeKpiTileWithTitle:[Language isRTL] ? @"قيمة الصيدلية" : @"Total Value"
-                                     valueLabel:self.valuationLabel
-                                       iconName:@"chart.line.uptrend.xyaxis"
-                                     tintColor:[UIColor ppSuccess]];
-    
-    self.availableCountLabel = [[UILabel alloc] init];
-    UIView *tile3 = [self makeKpiTileWithTitle:[Language isRTL] ? @"متاح للطلب" : @"In Stock"
-                                     valueLabel:self.availableCountLabel
-                                       iconName:@"checkmark.seal.fill"
-                                     tintColor:[UIColor ppAccent]];
-    
-    self.lowStockCountLabel = [[UILabel alloc] init];
-    UIView *tile4 = [self makeKpiTileWithTitle:[Language isRTL] ? @"تنبيه النواقص" : @"Low Stock"
-                                     valueLabel:self.lowStockCountLabel
-                                       iconName:@"exclamationmark.triangle.fill"
-                                     tintColor:[UIColor ppWarning]];
-    
-    if (isPad) {
-        gridStack.axis = UILayoutConstraintAxisHorizontal;
-        [gridStack addArrangedSubview:tile1];
-        [gridStack addArrangedSubview:tile2];
-        [gridStack addArrangedSubview:tile3];
-        [gridStack addArrangedSubview:tile4];
-    } else {
-        gridStack.axis = UILayoutConstraintAxisVertical;
-        UIStackView *row1 = [[UIStackView alloc] init];
-        row1.axis = UILayoutConstraintAxisHorizontal;
-        row1.spacing = 8;
-        row1.distribution = UIStackViewDistributionFillEqually;
-        [row1 addArrangedSubview:tile1];
-        [row1 addArrangedSubview:tile2];
-        [gridStack addArrangedSubview:row1];
-        
-        UIStackView *row2 = [[UIStackView alloc] init];
-        row2.axis = UILayoutConstraintAxisHorizontal;
-        row2.spacing = 8;
-        row2.distribution = UIStackViewDistributionFillEqually;
-        [row2 addArrangedSubview:tile3];
-        [row2 addArrangedSubview:tile4];
-        [gridStack addArrangedSubview:row2];
-    }
-    
+
+    self.totalCountLabel = [UILabel new];
+    self.availableCountLabel = [UILabel new];
+    self.lowStockCountLabel = [UILabel new];
+    [gridStack addArrangedSubview:[self makeKpiTileWithTitle:[Language isRTL] ? @"المستحضرات" : @"Medicines" valueLabel:self.totalCountLabel iconName:@"pills" tintColor:UIColor.ppPrimary]];
+    [gridStack addArrangedSubview:[self makeKpiTileWithTitle:[Language isRTL] ? @"متاح للطلب" : @"Orderable" valueLabel:self.availableCountLabel iconName:@"checkmark.circle" tintColor:UIColor.ppSuccess]];
+    [gridStack addArrangedSubview:[self makeKpiTileWithTitle:[Language isRTL] ? @"المخزون ≤ ٥" : @"Stock ≤ 5" valueLabel:self.lowStockCountLabel iconName:@"exclamationmark.triangle" tintColor:UIColor.ppWarning]];
+
     // 2. Omni-Search Bar
     UIView *searchBarBox = [[UIView alloc] init];
     searchBarBox.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1674,11 +1645,14 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
         [cockpitTitle.leadingAnchor constraintEqualToAnchor:cockpitCard.leadingAnchor constant:16],
         [cockpitTitle.trailingAnchor constraintEqualToAnchor:cockpitCard.trailingAnchor constant:-16],
         
-        [cockpitSubtitle.topAnchor constraintEqualToAnchor:cockpitTitle.bottomAnchor constant:3],
+        [self.valuationLabel.topAnchor constraintEqualToAnchor:cockpitTitle.bottomAnchor constant:2],
+        [self.valuationLabel.leadingAnchor constraintEqualToAnchor:cockpitTitle.leadingAnchor],
+        [self.valuationLabel.trailingAnchor constraintEqualToAnchor:cockpitTitle.trailingAnchor],
+        [cockpitSubtitle.topAnchor constraintEqualToAnchor:self.valuationLabel.bottomAnchor constant:1],
         [cockpitSubtitle.leadingAnchor constraintEqualToAnchor:cockpitCard.leadingAnchor constant:16],
         [cockpitSubtitle.trailingAnchor constraintEqualToAnchor:cockpitCard.trailingAnchor constant:-16],
         
-        [gridStack.topAnchor constraintEqualToAnchor:cockpitSubtitle.bottomAnchor constant:12],
+        [gridStack.topAnchor constraintEqualToAnchor:cockpitSubtitle.bottomAnchor constant:8],
         [gridStack.leadingAnchor constraintEqualToAnchor:cockpitCard.leadingAnchor constant:12],
         [gridStack.trailingAnchor constraintEqualToAnchor:cockpitCard.trailingAnchor constant:-12],
         [gridStack.bottomAnchor constraintEqualToAnchor:cockpitCard.bottomAnchor constant:-12],
@@ -1726,45 +1700,37 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
                       valueLabel:(UILabel *)valueLabel
                         iconName:(NSString *)iconName
                        tintColor:(UIColor *)tintColor {
-    UIView *tile = [[UIView alloc] init];
-    tile.backgroundColor = [UIColor ppSurface];
-    tile.layer.borderWidth = 0.8;
-    tile.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(tile, PPCornerSmall);
-    
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:iconName]];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.tintColor = tintColor;
-    [tile addSubview:icon];
-    
-    UILabel *titleLbl = [[UILabel alloc] init];
-    titleLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *tile = [UIView new];
+    tile.backgroundColor = UIColor.ppSurface;
+    PPApplyContinuousCorners(tile,11);
+    UILabel *titleLbl = [UILabel new];
     titleLbl.text = title;
     titleLbl.font = [Styling fontMedium:11.5];
-    titleLbl.textColor = [UIColor ppTextSecondary];
-    titleLbl.textAlignment = Language.alignmentForCurrentLanguage;
-    [tile addSubview:titleLbl];
-    
-    valueLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    valueLabel.text = @"0";
-    valueLabel.font = [Styling fontBold:16.0];
-    valueLabel.textColor = [UIColor ppTextPrimary];
-    valueLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [tile addSubview:valueLabel];
-    
+    titleLbl.textColor = UIColor.ppTextSecondary;
+    titleLbl.numberOfLines = 2;
+    valueLabel.text = @"—";
+    valueLabel.font = [Styling fontBold:19.0];
+    valueLabel.textColor = UIColor.ppTextPrimary;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:iconName]];
+    icon.tintColor = tintColor;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [icon.widthAnchor constraintEqualToConstant:14].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:14].active = YES;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon,valueLabel]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 5;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[row,titleLbl]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 2;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [icon.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:10],
-        [icon.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],
-        [icon.widthAnchor constraintEqualToConstant:22],
-        [icon.heightAnchor constraintEqualToConstant:22],
-        
-        [valueLabel.topAnchor constraintEqualToAnchor:tile.topAnchor constant:8],
-        [valueLabel.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:8],
-        [valueLabel.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-8],
-        
-        [titleLbl.topAnchor constraintEqualToAnchor:valueLabel.bottomAnchor constant:1],
-        [titleLbl.leadingAnchor constraintEqualToAnchor:valueLabel.leadingAnchor],
-        [titleLbl.trailingAnchor constraintEqualToAnchor:valueLabel.trailingAnchor]
+        [stack.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:8],
+        [stack.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-8],
+        [stack.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],
+        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:tile.topAnchor constant:4],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:tile.bottomAnchor constant:-4]
     ]];
     return tile;
 }
@@ -1839,25 +1805,45 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 #pragma mark - Data Loading & Filtering
 
 - (NSString *)pp_currentPartnerUID {
-    UserModel *user = UsrMgr.currentUser;
-    if (user.uid.length > 0) return user.uid;
-    if (user.ID.length > 0) return user.ID;
-    return [PPProSessionCoordinator.shared activeUID] ?: @"";
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    if (session.isTransitionInProgress || session.isSuspendedOrLocked) return @"";
+    return session.activeUID ?: @"";
+}
+
+- (void)pp_inventorySessionChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.inventoryRequestGeneration++;
+        self.allMedicines = @[];
+        self.totalCountLabel.text = self.valuationLabel.text = self.availableCountLabel.text = self.lowStockCountLabel.text = @"—";
+        [self rebuildFilterRail];
+        [self applyFilter];
+        [self.spinner stopAnimating];
+        [self.tableView.refreshControl endRefreshing];
+        if ([note.name isEqualToString:PPProSessionDidChangeActiveRuntimeNotification] && [self pp_currentPartnerUID].length) {
+            [self pp_reloadMedicines];
+        }
+    });
 }
 
 - (void)pp_reloadMedicines {
     NSString *uid = [self pp_currentPartnerUID];
+    NSUInteger requestGeneration = ++self.inventoryRequestGeneration;
+    NSUInteger sessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
+    self.allMedicines = @[];
+    [self applyFilter];
+    self.totalCountLabel.text = self.valuationLabel.text = self.availableCountLabel.text = self.lowStockCountLabel.text = @"—";
     if (uid.length == 0) return;
-    
-    if (self.allMedicines.count == 0) {
-        [self.spinner startAnimating];
-    }
+
+    self.emptyStateView.hidden = YES;
+    [self.spinner startAnimating];
     
     __weak typeof(self) weakSelf = self;
     [[PPVetManager sharedManager] fetchMedicinesForUserID:uid completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
+            if (!self || self.inventoryRequestGeneration != requestGeneration ||
+                sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![[self pp_currentPartnerUID] isEqualToString:uid]) return;
             [self.tableView.refreshControl endRefreshing];
             [self.spinner stopAnimating];
             
@@ -1894,7 +1880,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     }
     
     self.totalCountLabel.text = [NSString stringWithFormat:@"%ld", (long)total];
-    self.valuationLabel.text = [NSString stringWithFormat:@"%.0f %@", totalValuation, @"QAR"];
+    self.valuationLabel.text = [NSString stringWithFormat:@"%.2f %@", totalValuation, @"QAR"];
     self.availableCountLabel.text = [NSString stringWithFormat:@"%ld", (long)availableCount];
     self.lowStockCountLabel.text = [NSString stringWithFormat:@"%ld", (long)lowStockCount];
 }
@@ -1908,10 +1894,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     
     // Default system filters
     NSArray *defaultFilters = @[
-        @{@"id": @(PPPharmacyFilterLensAll), @"title": [Language isRTL] ? @"✨ الكل" : @"✨ All"},
-        @{@"id": @(PPPharmacyFilterLensLowStock), @"title": [Language isRTL] ? @"⚠️ تنبيه النواقص" : @"⚠️ Low Stock"},
-        @{@"id": @(PPPharmacyFilterLensAvailable), @"title": [Language isRTL] ? @"🟢 متاح للطلب" : @"🟢 Available"},
-        @{@"id": @(PPPharmacyFilterLensUnavailable), @"title": [Language isRTL] ? @"⏸️ غير متاح" : @"⏸️ Hidden"}
+        @{@"id": @(PPPharmacyFilterLensAll), @"title": [Language isRTL] ? @"الكل" : @"All"},
+        @{@"id": @(PPPharmacyFilterLensLowStock), @"title": [Language isRTL] ? @"تنبيه النواقص" : @"Low Stock"},
+        @{@"id": @(PPPharmacyFilterLensAvailable), @"title": [Language isRTL] ? @"متاح للطلب" : @"Available"},
+        @{@"id": @(PPPharmacyFilterLensUnavailable), @"title": [Language isRTL] ? @"غير متاح" : @"Unavailable"}
     ];
     
     for (NSDictionary *d in defaultFilters) {
@@ -1945,16 +1931,17 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 
 - (UIButton *)makeFilterChipWithTitle:(NSString *)title isSelected:(BOOL)isSelected {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-    btn.contentEdgeInsets = UIEdgeInsetsMake(6, 14, 6, 14);
+    btn.contentEdgeInsets = UIEdgeInsetsMake(10, 12, 10, 12);
+    btn.accessibilityTraits = UIAccessibilityTraitButton | (isSelected ? UIAccessibilityTraitSelected : 0);
     btn.titleLabel.font = [Styling fontBold:13.0];
     [btn setTitle:title forState:UIControlStateNormal];
-    PPApplyContinuousCorners(btn, PPCornerPill);
+    PPApplyContinuousCorners(btn, 12);
     
     if (isSelected) {
         btn.backgroundColor = [UIColor ppPrimary];
         [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         btn.layer.borderWidth = 0;
-        PPApplyButtonShadow(btn);
+        btn.layer.shadowOpacity = 0;
     } else {
         btn.backgroundColor = [UIColor ppSurface];
         [btn setTitleColor:[UIColor ppTextSecondary] forState:UIControlStateNormal];

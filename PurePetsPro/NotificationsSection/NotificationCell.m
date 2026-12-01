@@ -140,10 +140,10 @@ static NSDateFormatter *PPNotificationTimestampFormatter(void)
         _surfaceView = [UIView new];
         _surfaceView.translatesAutoresizingMaskIntoConstraints = NO;
         _surfaceView.backgroundColor = AppForgroundColr;
-        PPApplyContinuousCorners(_surfaceView, PPCornerCard);
+        PPApplyContinuousCorners(_surfaceView, 15.0);
         _surfaceView.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
         _surfaceView.layer.borderColor = PPHairlineColor().CGColor;
-        PPApplyCardShadow(_surfaceView);
+        _surfaceView.layer.shadowOpacity = 0;
         [self.contentView addSubview:_surfaceView];
 
         // Rank edge — the same "rank is felt, not read" encoding the Pulse queue
@@ -158,7 +158,7 @@ static NSDateFormatter *PPNotificationTimestampFormatter(void)
         _iconShellView = [UIView new];
         _iconShellView.translatesAutoresizingMaskIntoConstraints = NO;
         _iconShellView.backgroundColor = AppPrimaryClrWithAlpha(0.10);
-        PPApplyContinuousCorners(_iconShellView, PPCorner16);
+        PPApplyContinuousCorners(_iconShellView, 12.0);
         [_surfaceView addSubview:_iconShellView];
 
         _iconView = [UIImageView new];
@@ -253,7 +253,7 @@ static NSDateFormatter *PPNotificationTimestampFormatter(void)
             [_surfaceView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-PPSpaceMDHalf],
 
             [_rankEdgeView.leadingAnchor constraintEqualToAnchor:_surfaceView.leadingAnchor],
-            [_rankEdgeView.widthAnchor constraintEqualToConstant:3.0],
+            [_rankEdgeView.widthAnchor constraintEqualToConstant:2.0],
             [_rankEdgeView.topAnchor constraintEqualToAnchor:_surfaceView.topAnchor constant:PPSpaceBase],
             [_rankEdgeView.bottomAnchor constraintEqualToAnchor:_surfaceView.bottomAnchor constant:-PPSpaceBase],
 
@@ -336,8 +336,8 @@ static NSDateFormatter *PPNotificationTimestampFormatter(void)
     _destination.hidden = destinationTitle.length == 0;
     _destination.textColor = accent;
 
-    NSDate *d = m.createdAt ?: [NSDate date];
-    _time.text = [PPNotificationTimestampFormatter() stringFromDate:d];
+    NSDate *d = m.createdAt;
+    _time.text = d ? [PPNotificationTimestampFormatter() stringFromDate:d] : @"—";
 
     // At accessibility sizes the destination and the timestamp stop competing for
     // one line and stack instead.
@@ -352,20 +352,22 @@ static NSDateFormatter *PPNotificationTimestampFormatter(void)
     // word. A "Read" pill on every historical row was pure noise — read rows now
     // drop the pill and give the width back to the title, and the copy stack
     // re-targets its trailing constraint accordingly.
-    _statusPillView.hidden = !unread;
-    _copyStackTrailingToPill.active = unread;
-    _copyStackTrailingToChevron.active = !unread;
+    // At accessibility sizes the explicit unread state remains in VoiceOver;
+    // the rank edge remains visible while long text gets the full row width.
+    _statusPillView.hidden = !unread || isAccessibilitySize;
+    _copyStackTrailingToPill.active = unread && !isAccessibilitySize;
+    _copyStackTrailingToChevron.active = !unread || isAccessibilitySize;
     _statusLabel.text = unread ? kLang(@"Unread") : @"";
 
     _iconView.image = [UIImage systemImageNamed:kindSymbol];
     _rankEdgeView.backgroundColor = accent;
     _rankEdgeView.alpha = unread ? 1.0 : 0.0;
-    _title.textColor = unread ? accent : PrimaryTextClr;
+    _title.textColor = PrimaryTextClr;
     _surfaceView.backgroundColor = AppForgroundColr;
     _surfaceView.layer.borderColor = (unread
                                       ? [accent colorWithAlphaComponent:0.22]
                                       : PPHairlineColor()).CGColor;
-    _surfaceView.layer.shadowOpacity = unread ? PPShadowCardOpacity : PPShadowSubtleOpacity;
+    _surfaceView.layer.shadowOpacity = 0;
     _iconShellView.backgroundColor = [accent colorWithAlphaComponent:unread ? 0.14 : 0.08];
     _iconView.tintColor = unread ? accent : [accent colorWithAlphaComponent:0.62];
     _statusPillView.backgroundColor = [accent colorWithAlphaComponent:0.11];

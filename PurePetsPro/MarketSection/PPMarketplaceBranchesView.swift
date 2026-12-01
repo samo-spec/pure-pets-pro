@@ -159,7 +159,7 @@ public struct PPMarketplaceBranchItem: Identifiable, Hashable, Sendable {
             return code
         }
         let prefix = "HUB"
-        let hash = abs(id.hashValue) % 999
+        let hash = id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 999 }
         return String(format: "%@-%03d", prefix, hash)
     }
 }
@@ -181,6 +181,10 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     @Published public var isTogglingActiveID: String? = nil
     @Published public var isSettingDefaultID: String? = nil
     @Published public var copiedToastAddress: String? = nil
+
+    private var loadRequestID = UUID()
+    private var loadTimeout: Task<Void, Never>?
+    private var branchModels: [String: PPMarketplaceBranch] = [:]
 
     public let selectionMode: Bool
     public let onDismiss: @Sendable () -> Void
@@ -262,33 +266,42 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     }
 
     public var selectedBranchModel: PPMarketplaceBranch? {
-        guard let id = selectedBranchID, let item = branches.first(where: { $0.id == id }) else { return nil }
-        let branch = PPMarketplaceBranch()
-        branch.branchID = item.id
-        branch.code = item.code
-        branch.nameAr = item.nameAr
-        branch.nameEn = item.nameEn
-        branch.address = item.address
-        branch.phone = item.phone
-        branch.active = item.active
-        branch.defaultBranch = item.defaultBranch
-        return branch
+        guard let id = selectedBranchID,
+              branches.contains(where: { $0.id == id && $0.active }) else { return nil }
+        return branchModels[id]
     }
 
     // MARK: - Actions
 
     public func loadBranches() {
+        loadTimeout?.cancel()
+        let requestID = UUID()
+        loadRequestID = requestID
         isLoading = true
         errorMessage = nil
+        loadTimeout = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(35)) } catch { return }
+            guard let self, self.loadRequestID == requestID, self.isLoading else { return }
+            self.loadRequestID = UUID()
+            self.isLoading = false
+            self.errorMessage = Language.isRTL() ? "تعذر تحميل الفروع. حاول مرة أخرى." : "Branches could not be loaded. Try again."
+        }
         PPProviderMarketplaceManager.shared().listMarketplaceBranches { [weak self] rawBranches, error in
-            guard let self = self else { return }
+            guard let self, self.loadRequestID == requestID else { return }
+            self.loadTimeout?.cancel()
+            self.loadTimeout = nil
             self.isLoading = false
             if let err = error {
                 self.errorMessage = err.localizedDescription
                 return
             }
-            let loaded = (rawBranches ?? []).map { PPMarketplaceBranchItem(from: $0) }
+            let models = rawBranches ?? []
+            let loaded = models.map { PPMarketplaceBranchItem(from: $0) }
+            self.branchModels = Dictionary(models.map { ($0.branchID ?? "", $0) }, uniquingKeysWith: { first, _ in first })
             self.branches = loaded
+            if let id = self.selectedBranchID, !loaded.contains(where: { $0.id == id && $0.active }) {
+                self.selectedBranchID = nil
+            }
 
             // In selection mode, auto-select default branch if active
             if self.selectionMode && self.selectedBranchID == nil {
@@ -317,6 +330,8 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             if success {
                 if let idx = self.branches.firstIndex(where: { $0.id == branch.id }) {
                     self.branches[idx].active = newStatus
+                    self.branchModels[branch.id]?.active = newStatus
+                    if !newStatus && self.selectedBranchID == branch.id { self.selectedBranchID = nil }
                 }
                 let statusText = (newStatus ?
                     Language.get("MarketplaceBranches_ActivatedToast", alter: "تم تفعيل الفرع بنجاح") :
@@ -346,6 +361,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             if success {
                 for i in 0..<self.branches.count {
                     self.branches[i].defaultBranch = (self.branches[i].id == branch.id)
+                    self.branchModels[self.branches[i].id]?.defaultBranch = self.branches[i].defaultBranch
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 PPToast.toast(Language.get("MarketplaceBranches_SetDefaultToast", alter: "تم تعيين الفرع الافتراضي") ?? "", style: .success, haptic: true, duration: 1.8)
@@ -397,7 +413,6 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
         guard let model = selectedBranchModel else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         onConfirmSelection(model)
-        onDismiss()
     }
 
     public func copyAddress(_ address: String) {
@@ -497,9 +512,9 @@ public struct PPMarketplaceBranchesNavBar: View {
                     Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(Color(uiColor: .ppTextPrimary))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .background(
-                            Circle()
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
                                 .fill(Color(uiColor: .ppCard))
                                 .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3)
                         )
@@ -961,48 +976,23 @@ public struct PPMarketplaceBranchCard: View {
 
 public struct PPMarketplaceBranchesSkeletonView: View {
     public var body: some View {
-        VStack(spacing: 14) {
-            // Hero Skeleton
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(uiColor: .ppCard))
-                .frame(height: 120)
-                .overlay(
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Circle().fill(Color(uiColor: .ppSurface)).frame(width: 46, height: 46)
-                            VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 4).fill(Color(uiColor: .ppSurface)).frame(width: 90, height: 12)
-                                RoundedRectangle(cornerRadius: 4).fill(Color(uiColor: .ppSurface)).frame(width: 160, height: 16)
-                            }
-                            Spacer()
-                        }
-                        RoundedRectangle(cornerRadius: 4).fill(Color(uiColor: .ppSurface)).frame(maxWidth: .infinity, maxHeight: 12)
-                    }
-                    .padding(16)
-                )
-                .ppShimmer()
-
-            // Card Skeletons
-            ForEach(0..<3) { _ in
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(uiColor: .ppCard))
-                    .frame(height: 140)
-                    .overlay(
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                RoundedRectangle(cornerRadius: 8).fill(Color(uiColor: .ppSurface)).frame(width: 70, height: 18)
-                                RoundedRectangle(cornerRadius: 8).fill(Color(uiColor: .ppSurface)).frame(width: 50, height: 18)
-                                Spacer()
-                            }
-                            RoundedRectangle(cornerRadius: 6).fill(Color(uiColor: .ppSurface)).frame(width: 140, height: 16)
-                            RoundedRectangle(cornerRadius: 10).fill(Color(uiColor: .ppSurface)).frame(maxWidth: .infinity, maxHeight: 38)
-                        }
-                        .padding(14)
-                    )
-                    .ppShimmer()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .tint(Color(uiColor: .ppPrimary))
+                Text(Language.isRTL() ? "جارٍ تحميل نقاط الاستلام" : "Loading pickup locations")
+                    .font(PPBeirutiFont.bold(18, relativeTo: .headline))
+                    .foregroundColor(Color(uiColor: .ppTextPrimary))
             }
+            Text(Language.isRTL() ? "نتحقق من فروع منشأتك." : "Checking your business locations.")
+                .font(PPBeirutiFont.regular(14))
+                .foregroundColor(Color(uiColor: .ppTextSecondary))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(Color(uiColor: .ppCard), in: RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1536,6 +1526,8 @@ public struct PPMarketplaceBranchesIPadView: View {
                             LazyVStack(spacing: 10) {
                                 if viewModel.isLoading && viewModel.branches.isEmpty {
                                     PPMarketplaceBranchesSkeletonView()
+                                } else if let err = viewModel.errorMessage, viewModel.branches.isEmpty {
+                                    PPMarketplaceBranchesErrorView(message: err) { viewModel.loadBranches() }
                                 } else if viewModel.branches.isEmpty {
                                     PPMarketplaceEmptyNetworkView(
                                         isSelectionMode: viewModel.selectionMode,
@@ -3873,7 +3865,7 @@ public final class PPMarketplaceBranchesHostingBridge: NSObject {
         onDismiss: @escaping @Sendable () -> Void,
         onSaved: @escaping @Sendable () -> Void
     ) -> UIViewController {
-        let item = branch != nil ? PPMarketplaceBranchItem(from: branch!) : nil
+        let item = branch.map { PPMarketplaceBranchItem(from: $0) }
         let sheet = PPMarketplaceBranchEditorSheet(
             branch: item,
             onDismiss: onDismiss,

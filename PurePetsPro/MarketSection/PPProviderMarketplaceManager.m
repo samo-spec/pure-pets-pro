@@ -43,6 +43,32 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
            [lowercaseLocalized isEqualToString:@"user not found."];
 }
 
+// Callable data can include NSNull or unexpected types. Never message a raw field.
+static BOOL PPMarketplaceBranchCoordinate(id value, double limit, double *output) {
+    double number = 0;
+    if ([value isKindOfClass:NSNumber.class]) {
+        number = [value doubleValue];
+    } else if ([value isKindOfClass:NSString.class]) {
+        NSScanner *scanner = [NSScanner scannerWithString:value];
+        if (![scanner scanDouble:&number] || !scanner.isAtEnd) return NO;
+    } else {
+        return NO;
+    }
+    if (!isfinite(number) || fabs(number) > limit) return NO;
+    *output = number;
+    return YES;
+}
+
+static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
+    if (value == nil) return missingDefault;
+    if ([value isKindOfClass:NSNumber.class]) return [value boolValue];
+    if ([value isKindOfClass:NSString.class]) {
+        NSString *normalized = [[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+        return [@[@"true", @"yes", @"1"] containsObject:normalized];
+    }
+    return NO;
+}
+
 @implementation PPMarketplaceBranch
 
 + (instancetype)branchFromDictionary:(NSDictionary *)dictionary {
@@ -59,36 +85,34 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
     double lat = 0.0;
     double lng = 0.0;
     BOOL hasCoords = NO;
-    if (dictionary[@"latitude"] != nil && dictionary[@"longitude"] != nil) {
-        lat = [dictionary[@"latitude"] doubleValue];
-        lng = [dictionary[@"longitude"] doubleValue];
-        hasCoords = (fabs(lat) > 0.0001 || fabs(lng) > 0.0001);
-    } else if (dictionary[@"lat"] != nil && dictionary[@"lng"] != nil) {
-        lat = [dictionary[@"lat"] doubleValue];
-        lng = [dictionary[@"lng"] doubleValue];
-        hasCoords = (fabs(lat) > 0.0001 || fabs(lng) > 0.0001);
+    hasCoords = PPMarketplaceBranchCoordinate(dictionary[@"latitude"], 90, &lat) &&
+                PPMarketplaceBranchCoordinate(dictionary[@"longitude"], 180, &lng);
+    if (!hasCoords) {
+        hasCoords = PPMarketplaceBranchCoordinate(dictionary[@"lat"], 90, &lat) &&
+                    PPMarketplaceBranchCoordinate(dictionary[@"lng"], 180, &lng);
     }
     NSString *locPoints = PPSafeString(dictionary[@"locationPoints"]);
     if (!hasCoords && locPoints.length > 0) {
         NSArray *parts = [locPoints componentsSeparatedByString:@","];
-        if (parts.count >= 2) {
-            lat = [[parts[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] doubleValue];
-            lng = [[parts[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] doubleValue];
-            hasCoords = (fabs(lat) > 0.0001 || fabs(lng) > 0.0001);
+        if (parts.count == 2) {
+            hasCoords = PPMarketplaceBranchCoordinate(parts[0], 90, &lat) &&
+                        PPMarketplaceBranchCoordinate(parts[1], 180, &lng);
         }
     }
+    hasCoords = hasCoords && (fabs(lat) > 0.0001 || fabs(lng) > 0.0001);
+    if (!hasCoords) { lat = 0; lng = 0; }
     branch.latitude = lat;
     branch.longitude = lng;
     branch.hasCoordinates = hasCoords;
-    branch.locationPoints = locPoints.length ? locPoints : (hasCoords ? [NSString stringWithFormat:@"%f,%f", lat, lng] : nil);
+    branch.locationPoints = hasCoords ? [NSString stringWithFormat:@"%f,%f", lat, lng] : nil;
 
     branch.stockMode = PPSafeString(dictionary[@"stockMode"]);
     branch.operatingHours = PPSafeString(dictionary[@"operatingHours"]);
     branch.crNumber = PPSafeString(dictionary[@"crNumber"]);
     branch.taxNumber = PPSafeString(dictionary[@"taxNumber"]);
 
-    branch.active = dictionary[@"isActive"] == nil || [dictionary[@"isActive"] boolValue];
-    branch.defaultBranch = [dictionary[@"isDefault"] boolValue];
+    branch.active = PPMarketplaceBranchFlag(dictionary[@"isActive"], YES);
+    branch.defaultBranch = PPMarketplaceBranchFlag(dictionary[@"isDefault"], NO);
     return branch;
 }
 
@@ -133,16 +157,13 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
     return self;
 }
 
-- (FIRCollectionReference *)col {
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) return nil;
-    return [db collectionWithPath:@"petAccessories"];
-}
-
 - (void)callFunction:(NSString *)name payload:(NSDictionary *)payload completion:(void (^)(BOOL, NSString *, NSError *))completion {
-    NSLog(@"[MarketPM] callFunction: %@ payload: %@", name, payload);
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (!functions) {
+    // Never log private inventory payloads.
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = [session.activeUID copy];
+    NSUInteger generation = session.sessionGeneration;
+    FIRFunctions *functions = [session activeFunctions];
+    if (!functions || !uid.length || session.isTransitionInProgress || session.isSuspendedOrLocked) {
         NSError *err = [NSError errorWithDomain:@"PurePetsPro.Marketplace" code:401 userInfo:@{NSLocalizedDescriptionKey: kLang(@"DeliveryCompany_Error_Unauthenticated")}];
         if (completion) completion(NO, err.localizedDescription, err);
         return;
@@ -151,8 +172,15 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
+                session.isTransitionInProgress || session.isSuspendedOrLocked) return;
             if (error) { NSLog(@"[MarketPM] callFunction %@ error: %@", name, error); NSString *msg = error.localizedDescription; NSDictionary *details = error.userInfo[@"details"]; if ([details isKindOfClass:[NSDictionary class]] && details[@"message"]) msg = details[@"message"]; if (completion) completion(NO, msg, error); return; }
-            NSLog(@"[MarketPM] callFunction %@ success", name);
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? result.data : @{};
+            if (![data[@"ok"] isEqual:@YES]) {
+                NSError *failure = [NSError errorWithDomain:@"PurePetsPro.Marketplace" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}];
+                if (completion) completion(NO, failure.localizedDescription, failure);
+                return;
+            }
             if (completion) completion(YES, nil, nil);
         });
     }];
@@ -161,8 +189,11 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
 - (void)callFunctionResult:(NSString *)name
                    payload:(NSDictionary *)payload
                 completion:(void (^)(NSDictionary *result, NSError *error))completion {
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (!functions) {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = [session.activeUID copy];
+    NSUInteger generation = session.sessionGeneration;
+    FIRFunctions *functions = [session activeFunctions];
+    if (!functions || !uid.length || session.isTransitionInProgress || session.isSuspendedOrLocked) {
         NSError *err = [NSError errorWithDomain:@"PurePetsPro.Marketplace" code:401 userInfo:@{NSLocalizedDescriptionKey: kLang(@"DeliveryCompany_Error_Unauthenticated")}];
         if (completion) completion(nil, err);
         return;
@@ -171,6 +202,8 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload ?: @{} completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
+                session.isTransitionInProgress || session.isSuspendedOrLocked) return;
             if (error) {
                 NSString *message = error.localizedDescription ?: kLang(@"DeliveryCompany_Error_Generic");
                 id details = error.userInfo[@"details"];
@@ -195,41 +228,68 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
                 return;
             }
             NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? result.data : @{};
+            if (![data[@"ok"] isEqual:@YES]) {
+                if (completion) completion(nil, [NSError errorWithDomain:@"PurePetsPro.Marketplace" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
+                return;
+            }
             if (completion) completion(data, nil);
         });
     }];
 }
           
 
-- (id<FIRListenerRegistration>)observeMarketItemsForOwnerID:(NSString *)ownerID onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
-    NSLog(@"[MarketPM] observeMarketItems start ownerID=%@", ownerID);
-    FIRQuery *q = [[self.col queryWhereField:@"ownerID" isEqualTo:ownerID ?: @""] queryLimitedTo:50];
-    return [q addSnapshotListener:^(FIRQuerySnapshot *snap, NSError *error) {
-        if (!onChange) return;
-        if (error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NSLog(@"[MarketPM] observeMarketItems error: %@", error);
-                onChange(nil, error);
-            });
+// Server-authorized paginated operational read; no direct public catalog fallback.
+- (void)fetchInventoryForOwnerID:(NSString *)ownerID onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = [ownerID copy];
+    if (!uid.length || ![session.activeUID isEqualToString:uid] ||
+        session.isTransitionInProgress || session.isSuspendedOrLocked) {
+        if (onChange) onChange(nil, [NSError errorWithDomain:@"PurePetsPro.Inventory" code:401 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
+        return;
+    }
+    [self fetchInventoryPageForUID:uid generation:session.sessionGeneration cursor:nil page:0
+        records:[NSMutableDictionary dictionary] onChange:onChange];
+}
+
+- (void)fetchInventoryPageForUID:(NSString *)uid generation:(NSUInteger)generation cursor:(NSString *)cursor
+                            page:(NSUInteger)page records:(NSMutableDictionary<NSString *,PPProviderMarketItem *> *)records
+                        onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
+        session.isTransitionInProgress || session.isSuspendedOrLocked) return;
+    NSMutableDictionary *payload = [@{@"pageSize":@100} mutableCopy];
+    if (cursor.length) payload[@"cursor"] = cursor;
+    [self callFunctionResult:@"providerListInventoryV1" payload:payload completion:^(NSDictionary *result, NSError *error) {
+        if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
+            session.isTransitionInProgress || session.isSuspendedOrLocked) return;
+        void (^fail)(void) = ^{
+            if (onChange) onChange(nil, error ?: [NSError errorWithDomain:@"PurePetsPro.Inventory" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
+        };
+        if (error || ![result[@"schemaVersion"] isEqual:@1] || ![result[@"items"] isKindOfClass:NSArray.class]) { fail(); return; }
+        for (id raw in result[@"items"]) {
+            if (![raw isKindOfClass:NSDictionary.class]) { fail(); return; }
+            NSMutableDictionary *data = [raw mutableCopy];
+            NSString *itemID = PPSafeString(data[@"itemID"]);
+            NSInteger kind = [PPSafeNumber(data[@"accessKindType"]) integerValue];
+            if (!itemID.length || ![PPSafeString(data[@"ownerID"]) isEqualToString:uid] ||
+                (kind != 1 && kind != 2 && kind != 4)) { fail(); return; }
+            for (NSString *key in @[@"createdAt",@"updatedAt"]) {
+                id millis = data[[key stringByAppendingString:@"Millis"]];
+                if ([millis isKindOfClass:NSNumber.class]) data[key] = [NSDate dateWithTimeIntervalSince1970:[millis doubleValue]/1000.0];
+            }
+            records[itemID] = [PPProviderMarketItem fromDictionary:data itemID:itemID];
+        }
+        id next = result[@"nextCursor"];
+        if ([next isKindOfClass:NSString.class] && [next length]) {
+            if ([next isEqual:cursor] || page >= 249) { fail(); return; }
+            [self fetchInventoryPageForUID:uid generation:generation cursor:next page:page+1 records:records onChange:onChange];
             return;
         }
-        NSArray<FIRDocumentSnapshot *> *docs = snap.documents ?: @[];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSMutableArray *items = [NSMutableArray arrayWithCapacity:docs.count];
-            for (FIRDocumentSnapshot *doc in docs) {
-                PPProviderMarketItem *item = [PPProviderMarketItem fromDictionary:PPSafeDict(doc.data) itemID:doc.documentID];
-                if (item.accessKindType != 1 && item.accessKindType != 2) continue;
-                [items addObject:item];
-            }
-            [items sortUsingComparator:^NSComparisonResult(PPProviderMarketItem *a, PPProviderMarketItem *b) {
-                return [b.updatedAt compare:a.updatedAt];
-            }];
-            NSArray<PPProviderMarketItem *> *sortedItems = [items copy];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NSLog(@"[MarketPM] observeMarketItems loaded %ld items (filtered to kind 1/2)", (long)sortedItems.count);
-                onChange(sortedItems, nil);
-            });
-        });
+        if (next && next != NSNull.null) { fail(); return; }
+        NSArray *items = [records.allValues sortedArrayUsingComparator:^NSComparisonResult(PPProviderMarketItem *a, PPProviderMarketItem *b) {
+            return [(b.updatedAt ?: NSDate.distantPast) compare:(a.updatedAt ?: NSDate.distantPast)];
+        }];
+        if (onChange) onChange(items,nil);
     }];
 }
 
@@ -276,11 +336,26 @@ static BOOL PPMarketplaceErrorLooksUnavailable(NSError *error, NSString *message
             return;
         }
         NSMutableArray<PPMarketplaceBranch *> *branches = [NSMutableArray array];
-        NSArray *items = [result[@"branches"] isKindOfClass:NSArray.class] ? result[@"branches"] : @[];
-        for (NSDictionary *item in items) {
-            if ([item isKindOfClass:NSDictionary.class]) {
-                [branches addObject:[PPMarketplaceBranch branchFromDictionary:item]];
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        id raw = result[@"branches"];
+        NSError *invalid = [NSError errorWithDomain:@"PurePetsPro.MarketplaceBranches" code:502
+                                           userInfo:@{NSLocalizedDescriptionKey: kLang(@"Market_LoadError") ?: @"Invalid branch response"}];
+        if (![raw isKindOfClass:NSArray.class]) {
+            if (completion) completion(nil, invalid);
+            return;
+        }
+        for (id item in raw) {
+            if (![item isKindOfClass:NSDictionary.class]) {
+                if (completion) completion(nil, invalid);
+                return;
             }
+            PPMarketplaceBranch *branch = [PPMarketplaceBranch branchFromDictionary:item];
+            if (!branch.branchID.length || [seen containsObject:branch.branchID]) {
+                if (completion) completion(nil, invalid);
+                return;
+            }
+            [seen addObject:branch.branchID];
+            [branches addObject:branch];
         }
         if (completion) completion(branches.copy, nil);
     }];

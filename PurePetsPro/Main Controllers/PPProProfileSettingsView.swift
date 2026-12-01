@@ -102,12 +102,13 @@ final class PPProProfileSettingsViewModel: ObservableObject {
     }
 
     func updateSnapshot(_ newSnapshot: PPProProfileSnapshot) {
+        let nameEdited = editedName != snapshot.displayName
+        let emailEdited = editedEmail != snapshot.email
+        let phoneEdited = editedPhone != snapshot.phone
         self.snapshot = newSnapshot
-        if !hasEdits {
-            self.editedName = newSnapshot.displayName
-            self.editedEmail = newSnapshot.email
-            self.editedPhone = newSnapshot.phone
-        }
+        if !nameEdited { editedName = newSnapshot.displayName }
+        if !emailEdited { editedEmail = newSnapshot.email }
+        if !phoneEdited { editedPhone = newSnapshot.phone }
     }
 
     var hasEdits: Bool {
@@ -122,10 +123,10 @@ final class PPProProfileSettingsViewModel: ObservableObject {
     }
 
     func saveTriggered() {
-        guard canSave else { return }
+        guard canSave, !isSaving, let onSave else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         isSaving = true
-        onSave?(
+        onSave(
             editedName.trimmingCharacters(in: .whitespacesAndNewlines),
             editedEmail.trimmingCharacters(in: .whitespacesAndNewlines),
             editedPhone.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -139,6 +140,7 @@ public struct PPProProfileSettingsView: View {
     @ObservedObject var viewModel: PPProProfileSettingsViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.sizeCategory) private var sizeCategory
 
     init(viewModel: PPProProfileSettingsViewModel) {
         self.viewModel = viewModel
@@ -155,7 +157,7 @@ public struct PPProProfileSettingsView: View {
                     .ignoresSafeArea()
 
                 // Ambient Radial Atmospheric Lighting
-                ambientAtmosphericLighting(width: screenWidth, height: screenHeight)
+                // Quiet canvas: no decorative compositing in settings.
 
                 if isPad {
                     iPadSpatialCockpitLayout(geometry: geometry)
@@ -255,39 +257,24 @@ public struct PPProProfileSettingsView: View {
     private func iPhoneSensoryDeckLayout(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             sovereignNavigationBar
-                .frame(width: width)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    // 1. Living Operator Identity Hero
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
                     operatorIdentityHeroCard
-                        .padding(.top, 4)
-
-                    // 2. Separate Company & Facility Profile Gateway Card
-                    companyFacilityGatewayCard
-
-                    // 3. Personal Credentials Deck
                     credentialsDeckCard
-
-                    // 4. Appearance & Theme Switcher
-                    appearanceSwitcherCard
-
-                    // 5. Language & Regional Preferences
-                    languagePreferencesCard
-
-                    // 6. Push Notifications Channel Hub
-                    notificationsChannelCard
-
-                    // 7. Session Governance & Security
+                    companyFacilityGatewayCard
+                    VStack(spacing: 1) {
+                        languagePreferencesCard
+                        appearanceSwitcherCard
+                        notificationsChannelCard
+                    }
+                    .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     sessionSecurityCard
-
-                    // Breathing Space
-                    Spacer().frame(height: 50)
                 }
-                .padding(.horizontal, 16)
-                .frame(width: width)
+                .padding(16)
+                .padding(.bottom, 50)
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
             }
-            .frame(width: width)
         }
         .frame(width: width)
     }
@@ -337,133 +324,40 @@ public struct PPProProfileSettingsView: View {
     // MARK: - Sovereign Navigation Bar
 
     private var sovereignNavigationBar: some View {
-        HStack(spacing: 10) {
-            // Circular Glass Back Button
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.onDismiss?()
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(uiColor: .ppSurface))
-                        .frame(width: 40, height: 40)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.04), radius: 6, y: 2)
-
-                    Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                }
+        HStack(alignment: .center, spacing: 12) {
+            Button { viewModel.onDismiss?() } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .frame(width: 44, height: 44)
+                    .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 14))
             }
-            .buttonStyle(PlainButtonStyle())
-            .accessibilityLabel(Language.get("Back", alter: "رجوع"))
-
-            // Title Stack with Pro Beacon
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(Language.isRTL() ? "الحساب والإعدادات الشخصية" : "User Profile & Account")
-                        .font(PPFont.bold(16.5, relativeTo: .headline))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-
-                    // Pro Indicator
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 4, height: 4)
-                        Text("PRO")
-                            .font(.system(size: 9, weight: .black))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        LinearGradient(
-                            colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimary).opacity(0.85)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: Capsule()
-                    )
-                    .shadow(color: Color(uiColor: .ppPrimary).opacity(0.35), radius: 4, y: 1.5)
-                    .fixedSize(horizontal: true, vertical: false)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Language.get("Back", alter: nil))
+            Text(Language.get("ProSettings_ProfileTitle", alter: nil))
+                .font(PPFont.bold(21, relativeTo: .title2))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Button { viewModel.saveTriggered() } label: {
+                Group {
+                    if viewModel.isSaving { ProgressView().tint(.white) }
+                    else { Text(Language.get(viewModel.hasEdits ? "ProSettings_Save" : "ProSettings_Saved", alter: nil))
+                        .font(PPFont.bold(15, relativeTo: .subheadline)) }
                 }
-
-                Text(Language.isRTL() ? "إدارة حساب المشغل المعتمد والتهيئة الشخصية" : "Verified Operator Identity & Personal Governance")
-                    .font(PPFont.regular(10.5, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .layoutPriority(0.5)
-
-            Spacer(minLength: 6)
-
-            // Dynamic Adaptive Save Action Pill
-            Button {
-                viewModel.saveTriggered()
-            } label: {
-                HStack(spacing: 5) {
-                    if viewModel.isSaving {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(0.7)
-                    } else if viewModel.hasEdits {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-
-                    Text(viewModel.hasEdits
-                         ? (Language.isRTL() ? "حفظ" : "Save")
-                         : (Language.isRTL() ? "محفوظ" : "Saved")
-                    )
-                    .font(PPFont.bold(12.5, relativeTo: .callout))
-                }
-                .foregroundColor(viewModel.hasEdits ? .white : Color(uiColor: .ppTextSecondary))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    viewModel.hasEdits
-                        ? LinearGradient(
-                            colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimary).opacity(0.88)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        : LinearGradient(
-                            colors: [Color(uiColor: .ppElevatedSurface), Color(uiColor: .ppElevatedSurface)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            viewModel.hasEdits
-                                ? Color.white.opacity(0.2)
-                                : Color(uiColor: .ppSurfaceBorder).opacity(0.6),
-                            lineWidth: 1
-                        )
-                )
-                .shadow(
-                    color: viewModel.hasEdits ? Color(uiColor: .ppPrimary).opacity(0.35) : Color.clear,
-                    radius: 8,
-                    y: 3
-                )
+                .frame(minHeight: 44)
+                .foregroundStyle(viewModel.hasEdits ? Color.white : Color(uiColor: .ppTextSecondary))
+                .background(viewModel.hasEdits ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurface),
+                            in: RoundedRectangle(cornerRadius: 14))
             }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(!viewModel.hasEdits || viewModel.isSaving)
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: viewModel.hasEdits)
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1.0)
+            .buttonStyle(.plain)
+            .disabled(!viewModel.canSave || !viewModel.hasEdits || viewModel.isSaving)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.clear)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .ppBackground))
     }
 
     // MARK: - 1. Living Operator Identity Hero
@@ -552,18 +446,12 @@ public struct PPProProfileSettingsView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
 
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 13))
-                                .foregroundColor(Color(uiColor: .ppPrimary))
                         }
 
                         Spacer(minLength: 4)
 
                         // Role Tag
                         HStack(spacing: 4) {
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 5, height: 5)
                             Text(viewModel.snapshot.roleName.isEmpty ? (Language.isRTL() ? "مشغل معتمد" : "Operator") : viewModel.snapshot.roleName)
                                 .font(PPFont.bold(10, relativeTo: .caption2))
                                 .foregroundColor(Color(uiColor: .ppPrimary))
@@ -577,8 +465,8 @@ public struct PPProProfileSettingsView: View {
                     }
 
                     Text(Language.isRTL()
-                         ? "حساب المشغل الإداري المعتمد لإدارة المنظومة والعمليات."
-                         : "Authorized administrative operator account for platform management."
+                         ? "حسابك الشخصي والوصول إلى مساحة العمل."
+                         : "Your personal account and workspace access."
                     )
                     .font(PPFont.regular(11, relativeTo: .caption2))
                     .foregroundColor(Color(uiColor: .ppTextSecondary))
@@ -645,9 +533,9 @@ public struct PPProProfileSettingsView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1)
+                .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5)
         )
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 10, y: 3)
+
     }
 
     private var avatarInitialsFallback: some View {
@@ -834,7 +722,7 @@ public struct PPProProfileSettingsView: View {
                         .font(PPFont.bold(12, relativeTo: .caption))
                         .foregroundColor(Color(uiColor: .ppTextPrimary))
                     Spacer()
-                    Text(Language.isRTL() ? "معتمد أمنياً" : "Verified")
+                    Text(Language.get("ProSettings_AccountEmail", alter: nil))
                         .font(PPFont.medium(10, relativeTo: .caption2))
                         .foregroundColor(Color.green)
                 }
@@ -866,8 +754,8 @@ public struct PPProProfileSettingsView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 10, y: 3)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     // MARK: - 4. Appearance & Theme Switcher
@@ -880,18 +768,25 @@ public struct PPProProfileSettingsView: View {
                 symbol: "circle.righthalf.filled"
             )
 
-            HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
                 appearanceSegmentButton(title: Language.isRTL() ? "تلقائي" : "System", key: "system", icon: "gearshape")
                 appearanceSegmentButton(title: Language.isRTL() ? "نهاري" : "Light", key: "light", icon: "sun.max.fill")
                 appearanceSegmentButton(title: Language.isRTL() ? "ليلي" : "Dark", key: "dark", icon: "moon.fill")
+                }
+                VStack(spacing: 8) {
+                    appearanceSegmentButton(title: Language.isRTL() ? "تلقائي" : "System", key: "system", icon: "gearshape")
+                    appearanceSegmentButton(title: Language.isRTL() ? "نهاري" : "Light", key: "light", icon: "sun.max.fill")
+                    appearanceSegmentButton(title: Language.isRTL() ? "ليلي" : "Dark", key: "dark", icon: "moon.fill")
+                }
             }
             .frame(maxWidth: .infinity)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 10, y: 3)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     private func appearanceSegmentButton(title: String, key: String, icon: String) -> some View {
@@ -938,7 +833,8 @@ public struct PPProProfileSettingsView: View {
                 symbol: "globe"
             )
 
-            HStack(spacing: 10) {
+            let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 let isArabic = Language.isRTL()
 
                 // Arabic Option
@@ -969,7 +865,7 @@ public struct PPProProfileSettingsView: View {
                     .padding(.vertical, 11)
                     .frame(maxWidth: .infinity)
                     .background(isArabic ? Color(uiColor: .ppPrimary).opacity(0.12) : Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: isArabic ? 1.5 : 0.8))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.5))
                 }
                 .buttonStyle(PlainButtonStyle())
                 .frame(maxWidth: .infinity)
@@ -1003,7 +899,7 @@ public struct PPProProfileSettingsView: View {
                     .padding(.vertical, 11)
                     .frame(maxWidth: .infinity)
                     .background(!isArabic ? Color(uiColor: .ppPrimary).opacity(0.12) : Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(!isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: !isArabic ? 1.5 : 0.8))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(!isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.5))
                 }
                 .buttonStyle(PlainButtonStyle())
                 .frame(maxWidth: .infinity)
@@ -1014,8 +910,8 @@ public struct PPProProfileSettingsView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 10, y: 3)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     // MARK: - 6. Push Notifications Channel Hub
@@ -1053,8 +949,8 @@ public struct PPProProfileSettingsView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 8, y: 2)
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
         }
         .buttonStyle(PlainButtonStyle())
         .frame(maxWidth: .infinity)
@@ -1072,12 +968,11 @@ public struct PPProProfileSettingsView: View {
                     .font(PPFont.bold(13, relativeTo: .subheadline))
                     .foregroundColor(Color(uiColor: .ppTextPrimary))
                 Spacer()
-                Text("App Check Active")
+                Text(Language.get("ProSettings_SessionControls", alter: nil))
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.green)
+                    .foregroundColor(Color(uiColor: .ppTextSecondary))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.green.opacity(0.12), in: Capsule())
             }
 
             if viewModel.multiAccountEnabled {
@@ -1107,8 +1002,8 @@ public struct PPProProfileSettingsView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.04), radius: 10, y: 3)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
+
     }
 
     private func ppProAccountMethodSymbol(_ method: String?) -> String {
@@ -1137,81 +1032,17 @@ public struct PPProProfileSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ForEach(viewModel.rememberedAccounts.compactMap { $0["uid"] }, id: \.self) { uid in
-                if let account = viewModel.rememberedAccounts.first(where: { $0["uid"] == uid }) {
-                    let isCurrent = !viewModel.activeUID.isEmpty && uid == viewModel.activeUID
-                    let status = account["sessionStatus"] ?? ""
-                    let isReady = isCurrent || status == "active" || status == "available"
-
-                    HStack(spacing: 10) {
-                        ZStack {
-                            Circle()
-                                .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                                .frame(width: 34, height: 34)
-                            Image(systemName: ppProAccountMethodSymbol(account["method"]))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(Color(uiColor: .ppPrimary))
-                        }
-                        .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(account["label"] ?? "")
-                                .font(PPFont.medium(13, relativeTo: .subheadline))
-                                .foregroundColor(Color(uiColor: .ppTextPrimary))
-                                .environment(\.layoutDirection, .leftToRight)
-                                .lineLimit(1)
-
-                            if isCurrent {
-                                Text(Language.get("ProIdentityCurrentAccountBadge", alter: nil))
-                                    .font(PPFont.bold(10, relativeTo: .caption2))
-                                    .foregroundColor(.green)
-                            } else {
-                                Text(Language.get(isReady ? "ProIdentityStatusActive" : "ProIdentityStatusReauth", alter: nil))
-                                    .font(PPFont.bold(10, relativeTo: .caption2))
-                                    .foregroundColor(isReady ? .green : .orange)
-                            }
-                        }
-
-                        Spacer(minLength: 6)
-
-                        if !isCurrent {
-                            Button {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                viewModel.onSwitchAccount?(uid)
-                            } label: {
-                                Text(Language.get(isReady ? "ProIdentitySwitchAction" : "ProIdentityVerifyAction", alter: nil))
-                                    .font(PPFont.bold(11.5, relativeTo: .caption))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 36)
-                                    .background(Color(uiColor: .ppPrimary), in: Capsule())
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                            .accessibilityIdentifier("pro.profile.switchAccount")
-
-                            Button {
-                                viewModel.accountPendingRemoval = account
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                                    .frame(minWidth: 36, minHeight: 36)
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                            .accessibilityLabel(Language.get("ProIdentityRemoveAccount", alter: nil))
-                            .accessibilityIdentifier("pro.profile.removeAccount")
-                        }
+            VStack(spacing: 0) {
+                ForEach(viewModel.rememberedAccounts.compactMap { $0["uid"] }, id: \.self) { uid in
+                    if let account = viewModel.rememberedAccounts.first(where: { $0["uid"] == uid }) {
+                        accountRosterRow(account, uid: uid)
+                        if uid != viewModel.rememberedAccounts.last?["uid"] { Divider() }
                     }
-                    .padding(10)
-                    .background(Color(uiColor: .ppBackground).opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(isCurrent ? Color.green.opacity(0.45) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: isCurrent ? 1.2 : 0.8)
-                    )
                 }
             }
-
-            HStack(spacing: 10) {
+            .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 16))
+            let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     viewModel.onAddAccount?()
@@ -1242,6 +1073,55 @@ public struct PPProProfileSettingsView: View {
                 }
             }
         }
+    }
+
+    private func accountRosterRow(_ account: [String: String], uid: String) -> some View {
+        let isCurrent = !viewModel.activeUID.isEmpty && uid == viewModel.activeUID
+        let status = account["sessionStatus"] ?? ""
+        let isReady = status == "active" || status == "available"
+        return HStack(alignment: .center, spacing: 8) {
+            if !sizeCategory.isAccessibilityCategory {
+                Image(systemName: ppProAccountMethodSymbol(account["method"]))
+                    .foregroundStyle(Color(uiColor: .ppPrimary))
+                    .frame(width: 36, height: 36)
+                    .background(Color(uiColor: .ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(account["label"] ?? "")
+                    .font(PPFont.bold(16, relativeTo: .body))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .environment(\.layoutDirection, .leftToRight)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(Language.get(isCurrent ? "ProIdentityCurrentAccountBadge" : (isReady ? "ProIdentityStatusActive" : "ProIdentityStatusReauth"), alter: nil))
+                    .font(PPFont.medium(13, relativeTo: .footnote))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                if !isCurrent {
+                    Button { viewModel.onSwitchAccount?(uid) } label: {
+                        Label(Language.get(isReady ? "ProIdentitySwitchAction" : "ProIdentityVerifyAction", alter: nil), systemImage: "chevron.forward")
+                            .font(PPFont.bold(14, relativeTo: .subheadline))
+                            .foregroundStyle(Color(uiColor: .ppAccentText))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pro.profile.switchAccount")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !isCurrent {
+                Button(role: .destructive) { viewModel.accountPendingRemoval = account } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(format: Language.get("ProIdentityRemoveAccountAccessibility", alter: nil), account["label"] ?? ""))
+                .accessibilityIdentifier("pro.profile.removeAccount")
+            }
+        }
+        .padding(12)
+        .background(isCurrent ? Color(uiColor: .ppPrimary).opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: - Reusable Section Header

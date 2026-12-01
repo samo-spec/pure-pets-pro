@@ -28,3 +28,11 @@ for (const lang of ['ar','en']) {
   for (const key of ['ProIdentitySignInAction','ProIdentitySignInProviderGoogle','ProIdentitySignInProviderApple','ProIdentitySignInProviderPhone']) assert(strings.includes('"'+key+'"'), lang+' missing '+key);
 }
 console.log('PASS remembered account actionable reauthentication contracts');
+
+// Remembered identity roster: shared surface, separate destructive target, adaptive actions.
+assert(rows.includes('private func rememberedIdentityRow('), 'Use a dedicated roster row');
+assert(rows.includes('ViewThatFits(in: .horizontal)'), 'Actions must reflow at narrow widths');
+assert(rows.includes('onQuickSwitchAccount(uid)') && rows.includes('onRemoveRememberedAccount(uid)'), 'Preserve exact account callbacks');
+assert(rows.includes('ProIdentityRemoveAccountAccessibility'), 'Removal must identify the specific masked account');
+assert(rows.includes('palette.accentSoft') && !rows.includes('lineWidth: selected ? 2 : 1'), 'Selected state must not use a heavy perimeter');
+console.log('PASS remembered identity roster source contracts');

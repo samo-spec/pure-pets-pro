@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const s = fs.readFileSync('PurePetsPro/AdminCore/Auth/PPProLoginSurfaceController.swift','utf8');
+const d = fs.readFileSync('PurePetsPro/AdminDashboardViewController.m','utf8');
+const menu = s.slice(s.indexOf('private var avatarMenu: some View'),s.indexOf('private var avatarContainer: some View'));
+assert(!menu.includes('Menu {'), 'System menu must be replaced');
+assert(menu.includes('accountMenuPresented'), 'Menu must present branded account surface');
+assert(s.includes('.sheet(isPresented: $accountMenuPresented, onDismiss: performAccountMenuAction)'), 'Actions must execute after dismissal');
+assert(s.includes('PPProType.bold') && s.includes('pro.home.accountMenu.switch'), 'Branded accessible switch action required');
+assert(d.includes('didRequestSwitchAccountUID:') && d.includes('switchToRememberedAccountUID:uid animated:YES'), 'Existing switch coordinator required');
+assert(d.includes('expectedActiveUID') && d.includes('isTransitionInProgress'), 'Stale account and in-flight transitions must be rejected');
+assert(d.includes('[PPProRememberedAccountStore rolloutEnabled]'), 'Rollout gate must be retained');
+console.log('PASS 7 home account menu source contracts');

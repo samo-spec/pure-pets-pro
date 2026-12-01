@@ -369,6 +369,8 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     self.providerStateListener = nil;
     [self.userDocumentListener remove];
     self.userDocumentListener = nil;
+    self.isSaving = NO;
+    [self.hostingController didFinishSaving];
     [PPHUD dismiss];
 }
 
@@ -1107,6 +1109,10 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
         return;
     }
 
+    if (self.isSaving) return;
+    NSString *saveUID = [self pp_currentAuthUID];
+    NSUInteger saveGeneration = PPProSessionCoordinator.shared.sessionGeneration;
+    NSString *submittedProviderType = PPProviderTypeIdentifier(self.providerType);
     self.isSaving = YES;
     if (showHUD) {
         [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_Saving") subtitle:nil];
@@ -1119,7 +1125,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     NSArray<NSString *> *submittedCovers = self.coverImageURLs.copy ?: @[];
 
     NSDictionary *payload = @{
-        @"providerType": PPProviderTypeIdentifier(self.providerType),
+        @"providerType": submittedProviderType,
         @"displayName": submittedDisplayName,
         @"phone": submittedPhone,
         @"city": submittedCity,
@@ -1128,7 +1134,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     };
 
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (!functions) {
+    if (!functions || !saveUID.length || ![[PPProSessionCoordinator.shared currentUser].uid isEqualToString:saveUID]) {
         self.isSaving = NO;
         if (showHUD) {
             [PPHUD dismiss];
@@ -1143,16 +1149,28 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
     __weak typeof(self) weakSelf = self;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
-        (void)result;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || saveGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![[strongSelf pp_currentAuthUID] isEqualToString:saveUID] ||
+                ![PPProviderTypeIdentifier(strongSelf.providerType) isEqualToString:submittedProviderType]) return;
             strongSelf.isSaving = NO;
             if (showHUD) {
                 [PPHUD dismiss];
             }
             [strongSelf.hostingController didFinishSaving];
 
+            NSDictionary *response = PPSafeDict(result.data);
+            BOOL validReceipt = [response[@"ok"] isKindOfClass:NSNumber.class] && [response[@"ok"] boolValue] &&
+                [response[@"providerType"] isEqual:submittedProviderType] &&
+                [response[@"profileId"] isEqual:[NSString stringWithFormat:@"%@_%@", saveUID, submittedProviderType]] &&
+                [response[@"displayName"] isEqual:submittedDisplayName] &&
+                [response[@"phone"] isEqual:submittedPhone] && [response[@"city"] isEqual:submittedCity] &&
+                [response[@"coverImageUrls"] isEqual:submittedCovers];
+            if (!error && !validReceipt) {
+                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:kLang(@"ProSettings_SaveUnconfirmed")];
+                return;
+            }
             if (error) {
                 [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
                 return;
@@ -1206,12 +1224,14 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     NSString *uid = [self pp_currentAuthUID];
     UserModel *user = UsrMgr.currentUser;
     FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (uid.length == 0 || !user || !db) {
+    if (self.isSaving) return;
+    if (uid.length == 0 || !user || !db || ![[PPProSessionCoordinator.shared currentUser].uid isEqualToString:uid]) {
         [self.hostingController didFinishSaving];
         [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_SessionExpired")];
         return;
     }
 
+    NSUInteger saveGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     self.isSaving = YES;
     [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_Saving") subtitle:nil];
 
@@ -1219,17 +1239,13 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     if (self.currentDisplayName.length > 0) {
         patch[@"displayName"] = self.currentDisplayName;
         patch[@"UserName"] = self.currentDisplayName;
-        user.displayName = self.currentDisplayName;
-        user.UserName = self.currentDisplayName;
     }
     if (self.currentPhone.length > 0) {
         patch[@"MobileNo"] = self.currentPhone;
-        user.MobileNo = self.currentPhone;
     }
     if (self.currentAvatarURLString.length > 0) {
         patch[@"UserImageUrl"] = self.currentAvatarURLString;
         patch[@"photoURL"] = self.currentAvatarURLString;
-        user.photoURL = self.currentAvatarURLString;
     }
     patch[@"updatedAt"] = [FIRFieldValue fieldValueForServerTimestamp];
 
@@ -1242,7 +1258,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     [userRef setData:patch merge:YES completion:^(NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || saveGeneration != PPProSessionCoordinator.shared.sessionGeneration || ![[strongSelf pp_currentAuthUID] isEqualToString:uid]) return;
             strongSelf.isSaving = NO;
             [PPHUD dismiss];
             [strongSelf.hostingController didFinishSaving];
@@ -1250,6 +1266,9 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
                 return;
             }
+            if (patch[@"displayName"]) { user.displayName = patch[@"displayName"]; user.UserName = patch[@"UserName"]; }
+            if (patch[@"MobileNo"]) user.MobileNo = patch[@"MobileNo"];
+            if (patch[@"photoURL"]) user.photoURL = patch[@"photoURL"];
             strongSelf.persistedDisplayName = strongSelf.currentDisplayName;
             strongSelf.persistedPhone = strongSelf.currentPhone;
             if (strongSelf.currentAvatarURLString.length > 0) {

@@ -33,6 +33,7 @@
 #import "PPProviderSubscriptionManagmetVC.h"
 #import "PPProviderApplicationStatusViewController.h"
 #import "SceneDelegate.h"
+#import "PPProRememberedAccountStore.h"
 #import "PPVetsListViewController.h"
 #import "PPPharmacyMedicinesViewController.h"
 #import "PPMarketplaceBranchesViewController.h"
@@ -1716,6 +1717,9 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 - (void)pp_refreshOwnedSubscriptions {
     NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
     if (!uid.length) return;
+    // A failed inventory read is terminal until an explicit retry or new session.
+    // Firestore metadata and credential refresh events must not restart it.
+    if (self.ownedSubscriptionsError && [self.ownedSubscriptionsUID isEqualToString:uid]) return;
     if (self.isLoadingOwnedSubscriptions && [self.loadingOwnedSubscriptionsUID isEqualToString:uid]) {
         self.ownedSubscriptionsNeedRefresh = YES;
         return;
@@ -1738,10 +1742,9 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         self.ownedSubscriptionsError = error;
         if (error) DLog(@"[ProSubscriptionInventory] domain=%@ code=%ld", error.domain, (long)error.code);
         [self pp_refreshCommandCenterSnapshot];
-        if (self.ownedSubscriptionsNeedRefresh) {
-            self.ownedSubscriptionsNeedRefresh = NO;
-            [self pp_refreshOwnedSubscriptions];
-        }
+        BOOL needsRefresh = self.ownedSubscriptionsNeedRefresh;
+        self.ownedSubscriptionsNeedRefresh = NO;
+        if (!error && needsRefresh) [self pp_refreshOwnedSubscriptions];
     }];
 }
 
@@ -5536,7 +5539,10 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     }
 
     if ([route isEqualToString:@"__retrySubscription"]) {
-        [self pp_startProviderSubscriptionObserver];
+        if (self.isLoadingOwnedSubscriptions) return;
+        self.ownedSubscriptionsError = nil;
+        [self pp_refreshOwnedSubscriptions];
+        [self pp_refreshCommandCenterSnapshot];
         return;
     }
 
@@ -5674,6 +5680,62 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
 - (void)commandCenterSurfaceDidRequestChangePhoto:(PPProCommandCenterSurfaceController *)controller {
     (void)controller;
     [self didTapAddProfilePhoto];
+}
+
+// Account menu is a read-only projection; never exports slot IDs or credentials.
+- (NSDictionary<NSString *, id> *)commandCenterSurfaceAccountSwitcherSnapshot:(PPProCommandCenterSurfaceController *)controller {
+    (void)controller;
+    NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (![PPProRememberedAccountStore rolloutEnabled] || uid.length == 0 ||
+        PPProSessionCoordinator.shared.isTransitionInProgress) return @{};
+    NSError *error = nil;
+    NSArray *records = [PPProRememberedAccountStore recordsWithError:&error];
+    if (error || !records) return @{};
+    NSMutableArray *accounts = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *record in records) {
+        NSString *accountUID = record[@"uid"];
+        NSString *label = record[@"label"];
+        if (![accountUID isKindOfClass:NSString.class] || accountUID.length == 0 ||
+            ![label isKindOfClass:NSString.class] || label.length == 0 || [seen containsObject:accountUID]) continue;
+        [seen addObject:accountUID];
+        NSString *status = [record[@"sessionStatus"] isKindOfClass:NSString.class] ? record[@"sessionStatus"] : @"";
+        NSDictionary *row = @{@"uid": accountUID, @"label": label, @"sessionStatus": status};
+        if ([accountUID isEqualToString:uid]) [accounts insertObject:row atIndex:0];
+        else [accounts addObject:row];
+    }
+    return @{@"enabled": @YES, @"activeUID": uid, @"accounts": accounts};
+}
+
+- (SceneDelegate *)pp_accountMenuSceneForExpectedUID:(NSString *)expectedActiveUID {
+    if (![PPProRememberedAccountStore rolloutEnabled] || expectedActiveUID.length == 0 ||
+        ![[PPProSessionCoordinator.shared activeUID] isEqualToString:expectedActiveUID] ||
+        PPProSessionCoordinator.shared.isTransitionInProgress) return nil;
+    id delegate = self.view.window.windowScene.delegate;
+    return [delegate isKindOfClass:SceneDelegate.class] ? (SceneDelegate *)delegate : nil;
+}
+
+- (void)commandCenterSurface:(PPProCommandCenterSurfaceController *)controller
+    didRequestSwitchAccountUID:(NSString *)uid expectedActiveUID:(NSString *)expectedActiveUID {
+    (void)controller;
+    SceneDelegate *scene = [self pp_accountMenuSceneForExpectedUID:expectedActiveUID];
+    if (!scene || uid.length == 0 || [uid isEqualToString:expectedActiveUID]) return;
+    NSError *error = nil;
+    NSArray *records = [PPProRememberedAccountStore recordsWithError:&error];
+    if (error) return;
+    for (NSDictionary *record in records) {
+        if ([record[@"uid"] isEqualToString:uid]) {
+            [scene switchToRememberedAccountUID:uid animated:YES];
+            return;
+        }
+    }
+}
+
+- (void)commandCenterSurface:(PPProCommandCenterSurfaceController *)controller
+    didRequestAddAccountForActiveUID:(NSString *)expectedActiveUID {
+    (void)controller;
+    SceneDelegate *scene = [self pp_accountMenuSceneForExpectedUID:expectedActiveUID];
+    [scene beginAddAccountTransitionAnimated:YES];
 }
 
 #pragma mark - Lifecycle

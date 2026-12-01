@@ -1037,11 +1037,19 @@ static BOOL PPProviderBool(id value) {
 
 - (void)pp_callSubscriptionFunction:(NSString *)name payload:(NSDictionary *)payload
                          completion:(void(^)(NSDictionary *, NSError *))completion {
+    [self pp_callSubscriptionFunction:name payload:payload didRefreshAuth:NO completion:completion];
+}
+
+- (void)pp_callSubscriptionFunction:(NSString *)name payload:(NSDictionary *)payload
+                      didRefreshAuth:(BOOL)didRefreshAuth
+                         completion:(void(^)(NSDictionary *, NSError *))completion {
     PPProSessionCoordinator *coordinator = PPProSessionCoordinator.shared;
     NSString *uid = coordinator.activeUID ?: @"";
     NSUInteger sessionGeneration = coordinator.sessionGeneration;
+    FIRAuth *auth = [coordinator activeAuth];
+    FIRUser *user = [coordinator currentUser];
     FIRFunctions *functions = [coordinator activeFunctions];
-    if (!uid.length || !functions) {
+    if (!uid.length || !functions || !auth || ![user.uid isEqualToString:uid]) {
         dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, PPProviderError(kLang(@"Please login first"))); });
         return;
     }
@@ -1049,16 +1057,56 @@ static BOOL PPProviderBool(id value) {
     callable.timeoutInterval = 20;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (sessionGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:uid]) {
+            if (sessionGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:uid] || coordinator.activeAuth != auth) {
                 completion(nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged")));
-            } else {
-                NSDictionary *payload = PPSafeDict(result.data);
-                if (!error && (![payload[@"contractVersion"] isKindOfClass:NSNumber.class] || [payload[@"contractVersion"] integerValue] != 1)) {
-                    completion(nil, PPProviderError(kLang(@"ProSubscription_LoadFailed")));
-                    return;
-                }
-                completion(error ? nil : payload, error);
+                return;
             }
+            // Refresh only unauthenticated reads. Permission denied is a server decision,
+            // not a token-refresh signal. A mutation must never be replayed here.
+            BOOL retryableRead = [name isEqualToString:@"getMyProviderSubscriptions"] && !didRefreshAuth &&
+                [error.domain isEqualToString:FIRFunctionsErrorDomain] &&
+                error.code == FIRFunctionsErrorCodeUnauthenticated;
+            if (retryableRead) {
+                __block BOOL finished = NO;
+                void (^finishRefresh)(BOOL) = ^(BOOL refreshed) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (finished) return;
+                        finished = YES;
+                        if (sessionGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:uid] || coordinator.activeAuth != auth) {
+                            completion(nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged")));
+                            return;
+                        }
+                        if (!refreshed) { completion(nil, error); return; }
+                        [self pp_callSubscriptionFunction:name payload:payload didRefreshAuth:YES completion:completion];
+                    });
+                };
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ finishRefresh(NO); });
+                [user getIDTokenForcingRefresh:YES completion:^(NSString *token, NSError *tokenError) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (finished) return;
+                        if (sessionGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:uid] || coordinator.activeAuth != auth) { finishRefresh(NO); return; }
+                        BOOL authRefreshed = token.length > 0 && tokenError == nil;
+#if defined(PP_FIREBASE_APP_CHECK_IMPORTED)
+                        // Use the same named Firebase app as the callable, never a different account's default app.
+                        FIRAppCheck *check = auth.app ? [FIRAppCheck appCheckWithApp:auth.app] : nil;
+                        if (check) {
+                            [check tokenForcingRefresh:YES completion:^(FIRAppCheckToken *checkToken, NSError *checkError) {
+                                finishRefresh(authRefreshed || (checkToken.token.length > 0 && checkError == nil));
+                            }];
+                            return;
+                        }
+#endif
+                        finishRefresh(authRefreshed);
+                    });
+                }];
+                return;
+            }
+            NSDictionary *response = PPSafeDict(result.data);
+            if (!error && (![response[@"contractVersion"] isKindOfClass:NSNumber.class] || [response[@"contractVersion"] integerValue] != 1)) {
+                completion(nil, PPProviderError(kLang(@"ProSubscription_LoadFailed")));
+                return;
+            }
+            completion(error ? nil : response, error);
         });
     }];
 }
@@ -1095,7 +1143,12 @@ static BOOL PPProviderBool(id value) {
         return [item isKindOfClass:NSString.class] && [@[@"renew", @"change_plan"] containsObject:item];
     }]];
     owned.subscriptionRequest = PPSafeDict(record[@"subscriptionRequest"]);
-    owned.requestFlowAvailable = [record[@"requestActions"] isKindOfClass:NSArray.class];
+    id flowAvailable = record[@"requestFlowAvailable"];
+    BOOL legacyFlow = [record[@"requestActions"] isKindOfClass:NSArray.class];
+    owned.requestFlowAvailable = flowAvailable == nil ? legacyFlow :
+        (legacyFlow && [flowAvailable isKindOfClass:NSNumber.class] &&
+         CFGetTypeID((__bridge CFTypeRef)flowAvailable) == CFBooleanGetTypeID() && [flowAvailable boolValue]);
+    if (!owned.requestFlowAvailable) owned.requestActions = @[];
     return owned;
 }
 

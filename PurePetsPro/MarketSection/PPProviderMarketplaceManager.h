@@ -30,8 +30,8 @@
 
 + (instancetype)sharedManager;
 
-- (id<FIRListenerRegistration>)observeMarketItemsForOwnerID:(NSString *)ownerID
-                                                   onChange:(void (^)(NSArray<PPProviderMarketItem *> *items, NSError *error))onChange;
+- (void)fetchInventoryForOwnerID:(NSString *)ownerID
+                         onChange:(void (^)(NSArray<PPProviderMarketItem *> *items, NSError *error))onChange;
 
 - (void)createMarketItem:(NSDictionary *)fields
               completion:(void (^)(BOOL success, NSString *itemID, NSString *message, NSError *error))completion;

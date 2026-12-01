@@ -183,6 +183,36 @@
     XCTAssertEqualObjects(payload[@"phone"], @"+974 4411 2233");
 }
 
+- (void)testMarketplaceBranchAcceptsServerNullCoordinates {
+    NSDictionary *dto = @{@"id": @"branch-null", @"latitude": NSNull.null,
+                          @"longitude": NSNull.null, @"locationPoints": NSNull.null,
+                          @"isActive": @YES, @"isDefault": @NO};
+    PPMarketplaceBranch *branch = [PPMarketplaceBranch branchFromDictionary:dto];
+    XCTAssertFalse(branch.hasCoordinates);
+    XCTAssertTrue(branch.active);
+    XCTAssertNil(branch.pickupAddressPayload[@"latitude"]);
+}
+
+- (void)testMarketplaceBranchRejectsMalformedCoordinatesAndFlags {
+    PPMarketplaceBranch *branch = [PPMarketplaceBranch branchFromDictionary:@{
+        @"id": @"branch-invalid", @"latitude": @{}, @"longitude": @[],
+        @"locationPoints": @"nonsense,51.5", @"isActive": NSNull.null, @"isDefault": @[]
+    }];
+    XCTAssertFalse(branch.hasCoordinates);
+    XCTAssertFalse(branch.active);
+    XCTAssertFalse(branch.defaultBranch);
+}
+
+- (void)testMarketplaceBranchRetainsValidCoordinates {
+    PPMarketplaceBranch *branch = [PPMarketplaceBranch branchFromDictionary:@{
+        @"id": @"branch-valid", @"latitude": @25.3, @"longitude": @51.5
+    }];
+    XCTAssertTrue(branch.hasCoordinates);
+    XCTAssertEqualWithAccuracy(branch.latitude, 25.3, 0.0001);
+    XCTAssertEqualWithAccuracy(branch.longitude, 51.5, 0.0001);
+    XCTAssertTrue(branch.active);
+}
+
 - (void)testMarketplaceBranchDisplayNameFallback {
     NSDictionary *dict = @{
         @"id": @"branch_88",

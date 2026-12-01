@@ -225,4 +225,32 @@ check('subscription service rejects outdated sessions and malformed successful r
   assert(inventory.includes('![result[@"partners"] isKindOfClass:NSArray.class]'));
   assert(inventory.includes('completion(nil, PPProviderError'));
 });
+check('subscription inventory retries authorization only once using the same Firebase identity', () => {
+  const service = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationManager.m');
+  const call = section(service, '- (void)pp_callSubscriptionFunction:', '- (PPProviderOwnedSubscription *)pp_ownedSubscriptionFromDictionary:');
+  assert(call.includes('[name isEqualToString:@"getMyProviderSubscriptions"]'));
+  assert(call.includes('!didRefreshAuth'));
+  assert(call.includes('didRefreshAuth:YES'));
+  assert(call.includes('appCheckWithApp:auth.app'));
+  assert(call.includes('coordinator.activeAuth != auth'));
+  assert(!call.includes('FIRFunctionsErrorCodePermissionDenied')); // authoritative denial is terminal
+  assert(call.includes('FIRFunctionsErrorCodeUnauthenticated'));
+  assert(call.includes('dispatch_after'));
+});
+check('subscription refresh stops on failure and only explicit retry reopens it', () => {
+  const fetch = section(dashboard, '- (void)pp_refreshOwnedSubscriptions {', '- (BOOL)pp_shouldObserveProviderFulfillmentForUser:');
+  assert(fetch.includes('self.ownedSubscriptionsError && [self.ownedSubscriptionsUID isEqualToString:uid]'));
+  assert(fetch.includes('!error && needsRefresh'));
+  const route = section(dashboard, 'if ([route isEqualToString:@"__retrySubscription"]) {', 'if ([route isEqualToString:@"__providerApplication"])');
+  assert(route.includes('self.ownedSubscriptionsError = nil'));
+  assert(!route.includes('pp_startProviderSubscriptionObserver'));
+  assert(studio.includes('guard errorMessage == nil else { return }'));
+  assert(studio.includes('guard errorMessage == nil, refreshQueued'));
+});
+check('owner projection honors explicit server read-only policy', () => {
+  const service = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationManager.m');
+  const parse = section(service, '- (PPProviderOwnedSubscription *)pp_ownedSubscriptionFromDictionary:', '- (void)fetchOwnedSubscriptionsWithCompletion:');
+  assert(parse.includes('record[@"requestFlowAvailable"]'));
+  assert(parse.includes('if (!owned.requestFlowAvailable) owned.requestActions = @[];'));
+});
 console.log(`PASS ${passed} subscription/access source contracts. Native build, rendering and runtime are UNVERIFIED.`);

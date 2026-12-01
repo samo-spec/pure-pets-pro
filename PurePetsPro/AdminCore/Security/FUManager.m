@@ -472,9 +472,14 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
 
 - (void)updateEmail:(NSString *)email completion:(FUErrorBlock)completion {
     FIRUser *u = self.currentUser; if (!u) { if (completion) completion([self p_err:@"No current user" code:102]); return; }
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+    NSString *uid = u.uid;
+    FIRDocumentReference *emailRef = [self userDocumentRefForUID:uid];
+    if (!emailRef) { if (completion) completion([self p_err:@"No active account document" code:106]); return; }
     [u updateEmail:email completion:^(NSError * _Nullable error) {
         if (error) { if (completion) completion(error); return; }
-        [self updateUserDocumentFields:@{@"email": email ?: [NSNull null]} completion:completion];
+        if (generation != PPProSessionCoordinator.shared.sessionGeneration || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) { if (completion) completion([self p_err:@"Account changed" code:102]); return; }
+        [emailRef setData:@{@"email": email ?: [NSNull null], @"updatedAt": [FIRFieldValue fieldValueForServerTimestamp]} merge:YES completion:^(NSError *writeError) { if (completion) completion(writeError); }];
     }];
 }
 

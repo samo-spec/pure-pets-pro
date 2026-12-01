@@ -181,6 +181,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     [self.hostingController setUploadingAvatar:NO];
     [self.providerStateListener remove];
     self.providerStateListener = nil;
+    [self.hostingController didFinishSaving];
     [PPHUD dismiss];
 }
 
@@ -203,8 +204,11 @@ static void PPProApplyThemePreference(NSString *preference) {
 #pragma mark - Save Profile
 
 - (void)pp_saveProfileWithName:(NSString *)name email:(NSString *)email phone:(NSString *)phone {
+    PPProSessionCoordinator *coordinator = PPProSessionCoordinator.shared;
+    NSString *saveUID = coordinator.activeUID ?: @"";
+    NSUInteger saveGeneration = coordinator.sessionGeneration;
     UserModel *user = UsrMgr.currentUser;
-    if (!user) {
+    if (!user || !saveUID.length || ![[coordinator currentUser].uid isEqualToString:saveUID] || ![(user.uid.length ? user.uid : user.ID) isEqualToString:saveUID]) {
         [self.hostingController didFinishSaving];
         return;
     }
@@ -234,7 +238,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     __block NSError *firstError = nil;
 
     if (nameChanged || phoneChanged) {
-        NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: (user.uid.length ? user.uid : user.ID);
+        NSString *uid = saveUID;
         FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
         if (uid.length > 0 && db) {
             dispatch_group_enter(group);
@@ -250,6 +254,7 @@ static void PPProApplyThemePreference(NSString *preference) {
 
             FIRDocumentReference *userRef = [[db collectionWithPath:@"UsersCol"] documentWithPath:uid];
             [userRef setData:patch merge:YES completion:^(NSError * _Nullable error) {
+                if (saveGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:saveUID]) { dispatch_group_leave(group); return; }
                 if (!error) {
                     if (nameChanged) {
                         user.displayName = trimmedName;
@@ -282,6 +287,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     if (emailChanged && trimmedEmail.length > 0) {
         dispatch_group_enter(group);
         [FUM updateEmail:trimmedEmail completion:^(NSError *error) {
+            if (saveGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:saveUID]) { dispatch_group_leave(group); return; }
             if (!error) {
                 user.UserEmail = trimmedEmail;
                 user.email = trimmedEmail;
@@ -296,7 +302,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     __weak typeof(self) weakSelf = self;
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || saveGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:saveUID]) return;
         [PPHUD dismiss];
         [strongSelf.hostingController didFinishSaving];
         if (firstError) {

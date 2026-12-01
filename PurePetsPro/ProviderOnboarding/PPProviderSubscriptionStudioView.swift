@@ -125,7 +125,7 @@ public struct PPProviderSubscriptionStudioView: View {
             startObserving()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && !isSubmitting { reloadData() }
+            if phase == .active && !isSubmitting && errorMessage == nil { reloadData() }
         }
         .sheet(item: $requestIntent, onDismiss: showPendingMessage) { intent in requestComposer(intent) }
         .accessibilityIdentifier(isDetail ? "pro.subscription.detail" : "pro.subscription.inventory")
@@ -465,6 +465,7 @@ public struct PPProviderSubscriptionStudioView: View {
             guard generation == observationGeneration, uid == PPDeliveryCompanyService.currentAccountUID(),
                   state?.uid == uid, state?.initialDataAuthoritative == true else { return }
             lifecycleState = state
+            guard errorMessage == nil else { return }
             reloadData()
         })
         cancelObservation = { registration.remove() }
@@ -478,7 +479,8 @@ public struct PPProviderSubscriptionStudioView: View {
         refreshQueued = false
     }
     private func drainQueuedRefresh() {
-        guard refreshQueued, !isRefreshing, !isSubmitting else { return }
+        if errorMessage != nil { refreshQueued = false; return }
+        guard errorMessage == nil, refreshQueued, !isRefreshing, !isSubmitting else { return }
         refreshQueued = false
         reloadData()
     }

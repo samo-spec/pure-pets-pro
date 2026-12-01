@@ -46,6 +46,7 @@ static void check(BOOL condition, const char *name) {
 @property (nonatomic) BOOL failPendingWrites;
 @property (nonatomic) BOOL failSignOut;
 @property (nonatomic) BOOL failTeardown;
+@property (nonatomic) BOOL rejectPreSignOutTeardown;
 @property (nonatomic, copy) void (^heldTeardown)(BOOL, NSError *);
 @property (nonatomic) BOOL holdTeardown;
 @property (nonatomic) BOOL failOnDuplicateTeardown;
@@ -77,6 +78,7 @@ static void check(BOOL condition, const char *name) {
 }
 - (void)teardownSlotAppWithCompletion:(void (^ _Nullable)(BOOL deleted, NSError * _Nullable error))completion {
     self.teardownCalled = YES;
+    if (self.rejectPreSignOutTeardown && self.signOutCalled) { if (completion) completion(NO, [NSError errorWithDomain:@"Test" code:605 userInfo:nil]); return; }
     if (self.holdTeardown) { self.heldTeardown = completion; return; }
     if (self.failTeardown) {
         if (completion) completion(NO, [NSError errorWithDomain:@"Test" code:603 userInfo:nil]);
@@ -87,6 +89,7 @@ static void check(BOOL condition, const char *name) {
         return;
     }
     self.teardownCount += 1;
+    self.signOutCalled = YES; // Full teardown includes verified sign-out.
     self.currentUID = nil;
     self.isAuthenticatedSession = NO;
     self.isAuthorizedSession = NO;
@@ -107,6 +110,7 @@ static void check(BOOL condition, const char *name) {
 @property (nonatomic) BOOL failRememberWrite;
 @property (nonatomic) BOOL failRemoveWrite;
 @property (nonatomic) BOOL failSlotCreation;
+@property (nonatomic) BOOL failSlotOpen;
 @property (nonatomic) BOOL proAccessAllowed;
 @property (nonatomic, strong) NSMutableArray<NSDictionary<NSString *, NSString *> *> *records;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPTestSlot *> *slotsByID;
@@ -138,7 +142,7 @@ static void check(BOOL condition, const char *name) {
     if (completion) completion(nil);
 }
 - (nullable id<PPProSessionSlotHandle>)openSlotWithID:(NSUUID *)slotID expectedUID:(nullable NSString *)expectedUID error:(NSError **)error {
-    if (!slotID) {
+    if (!slotID || self.failSlotOpen) {
         if (error) *error = [NSError errorWithDomain:@"Test" code:702 userInfo:nil];
         return nil;
     }
@@ -433,6 +437,8 @@ int main(void) {
             NSUUID *provSlotID = [NSUUID UUID];
             PPTestSlot *srcSlot = (PPTestSlot *)[provider openSlotWithID:srcSlotID expectedUID:@"uidSrc" error:nil];
             PPTestSlot *provSlot = (PPTestSlot *)[provider openSlotWithID:provSlotID expectedUID:@"uidProv" error:nil];
+            srcSlot.rejectPreSignOutTeardown = YES;
+            provSlot.rejectPreSignOutTeardown = YES;
             journal.stored = @{
                 @"ticket": [NSUUID UUID].UUIDString,
                 @"phase": @(PPProTransitionAuthenticating),
@@ -537,6 +543,33 @@ int main(void) {
             finish(YES, nil);
             check(retryCleared && callbacks == 1 && !coord.requiresTransitionRecovery && journal.stored == nil,
                   "late or duplicate completion cannot deliver twice or reopen a session");
+        }
+
+        // Journaled identities cannot be silently omitted during recovery.
+        {
+            PPTestJournal *journal = [PPTestJournal new];
+            PPTestProvider *provider = [PPTestProvider new];
+            NSUUID *sid = [NSUUID UUID];
+            journal.stored = @{@"ticket":[NSUUID UUID].UUIDString, @"phase":@(PPProTransitionRecoveryRequired),
+                @"mode":@"add_account", @"sourceUID":@"unopenedUID", @"sourceSlotID":sid.UUIDString,
+                @"targetUID":@"__provisional__"};
+            PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc]
+                initWithTransitionCoordinator:[[PPProAccountTransitionCoordinator alloc] initWithJournal:journal]
+                fence:[PPProSessionFence new] runtimeProvider:provider];
+            provider.failSlotOpen = YES;
+            __block BOOL reportedFailure = NO;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                reportedFailure = !cleared && error != nil;
+            }];
+            check(reportedFailure && coord.requiresTransitionRecovery && journal.stored != nil,
+                  "unavailable journaled slot preserves recovery lock");
+            provider.failSlotOpen = NO;
+            __block BOOL recovered = NO;
+            [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
+                recovered = cleared && !error;
+            }];
+            check(recovered && !coord.requiresTransitionRecovery && journal.stored == nil,
+                  "transient slot open failure can be retried successfully");
         }
 
         // 5. P1: Sign out all + ActiveWorkBlocker gating + Cold-start active pointer restore

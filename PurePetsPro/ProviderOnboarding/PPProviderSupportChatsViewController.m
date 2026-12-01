@@ -20,7 +20,7 @@ static NSString * const kPPProviderSupportChatsError = @"ch_provider_support_err
 static NSString * const kPPConversationTypeProviderChat = @"provider_chat";
 
 // The table header is content-driven but never collapses below its design height.
-static const CGFloat kPPProviderSupportHeaderMinHeight = 214.0;
+static const CGFloat kPPProviderSupportHeaderMinHeight = 100.0;
 
 static NSString *PPChatTrimmedString(id value)
 {
@@ -163,14 +163,15 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     self.surfaceView.translatesAutoresizingMaskIntoConstraints = NO;
     // Token card surface: elevated fill + hairline border + continuous corners + card shadow.
     // The resting/unread border tint is re-applied by -pp_applyBorderTint.
-    PPStyleCardSurface(self.surfaceView, PPCornerCard);
+    PPStyleCardSurface(self.surfaceView, 16.0);
+    self.surfaceView.layer.shadowOpacity = 0;
     [self.contentView addSubview:self.surfaceView];
 
     self.avatarView = [[UIView alloc] init];
     self.avatarView.translatesAutoresizingMaskIntoConstraints = NO;
     self.avatarView.backgroundColor = [PPChatMatteColor() colorWithAlphaComponent:0.86];
     // 25pt keeps the fixed 50x50 plate a true circle, so it stays off the radius token scale.
-    PPApplyContinuousCorners(self.avatarView, 25.0);
+    PPApplyContinuousCorners(self.avatarView, 14.0);
     self.avatarView.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
     self.avatarView.layer.borderColor = AppPrimaryClrWithAlpha(0.16).CGColor;
     self.avatarView.clipsToBounds = YES;
@@ -418,6 +419,7 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *emptyStateView;
 @property (nonatomic, strong) UIImageView *emptyIconView;
+@property (nonatomic, strong) UIButton *emptyRetryButton;
 @property (nonatomic, strong) UILabel *emptyTitleLabel;
 @property (nonatomic, strong) UILabel *emptySubtitleLabel;
 @property (nonatomic, strong) UIStackView *emptyContentStack;
@@ -476,7 +478,7 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     self.dateFormatter.dateStyle = NSDateFormatterNoStyle;
     self.dateFormatter.timeStyle = NSDateFormatterShortStyle;
    
-    [self pp_buildAmbientBackgroundIfNeeded];
+    self.view.backgroundColor = AppBackgroundClr;
     [self pp_configureTableView];
     [self pp_configureEmptyState];
     [self pp_updateEmptyState];
@@ -502,7 +504,6 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 {
     [super viewDidAppear:animated];
     [self.navigationController setNavigationBarHidden:NO animated:animated];
-    [self pp_startAmbientMotionIfNeeded];
     [self pp_runEntranceAnimationIfNeeded];
 }
 
@@ -516,9 +517,14 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 
 #pragma mark - Setup
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self pp_updateTableHeaderHeight];
+}
+
 - (void)pp_configureAppearance
 {
-    self.view.backgroundColor = PPChatBackgroundColor();
+    self.view.backgroundColor = AppBackgroundClr;
     [self.navigationController setNavigationBarHidden:NO animated:NO];
     [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto
                        button:nil
@@ -577,7 +583,8 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.showsVerticalScrollIndicator = NO;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    self.tableView.contentInset = UIEdgeInsetsMake(PPSpaceMD, 0.0, PPSpaceXXL, 0.0);
+    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.tableView.contentInset = UIEdgeInsetsMake(0, 0, 16, 0);
     [self.tableView registerClass:PPProviderSupportChatCell.class forCellReuseIdentifier:@"PPProviderSupportChatCell"];
     [self.view addSubview:self.tableView];
 
@@ -587,10 +594,10 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     [self pp_updateTableHeaderHeight];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.tableView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
     ]];
 }
 
@@ -607,6 +614,14 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
                           withHorizontalFittingPriority:UILayoutPriorityRequired
                                 verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
     CGFloat height = MAX(kPPProviderSupportHeaderMinHeight, ceil(fitting.height));
+    if (self.tableView.tableFooterView == self.emptyStateView) {
+        CGSize fit = [self.emptyStateView systemLayoutSizeFittingSize:CGSizeMake(width, 0)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        if (fabs(self.emptyStateView.frame.size.width - width) > 0.5 || fabs(self.emptyStateView.frame.size.height - fit.height) > 0.5) {
+            self.emptyStateView.frame = CGRectMake(0, 0, width, ceil(fit.height));
+            self.tableView.tableFooterView = self.emptyStateView;
+        }
+    }
     if (fabs(header.frame.size.height - height) < 0.5 && fabs(header.frame.size.width - width) < 0.5) return;
 
     CGAffineTransform restoreTransform = header.transform;
@@ -619,133 +634,90 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 
 - (UIView *)pp_makeHeaderView
 {
-    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, kPPProviderSupportHeaderMinHeight)];
-    container.backgroundColor = UIColor.clearColor;
-
-    UIView *surface = [[UIView alloc] init];
+    UIView *container = [UIView new];
+    container.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    UIView *surface = [UIView new];
     surface.translatesAutoresizingMaskIntoConstraints = NO;
-    surface.backgroundColor = [PPChatSurfaceColor() colorWithAlphaComponent:0.70];
-    // Translucent hero plate: keeps its own alpha fill so the material below stays
-    // visible, so only the radius/border/shadow come from the token scale.
-    PPApplyContinuousCorners(surface, PPCornerHero);
+    surface.backgroundColor = PPChatSurfaceColor();
+    PPApplyContinuousCorners(surface, 18);
     surface.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    surface.layer.borderColor = AppPrimaryClrWithAlpha(0.16).CGColor;
-    surface.layer.shadowColor = AppShadowColor.CGColor;
-    surface.layer.shadowOffset = CGSizeMake(0.0, 18.0);
-    surface.layer.shadowRadius = 34.0;
-    surface.layer.shadowOpacity = 0.07;
-    surface.clipsToBounds = NO;
+    surface.layer.borderColor = AppPrimaryClrWithAlpha(0.12).CGColor;
     [container addSubview:surface];
     self.headerSurfaceView = surface;
 
-    UIView *materialHost = [[UIView alloc] init];
-    materialHost.translatesAutoresizingMaskIntoConstraints = NO;
-    materialHost.clipsToBounds = YES;
-    PPApplyContinuousCorners(materialHost, PPCornerHero);
-    materialHost.userInteractionEnabled = NO;
-    materialHost.accessibilityElementsHidden = YES;
-    [surface addSubview:materialHost];
-
-    if (@available(iOS 13.0, *)) {
-        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-        blur.translatesAutoresizingMaskIntoConstraints = NO;
-        blur.userInteractionEnabled = NO;
-        [materialHost addSubview:blur];
-        [NSLayoutConstraint activateConstraints:@[
-            [blur.topAnchor constraintEqualToAnchor:materialHost.topAnchor],
-            [blur.leadingAnchor constraintEqualToAnchor:materialHost.leadingAnchor],
-            [blur.trailingAnchor constraintEqualToAnchor:materialHost.trailingAnchor],
-            [blur.bottomAnchor constraintEqualToAnchor:materialHost.bottomAnchor],
-        ]];
-    }
-
-    UILabel *eyebrow = [[UILabel alloc] init];
-    eyebrow.translatesAutoresizingMaskIntoConstraints = NO;
-    eyebrow.font = [Styling fontBold:PPFontCaption1];
-    eyebrow.textColor = AppPrimaryClr;
-    eyebrow.textAlignment = Language.alignmentForCurrentLanguage;
-    eyebrow.text = kLang(@"ch_provider_support_eyebrow");
-    eyebrow.numberOfLines = 2;
-    PPEnableDynamicType(eyebrow, UIFontTextStyleCaption1);
-    [surface addSubview:eyebrow];
-
-    UILabel *title = [[UILabel alloc] init];
-    title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.font = [Styling fontBold:32.0];
+    UILabel *title = [UILabel new];
+    title.font = [Styling fontBold:20];
     title.textColor = PPChatPrimaryTextColor();
-    title.textAlignment = Language.alignmentForCurrentLanguage;
+    title.text = kLang(@"ch_provider_support_eyebrow");
     title.numberOfLines = 0;
-    title.text = kLang(kPPProviderSupportChatsTitle);
     title.accessibilityTraits = UIAccessibilityTraitHeader;
-    PPEnableDynamicType(title, UIFontTextStyleLargeTitle);
-    [surface addSubview:title];
+    PPEnableDynamicType(title, UIFontTextStyleTitle2);
 
-    UILabel *subtitle = [[UILabel alloc] init];
-    subtitle.translatesAutoresizingMaskIntoConstraints = NO;
-    subtitle.font = [Styling fontMedium:13.5];
-    subtitle.textColor = [PPChatSecondaryTextColor() colorWithAlphaComponent:0.86];
-    subtitle.textAlignment = Language.alignmentForCurrentLanguage;
-    subtitle.numberOfLines = 0;
-    subtitle.text = kLang(@"ch_provider_support_premium_subtitle");
-    if (subtitle.text.length == 0 || [subtitle.text isEqualToString:@"ch_provider_support_premium_subtitle"]) {
-        subtitle.text = kLang(kPPProviderSupportChatsSubtitle);
+    self.headerStatusLabel = [UILabel new];
+    self.headerStatusLabel.font = [Styling fontMedium:13];
+    self.headerStatusLabel.numberOfLines = 0;
+    PPEnableDynamicType(self.headerStatusLabel, UIFontTextStyleCaption1);
+
+    UIButton *refresh = [UIButton buttonWithType:UIButtonTypeSystem];
+    [refresh setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:UIControlStateNormal];
+    refresh.tintColor = AppPrimaryClr;
+    refresh.backgroundColor = AppPrimaryClrWithAlpha(0.10);
+    PPApplyContinuousCorners(refresh, 12);
+    refresh.accessibilityLabel = kLang(@"Retry");
+    [refresh addTarget:self action:@selector(pp_retryLoadingChats) forControlEvents:UIControlEventTouchUpInside];
+    [refresh.widthAnchor constraintEqualToConstant:44].active = YES;
+    [refresh.heightAnchor constraintEqualToConstant:44].active = YES;
+
+    UIStackView *identity = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.headerStatusLabel]];
+    identity.axis = UILayoutConstraintAxisVertical;
+    identity.spacing = 5;
+    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[identity, refresh]];
+    top.spacing = 10;
+    top.alignment = UIStackViewAlignmentCenter;
+
+    self.headerActiveValueLabel = [UILabel new];
+    self.headerUnreadValueLabel = [UILabel new];
+    self.headerLatestValueLabel = [UILabel new];
+    NSArray *titles = @[[Language isRTL] ? @"المحادثات" : @"Conversations", [Language isRTL] ? @"غير مقروءة" : @"Unread chats", [Language isRTL] ? @"آخر رسالة" : @"Latest message"];
+    NSArray *values = @[self.headerActiveValueLabel, self.headerUnreadValueLabel, self.headerLatestValueLabel];
+    UIStackView *metrics = [UIStackView new];
+    metrics.axis = UILayoutConstraintAxisVertical;
+    metrics.spacing = 6;
+    for (NSUInteger i = 0; i < values.count; i++) {
+        UILabel *value = values[i];
+        value.font = [Styling fontBold:16];
+        value.textColor = PPChatPrimaryTextColor();
+        value.numberOfLines = 0;
+        PPEnableDynamicType(value, UIFontTextStyleBody);
+        UILabel *label = [UILabel new];
+        label.font = [Styling fontMedium:13];
+        label.textColor = PPChatSecondaryTextColor();
+        label.numberOfLines = 0;
+        PPEnableDynamicType(label, UIFontTextStyleCaption1);
+        label.text = titles[i];
+        UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[label, value]];
+        line.axis = UILayoutConstraintAxisHorizontal;
+        line.spacing = 10;
+        line.distribution = UIStackViewDistributionFillEqually;
+        value.textAlignment = [Language isRTL] ? NSTextAlignmentLeft : NSTextAlignmentRight;
+        [metrics addArrangedSubview:line];
     }
-    PPEnableDynamicType(subtitle, UIFontTextStyleFootnote);
-    [surface addSubview:subtitle];
-
-    UIView *mark = [[UIView alloc] init];
-    mark.translatesAutoresizingMaskIntoConstraints = NO;
-    mark.backgroundColor = [PPChatMatteColor() colorWithAlphaComponent:0.84];
-    // 26pt squircle on a fixed 64x64 glyph plate — kept off the token scale on purpose.
-    PPApplyContinuousCorners(mark, 26.0);
-    PPApplyCardShadow(mark);
-    mark.isAccessibilityElement = NO;
-    [surface addSubview:mark];
-
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:22.0 weight:UIImageSymbolWeightSemibold];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"message.badge.fill" withConfiguration:config] ?: [UIImage systemImageNamed:@"message.fill" withConfiguration:config]];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.tintColor = AppPrimaryClr;
-    icon.isAccessibilityElement = NO;
-    [mark addSubview:icon];
-
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[top, metrics]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 14;
+    [surface addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [surface.topAnchor constraintEqualToAnchor:container.topAnchor constant:18.0],
-        [surface.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:18.0],
-        [surface.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-18.0],
-        [surface.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-18.0],
-
-        [materialHost.topAnchor constraintEqualToAnchor:surface.topAnchor],
-        [materialHost.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
-        [materialHost.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
-        [materialHost.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor],
-
-        [eyebrow.topAnchor constraintEqualToAnchor:surface.topAnchor constant:PPSpaceXL],
-        [eyebrow.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:22.0],
-        [eyebrow.trailingAnchor constraintLessThanOrEqualToAnchor:mark.leadingAnchor constant:-PPSpaceBase],
-
-        [title.topAnchor constraintEqualToAnchor:eyebrow.bottomAnchor constant:PPSpaceSM],
-        [title.leadingAnchor constraintEqualToAnchor:eyebrow.leadingAnchor],
-        [title.trailingAnchor constraintEqualToAnchor:mark.leadingAnchor constant:-18.0],
-
-        [subtitle.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:10.0],
-        [subtitle.leadingAnchor constraintEqualToAnchor:eyebrow.leadingAnchor],
-        [subtitle.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-22.0],
-
-        [mark.topAnchor constraintEqualToAnchor:surface.topAnchor constant:PPSpaceXL],
-        [mark.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-22.0],
-        [mark.widthAnchor constraintEqualToConstant:64.0],
-        [mark.heightAnchor constraintEqualToConstant:64.0],
-
-        // Bottom pins let the header measure its own content instead of trusting a
-        // hard-coded height, which is what makes the scaled copy safe.
-        [surface.bottomAnchor constraintGreaterThanOrEqualToAnchor:subtitle.bottomAnchor constant:PPSpaceXL],
-        [surface.bottomAnchor constraintGreaterThanOrEqualToAnchor:mark.bottomAnchor constant:PPSpaceXL],
-
-        [icon.centerXAnchor constraintEqualToAnchor:mark.centerXAnchor],
-        [icon.centerYAnchor constraintEqualToAnchor:mark.centerYAnchor],
+        [surface.topAnchor constraintEqualToAnchor:container.topAnchor constant:10],
+        [surface.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:16],
+        [surface.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-16],
+        [surface.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-10],
+        [stack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:14],
+        [stack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:14],
+        [stack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-14],
+        [stack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-14]
     ]];
-
+    [self pp_updateHeaderSummary];
     return container;
 }
 
@@ -759,7 +731,8 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     PPApplyContinuousCorners(self.emptyStateView, PPCornerCard);
     self.emptyStateView.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
     self.emptyStateView.layer.borderColor = [PPChatSecondaryTextColor() colorWithAlphaComponent:0.08].CGColor;
-    [self.view addSubview:self.emptyStateView];
+    // Empty/loading/error presentation stays inside the scrollable inbox.
+    self.emptyStateView.translatesAutoresizingMaskIntoConstraints = YES;
 
     // Loading honesty: the placeholder now shows a real spinner while the chats
     // listener is still warming up, driven by the existing isLoading flag.
@@ -787,9 +760,23 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 
     // A stack keeps the card content growable and lets the stopped spinner
     // collapse instead of leaving a hole above the title.
-    self.emptyContentStack = [[UIStackView alloc] initWithArrangedSubviews:@[self.loadingIndicatorView,
+    self.emptyIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:30 weight:UIImageSymbolWeightMedium]]];
+    self.emptyIconView.tintColor = AppPrimaryClr;
+    self.emptyIconView.contentMode = UIViewContentModeScaleAspectFit;
+    self.emptyIconView.accessibilityElementsHidden = YES;
+    [self.emptyIconView.heightAnchor constraintEqualToConstant:48].active = YES;
+    self.emptyRetryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.emptyRetryButton setTitle:kLang(@"Retry") forState:UIControlStateNormal];
+    self.emptyRetryButton.titleLabel.font = [Styling fontBold:15];
+    self.emptyRetryButton.tintColor = AppPrimaryClr;
+    self.emptyRetryButton.backgroundColor = AppPrimaryClrWithAlpha(0.10);
+    PPApplyContinuousCorners(self.emptyRetryButton, 12);
+    [self.emptyRetryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [self.emptyRetryButton addTarget:self action:@selector(pp_retryLoadingChats) forControlEvents:UIControlEventTouchUpInside];
+
+    self.emptyContentStack = [[UIStackView alloc] initWithArrangedSubviews:@[self.emptyIconView, self.loadingIndicatorView,
                                                                             self.emptyTitleLabel,
-                                                                            self.emptySubtitleLabel]];
+                                                                            self.emptySubtitleLabel, self.emptyRetryButton]];
     self.emptyContentStack.translatesAutoresizingMaskIntoConstraints = NO;
     self.emptyContentStack.axis = UILayoutConstraintAxisVertical;
     self.emptyContentStack.alignment = UIStackViewAlignmentFill;
@@ -799,10 +786,6 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     [self.emptyStateView addSubview:self.emptyContentStack];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.emptyStateView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:26.0],
-        [self.emptyStateView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-26.0],
-        [self.emptyStateView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:46.0],
-
         [self.emptyContentStack.topAnchor constraintEqualToAnchor:self.emptyStateView.topAnchor constant:PPSpaceXL],
         [self.emptyContentStack.leadingAnchor constraintEqualToAnchor:self.emptyStateView.leadingAnchor constant:22.0],
         [self.emptyContentStack.trailingAnchor constraintEqualToAnchor:self.emptyStateView.trailingAnchor constant:-22.0],
@@ -820,6 +803,7 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     if (providerUID.length == 0 || !db) {
         self.supportThreads = @[];
         self.isLoading = NO;
+        self.hasError = YES;
         [self pp_updateEmptyState];
         return;
     }
@@ -837,6 +821,7 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         if (!strongSelf) return;
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:providerUID]) return;
             strongSelf.isLoading = NO;
             if (error) {
                 strongSelf.hasError = YES;
@@ -992,8 +977,9 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 - (void)pp_updateEmptyState
 {
     BOOL showEmpty = self.supportThreads.count == 0;
-    self.emptyStateView.hidden = !showEmpty;
-    self.tableView.hidden = showEmpty && !self.isLoading;
+    self.emptyRetryButton.hidden = self.isLoading && !self.hasError;
+    self.tableView.hidden = NO;
+    [self pp_updateHeaderSummary];
 
     if (self.hasError) {
         self.emptyTitleLabel.text = kLang(kPPProviderSupportChatsError);
@@ -1013,6 +999,15 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         [self.loadingIndicatorView startAnimating];
     } else {
         [self.loadingIndicatorView stopAnimating];
+    }
+    if (showEmpty) {
+        CGFloat width = self.tableView.bounds.size.width > 0 ? self.tableView.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+        CGSize fitting = [self.emptyStateView systemLayoutSizeFittingSize:CGSizeMake(width, 0)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        self.emptyStateView.frame = CGRectMake(0, 0, width, ceil(fitting.height));
+        self.tableView.tableFooterView = self.emptyStateView;
+    } else {
+        self.tableView.tableFooterView = nil;
     }
 }
 
@@ -1036,8 +1031,6 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         self.tableView.tableHeaderView.transform = CGAffineTransformIdentity;
         self.emptyStateView.alpha = 1.0;
         self.emptyStateView.transform = CGAffineTransformIdentity;
-    } else if (self.viewIfLoaded.window) {
-        [self pp_startAmbientMotionIfNeeded];
     }
     [self pp_updateEmptyState];
 }
@@ -1127,19 +1120,19 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         }
     }
 
-    self.headerActiveValueLabel.text = self.isLoading ? @"--" : [NSString stringWithFormat:@"%ld", (long)self.supportThreads.count];
-    self.headerUnreadValueLabel.text = self.isLoading ? @"--" : [NSString stringWithFormat:@"%ld", (long)unreadThreads];
+    self.headerActiveValueLabel.text = (self.isLoading || self.hasError) ? @"—" : [NSString stringWithFormat:@"%ld", (long)self.supportThreads.count];
+    self.headerUnreadValueLabel.text = (self.isLoading || self.hasError) ? @"—" : [NSString stringWithFormat:@"%ld", (long)unreadThreads];
     self.headerLatestValueLabel.text = latestDate ? [self.dateFormatter stringFromDate:latestDate] : @"--";
     if (self.hasError) {
-        self.headerStatusLabel.text = kLang(@"ch_provider_support_offline");
+        self.headerStatusLabel.text = kLang(kPPProviderSupportChatsError);
         self.headerStatusLabel.textColor = [UIColor ppWarning];
         self.headerStatusLabel.backgroundColor = [[UIColor ppWarning] colorWithAlphaComponent:0.12];
     } else if (self.isLoading) {
-        self.headerStatusLabel.text = kLang(@"ch_provider_support_syncing");
+        self.headerStatusLabel.text = kLang(@"ch_provider_support_loading");
         self.headerStatusLabel.textColor = AppPrimaryClr;
         self.headerStatusLabel.backgroundColor = AppPrimaryClrWithAlpha(0.10);
     } else {
-        self.headerStatusLabel.text = kLang(@"ch_provider_support_live");
+        self.headerStatusLabel.text = [Language isRTL] ? @"صندوق الدعم" : @"Support inbox";
         self.headerStatusLabel.textColor = AppPrimaryClr;
         self.headerStatusLabel.backgroundColor = AppPrimaryClrWithAlpha(0.10);
     }

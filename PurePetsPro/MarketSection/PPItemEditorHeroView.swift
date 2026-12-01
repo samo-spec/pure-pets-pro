@@ -106,6 +106,83 @@ public enum PPDiscountType: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Live native numeric entry
+// Numeric strings remain raw while editing. Parsing is separate from the text
+// renderer, so a partial decimal, selection, or Arabic digit never resets focus.
+private enum PPMarketNumericInput {
+    static func parse(_ input: String) -> Double? {
+        let arabic = Array("٠١٢٣٤٥٦٧٨٩")
+        let persian = Array("۰۱۲۳۴۵۶۷۸۹")
+        let value = String(input.trimmingCharacters(in: .whitespacesAndNewlines).map { character -> Character in
+            if let index = arabic.firstIndex(of: character) { return Character(String(index)) }
+            if let index = persian.firstIndex(of: character) { return Character(String(index)) }
+            if character == "٫" || character == "," { return "." }
+            return character
+        })
+        guard !value.isEmpty,
+              value.allSatisfy({ "0123456789.".contains($0) }),
+              let number = Double(value), number.isFinite else { return nil }
+        return number
+    }
+}
+
+private struct PPMarketNumericField: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let accessibilityName: String
+    var fontSize: CGFloat = 17
+    var bold: Bool = true
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeUIView(context: Context) -> UITextField {
+        PPBrandFont.registerIfNeeded()
+        let field = UITextField(frame: .zero)
+        field.keyboardType = .decimalPad
+        field.semanticContentAttribute = .forceLeftToRight
+        field.textAlignment = .left
+        field.borderStyle = .none
+        field.backgroundColor = .clear
+        field.textColor = UIColor.ppTextPrimary
+        field.tintColor = UIColor.ppPrimary
+        let baseFont = UIFont(name: bold ? "Beiruti-Bold" : "Beiruti-Medium", size: fontSize)
+            ?? .systemFont(ofSize: fontSize, weight: bold ? .bold : .medium)
+        let scaledFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: baseFont)
+        field.font = scaledFont
+        field.defaultTextAttributes = [.font: scaledFont, .foregroundColor: UIColor.ppTextPrimary]
+        field.adjustsFontForContentSizeCategory = true
+        field.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor.ppTextSecondary, .font: scaledFont])
+        field.accessibilityLabel = accessibilityName
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+        field.text = text
+        return field
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.text = $text
+        uiView.isEnabled = isEnabled
+        uiView.accessibilityLabel = accessibilityName
+        // Do not reassign text, attributes, or font for each keystroke.
+        // UIKit owns the focused editor and caret; external quick-add actions
+        // still update the control through the same binding.
+        if uiView.text != text, uiView.markedTextRange == nil { uiView.text = text }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        @objc func textDidChange(_ sender: UITextField) {
+            let value = sender.text ?? ""
+            if text.wrappedValue != value { text.wrappedValue = value }
+        }
+    }
+}
+
 // MARK: - Main Sovereign Marketplace Product Studio Screen
 
 public struct PPProviderMarketItemStudioScreen: View {
@@ -142,7 +219,6 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // Marketplace Catalog Visibility
     @State private var showInAppMarket: Bool = true
-    @State private var isAvailable: Bool = true
 
     // Visual Media Gallery (Up to 5 images)
     @State private var cloudImageURLs: [String] = []
@@ -162,6 +238,9 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var errorMessage: String? = nil
     @State private var pulseBeacon: Bool = false
     @State private var showDiscardAlert: Bool = false
+    @State private var initialDraft: [String]?
+    @State private var previewExpanded = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -171,35 +250,27 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // Design Tokens
     private var primaryBrandPink: Color {
-        Color(red: 0.88, green: 0.12, blue: 0.38)
+        Color(uiColor: .ppPrimary)
     }
 
     private var primaryAccent: Color {
-        Color(red: 0.08, green: 0.72, blue: 0.65)
+        Color(uiColor: .ppAccentText)
     }
 
     private var cardBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0.11, green: 0.12, blue: 0.14)
-            : Color(UIColor.systemBackground)
+        Color(uiColor: .ppCard)
     }
 
     private var canvasBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0.06, green: 0.07, blue: 0.08)
-            : Color(UIColor.systemGroupedBackground)
+        Color(uiColor: .ppBackground)
     }
 
     private var surfaceBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0.15, green: 0.16, blue: 0.18)
-            : Color(UIColor.secondarySystemGroupedBackground)
+        Color(uiColor: .ppSecondarySurface)
     }
 
     private var hairlineColor: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.08)
+        Color(uiColor: .ppBorder)
     }
 
     // MARK: - Initializer & Seed
@@ -225,7 +296,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             VStack(spacing: 0) {
                 navigationHeaderBar
 
-                if horizontalSizeClass == .regular {
+                if horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize {
                     padPanoramicCockpit
                 } else {
                     phoneErgonomicFlow
@@ -258,7 +329,10 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
         .onAppear {
             PPBrandFont.registerIfNeeded()
-            seedFormFromItem()
+            if initialDraft == nil {
+                seedFormFromItem()
+                initialDraft = draftFingerprint
+            }
         }
     }
 
@@ -270,14 +344,14 @@ public struct PPProviderMarketItemStudioScreen: View {
             nameEn = item.nameEn ?? ""
             descAr = item.desc
             descEn = item.descEn ?? ""
-            priceString = item.price > 0 ? String(format: "%.0f", item.price) : ""
+            priceString = item.price > 0 ? String(format: "%.2f", item.price) : ""
             quantity = item.quantity >= 0 ? item.quantity : 10
             sku = item.sku ?? ""
             barcode = item.barcode ?? ""
 
             let wpVal = item.wholesalePrice?.doubleValue ?? 0
             if wpVal > 0 {
-                wholesalePriceString = String(format: "%.0f", wpVal)
+                wholesalePriceString = String(format: "%.2f", wpVal)
             }
 
             let dpVal = item.discountPercent?.doubleValue ?? 0
@@ -285,11 +359,11 @@ public struct PPProviderMarketItemStudioScreen: View {
             if dpVal > 0 {
                 hasOffer = true
                 discountType = .percent
-                discountPercentString = String(format: "%.0f", dpVal)
+                discountPercentString = String(format: "%.2f", dpVal)
             } else if daVal > 0 {
                 hasOffer = true
                 discountType = .fixed
-                discountAmountString = String(format: "%.0f", daVal)
+                discountAmountString = String(format: "%.2f", daVal)
             } else {
                 hasOffer = item.hasOffer
             }
@@ -300,7 +374,6 @@ public struct PPProviderMarketItemStudioScreen: View {
             selectedSubCategoryID = item.petSubCategoryID
 
             showInAppMarket = item.showInAppMarket
-            isAvailable = !item.noStock
 
             cloudImageURLs = item.imageURLsArray
             belongsToVariantFamily = item.belongsToVariantFamily
@@ -309,7 +382,6 @@ public struct PPProviderMarketItemStudioScreen: View {
         } else {
             accessKindType = PPProductAccessKind(rawValue: initialAccessKindType) ?? .accessory
             showInAppMarket = true
-            isAvailable = true
             quantity = 15
         }
     }
@@ -317,124 +389,198 @@ public struct PPProviderMarketItemStudioScreen: View {
     // MARK: - Navigation Header Bar
 
     private var navigationHeaderBar: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Button(action: {
-                if hasUnsavedEdits {
-                    showDiscardAlert = true
-                } else {
-                    onDismiss()
-                }
+                if hasUnsavedEdits { showDiscardAlert = true } else { onDismiss() }
             }) {
                 Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Color(UIColor.label))
-                    .frame(width: 40, height: 40)
-                    .background(surfaceBackground, in: Circle())
-                    .overlay(Circle().strokeBorder(hairlineColor, lineWidth: 0.75))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .frame(width: 44, height: 44)
+                    .background(cardBackground, in: RoundedRectangle(cornerRadius: 15))
+                    .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(hairlineColor, lineWidth: 1))
             }
-            .buttonStyle(PlainButtonStyle())
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(isEditing
-                         ? (Language.isRTL() ? "تعديل منتج في السوق" : "Edit Market Item")
-                         : (Language.isRTL() ? "إضافة منتج للسوق" : "Add Market Item")
-                    )
-                    .font(PPFont.bold(18, relativeTo: .title3))
-                    .foregroundStyle(Color(UIColor.label))
-
-                    // Live Status Pill
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 6, height: 6)
-                        Text(Language.isRTL() ? "معروض بالسوق" : "Market Live")
-                            .font(PPFont.bold(10.5, relativeTo: .caption2))
-                            .foregroundStyle(Color.green)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.green.opacity(0.12), in: Capsule())
-                }
-
-                Text(Language.isRTL()
-                     ? "حافظ على دقة السجل، هذه التفاصيل تغذي عنصر السوق المباشر"
-                     : "Ensure catalog accuracy; live details power instant consumer orders")
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-                    .lineLimit(1)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(Language.isRTL() ? "رجوع" : "Back"))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Language.isRTL() ? "استوديو السوق" : "MARKETPLACE STUDIO")
+                    .font(PPFont.medium(12, relativeTo: .caption))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                Text(isEditing
+                     ? (Language.isRTL() ? "تعديل المنتج" : "Edit product")
+                     : (Language.isRTL() ? "إضافة منتج" : "Add product"))
+                    .font(PPFont.bold(22, relativeTo: .title2))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
-
-            Spacer()
-
-            // Completion Telemetry Ring
-            HStack(spacing: 5) {
-                ZStack {
-                    Circle()
-                        .stroke(hairlineColor, lineWidth: 2.5)
-                        .frame(width: 22, height: 22)
-                    Circle()
-                        .trim(from: 0, to: CGFloat(completionProgress))
-                        .stroke(primaryBrandPink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .frame(width: 22, height: 22)
-                        .rotationEffect(.degrees(-90))
-                }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(Language.isRTL() ? "الاكتمال" : "Completeness")
+                    .font(PPFont.medium(11, relativeTo: .caption2))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
                 Text("\(Int(completionProgress * 100))%")
-                    .font(PPFont.bold(11, relativeTo: .caption2))
+                    .font(PPFont.bold(17, relativeTo: .headline))
                     .foregroundStyle(primaryBrandPink)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(primaryBrandPink.opacity(0.08), in: Capsule())
+            .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(Color.clear)
+        .padding(.vertical, 10)
+        .background(canvasBackground)
     }
 
     // MARK: - Phone Ergonomic Flow
 
-    private var phoneErgonomicFlow: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 16) {
-                if let err = errorMessage {
-                    errorBanner(err)
-                }
-
-                // 1. Live 1:1 Holographic Customer Storefront Card
-                holographicCustomerPreviewCard
-
-                // 2. Multi-Angle Visual Media Studio (5 photos)
-                visualMediaStudioDeck
-
-                // 3. Bilingual Brand Identity Deck
-                bilingualIdentityDeck
-
-                // 4. Description Workshop Deck
-                descriptionWorkshopDeck
-
-                // 5. Commercial Pricing & Economics Studio
-                financialsEconomicsDeck
-
-                // 6. Inventory & Warehouse Tracking
-                inventoryWarehouseDeck
-
-                // 7. Animal Species & Category Horizon
-                speciesTargetDeck
-
-                // 8. Variant Matrix Studio Gateway
-                variantMatrixGatewayCard
-
-                // 9. Marketplace Catalog Visibility & Status
-                marketplaceVisibilityDeck
-
-                Spacer(minLength: 40)
+    private enum WorkbenchSection: String, CaseIterable {
+        case listing, commerce, category, publish
+        var title: String {
+            switch self {
+            case .listing: return Language.isRTL() ? "المنتج" : "Listing"
+            case .commerce: return Language.isRTL() ? "البيع" : "Commerce"
+            case .category: return Language.isRTL() ? "التصنيف" : "Category"
+            case .publish: return Language.isRTL() ? "النشر" : "Publish"
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 24)
         }
+        var symbol: String {
+            switch self {
+            case .listing: return "tag"
+            case .commerce: return "wallet.pass"
+            case .category: return "pawprint"
+            case .publish: return "globe"
+            }
+        }
+    }
+
+    private var phoneErgonomicFlow: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(WorkbenchSection.allCases, id: \.self) { section in
+                            Button {
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                    proxy.scrollTo(section, anchor: .top)
+                                }
+                            } label: {
+                                Label {
+                                    Text(section.title).font(PPFont.medium(14, relativeTo: .subheadline))
+                                } icon: {
+                                    Image(systemName: section.symbol).font(.system(size: 14, weight: .medium))
+                                }
+                                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(cardBackground, in: RoundedRectangle(cornerRadius: 13))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let err = errorMessage { errorBanner(err) }
+                        compactPreview
+                        if previewExpanded { holographicCustomerPreviewCard }
+                        workbenchGroup(.listing) {
+                            visualMediaStudioDeck
+                            bilingualIdentityDeck
+                            descriptionWorkshopDeck
+                        }
+                        workbenchGroup(.commerce) {
+                            financialsEconomicsDeck
+                            inventoryWarehouseDeck
+                        }
+                        workbenchGroup(.category) {
+                            speciesTargetDeck
+                            variantMatrixGatewayCard
+                        }
+                        workbenchGroup(.publish) {
+                            marketplaceVisibilityDeck
+                        }
+                    }
+                    .frame(maxWidth: 700)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+    }
+
+    private func workbenchGroup<Content: View>(_ section: WorkbenchSection, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text(section.title).font(PPFont.bold(19, relativeTo: .title3))
+            } icon: {
+                Image(systemName: section.symbol).font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+            .accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .id(section)
+    }
+
+    private var compactPreview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Group {
+                    if let first = cloudImageURLs.first, let url = URL(string: first) {
+                        AsyncImage(url: url) { image in image.resizable().scaledToFill() }
+                            placeholder: { Image(systemName: accessKindType.symbol).foregroundStyle(primaryAccent) }
+                    } else if let photo = localImages.first {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: accessKindType.symbol).font(.system(size: 27)).foregroundStyle(primaryAccent)
+                    }
+                }
+                .frame(width: 76, height: 76)
+                .background(primaryAccent.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(accessKindType.localizedTitle)
+                        .font(PPFont.medium(12, relativeTo: .caption))
+                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    Text(nameAr.isEmpty ? (Language.isRTL() ? "اسم المنتج" : "Product name") : nameAr)
+                        .font(PPFont.bold(20, relativeTo: .title3))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    Text(priceString.isEmpty ? "—" : "\(String(format: "%.2f", computedFinalPrice)) QAR")
+                        .font(PPFont.bold(18, relativeTo: .headline))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    Text(quantity > 0 ? (Language.isRTL() ? "متوفر بالمخزون" : "In stock") : (Language.isRTL() ? "نفد المخزون" : "Out of stock"))
+                        .font(PPFont.medium(13, relativeTo: .caption))
+                        .foregroundStyle(Color(uiColor: quantity > 0 ? .ppSuccess : .ppError))
+                }
+                Spacer(minLength: 0)
+            }
+            Divider()
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { previewExpanded.toggle() }
+            } label: {
+                HStack {
+                    Label(Language.isRTL() ? "معاينة العميل" : "Customer preview", systemImage: "eye")
+                        .font(PPFont.bold(15, relativeTo: .subheadline))
+                    Spacer()
+                    Image(systemName: previewExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(primaryAccent)
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(Text(previewExpanded ? (Language.isRTL() ? "موسعة" : "Expanded") : (Language.isRTL() ? "مطوية" : "Collapsed")))
+            Text(showInAppMarket ? (Language.isRTL() ? "مسودة: الظهور مفعّل" : "Draft: visibility enabled") : (Language.isRTL() ? "مسودة: مخفي" : "Draft: hidden"))
+                .font(PPFont.medium(12, relativeTo: .caption))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+        }
+        .padding(16)
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(hairlineColor, lineWidth: 1))
     }
 
     // MARK: - iPad Panoramic Cockpit
@@ -513,13 +659,7 @@ public struct PPProviderMarketItemStudioScreen: View {
 
             // Media Hero Showcase
             ZStack(alignment: .topTrailing) {
-                if let primaryLocal = localImages.first {
-                    Image(uiImage: primaryLocal)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(height: 168)
-                        .clipped()
-                } else if let primaryUrlStr = cloudImageURLs.first, let url = URL(string: primaryUrlStr) {
+                if let primaryUrlStr = cloudImageURLs.first, let url = URL(string: primaryUrlStr) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let image):
@@ -530,12 +670,14 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                     .frame(height: 168)
                     .clipped()
+                } else if let primaryLocal = localImages.first {
+                    Image(uiImage: primaryLocal).resizable().scaledToFill().frame(height: 168).clipped()
                 } else {
                     placeholderHeroCover
                 }
 
                 // Discount Ribbon
-                if hasOffer && calculatedDiscountPercentage > 0 {
+                if hasOffer && calculatedDiscountPercentage.isFinite && calculatedDiscountPercentage > 0 && calculatedDiscountPercentage <= 100 {
                     HStack(spacing: 3) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 10, weight: .black))
@@ -606,13 +748,13 @@ public struct PPProviderMarketItemStudioScreen: View {
 
                     // Pricing Column
                     VStack(alignment: .trailing, spacing: 1) {
-                        if hasOffer && computedFinalPrice < (Double(priceString) ?? 0) {
+                        if hasOffer && computedFinalPrice < (PPMarketNumericInput.parse(priceString) ?? 0) {
                             Text("\(priceString) QAR")
                                 .font(PPFont.regular(11, relativeTo: .caption2))
                                 .foregroundStyle(Color(UIColor.tertiaryLabel))
                                 .strikethrough()
 
-                            Text(String(format: "%.0f", computedFinalPrice))
+                            Text(String(format: "%.2f", computedFinalPrice))
                                 .font(PPFont.bold(18, relativeTo: .title3))
                                 .foregroundStyle(primaryBrandPink)
 
@@ -739,7 +881,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                             isPrimary: (index == 0 && cloudImageURLs.isEmpty),
                             onDelete: {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
-                                    localImages.remove(at: index)
+                                    if localImages.indices.contains(index) { localImages.remove(at: index) }
                                 }
                             }
                         )
@@ -752,7 +894,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                             isPrimary: (index == 0),
                             onDelete: {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
-                                    cloudImageURLs.remove(at: index)
+                                    if cloudImageURLs.indices.contains(index) { cloudImageURLs.remove(at: index) }
                                 }
                             }
                         )
@@ -890,7 +1032,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 52)
+                .frame(minHeight: 52)
                 .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(nameAr.isEmpty ? hairlineColor : primaryAccent.opacity(0.4), lineWidth: 0.75))
             }
@@ -1104,10 +1246,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         .foregroundStyle(primaryAccent)
                         .frame(width: 24)
 
-                    TextField("150", text: $priceString)
-                        .keyboardType(.decimalPad)
-                        .font(PPFont.bold(17, relativeTo: .headline))
-                        .foregroundStyle(Color(UIColor.label))
+                    PPMarketNumericField(placeholder: "150", text: $priceString, accessibilityName: Language.isRTL() ? "سعر البيع" : "Selling price")
 
                     Text(Language.get("QAR", alter: "ر.ق QAR"))
                         .font(PPFont.bold(12, relativeTo: .caption))
@@ -1142,10 +1281,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         .foregroundStyle(Color(UIColor.secondaryLabel))
                         .frame(width: 24)
 
-                    TextField("95", text: $wholesalePriceString)
-                        .keyboardType(.decimalPad)
-                        .font(PPFont.medium(15, relativeTo: .body))
-                        .foregroundStyle(Color(UIColor.label))
+                    PPMarketNumericField(placeholder: "95", text: $wholesalePriceString, accessibilityName: Language.isRTL() ? "سعر الجملة" : "Wholesale price", fontSize: 15, bold: false)
 
                     Text("QAR")
                         .font(PPFont.medium(11, relativeTo: .caption2))
@@ -1190,10 +1326,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         HStack(spacing: 10) {
                             Text(Language.isRTL() ? "نسبة الخصم:" : "Discount %:")
                                 .font(PPFont.bold(12.5, relativeTo: .caption))
-                            TextField("20", text: $discountPercentString)
-                                .keyboardType(.numberPad)
-                                .font(PPFont.bold(16, relativeTo: .headline))
-                                .foregroundStyle(primaryBrandPink)
+                            PPMarketNumericField(placeholder: "20", text: $discountPercentString, accessibilityName: Language.isRTL() ? "نسبة الخصم" : "Discount percentage", fontSize: 16)
                             Text("%")
                                 .font(PPFont.bold(14))
                                 .foregroundStyle(primaryBrandPink)
@@ -1205,10 +1338,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         HStack(spacing: 10) {
                             Text(Language.isRTL() ? "قيمة الخصم:" : "Discount Amount:")
                                 .font(PPFont.bold(12.5, relativeTo: .caption))
-                            TextField("30", text: $discountAmountString)
-                                .keyboardType(.decimalPad)
-                                .font(PPFont.bold(16, relativeTo: .headline))
-                                .foregroundStyle(primaryBrandPink)
+                            PPMarketNumericField(placeholder: "30", text: $discountAmountString, accessibilityName: Language.isRTL() ? "قيمة الخصم" : "Discount amount", fontSize: 16)
                             Text("QAR")
                                 .font(PPFont.bold(12))
                                 .foregroundStyle(primaryBrandPink)
@@ -1224,7 +1354,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                             .font(PPFont.medium(12, relativeTo: .caption))
                             .foregroundStyle(Color(UIColor.secondaryLabel))
                         Spacer()
-                        Text("\(String(format: "%.0f", computedFinalPrice)) QAR")
+                        Text("\(String(format: "%.2f", computedFinalPrice)) QAR")
                             .font(PPFont.bold(15, relativeTo: .subheadline))
                             .foregroundStyle(primaryBrandPink)
                     }
@@ -1244,8 +1374,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     private func pricingAddChip(label: String, delta: Double) -> some View {
         Button(action: {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            let current = Double(priceString) ?? 0
-            priceString = String(format: "%.0f", current + delta)
+            let current = PPMarketNumericInput.parse(priceString) ?? 0
+            priceString = String(format: "%.2f", current + delta)
         }) {
             Text(label)
                 .font(PPFont.bold(12, relativeTo: .caption))
@@ -1549,24 +1679,34 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
             }
             .toggleStyle(SwitchToggleStyle(tint: primaryAccent))
+            .disabled(isEditing)
+            if isEditing {
+                Text(Language.isRTL() ? "لتغيير حالة النشر، استخدم إجراءات النشر والأرشفة في قائمة المنتجات." : "To change publication status, use the publish and archive actions in your product list.")
+                    .font(PPFont.regular(13, relativeTo: .footnote))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+            }
 
-            // Instant Delivery Availability Toggle
-            Toggle(isOn: $isAvailable) {
+            // Stock availability is derived by the server from quantity.
+            Toggle(isOn: .constant(quantity > 0)) {
                 HStack(spacing: 10) {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.isRTL() ? "متاح للطلب والتوصيل الفوري" : "Available for Instant Order & Delivery")
+                        Text(Language.isRTL() ? "متوفر بالمخزون" : "Stock availability")
                             .font(PPFont.bold(13, relativeTo: .subheadline))
                             .foregroundStyle(Color(UIColor.label))
-                        Text(Language.isRTL() ? "يمكن للعملاء إضافته للسلة والشراء فوراً" : "Consumers can instantly add to cart and checkout")
+                        Text(Language.isRTL() ? "يتم احتساب التوفر من الكمية" : "Derived from recorded quantity")
                             .font(PPFont.regular(11, relativeTo: .caption2))
                             .foregroundStyle(Color(UIColor.secondaryLabel))
                     }
                 }
             }
             .toggleStyle(SwitchToggleStyle(tint: Color.green))
+            .disabled(true)
+            Text(Language.isRTL() ? "يتحدد توفر المخزون حسب الكمية المسجلة." : "Stock availability is determined by the recorded quantity.")
+                .font(PPFont.regular(13, relativeTo: .footnote))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
         }
         .padding(16)
         .background(cardBackground)
@@ -1579,7 +1719,11 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var catalystActionDock: some View {
         VStack(spacing: 0) {
             Divider().overlay(hairlineColor)
-
+            if let err = errorMessage {
+                errorBanner(err)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             Button(action: saveMarketProduct) {
                 HStack(spacing: 8) {
                     if isSaving {
@@ -1600,7 +1744,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 52)
+                .frame(minHeight: 52)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(
@@ -1609,7 +1753,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 : LinearGradient(colors: [Color.gray.opacity(0.5), Color.gray.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
                         )
                 )
-                .shadow(color: isFormValid ? primaryBrandPink.opacity(0.35) : .clear, radius: 10, y: 3)
             }
             .disabled(!isFormValid || isSaving)
             .padding(.horizontal, 16)
@@ -1693,37 +1836,44 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     private var isFormValid: Bool {
         let trimmedName = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
-        let price = Double(priceString) ?? 0
-        return !trimmedName.isEmpty && price > 0
+        let price = PPMarketNumericInput.parse(priceString) ?? 0
+        return !trimmedName.isEmpty && price.isFinite && price > 0
+    }
+
+    private var draftFingerprint: [String] {
+        [nameAr, nameEn, descAr, descEn, priceString, wholesalePriceString,
+         String(quantity), sku, barcode, String(hasOffer), discountType.rawValue,
+         discountPercentString, discountAmountString, String(accessKindType.rawValue),
+         String(selectedSpeciesID), selectedSpeciesName, String(selectedSubCategoryID),
+         String(showInAppMarket), String(belongsToVariantFamily),
+         variantFamilyID, variantCombinationLabel] + cloudImageURLs
     }
 
     private var hasUnsavedEdits: Bool {
-        if !nameAr.isEmpty || !priceString.isEmpty || !localImages.isEmpty {
-            return true
-        }
-        return false
+        guard let initialDraft else { return false }
+        return draftFingerprint != initialDraft || !localImages.isEmpty
     }
 
     private var completionProgress: Double {
         var score: Double = 0.1
         if !nameAr.trimmingCharacters(in: .whitespaces).isEmpty { score += 0.25 }
-        if (Double(priceString) ?? 0) > 0 { score += 0.25 }
+        if (PPMarketNumericInput.parse(priceString) ?? 0) > 0 { score += 0.25 }
         if !descAr.trimmingCharacters(in: .whitespaces).isEmpty { score += 0.15 }
         if (cloudImageURLs.count + localImages.count) > 0 { score += 0.25 }
         return min(score, 1.0)
     }
 
     private var computedFinalPrice: Double {
-        let base = Double(priceString) ?? 0
+        let base = PPMarketNumericInput.parse(priceString) ?? 0
         guard hasOffer && base > 0 else { return base }
 
         if discountType == .percent {
-            let pct = Double(discountPercentString) ?? 0
+            let pct = PPMarketNumericInput.parse(discountPercentString) ?? 0
             if pct > 0 {
                 return max(0, base - (base * (pct / 100.0)))
             }
         } else {
-            let amt = Double(discountAmountString) ?? 0
+            let amt = PPMarketNumericInput.parse(discountAmountString) ?? 0
             if amt > 0 {
                 return max(0, base - amt)
             }
@@ -1732,13 +1882,13 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var calculatedDiscountPercentage: Double {
-        let base = Double(priceString) ?? 0
+        let base = PPMarketNumericInput.parse(priceString) ?? 0
         guard hasOffer && base > 0 else { return 0 }
 
         if discountType == .percent {
-            return Double(discountPercentString) ?? 0
+            return PPMarketNumericInput.parse(discountPercentString) ?? 0
         } else {
-            let amt = Double(discountAmountString) ?? 0
+            let amt = PPMarketNumericInput.parse(discountAmountString) ?? 0
             return (amt / base) * 100.0
         }
     }
@@ -1785,7 +1935,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             targetItem = PPProviderMarketItem()
             targetItem?.name = nameAr
             targetItem?.nameEn = nameEn
-            targetItem?.price = Double(priceString) ?? 0
+            targetItem?.price = PPMarketNumericInput.parse(priceString) ?? 0
             targetItem?.quantity = quantity
         }
 
@@ -1796,7 +1946,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                 variantFamilyID = accessory.productFamilyId ?? ""
                 variantCombinationLabel = accessory.sku ?? ""
                 if accessory.price.doubleValue > 0 {
-                    priceString = String(format: "%.0f", accessory.price.doubleValue)
+                    priceString = String(format: "%.2f", accessory.price.doubleValue)
                 }
                 quantity = accessory.quantity
             }
@@ -1809,6 +1959,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     // MARK: - Save & Firebase Persistence Engine
 
     private func saveMarketProduct() {
+        guard !isSaving else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 
@@ -1818,12 +1969,19 @@ public struct PPProviderMarketItemStudioScreen: View {
             return
         }
 
-        let basePrice = Double(priceString) ?? 0
-        guard basePrice > 0 else {
+        let basePrice = PPMarketNumericInput.parse(priceString) ?? 0
+        guard basePrice.isFinite, basePrice > 0 else {
             errorMessage = Language.isRTL() ? "يرجى تحديد سعر بيع صحيح للمنتج" : "Please enter a valid price"
             return
         }
 
+        let wholesale = wholesalePriceString.isEmpty ? 0 : (PPMarketNumericInput.parse(wholesalePriceString) ?? .nan)
+        let discount = discountType == .percent ? PPMarketNumericInput.parse(discountPercentString) : PPMarketNumericInput.parse(discountAmountString)
+        guard wholesale.isFinite, wholesale >= 0,
+              !hasOffer || (discount.map { $0.isFinite && $0 > 0 && $0 <= (discountType == .percent ? 100 : basePrice) } ?? false) else {
+            errorMessage = Language.isRTL() ? "تحقق من سعر الجملة وقيمة الخصم." : "Check the wholesale price and discount amount."
+            return
+        }
         isSaving = true
         errorMessage = nil
         savingStatusMessage = Language.isRTL() ? "جارٍ إعداد بيانات المنتج..." : "Preparing product payload..."
@@ -1841,9 +1999,9 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
 
                 // 2. Build Authoritative Fields Payload
-                let dp = (discountType == .percent) ? (Double(discountPercentString) ?? 0) : 0
-                let da = (discountType == .fixed) ? (Double(discountAmountString) ?? 0) : 0
-                let wp = Double(wholesalePriceString) ?? 0
+                let dp = (hasOffer && discountType == .percent) ? (PPMarketNumericInput.parse(discountPercentString) ?? 0) : 0
+                let da = (hasOffer && discountType == .fixed) ? (PPMarketNumericInput.parse(discountAmountString) ?? 0) : 0
+                let wp = PPMarketNumericInput.parse(wholesalePriceString) ?? 0
 
                 var fields: [String: Any] = [
                     "name": trimmedName,
@@ -1851,17 +2009,15 @@ public struct PPProviderMarketItemStudioScreen: View {
                     "desc": descAr,
                     "descEn": descEn,
                     "price": basePrice,
-                    "finalPrice": computedFinalPrice,
                     "quantity": quantity,
-                    "noStock": (quantity <= 0),
                     "petMainCategoryID": selectedSpeciesID,
                     "petMainCategoryName": selectedSpeciesLocalizedName,
                     "petSubCategoryID": selectedSubCategoryID,
                     "accessKindType": accessKindType.rawValue,
-                    "showInAppMarket": showInAppMarket,
                     "hasOffer": hasOffer && (dp > 0 || da > 0),
                     "imageURLsArray": finalUploadedURLs,
-                    "updatedAt": FieldValue.serverTimestamp()
+                    "discountPercent": dp,
+                    "discountAmount": da
                 ]
 
                 if !sku.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -1873,11 +2029,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 if wp > 0 {
                     fields["wholesalePrice"] = wp
                 }
-                if dp > 0 {
-                    fields["discountPercent"] = dp
-                }
-                if da > 0 {
-                    fields["discountAmount"] = da
+                if !isEditing {
+                    fields["showInAppMarket"] = showInAppMarket
                 }
 
                 // 3. Commit through PPProviderMarketplaceManager
@@ -1913,6 +2066,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                 // Success
                 await MainActor.run {
                     self.isSaving = false
+                    self.initialDraft = self.draftFingerprint
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     PPToast.toast(Language.isRTL() ? "تم نشر المنتج في السوق بنجاح" : "Product published successfully", style: .success, haptic: true, duration: 2.0)
                     self.onSaved()

@@ -21,6 +21,9 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 @class PetAccessory;
 
 @interface PPVetMedicineModel : NSObject <NSCopying>
++ (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshot NS_SWIFT_NAME(taxonomySnapshot());
++ (NSString *)localizedAnimalTarget:(NSString *)target;
+
 @property (nonatomic, copy) NSString *medicineID;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy, nullable) NSString *titleEn;

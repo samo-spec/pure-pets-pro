@@ -252,6 +252,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     self.surfaceController.isBusy = self.isAuthenticating;
     self.surfaceController.providerApplicationIntent = self.resumePartnerApplicationAfterAuth;
     self.surfaceController.requiresTransitionRecovery = [PPProSessionCoordinator.shared requiresTransitionRecovery];
+    if (!self.surfaceController.requiresTransitionRecovery) self.surfaceController.recoveryStillRunning = NO;
     self.surfaceController.isAddAccountFlow = self.isAddAccountFlow;
 #if DEBUG
     if (PPProIdentityPortalPresentationTest()) {
@@ -341,6 +342,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     (void)controller;
     if (PPProIdentityPortalPresentationTest() || self.isAuthenticating) return;
     self.isAuthenticating = YES;
+    self.surfaceController.recoveryStillRunning = NO;
     [self pp_setInteractionEnabled:NO];
     // Recovery status is presented inline by the login surface.
 
@@ -352,6 +354,12 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
             self.isAuthenticating = NO;
             [self pp_setInteractionEnabled:YES];
             [self pp_refreshSurfaceState];
+            if (!cleared && [error.domain isEqualToString:PPProSessionCoordinatorErrorDomain] &&
+                error.code == PPProSessionCoordinatorErrorRecoveryInProgress) {
+                self.surfaceController.recoveryStillRunning = YES;
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, error.localizedDescription);
+                return; // Recovery remains locked; late verified completion refreshes the surface.
+            }
             if (!cleared || error) {
                 [PPAlertHelper showErrorIn:self
                                      title:kLang(@"Error")

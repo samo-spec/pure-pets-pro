@@ -28,6 +28,7 @@ typedef NS_ENUM(NSInteger, PPProSessionCoordinatorErrorCode) {
     PPProSessionCoordinatorErrorAccountActive = 1009,
     PPProSessionCoordinatorErrorProAccessDenied = 1010,
     PPProSessionCoordinatorErrorNotificationBarrierFailed = 1011,
+    PPProSessionCoordinatorErrorRecoveryInProgress = 1012,
 };
 
 /// Returns YES to block an account transition / removal, optionally setting `outReason`.

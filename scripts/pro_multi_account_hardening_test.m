@@ -523,7 +523,7 @@ int main(void) {
             __block BOOL timedOut = NO;
             [coord retryTransitionRecoverySignOutWithCompletion:^(BOOL cleared, NSError *error) {
                 callbacks++;
-                timedOut = !cleared && error != nil;
+                timedOut = !cleared && [error.domain isEqualToString:PPProSessionCoordinatorErrorDomain] && error.code == PPProSessionCoordinatorErrorRecoveryInProgress;
             }];
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
             while (!timedOut && [deadline timeIntervalSinceNow] > 0) {

@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.join(__dirname,'../PurePetsPro');
+const u=fs.readFileSync(path.join(root,'AdminCore/Auth/PPProLoginSurfaceController.swift'),'utf8').split('private struct PPProIdentityGateView: View')[1].split('// MARK: - PULSE COMMAND CENTER')[0];
+const s=fs.readFileSync(path.join(root,'Main Controllers/SplashViewController.m'),'utf8');
+const c=fs.readFileSync(path.join(root,'SceneDelegate.m'),'utf8').split('- (void)pp_showTransitionPrivacyCurtainWithStatusKey:(nullable NSString *)statusKey {')[1].split('- (void)pp_bringTransitionPrivacyCurtainToFrontIfVisible')[0];
+assert(u.includes('sovereignEntryCanvas') && u.includes('sovereignIdentitySeal'));
+for(const k of ['onPhoneContinue','onApple','onGoogle','onProviderApplication','onRemoveRememberedAccount','onQuickSwitchAccount','onReauthenticateAccount','onRecoveryRetry','onCountryChanged','model.isPhoneContinueEnabled']) assert(u.includes(k),k);
+assert(s.includes('SOV11') && !s.includes('Simulated progression while SceneDelegate'));
+assert(c.includes('curtain.backgroundColor = [UIColor ppBackground]') && !c.includes('UIBlurEffect') && !c.includes('curtain.alpha = 0.0'));
+assert(c.includes('pp_localizedTransitionStatusTextForKey:statusKey') && c.includes('curtain.accessibilityViewIsModal = YES'));
+console.log('PASS SOV11 entry surfaces, preserved auth callbacks and opaque session curtain');

@@ -1447,27 +1447,21 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           curtain.accessibilityIdentifier = @"pro.transition.privacyCurtain";
           curtain.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
-          if (UIAccessibilityIsReduceTransparencyEnabled()) {
-               curtain.backgroundColor = [UIColor ppBackground];
-          } else {
-               curtain.backgroundColor = UIColor.clearColor;
-               UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
-               blur.frame = curtain.bounds;
-               blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-               [curtain addSubview:blur];
-          }
+          // SOV11: solid privacy boundary, never reveal the outgoing identity underneath.
+          curtain.backgroundColor = [UIColor ppBackground];
+          curtain.opaque = YES;
 
           UIView *badge = [[UIView alloc] init];
           badge.translatesAutoresizingMaskIntoConstraints = NO;
           badge.backgroundColor = [UIColor ppSurface];
-          badge.layer.cornerRadius = 22.0;
+          badge.layer.cornerRadius = 26.0;
           if (@available(iOS 13.0, *)) {
                badge.layer.cornerCurve = kCACornerCurveContinuous;
           }
-          badge.layer.borderWidth = 1.0;
+          badge.layer.borderWidth = 0.5;
           badge.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
           badge.layer.shadowColor = [UIColor ppShadow].CGColor;
-          badge.layer.shadowOpacity = 0.14;
+          badge.layer.shadowOpacity = 0.07;
           badge.layer.shadowRadius = 20.0;
           badge.layer.shadowOffset = CGSizeMake(0.0, 10.0);
 
@@ -1483,21 +1477,37 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
 
           UILabel *label = [[UILabel alloc] init];
           label.translatesAutoresizingMaskIntoConstraints = NO;
-          label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+          label.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[Styling fontBold:24.0]];
           label.adjustsFontForContentSizeCategory = YES;
           label.textColor = [UIColor ppTextPrimary];
           label.textAlignment = NSTextAlignmentCenter;
           label.numberOfLines = 0;
 
-          UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[shield, label, spinner]];
+          UIImageView *brand = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AD_LOGO"]];
+          brand.translatesAutoresizingMaskIntoConstraints = NO;
+          brand.contentMode = UIViewContentModeScaleAspectFit;
+          brand.accessibilityElementsHidden = YES;
+          UIView *seal = [[UIView alloc] init];
+          seal.translatesAutoresizingMaskIntoConstraints = NO;
+          seal.backgroundColor = [UIColor ppSoftRose];
+          seal.layer.cornerRadius = 38.0;
+          seal.layer.masksToBounds = YES;
+          [seal addSubview:shield];
+          UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[brand, seal, label, spinner]];
           stack.translatesAutoresizingMaskIntoConstraints = NO;
           stack.axis = UILayoutConstraintAxisVertical;
           stack.alignment = UIStackViewAlignmentCenter;
-          stack.spacing = 12.0;
+          stack.spacing = 16.0;
           [badge addSubview:stack];
           [curtain addSubview:badge];
 
           [NSLayoutConstraint activateConstraints:@[
+               [brand.widthAnchor constraintEqualToConstant:52.0],
+               [brand.heightAnchor constraintEqualToConstant:52.0],
+               [seal.widthAnchor constraintEqualToConstant:76.0],
+               [seal.heightAnchor constraintEqualToConstant:76.0],
+               [shield.centerXAnchor constraintEqualToAnchor:seal.centerXAnchor],
+               [shield.centerYAnchor constraintEqualToAnchor:seal.centerYAnchor],
                [shield.widthAnchor constraintEqualToConstant:34.0],
                [shield.heightAnchor constraintEqualToConstant:34.0],
                [badge.centerXAnchor constraintEqualToAnchor:curtain.centerXAnchor],
@@ -1513,15 +1523,8 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
 
           self.pp_transitionPrivacyCurtain = curtain;
           self.pp_transitionCurtainStatusLabel = label;
-          curtain.alpha = 0.0;
+          curtain.alpha = 1.0;
           [self.window addSubview:curtain];
-          if (UIAccessibilityIsReduceMotionEnabled()) {
-               curtain.alpha = 1.0;
-          } else {
-               [UIView animateWithDuration:0.16 animations:^{
-                    curtain.alpha = 1.0;
-               }];
-          }
      }
      self.pp_transitionCurtainStatusLabel.text = [self pp_localizedTransitionStatusTextForKey:statusKey];
      self.pp_transitionPrivacyCurtain.accessibilityLabel = self.pp_transitionCurtainStatusLabel.text;

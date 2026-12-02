@@ -1,0 +1,14 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const read = f => fs.readFileSync(path.join(__dirname,'../PurePetsPro',f),'utf8');
+const runtime = read('AdminCore/Security/PPProFirebaseAccountRuntime.m');
+const coord = read('AdminCore/Security/PPProSessionCoordinator.m');
+const login = read('AdminCore/Auth/AdminLoginViewController.m');
+const teardown = runtime.slice(runtime.indexOf('- (void)teardownSlotAppWithCompletion:'));
+assert(runtime.includes('PPProSlotCleanupContext') && runtime.includes('PPProSlotCleanupContexts()'), 'Retain unregistered Firestore across async cleanup and retries');
+assert(teardown.includes('context.firestore = db') && teardown.includes('context.terminated = YES'), 'Retain exact Firestore instance and checkpoint termination');
+assert(teardown.includes('if (!context.terminated)') && teardown.includes('context.inFlight = NO'), 'Retry must resume completed phases rather than reopen DB');
+assert(teardown.indexOf('context.terminated = YES') < teardown.lastIndexOf('signOutAfterFirestoreTermination();'));
+assert(teardown.includes('slotAuth.currentUser != nil') && teardown.includes('[db clearPersistenceWithCompletion:deleteNow]'));
+assert(coord.includes('PPProSessionCoordinatorErrorRecoveryInProgress') && coord.includes('PPProRecoveryWaitTimeoutSeconds = 45.0'), 'Differentiate pending cleanup from failed sign-out and allow the full bounded preflight budget');
+assert(login.includes('PPProSessionCoordinatorErrorRecoveryInProgress'), 'Pending cleanup must not show a fatal modal');
+console.log('PASS recovery lifecycle source contracts');

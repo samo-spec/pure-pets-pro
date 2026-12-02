@@ -16,6 +16,26 @@ static dispatch_queue_t PPProSlotCleanupQueue(void) {
     return queue;
 }
 
+// Terminate unregisters the database from Firebase's component registry immediately.
+// Keep the exact instance alive until cache purge and app deletion have completed.
+// All context state is confined to PPProSlotCleanupQueue.
+@interface PPProSlotCleanupContext : NSObject
+@property(nonatomic,strong) FIRApp *app;
+@property(nonatomic,strong) FIRFirestore *firestore;
+@property(nonatomic) BOOL terminated;
+@property(nonatomic) BOOL persistenceCleared;
+@property(nonatomic) BOOL inFlight;
+@end
+@implementation PPProSlotCleanupContext
+@end
+
+static NSMutableDictionary<NSString *, PPProSlotCleanupContext *> *PPProSlotCleanupContexts(void) {
+    static NSMutableDictionary *contexts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ contexts = [NSMutableDictionary new]; });
+    return contexts;
+}
+
 static NSError *PPSlotError(NSInteger code) {
     return [NSError errorWithDomain:PPProFirebaseAccountRuntimeErrorDomain code:code userInfo:nil];
 }
@@ -298,58 +318,91 @@ static void PPSlotAssignError(NSError **error, NSInteger code) {
             NSLog(@"[ProSlotTeardown] dispatch SDK cleanup");
             dispatch_async(PPProSlotCleanupQueue(), ^{
                 if ([FIRApp appNamed:appName] != slotApp) { finish(NO, PPSlotError(2)); return; }
-                NSLog(@"[ProSlotTeardown] acquire Firestore");
-                FIRFirestore *db = [FIRFirestore firestoreForApp:slotApp];
-                if (!db) { finish(NO, PPSlotError(2)); return; }
+                NSMutableDictionary *contexts = PPProSlotCleanupContexts();
+                PPProSlotCleanupContext *context = contexts[appName];
+                if (context && (context.app != slotApp || context.inFlight)) {
+                    finish(NO, PPSlotError(2)); return;
+                }
+                if (!context) {
+                    NSLog(@"[ProSlotTeardown] acquire Firestore");
+                    FIRFirestore *db = [FIRFirestore firestoreForApp:slotApp];
+                    if (!db) { finish(NO, PPSlotError(2)); return; }
+                    context = [PPProSlotCleanupContext new];
+                    context.app = slotApp;
+                    context.firestore = db;
+                    contexts[appName] = context;
+                }
+                context.inFlight = YES;
+                FIRFirestore *db = context.firestore;
+                void (^complete)(BOOL, NSError *) = ^(BOOL deleted, NSError *error) {
+                    // Called only on the serial cleanup queue.
+                    context.inFlight = NO;
+                    if (deleted) [contexts removeObjectForKey:appName];
+                    finish(deleted, error);
+                };
                 void (^deleteNow)(NSError * _Nullable) = ^(NSError * _Nullable persistenceError) {
-                    if (persistenceError) { finish(NO, persistenceError); return; }
-                    NSLog(@"[ProSlotTeardown] persistence cleared");
                     dispatch_async(PPProSlotCleanupQueue(), ^{
+                        if (persistenceError) { complete(NO, persistenceError); return; }
+                        context.persistenceCleared = YES;
+                        NSLog(@"[ProSlotTeardown] persistence cleared");
                         FIRApp *registered = [FIRApp appNamed:appName];
-                        if (registered != slotApp) { finish(NO, PPSlotError(8)); return; }
+                        if (registered != slotApp) { complete(NO, PPSlotError(8)); return; }
                         NSLog(@"[ProSlotTeardown] delete named app");
                         [slotApp deleteApp:^(BOOL success) {
-                            dispatch_async(dispatch_get_main_queue(), ^{
-                                if (success) self.appDeleted = YES;
-                                finish(success, success ? nil : PPSlotError(8));
+                            dispatch_async(PPProSlotCleanupQueue(), ^{
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    if (success) self.appDeleted = YES;
+                                });
+                                complete(success, success ? nil : PPSlotError(8));
                             });
                         }];
                     });
                 };
                 void (^signOutAfterFirestoreTermination)(void) = ^{
-                    // Auth is thread-safe. Running sign-out here also keeps its
-                    // synchronous internal work queue off the main thread.
-                    if ([FIRApp appNamed:appName] != slotApp) { finish(NO, PPSlotError(2)); return; }
+                    if ([FIRApp appNamed:appName] != slotApp) { complete(NO, PPSlotError(2)); return; }
                     NSLog(@"[ProSlotTeardown] sign-out after termination");
                     NSError *logoutError = nil;
-                    if (![slotAuth signOut:&logoutError] || slotAuth.currentUser != nil) {
-                        finish(NO, logoutError ?: PPSlotError(7)); return;
+                    if ((slotAuth.currentUser && ![slotAuth signOut:&logoutError]) || slotAuth.currentUser != nil) {
+                        complete(NO, logoutError ?: PPSlotError(7)); return;
                     }
                     NSLog(@"[ProSlotTeardown] signed out; clear persistence");
-                    [db clearPersistenceWithCompletion:deleteNow];
+                    if (context.persistenceCleared) {
+                        deleteNow(nil);
+                    } else {
+                        [db clearPersistenceWithCompletion:deleteNow];
+                    }
                 };
                 NSLog(@"[ProSlotTeardown] terminate and unregister Firestore");
-                [db terminateWithCompletion:^(NSError * _Nullable termError) {
-                    if (termError) { finish(NO, termError); return; }
-                    NSLog(@"[ProSlotTeardown] Firestore terminated");
-                    dispatch_async(PPProSlotCleanupQueue(), ^{
-                        signOutAfterFirestoreTermination();
-                    });
-                }];
+                if (!context.terminated) {
+                    [db terminateWithCompletion:^(NSError * _Nullable termError) {
+                        dispatch_async(PPProSlotCleanupQueue(), ^{
+                            if (termError) { complete(NO, termError); return; }
+                            context.terminated = YES;
+                            NSLog(@"[ProSlotTeardown] Firestore terminated");
+                            signOutAfterFirestoreTermination();
+                        });
+                    }];
+                } else {
+                    // Resume after a verified termination rather than reopening the DB.
+                    signOutAfterFirestoreTermination();
+                }
             });
         };
-        if ([self isAuthenticatedSession]) {
-            NSLog(@"[ProSlotTeardown] confirm pending writes");
-            [self waitForPendingWritesWithCompletion:^(NSError *writeError) {
-                if (writeError) {
-                    finish(NO, writeError);
-                    return;
+        dispatch_async(PPProSlotCleanupQueue(), ^{
+            PPProSlotCleanupContext *context = PPProSlotCleanupContexts()[appName];
+            BOOL resuming = context != nil && context.app == self.app;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!resuming && [self isAuthenticatedSession]) {
+                    NSLog(@"[ProSlotTeardown] confirm pending writes");
+                    [self waitForPendingWritesWithCompletion:^(NSError *writeError) {
+                        if (writeError) { finish(NO, writeError); return; }
+                        terminateAndClearSlot();
+                    }];
+                } else {
+                    terminateAndClearSlot();
                 }
-                terminateAndClearSlot();
-            }];
-        } else {
-            terminateAndClearSlot();
-        }
+            });
+        });
     };
     if (NSThread.isMainThread) work();
     else dispatch_async(dispatch_get_main_queue(), work);

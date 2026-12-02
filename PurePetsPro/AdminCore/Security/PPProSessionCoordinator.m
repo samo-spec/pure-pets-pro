@@ -26,8 +26,10 @@ static NSTimeInterval const PPProPendingWritesTimeoutSeconds = 6.0;
 static NSTimeInterval const PPProAsyncTeardownTimeoutSeconds = 4.0;
 #if defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
 static NSTimeInterval const PPProRecoveryWaitTimeoutSeconds = 0.15;
+static NSTimeInterval const PPProRemovalWaitTimeoutSeconds = 0.15;
 #else
-static NSTimeInterval const PPProRecoveryWaitTimeoutSeconds = 15.0;
+static NSTimeInterval const PPProRecoveryWaitTimeoutSeconds = 45.0;
+static NSTimeInterval const PPProRemovalWaitTimeoutSeconds = 15.0;
 #endif
 typedef void (^PPProRecoveryCompletion)(BOOL, NSError * _Nullable);
 static NSString *PPProRemovalText(NSString *key) {
@@ -2711,8 +2713,8 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
                 if (delivered || ![self.recoveryAttempt isEqual:attempt]) return;
                 [self.recoveryWaiters removeObjectIdenticalTo:waiter];
                 NSLog(@"[ProSessionRecovery] waiting for outstanding cleanup");
-                waiter(NO, PPCoordinatorError(PPProSessionCoordinatorErrorSignOutFailed,
-                    NSLocalizedString(@"ProIdentityRecoveryTimeout", nil)));
+                waiter(NO, PPCoordinatorError(PPProSessionCoordinatorErrorRecoveryInProgress,
+                    PPProRemovalText(@"ProIdentityRecoveryTimeout")));
             });
         }
         if (!starting) return;
@@ -2834,7 +2836,7 @@ static NSString *PPProSlotTeardownKey(id<PPProSessionSlotHandle> _Nullable slot)
                 completion(removed, error);
             } copy];
             [self.removalWaiters addObject:waiter];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(PPProRecoveryWaitTimeoutSeconds * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(PPProRemovalWaitTimeoutSeconds * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 if (delivered || ![self.removalAttempt isEqual:attempt]) return;
                 [self.removalWaiters removeObjectIdenticalTo:waiter];

@@ -2,7 +2,7 @@
 //  SplashViewController.m
 //  PurePetsPro
 //
-//  NextGen V7 — Precision Ignition Splash
+//  SOV11 — Identity Seal Splash
 //  Reinvented from first principles to embody Pro identity:
 //  architectural carrier, orbital readiness ring, phase-responsive
 //  atmosphere, purposeful causal motion. Every animation communicates
@@ -45,18 +45,18 @@ static UIColor *PPSplashBlendColor(UIColor *c1, UIColor *c2, CGFloat factor) {
 #pragma mark - Carrier Geometry Constants
 
 /// Adaptive circular carrier dimensions
-static const CGFloat PPCarrierSideRegular   = 132.0;
-static const CGFloat PPCarrierSideCompact   = 118.0;
+static const CGFloat PPCarrierSideRegular   = 154.0;
+static const CGFloat PPCarrierSideCompact   = 124.0;
 static const CGFloat PPCarrierSideAccessibility = 104.0;
 
 /// Logo optical size inside carrier
-static const CGFloat PPLogoSideRegular      = 78.0;
+static const CGFloat PPLogoSideRegular      = 88.0;
 static const CGFloat PPLogoSideCompact      = 68.0;
 
 /// Orbital readiness ring
 static const CGFloat PPRingGap              = 14.0;   // carrier edge → ring
 static const CGFloat PPRingTrackWidth       = 2.0;
-static const CGFloat PPRingProgressWidth    = 3.0;
+static const CGFloat PPRingProgressWidth    = 4.0;
 static const CGFloat PPRingHighContrastTrackWidth    = 3.0;
 static const CGFloat PPRingHighContrastProgressWidth = 4.5;
 static const CGFloat PPRingSegmentGapAngle  = 0.10;   // ~5.7° gap between segments
@@ -589,8 +589,8 @@ static const NSInteger PPSplashPhaseCount   = 3;
         if (@available(iOS 12.0, *)) {
             self.mistLayer.type = kCAGradientLayerRadial;
         }
-        self.mistLayer.startPoint = CGPointMake(0.5, 0.40);
-        self.mistLayer.endPoint   = CGPointMake(1.25, 1.25);
+        self.mistLayer.startPoint = CGPointMake(0.23, 0.24);
+        self.mistLayer.endPoint   = CGPointMake(1.05, 1.0);
         self.mistLayer.locations  = @[@0.0, @0.50, @1.0];
         [self.layer addSublayer:self.mistLayer];
     }
@@ -687,19 +687,9 @@ static const NSInteger PPSplashPhaseCount   = 3;
 
     [PPHUD dismiss];
 
-    // Simulated progression while SceneDelegate handles auth & workspace bootstrap
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self || self.currentLoadingPhase >= PPSplashLoadingPhasePreparingContent) return;
-        [self pp_updateLoadingPhase:PPSplashLoadingPhasePreparingContent detail:kLang(@"splash_loading_categories")];
-    });
+    // SOV11: splash is indeterminate until the real SceneDelegate routes away.
+    // Never declare workspace readiness from elapsed wall-clock time.
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self || self.currentLoadingPhase >= PPSplashLoadingPhaseReady) return;
-        [self pp_updateLoadingPhase:PPSplashLoadingPhaseReady detail:kLang(@"splash_loading_ready")];
-    });
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -844,7 +834,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
     brandLabel.translatesAutoresizingMaskIntoConstraints = NO;
     brandLabel.textAlignment = NSTextAlignmentCenter;
     brandLabel.numberOfLines = 2;
-    brandLabel.font = [Styling fontBold:26.0];
+    brandLabel.font = [Styling fontBold:30.0];
     brandLabel.adjustsFontForContentSizeCategory = YES;
     brandLabel.accessibilityTraits = UIAccessibilityTraitHeader;
     brandLabel.alpha = 0.0;
@@ -865,7 +855,9 @@ static const NSInteger PPSplashPhaseCount   = 3;
     // Status group — loading phase title + detail below carrier
     UIView *statusGroupView = [[UIView alloc] init];
     statusGroupView.translatesAutoresizingMaskIntoConstraints = NO;
-    statusGroupView.backgroundColor = UIColor.clearColor;
+    statusGroupView.backgroundColor = [UIColor ppSurface];
+    statusGroupView.layer.cornerRadius = 20.0;
+    statusGroupView.layer.cornerCurve = kCACornerCurveContinuous;
     statusGroupView.isAccessibilityElement = YES;
     statusGroupView.accessibilityTraits = UIAccessibilityTraitUpdatesFrequently;
     statusGroupView.alpha = 0.0;
@@ -884,7 +876,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
 
     UILabel *loadingTitleLabel = [[UILabel alloc] init];
     loadingTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    loadingTitleLabel.font     = [Styling fontBold:16.0];
+    loadingTitleLabel.font     = [Styling fontBold:20.0];
     loadingTitleLabel.adjustsFontForContentSizeCategory = YES;
     loadingTitleLabel.textAlignment = NSTextAlignmentCenter;
     loadingTitleLabel.numberOfLines = 0;
@@ -921,13 +913,13 @@ static const NSInteger PPSplashPhaseCount   = 3;
     identityFluidWidth.priority = UILayoutPriorityRequired - 1;
     NSLayoutConstraint *identityMaxWidth = [identityStack.widthAnchor constraintLessThanOrEqualToConstant:360.0];
 
-    self.identityBottomConstraint = [identityStack.bottomAnchor constraintEqualToAnchor:carrierView.topAnchor constant:-PPSpaceLG];
+    self.identityBottomConstraint = [identityStack.topAnchor constraintEqualToAnchor:carrierView.bottomAnchor constant:PPSpaceLG];
     self.identityBottomConstraint.priority = UILayoutPriorityRequired - 1;
 
-    self.carrierCenterYConstraint = [carrierView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30.0];
+    self.carrierCenterYConstraint = [carrierView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-105.0];
     self.carrierCenterYConstraint.priority = UILayoutPriorityDefaultHigh;
 
-    self.statusTopConstraint = [statusGroupView.topAnchor constraintEqualToAnchor:carrierView.bottomAnchor constant:PPSpaceMD];
+    self.statusTopConstraint = [statusGroupView.topAnchor constraintEqualToAnchor:identityStack.bottomAnchor constant:PPSpaceMD];
     self.statusTopConstraint.priority = UILayoutPriorityRequired - 1;
 
     NSLayoutConstraint *statusFluidWidth = [statusGroupView.widthAnchor constraintEqualToAnchor:safeArea.widthAnchor constant:-72.0];
@@ -952,6 +944,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
 
         // Carrier — centered
         [carrierView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [carrierView.topAnchor constraintGreaterThanOrEqualToAnchor:safeArea.topAnchor constant:PPSpaceBase],
         self.carrierCenterYConstraint,
 
         // Status — centered below carrier
@@ -963,10 +956,10 @@ static const NSInteger PPSplashPhaseCount   = 3;
         statusFluidWidth,
         statusMaxWidth,
 
-        [statusTextStack.leadingAnchor constraintEqualToAnchor:statusGroupView.leadingAnchor],
-        [statusTextStack.trailingAnchor constraintEqualToAnchor:statusGroupView.trailingAnchor],
-        [statusTextStack.topAnchor constraintEqualToAnchor:statusGroupView.topAnchor],
-        [statusTextStack.bottomAnchor constraintEqualToAnchor:statusGroupView.bottomAnchor],
+        [statusTextStack.leadingAnchor constraintEqualToAnchor:statusGroupView.leadingAnchor constant:14.0],
+        [statusTextStack.trailingAnchor constraintEqualToAnchor:statusGroupView.trailingAnchor constant:-14.0],
+        [statusTextStack.topAnchor constraintEqualToAnchor:statusGroupView.topAnchor constant:12.0],
+        [statusTextStack.bottomAnchor constraintEqualToAnchor:statusGroupView.bottomAnchor constant:-12.0],
 
         // Footer — bottom safe area
         [footerLabel.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:PPSpaceXL],
@@ -998,6 +991,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
     [self.atmosphereView updateWithMistColor:mistColor surfaceColor:elevatedSurface];
     [self.carrierView pp_applyTheme];
 
+    self.statusGroupView.backgroundColor = [UIColor ppSurface];
     self.brandLabel.textColor         = titleColor;
     self.subtitleLabel.textColor      = secondaryColor;
     self.loadingTitleLabel.textColor  = titleColor;
@@ -1033,7 +1027,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
     self.carrierWidthConstraint.constant  = totalSide;
     self.carrierHeightConstraint.constant = totalSide;
 
-    self.identityBottomConstraint.constant = compactHeight ? -PPSpaceSM : -PPSpaceLG;
+    self.identityBottomConstraint.constant = compactHeight ? PPSpaceSM : PPSpaceLG;
     self.statusTopConstraint.constant      = compactHeight ? PPSpaceXS : PPSpaceMD;
 
     self.brandLabel.numberOfLines     = 2;

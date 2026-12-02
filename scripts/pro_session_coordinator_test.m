@@ -133,6 +133,19 @@ static void pumpMainLoopUntil(BOOL (^predicate)(void)) {
     self.defaultUID = nil;
     if (completion) completion(nil);
 }
+// Recovery must reopen the exact journaled slot, not generate a new UUID.
+- (nullable id<PPProSessionSlotHandle>)openSlotWithID:(NSUUID *)slotID expectedUID:(nullable NSString *)expectedUID error:(NSError **)error {
+    if (!slotID) {
+        if (error) *error = [NSError errorWithDomain:@"TestProvider" code:22 userInfo:nil];
+        return nil;
+    }
+    PPMockSlotHandle *slot = self.slotsByUUID[slotID.UUIDString];
+    if (!slot) {
+        slot = [[PPMockSlotHandle alloc] initWithSlotID:slotID expectedUID:expectedUID];
+        self.slotsByUUID[slotID.UUIDString] = slot;
+    }
+    return slot;
+}
 - (nullable id<PPProSessionSlotHandle>)openSlotForRememberedUID:(NSString *)uid error:(NSError **)error {
     (void)error;
     for (NSDictionary *rec in self.records) {

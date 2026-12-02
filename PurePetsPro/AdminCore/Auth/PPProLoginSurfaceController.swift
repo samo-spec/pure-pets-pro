@@ -403,6 +403,7 @@ private final class PPProLoginSurfaceModel: ObservableObject {
     @Published var selectedRememberedAccountUID: String?
     @Published var isAddAccountFlow = false
     @Published var requiresTransitionRecovery = false
+    @Published var recoveryStillRunning = false
     @Published var phoneText = ""
     @Published var countryCode = "+974"
     @Published var isBusy = false
@@ -460,6 +461,10 @@ public final class PPProLoginSurfaceController: UIViewController {
         }
     }
 
+    public var recoveryStillRunning: Bool = false {
+        didSet { model.recoveryStillRunning = recoveryStillRunning }
+    }
+
     public var phoneText: String = "" {
         didSet {
             if model.phoneText != phoneText { model.phoneText = phoneText }
@@ -511,6 +516,7 @@ public final class PPProLoginSurfaceController: UIViewController {
         model.isBusy = isBusy
         model.isAddAccountFlow = isAddAccountFlow
         model.requiresTransitionRecovery = requiresTransitionRecovery
+        model.recoveryStillRunning = recoveryStillRunning
         model.isPhoneContinueEnabled = isPhoneContinueEnabled
         model.showsAppleButton = showsAppleButton
         model.isRTL = Language.isRTL()
@@ -667,7 +673,7 @@ private struct PPProIdentityGateView: View {
         let _ = model.refreshToken
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 16) {
                     utilityBar
                     brandStage
                     if model.isAddAccountFlow {
@@ -679,18 +685,16 @@ private struct PPProIdentityGateView: View {
                     if !model.rememberedAccounts.isEmpty {
                         rememberedAccountSection
                     }
-                    Divider()
                     authenticationPanel.id("authentication-panel")
-                    Divider()
                     providerAccess
                     securityNote
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .background(palette.canvas.ignoresSafeArea())
+            .background(sovereignEntryCanvas)
             .onReceive(model.$loginFormFocusToken) { token in
                 guard token != 0, token != handledFocusToken else { return }
                 handledFocusToken = token
@@ -715,31 +719,68 @@ private struct PPProIdentityGateView: View {
 
     private var utilityBar: some View {
         HStack(alignment: .center, spacing: 8) {
-            Image("AD_LOGO")
-                .resizable().scaledToFit().frame(width: 42, height: 42)
-                .accessibilityHidden(true)
             Spacer(minLength: 4)
             utility(localized("ProLoginSupportChip"), symbol: "questionmark.circle", id: "pro.login.support", action: onSupport)
             utility(Language.languageVal() == 0 ? "AR" : "EN", symbol: "globe", id: "pro.login.language", action: onLanguage)
         }
     }
 
+    // SOV11 — identity atelier: one real brand seal across entry states.
+    private var sovereignEntryCanvas: some View {
+        ZStack {
+            palette.canvas
+            RadialGradient(colors: [palette.accent.opacity(palette.isDark ? 0.15 : 0.12), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 380)
+            RadialGradient(colors: [palette.accent.opacity(0.06), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 280)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private var sovereignIdentitySeal: some View {
+        ZStack {
+            Circle().strokeBorder(palette.accent.opacity(0.16), lineWidth: 1)
+            Circle().trim(from: 0.08, to: 0.36)
+                .stroke(palette.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Circle().fill(palette.surface)
+                .padding(10)
+            Image("AD_LOGO").resizable().scaledToFit()
+                .frame(width: 56, height: 56)
+        }
+        .frame(width: 94, height: 94)
+        .accessibilityHidden(true)
+    }
+
     private var brandStage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(localized("ProLoginTitle"))
-                .font(PPProType.medium(16, relativeTo: .subheadline))
-                .foregroundStyle(palette.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                sovereignIdentitySeal
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(localized("ProLoginTitle"))
+                        .font(PPProType.bold(19, relativeTo: .title3))
+                        .foregroundStyle(palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.accentText)
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: 0)
+            }
             Text(localized("ProIdentityPortalTitle"))
-                .font(PPProType.bold(36, relativeTo: .largeTitle))
+                .font(PPProType.bold(32, relativeTo: .largeTitle))
                 .foregroundStyle(palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("pro.login.screen")
             Text(localized("ProIdentityPortalSubtitle"))
-                .font(PPProType.regular(17))
+                .font(PPProType.regular(16))
                 .foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var transitionRecoveryBanner: some View {
@@ -755,7 +796,7 @@ private struct PPProIdentityGateView: View {
                         .font(PPProType.bold(17, relativeTo: .headline))
                         .foregroundStyle(palette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(localized("ProIdentityRecoveryMessage"))
+                    Text(localized(model.recoveryStillRunning ? "ProIdentityRecoveryTimeout" : "ProIdentityRecoveryMessage"))
                         .font(PPProType.regular(15))
                         .foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1117,6 +1158,13 @@ private struct PPProIdentityGateView: View {
             }
             providerButton(localized("ProLoginSignInWithGoogle"), symbol: "google", id: "pro.login.google", action: onGoogle)
         }
+        .padding(16)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(palette.hairline.opacity(0.65), lineWidth: 0.7)
+                .allowsHitTesting(false)
+        }
     }
 
     private var countryControl: some View {
@@ -1168,10 +1216,11 @@ private struct PPProIdentityGateView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(phoneFocused ? palette.accent : palette.hairline, lineWidth: phoneFocused ? 2 : 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(phoneFocused ? palette.accent : palette.hairline, lineWidth: phoneFocused ? 1.5 : 0.7)
+                .allowsHitTesting(false)
         }
         .sheet(isPresented: $showCountryPicker) {
             PPCountryPickerView(isRTL: isRTL, selectedCode: model.countryCode, presentationTestMode: model.presentationTestMode) { country in
@@ -1198,7 +1247,11 @@ private struct PPProIdentityGateView: View {
             .foregroundStyle(disabled ? palette.secondary : Color.white)
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(minHeight: 56)
-            .background(disabled ? palette.accentSoft : palette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(LinearGradient(colors: disabled ? [palette.accentSoft, palette.accentSoft] : [palette.accentStrong, palette.accent],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -1414,8 +1467,9 @@ private struct PPProIdentityGateView: View {
                 Text(title).font(PPProType.medium(14, relativeTo: .caption))
             }
             .foregroundStyle(palette.text)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
             .frame(minWidth: 44, minHeight: 44)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -5768,6 +5822,7 @@ private struct PPProSubscriptionHomeCard: View {
     let summary: PPProSubscriptionSummary
     let palette: PPProPalette
     let onRoute: (String) -> Void
+    var studio = false
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -5788,7 +5843,7 @@ private struct PPProSubscriptionHomeCard: View {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if summary.isLoading { ProgressView().tint(palette.accentText) }
                             Text(summary.status)
-                                .font(PPProType.bold(19, relativeTo: .headline))
+                                .font(PPProType.bold(studio ? 24 : 19, relativeTo: .headline))
                                 .foregroundStyle(palette.text)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -5802,7 +5857,9 @@ private struct PPProSubscriptionHomeCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if summary.subscriptionCount > 0 {
-                    if sizeCategory.isAccessibilityCategory || visibleMetricCount > 3 {
+                    if studio {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeCategory.isAccessibilityCategory ? 200 : 128), spacing: 10)], alignment: .leading, spacing: 10) { metrics }
+                    } else if sizeCategory.isAccessibilityCategory || visibleMetricCount > 3 {
                         VStack(alignment: .leading, spacing: 10) { metrics }
                     } else {
                         HStack(alignment: .top, spacing: 12) { metrics }
@@ -5836,7 +5893,7 @@ private struct PPProSubscriptionHomeCard: View {
                 .disabled(summary.isLoading)
                 .accessibilityIdentifier("pro.home.subscription.manage")
             }
-            .padding(14)
+            .padding(studio ? 18 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if summary.pendingCount > 0 || !summary.additionalActionTitle.isEmpty {
@@ -5866,7 +5923,7 @@ private struct PPProSubscriptionHomeCard: View {
                 .padding(.horizontal, 22).padding(.vertical, 10)
             }
         }
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
+        .background(studio ? palette.canvas : palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous).stroke(palette.hairline, lineWidth: 1)
         }
@@ -5896,6 +5953,8 @@ private struct PPProSubscriptionHomeCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(studio ? 12 : 0)
+        .background(studio ? palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }
@@ -6099,8 +6158,10 @@ struct PPProPulseView: View {
 
     @ViewBuilder
     private var content: some View {
-        if horizontalSizeClass == .regular {
+        if UIDevice.current.userInterfaceIdiom == .pad {
             padContent
+        } else if horizontalSizeClass == .regular {
+            legacyRegularPhoneContent
         } else {
             phoneContent
         }
@@ -6147,7 +6208,7 @@ struct PPProPulseView: View {
 
     // MARK: iPad (Regular Width) — The Dual-Surface Command Studio
 
-    private var padContent: some View {
+    private var legacyRegularPhoneContent: some View {
         ScrollView {
             HStack(alignment: .top, spacing: 22) {
                 // Leading Flank (380pt): Pilot Cockpit, Telemetry Hub & Focal Attention Desk
@@ -6188,6 +6249,326 @@ struct PPProPulseView: View {
             .padding(.bottom, 32)
         }
         .accessibilityHidden(store.focusedSignal != nil)
+    }
+
+
+    private var padContent: some View {
+        GeometryReader { geometry in
+            let margin: CGFloat = geometry.size.width >= 1000 ? 32 : (geometry.size.width >= 600 ? 24 : 16)
+            let width = max(0, min(geometry.size.width - margin * 2, 1360))
+            let split = width >= 850 && !isAccessibilitySize
+            let gap: CGFloat = 20
+            let deskWidth = max(0, (width - gap) * 0.48)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    padHeader(width: width)
+                    if showsWorkspaceRail {
+                        padLensDeck
+                    }
+                    if split {
+                        HStack(alignment: .top, spacing: gap) {
+                            VStack(alignment: .leading, spacing: 18) {
+                                padOperationsDesk
+                            }
+                            .frame(width: deskWidth, alignment: .topLeading)
+                            VStack(alignment: .leading, spacing: 18) {
+                                padWorkspaceDesk
+                                padSubscriptionDesk
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 18) {
+                            padOperationsDesk
+                            padWorkspaceDesk
+                            padSubscriptionDesk
+                        }
+                    }
+                }
+                .frame(maxWidth: width, alignment: .leading)
+                .padding(.horizontal, margin)
+                .padding(.top, 16)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityHidden(store.focusedSignal != nil)
+    }
+
+    private func padHeader(width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if isAccessibilitySize || width < 520 {
+                HStack {
+                    avatarMenu
+                    Spacer(minLength: 0)
+                    headerActionCluster
+                }
+                accountIdentity
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    avatarMenu
+                    accountIdentity
+                    Spacer(minLength: 0)
+                    headerActionCluster
+                }
+            }
+            if !snapshot.isOperationalLoading && !snapshot.isOperationalDegraded {
+                Divider().overlay(palette.hairline)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: isAccessibilitySize ? 180 : 140), spacing: 12)], alignment: .leading, spacing: 12) {
+                    padMetric(symbol: "square.grid.2x2", value: scope.capabilityCount,
+                              label: localized("PulseCommand_EnabledCapabilities"))
+                    padMetric(symbol: "waveform.path", value: scope.signals.count,
+                              label: localized("PulseCommand_LiveSignal"))
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(alignment: .topLeading) {
+            Capsule().fill(palette.accent).frame(width: 48, height: 3)
+                .padding(.leading, 24).accessibilityHidden(true)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.8))
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
+    }
+
+    private func padMetric(symbol: String, value: Int, label: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(palette.accentText)
+                .frame(width: 38, height: 38)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode()))))
+                    .font(PPProType.bold(24, relativeTo: .title2))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.text)
+                Text(label)
+                    .font(PPProType.medium(12, relativeTo: .caption))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var padLensDeck: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(localized("ProHome_Workspaces"))
+                .font(PPProType.bold(17, relativeTo: .headline))
+                .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: isAccessibilitySize ? 220 : 148), spacing: 10)], alignment: .leading, spacing: 10) {
+                padLensButton(id: "all", title: localized("ProHome_AllWorkspaces"), symbol: "square.grid.2x2", count: 0, readOnly: false)
+                ForEach(store.workspaceLenses) { lens in
+                    padLensButton(id: lens.id, title: lens.title, symbol: lens.symbolName, count: lens.actionCount, readOnly: lens.isReadOnly)
+                }
+            }
+        }
+        .padding(16)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(palette.hairline, lineWidth: 0.8))
+        .animation(workspaceAnimation, value: store.selectedWorkspaceID)
+    }
+
+    private func padLensButton(id: String, title: String, symbol: String, count: Int, readOnly: Bool) -> some View {
+        let selected = store.selectedWorkspaceID == id
+        return Button { selectLens(id) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(PPProType.medium(13, relativeTo: .subheadline))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if readOnly {
+                    Image(systemName: "eye").accessibilityHidden(true)
+                } else if count > 0 {
+                    Text(count.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode()))))
+                        .font(PPProType.bold(11, relativeTo: .caption))
+                        .monospacedDigit()
+                }
+                if selected {
+                    Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(selected ? palette.accentText : palette.text)
+            .padding(12)
+            .frame(minHeight: 52)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? palette.accentSoft : palette.canvas, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? palette.accent.opacity(0.75) : palette.hairline, lineWidth: selected ? 1.4 : 0.8))
+        }
+        .buttonStyle(PPProCommandPressStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue(readOnly ? localized("MenuMap_ReadOnly") : (count > 0 ? String(format: localized("ProHome_PendingCount"), count.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode())))) : ""))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func padDesk<Content: View>(title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.accentText)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(PPProType.bold(18, relativeTo: .headline))
+                    .foregroundStyle(palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(palette.hairline, lineWidth: 0.8))
+    }
+
+    private var padOperationsDesk: some View {
+        let order: [HomeSection] = store.selectedWorkspaceID == PPProWorkspaceLens.deliveryID
+            ? [.delivery, .attention] : [.attention, .delivery]
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(order, id: \.self) { section in
+                switch section {
+                case .delivery:
+                    padDeliveryDesk
+                        .padding(.bottom, showsDeliverySection && order.first == .delivery ? 18 : 0)
+                        .matchedGeometryEffect(id: section, in: sectionNamespace, properties: .position)
+                case .attention:
+                    padAttentionDesk
+                        .padding(.bottom, showsDeliverySection && order.first == .attention ? 18 : 0)
+                        .matchedGeometryEffect(id: section, in: sectionNamespace, properties: .position)
+                case .workspaces:
+                    EmptyView()
+                }
+            }
+        }
+        .animation(workspaceAnimation, value: store.selectedWorkspaceID)
+    }
+
+    @ViewBuilder
+    private var padAttentionDesk: some View {
+        if snapshot.isOperationalDegraded || snapshot.isOperationalLoading || scope.leadSignal != nil || scope.hasCapabilities {
+            padDesk(title: localized("ProHome_iPadAttention", alter: isRTL ? "مركز المتابعة" : "Attention desk"), symbol: "waveform.path") {
+                attentionBand
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var padDeliveryDesk: some View {
+        if hasDeliveryCapability, driverWorkspaceRoute != nil, let driverHomeStore,
+           driverHomeStore.boundUID == PPDeliveryCompanyService.currentAccountUID() {
+            padDesk(title: localized("DeliverySection"), symbol: "truck.box") {
+                deliverySection
+            }
+            .frame(height: showsDeliverySection ? nil : 0)
+            .opacity(showsDeliverySection ? 1 : 0)
+            .clipped()
+            .allowsHitTesting(showsDeliverySection)
+            .accessibilityHidden(!showsDeliverySection)
+        }
+    }
+
+    private var padWorkspaceDesk: some View {
+        padDesk(title: localized("PulseCommand_EnabledCapabilities"), symbol: "square.grid.2x2") {
+            if scope.hasCapabilities {
+                // Preserve the domain-ranked active/idle ordering and route authority.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: isAccessibilitySize ? 240 : 174), spacing: 12)], alignment: .leading, spacing: 12) {
+                    ForEach(scope.activeCapabilities) { capability in
+                        padWorkspaceTile(capability)
+                    }
+                    ForEach(scope.idleCapabilities) { capability in
+                        padWorkspaceTile(capability)
+                    }
+                }
+                .animation(workspaceAnimation, value: scope.activeCapabilities.map(\.id) + ["idle"] + scope.idleCapabilities.map(\.id))
+            } else {
+                lockedNotice
+            }
+        }
+    }
+
+    private func padWorkspaceTile(_ capability: PPProCommandCapability) -> some View {
+        let theme = PPProCapabilityTheme.resolve(for: capability, isDark: palette.isDark)
+        let owned = snapshot.signals.filter { $0.capabilityIDs.contains(capability.id) }
+        let pending = max(capability.actionCount, owned.reduce(0) { $0 + $1.badgeCount })
+        return Button {
+            guard !capability.routeTag.isEmpty else { return }
+            activate(capability.routeTag)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: capability.symbolName)
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                    if capability.isReadOnly {
+                        Image(systemName: "eye.fill").foregroundStyle(palette.secondary).accessibilityHidden(true)
+                    } else if pending > 0 {
+                        Text(pending.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode()))))
+                            .font(PPProType.bold(12, relativeTo: .caption))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.accentText)
+                            .padding(6)
+                            .background(palette.accentSoft, in: Capsule())
+                    }
+                }
+                Text(capability.title)
+                    .font(PPProType.bold(16, relativeTo: .headline))
+                    .foregroundStyle(palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !capability.subtitle.isEmpty {
+                    Text(capability.subtitle)
+                        .font(PPProType.regular(12, relativeTo: .caption))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    Image(systemName: isRTL ? "arrow.left" : "arrow.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 134, alignment: .topLeading)
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 17))
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(pending > 0 ? theme.accent.opacity(0.48) : palette.hairline, lineWidth: 0.8))
+            .opacity(capability.routeTag.isEmpty ? 0.48 : 1)
+        }
+        .buttonStyle(PPProCommandPressStyle())
+        .disabled(capability.routeTag.isEmpty)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(capability.title)
+        .accessibilityValue(capability.isReadOnly ? localized("MenuMap_ReadOnly") : (pending > 0 ? String(format: localized("PulseCommand_CountFormat"), "\(pending)") : ""))
+        .accessibilityHint(capability.subtitle + " " + localized("PulseCommand_OpenExecutionWorkspace"))
+    }
+
+    @ViewBuilder
+    private var padSubscriptionDesk: some View {
+        if snapshot.subscriptionCard != nil {
+            padDesk(title: localized("ProHome_iPadSubscription", alter: isRTL ? "الاشتراكات" : "Subscriptions"), symbol: "rectangle.stack") {
+                if let summary = snapshot.subscriptionCard {
+                    PPProSubscriptionHomeCard(summary: summary, palette: palette, onRoute: activate, studio: true)
+                }
+            }
+        }
     }
 
     @ViewBuilder

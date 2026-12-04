@@ -840,6 +840,7 @@
 "ProviderCountryPickerSubtitle" = "Choose the country code from the platform country list.";
 "ProviderCountriesLoading" = "Loading country list…";
 "ProviderCountriesUnavailable" = "Country list is not available yet. Please try again.";
+"ProviderCountriesNoMatches" = "No matching countries.";
 "ProviderCountryQatar" = "Qatar";
 "ProviderCountrySaudiArabia" = "Saudi Arabia";
 "ProviderCountryUAE" = "United Arab Emirates";
@@ -5079,3 +5080,55 @@
 "SOV11_Payment_Failed" = "Payment failed";
 "SOV11_Payment_Refunded" = "Refunded";
 "SOV11_Payment_Cancelled" = "Payment cancelled";
+
+"AccessGateway_delivery" = "Request delivery access";
+"AccessGateway_body" = "Apply to join the official delivery workforce. Access is granted only after approval.";
+"AccessGateway_loading" = "Checking request";
+"AccessGateway_error" = "Could not verify your request. Refresh to try again.";
+"AccessGateway_country" = "Country code (e.g. QA)";
+"AccessGateway_city" = "City";
+"AccessGateway_transport" = "Transportation";
+"AccessGateway_car" = "Car";
+"AccessGateway_motorcycle" = "Motorcycle";
+"AccessGateway_bicycle" = "Bicycle";
+"AccessGateway_other" = "Other";
+"AccessGateway_submit" = "Submit application";
+"AccessGateway_refresh" = "Refresh status";
+"AccessGateway_verify" = "Verify workspace access";
+"AccessGateway_SUBMITTED" = "Submitted";
+"AccessGateway_UNDER_REVIEW" = "Under review";
+"AccessGateway_INFORMATION_REQUIRED" = "Information required";
+"AccessGateway_PROVISIONING" = "Preparing access";
+"AccessGateway_ACTIVE" = "Approved and active";
+"AccessGateway_REJECTED" = "Not approved";
+
+/* Voluntary account transition with active delivery work */
+"DriverCockpit_ActiveWork_WarningTitle" = "Active deliveries";
+"DriverCockpit_ActiveWork_WarningBody" = "Your deliveries will stay assigned to this account. Live location updates from this device will stop until you return. Do you want to continue?";
+"DriverCockpit_ActiveWork_Count" = "Active deliveries: %ld";
+"DriverCockpit_ActiveWork_StatusLine" = "%ld · %@";
+"DriverCockpit_ActiveWork_YesLogout" = "Yes, log out";
+"DriverCockpit_ActiveWork_YesSwitch" = "Yes, switch account";
+"DriverCockpit_ActiveWork_NoStay" = "No, stay";
+"DriverCockpit_ActiveWork_CommandPending" = "A delivery action is currently being submitted or verified. Please try again when it finishes.";
+"DriverCockpit_ActiveWork_Uncertain" = "A recent delivery action has not been confirmed. Check its status when you return.";
+
+"AccessGateway_choose" = "Choose your path";
+"AccessGateway_explain" = "Use your existing Pure Pets account. Each request is reviewed separately.";
+"AccessGateway_provider" = "Become a provider";
+"AccessGateway_providerBody" = "Explore business activities, plans and requirements.";
+"AccessGateway_explore" = "Explore partner options";
+"AccessGateway_providerUnavailable" = "Provider options are being verified";
+"AccessGateway_checkWorkspace" = "Check existing workspace access";
+"AccessGateway_signedIn" = "Signed in successfully";
+"AccessGateway_welcome" = "Welcome to Pure Pets Pro";
+"AccessGateway_welcomeBody" = "Your account is ready. Apply for a business or delivery workspace when you are ready to join.";
+
+"ProLoginPhoneVerificationUnavailable" = "We could not prepare phone verification on this device. Please try again, or use another sign-in method.";
+"ProLoginOTPInstruction" = "Enter the six-digit code from your SMS.";
+
+"AccessGateway_locationTitle" = "Where will you deliver?";
+"AccessGateway_selectCountry" = "Country";
+"AccessGateway_chooseCountry" = "Choose a country";
+"AccessGateway_cityExample" = "Enter your city";
+"AccessGateway_reviewNote" = "Your request is reviewed by the Pure Pets team before delivery access is granted.";

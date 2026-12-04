@@ -1,0 +1,17 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const login=fs.readFileSync('PurePetsPro/AdminCore/Auth/AdminLoginViewController.m','utf8');
+const scene=fs.readFileSync('PurePetsPro/SceneDelegate.m','utf8');
+const studio=fs.readFileSync('PurePetsPro/ProviderOnboarding/PPProviderApplicationStatusStudioView.swift','utf8');
+const part=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+a.length));
+const staged=part(login,'// Check staged delivery company membership','- (NSString *)pp_friendlyFirebaseAuthErrorMessage:');
+assert.match(staged,/if \(membershipErr\) \{[\s\S]*commitAuthorizedSessionAndRoute\(\)/);
+assert.doesNotMatch(staged,/ProAccess_CheckFailedTitle/);
+const preflight=part(login,'- (void)pp_preflightDeliveryCompanyMembershipForUID:','- (void)pp_gatekeepServiceProviderForUID:');
+assert.doesNotMatch(preflight,/ProAccess_CheckFailedTitle/);
+assert.match(preflight,/if \(error\) \{[\s\S]*pp_continueToProviderOnboarding/);
+const route=part(scene,'- (void)pp_routeAfterDeliveryCompanyPreflightForUID:(NSString *)uid\n                                             userDoc:', '- (void)showDashboardWithDeliveryCompanyProfile:');
+assert.doesNotMatch(route,/ProAccess_CheckFailedTitle|ProAccess_NotEnabledTitle/);
+assert.match(route,/setRoot:AppRootProviderStatus/);
+assert.match(studio,/AccessGateway_.*choose|AccessGateway_choose/);
+assert.match(studio,/PPDeliveryAccessApplicationCard/);
+console.log('PASS existing-customer route contracts (source verification)');

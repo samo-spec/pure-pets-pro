@@ -1,0 +1,13 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const fu=fs.readFileSync('PurePetsPro/AdminCore/Security/FUManager.m','utf8');
+const login=fs.readFileSync('PurePetsPro/AdminCore/Auth/AdminLoginViewController.m','utf8');
+const app=fs.readFileSync('PurePetsPro/AppManager.m','utf8');
+const b=fu.slice(fu.indexOf('- (void)p_createOrMergeUserDocFor:'),fu.indexOf('- (void)ensureUserDocumentExistsForCurrentUserWithExtra:'));
+assert(b.includes('HTTPSCallableWithName:@"bootstrapMyIdentity"'));
+assert(b.includes('bootstrapFunctionsForStagedSlot'));
+assert(b.includes('getDocumentWithSource:FIRFirestoreSourceServer'));
+assert(b.includes('if (!isCurrent())'));
+assert(b.includes('[resultData[@"uid"] isEqual:uid]'));
+assert(login.includes('if (documentError || !userDoc)'));
+assert(app.includes('[userRef getDocumentWithSource:FIRFirestoreSourceServer'));
+console.log('PASS iOS bootstrap source contracts (not native runtime)');

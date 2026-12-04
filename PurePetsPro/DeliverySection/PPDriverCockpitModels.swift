@@ -923,11 +923,34 @@ final class PPDriverCockpitStore: ObservableObject {
         coordinator.registerActiveWorkBlocker({ [weak self] outReason in
             MainActor.assumeIsolated {
                 guard let self, self.isSameAccount() else { return false }
-                let busy = self.isSubmitting || self.isVerifying || self.uncertainCommand != nil || !self.activeTasks.isEmpty
+                let busy = self.isSubmitting || self.isVerifying
                 if busy, let outReason {
-                    outReason.pointee = ppDriverText("DriverCockpit_ActiveWork_SwitchBlocked") as NSString
+                    outReason.pointee = ppDriverText("DriverCockpit_ActiveWork_CommandPending") as NSString
                 }
                 return busy
+            }
+        }, forKey: sessionCoordinatorKey)
+        coordinator.registerActiveWorkWarning({ [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isSameAccount() else { return nil }
+                let tasks = ppDriverUniqueTasks(self.activeTasks).filter { !$0.isTerminal }
+                let reportedCount = max(self.officialAvailability?.activeDeliveryCount ?? 0,
+                                        self.selectedContext?.presence?.activeDeliveryCount ?? 0)
+                let count = max(tasks.count, reportedCount)
+                guard count > 0 || self.uncertainCommand != nil else { return nil }
+                var lines: [String] = []
+                if count > 0 {
+                    lines.append(ppDriverFormat("DriverCockpit_ActiveWork_Count", count))
+                    let statuses = tasks.map { task in ppStatusText(task.status) }
+                    for status in Array(Set(statuses)).sorted().prefix(4) {
+                        lines.append(ppDriverFormat("DriverCockpit_ActiveWork_StatusLine",
+                                                    statuses.filter { $0 == status }.count, status))
+                    }
+                }
+                if self.uncertainCommand != nil {
+                    lines.append(ppDriverText("DriverCockpit_ActiveWork_Uncertain"))
+                }
+                return lines.joined(separator: "\n")
             }
         }, forKey: sessionCoordinatorKey)
         coordinator.registerSessionTeardownHandler({ [weak self] _ in
@@ -940,6 +963,7 @@ final class PPDriverCockpitStore: ObservableObject {
     deinit {
         let coordinator = PPProSessionCoordinator.shared()
         coordinator.unregisterActiveWorkBlocker(forKey: sessionCoordinatorKey)
+        coordinator.unregisterActiveWorkWarning(forKey: sessionCoordinatorKey)
         coordinator.unregisterSessionTeardownHandler(forKey: sessionCoordinatorKey)
     }
 

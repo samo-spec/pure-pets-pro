@@ -273,6 +273,15 @@ static NSInteger const PPCategoryPickerEmptyTag = 5301;
     [self setupTableView];
     [self setupLoadingAndEmptyStates];
     [self loadKindsIfNeeded];
+
+    __weak typeof(self) weakSelf = self;
+    [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]]
+                      withHandler:^(__kindof id<UITraitEnvironment> _Nonnull traitEnvironment, UITraitCollection * _Nonnull previousCollection) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf updateBackdropGlows];
+        [strongSelf.tableView reloadData];
+    }];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -302,12 +311,6 @@ static NSInteger const PPCategoryPickerEmptyTag = 5301;
         self.headerWidth = width;
         self.tableView.tableHeaderView = [self buildHeaderViewForWidth:width];
     }
-}
-
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    [self updateBackdropGlows];
-    [self.tableView reloadData];
 }
 
 #pragma mark - Setup

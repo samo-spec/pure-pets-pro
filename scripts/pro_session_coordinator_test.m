@@ -19,6 +19,26 @@ static void pumpMainLoopUntil(BOOL (^predicate)(void)) {
     }
 }
 
+@interface PPWarningTestCoordinator : PPProSessionCoordinator
+@property (nonatomic, copy) void (^warningReply)(BOOL);
+@property (nonatomic, copy) NSString *warningDetails;
+@property (nonatomic, copy) NSString *warningReason;
+@property (nonatomic, assign) NSUInteger warningCount;
+@end
+@implementation PPWarningTestCoordinator
+- (void)pp_presentActiveWorkWarning:(NSString *)details reason:(NSString *)reason completion:(void (^)(BOOL))completion {
+    self.warningDetails = details;
+    self.warningReason = reason;
+    self.warningReply = completion;
+    self.warningCount += 1;
+}
+- (void)answerWarning:(BOOL)confirmed {
+    void (^reply)(BOOL) = self.warningReply;
+    self.warningReply = nil;
+    if (reply) reply(confirmed);
+}
+@end
+
 @interface PPMemoryTransitionJournal : NSObject <PPProTransitionJournal>
 @property (nonatomic, copy, nullable) NSDictionary *record;
 @property (nonatomic, assign) BOOL failWrites;
@@ -198,7 +218,7 @@ int main(void) {
         PPProAccountTransitionCoordinator *tc = [[PPProAccountTransitionCoordinator alloc] initWithJournal:journal];
         PPProSessionFence *fence = [[PPProSessionFence alloc] init];
         PPMockRuntimeProvider *provider = [PPMockRuntimeProvider new];
-        PPProSessionCoordinator *coord = [[PPProSessionCoordinator alloc] initWithTransitionCoordinator:tc
+        PPWarningTestCoordinator *coord = [[PPWarningTestCoordinator alloc] initWithTransitionCoordinator:tc
                                                                                                   fence:fence
                                                                                         runtimeProvider:provider];
 
@@ -275,6 +295,58 @@ int main(void) {
         check(!stepAllowed && stepErr.code == PPProSessionCoordinatorErrorActiveWorkBlocked && tc.phase == PPProTransitionIdle && teardownCount == 0 && [coord.activeUID isEqualToString:@"UID_A"],
               "active-work blocker stops switch cleanly and preserves active session A");
         blockSwitch = NO;
+
+        // Advisory work is not a hard blocker: require a fresh choice without teardown.
+        [coord registerActiveWorkWarning:^NSString *{ return @"1 delivery · On the way"; } forKey:@"delivery"];
+        stepDone = NO;
+        [coord beginRememberedAccountSignInOrSwitchToUID:@"UID_B" fromUID:@"UID_A" completion:^(BOOL allowed, NSUUID *t, id<PPProSessionSlotHandle> s, NSError *err) {
+            stepAllowed = allowed;
+            stepErr = err;
+            stepDone = YES;
+        }];
+        check(!stepDone && coord.warningCount == 1 && [coord.warningReason isEqualToString:@"account_switch"] &&
+              [coord.warningDetails containsString:@"On the way"] && tc.phase == PPProTransitionIdle && teardownCount == 0,
+              "active delivery presents current stage before switching without side effects");
+        [coord answerWarning:NO];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(stepDone && !stepAllowed && PPProSessionTransitionWasCancelled(stepErr) &&
+              [coord.activeUID isEqualToString:@"UID_A"] && teardownCount == 0 && journal.record == nil,
+              "No preserves account, journal, and active session");
+
+        stepDone = NO;
+        [coord preflightAccountTransitionForTargetUID:nil reason:@"logout" completion:^(BOOL allowed, NSString *reason, NSError *error) {
+            stepAllowed = allowed;
+            stepErr = error;
+            stepDone = YES;
+        }];
+        check(!stepDone && coord.warningCount == 2 && [coord.warningReason isEqualToString:@"logout"],
+              "logout requests fresh delivery consent");
+        [coord answerWarning:YES];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(stepDone && stepAllowed && stepErr == nil && teardownCount == 0,
+              "Yes permits logout preflight without altering delivery state");
+
+        stepDone = NO;
+        [coord preflightAccountTransitionForTargetUID:@"UID_B" reason:@"account_switch" completion:^(BOOL allowed, NSString *reason, NSError *error) {
+            stepAllowed = allowed;
+            stepErr = error;
+            stepDone = YES;
+        }];
+        blockSwitch = YES;
+        [coord answerWarning:YES];
+        pumpMainLoopUntil(^BOOL{ return stepDone; });
+        check(stepDone && !stepAllowed && stepErr.code == PPProSessionCoordinatorErrorActiveWorkBlocked && teardownCount == 0,
+              "new in-flight command remains protected even after consent");
+        blockSwitch = NO;
+        [coord unregisterActiveWorkWarningForKey:@"delivery"];
+        stepDone = NO;
+        [coord preflightAccountTransitionForTargetUID:nil reason:@"logout" completion:^(BOOL allowed, NSString *reason, NSError *error) {
+            stepAllowed = allowed;
+            stepErr = error;
+            stepDone = YES;
+        }];
+        check(stepDone && stepAllowed && coord.warningCount == 3,
+              "no ongoing deliveries means no extra confirmation");
 
         // 3. Pending-writes failure cancels preflight cleanly back to Idle
         slotA.failPendingWrites = YES;

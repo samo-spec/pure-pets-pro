@@ -61,7 +61,7 @@ assert(loginVC.includes('proLoginSurfaceDidTapRecoveryRetry:') && loginVC.includ
 assert(loginSurface.includes('pro.login.recoveryBanner') && loginSurface.includes('pro.login.recoveryRetry') && loginSurface.includes('pro.login.removeRememberedAccount'), 'Login surface must expose recovery banner and account removal controls');
 assert(!/^\s*import\s+Firebase|Auth\.auth|Firestore\.firestore|Functions\.functions|Storage\.storage|FIRAuth|FIRFirestore/m.test(loginSurface), 'Swift login presentation must stay free of Firebase imports and calls');
 
-assert(cockpitModels.includes('registerActiveWorkBlocker') && cockpitModels.includes('registerSessionTeardownHandler'), 'Driver cockpit must block switches during active deliveries and tear down on suspend');
+assert(cockpitModels.includes('registerActiveWorkBlocker') && cockpitModels.includes('registerActiveWorkWarning') && cockpitModels.includes('registerSessionTeardownHandler'), 'Driver cockpit must warn for ongoing deliveries, block in-flight commands, and tear down on suspend');
 assert(tracker.includes('registerSessionTeardownHandler') && tracker.includes('resetForSessionTeardown'), 'Driver location tracker must stop and reset telemetry on session teardown');
 
 for (const file of [scheduleVC, notifSettings, inAppPresenter]) {
@@ -69,7 +69,8 @@ for (const file of [scheduleVC, notifSettings, inAppPresenter]) {
 }
 
 for (const key of [
-  'DriverCockpit_ActiveWork_SwitchBlocked',
+  'DriverCockpit_ActiveWork_CommandPending',
+  'DriverCockpit_ActiveWork_WarningTitle',
   'ProIdentityRecoveryTitle',
   'ProIdentityRecoveryMessage',
   'ProIdentityRecoveryRetry',

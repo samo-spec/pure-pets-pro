@@ -5,6 +5,7 @@
 #if !defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
 #import "PPFirebaseCompat.h"
 #import "Language.h"
+#import "PPAlertHelper.h"
 #import "PPProFirebaseAccountRuntime.h"
 #import "PPImageCacheHelper.h"
 #import "SDImageCache.h"
@@ -13,6 +14,10 @@
 #endif
 
 NSString * const PPProSessionCoordinatorErrorDomain = @"PPProSessionCoordinator";
+BOOL PPProSessionTransitionWasCancelled(NSError * _Nullable error) {
+    return [error.domain isEqualToString:PPProSessionCoordinatorErrorDomain] &&
+        error.code == PPProSessionCoordinatorErrorUserCancelled;
+}
 NSString * const PPProSessionDidSuspendNotification = @"PPProSessionDidSuspendNotification";
 NSString * const PPProSessionDidChangeActiveRuntimeNotification = @"PPProSessionDidChangeActiveRuntimeNotification";
 NSString * const PPProSessionTransitionRecoveryRequiredNotification = @"PPProSessionTransitionRecoveryRequiredNotification";
@@ -204,6 +209,8 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
 @property (nonatomic, readwrite) NSUInteger sessionGeneration;
 @property (nonatomic, copy, readwrite, nullable) NSString *transitionStatusKey;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProActiveWorkBlocker> *workBlockers;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, PPProActiveWorkWarning> *workWarnings;
+@property (nonatomic, assign) BOOL activeWorkWarningPending;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProAsyncActiveWorkValidator> *asyncWorkValidators;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProSessionTeardownHandler> *teardownHandlers;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PPProAsyncSessionTeardownHandler> *asyncTeardownHandlers;
@@ -213,6 +220,7 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
 @property (nonatomic, strong, nullable) NSUUID *removalAttempt;
 @property (nonatomic, copy, nullable) NSString *removalUID;
 @property (nonatomic, strong, nullable) NSMutableArray<PPProRecoveryCompletion> *removalWaiters;
+@property (nonatomic, copy, nullable) NSData *cachedPhoneAPNSToken;
 @end
 
 @implementation PPProSessionCoordinator
@@ -242,6 +250,7 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
         _runtimeProvider = runtimeProvider;
         _sessionGeneration = 1;
         _workBlockers = [NSMutableDictionary dictionary];
+        _workWarnings = [NSMutableDictionary dictionary];
         _asyncWorkValidators = [NSMutableDictionary dictionary];
         _teardownHandlers = [NSMutableDictionary dictionary];
         _asyncTeardownHandlers = [NSMutableDictionary dictionary];
@@ -445,17 +454,15 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
 }
 
 - (nullable FIRPhoneAuthProvider *)activePhoneProvider {
-    if (self.pendingRuntime) {
-        return [self.pendingRuntime phoneProvider];
+    FIRAuth *auth = self.pendingRuntime.auth;
+    if (!auth && [self pp_isMultiAccountRuntime]) return nil;
+    if (!auth) auth = [self activeAuth];
+    if (!auth) return nil;
+    // A named app may be created after APNs issued its token.
+    if (self.cachedPhoneAPNSToken.length) {
+        [auth setAPNSToken:self.cachedPhoneAPNSToken type:FIRAuthAPNSTokenTypeUnknown];
     }
-    if (self.activeRuntime && [self pp_isMultiAccountRuntime]) {
-        return [self.activeRuntime phoneProvider];
-    }
-    if ([self pp_isMultiAccountRuntime]) {
-        return nil;
-    }
-    FIRAuth *auth = [self activeAuth];
-    return auth ? [FIRPhoneAuthProvider providerWithAuth:auth] : [FIRPhoneAuthProvider provider];
+    return [FIRPhoneAuthProvider providerWithAuth:auth];
 }
 
 - (BOOL)canHandleAuthURL:(NSURL *)url {
@@ -465,23 +472,38 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
     return ![self pp_isMultiAccountRuntime] && [[FIRAuth auth] canHandleURL:url];
 }
 
+// Firebase's synthetic forwarding probe has no receipt or slot identity. Every
+// live Auth notification manager must see it, even if an earlier manager accepts it.
+- (NSArray<FIRAuth *> *)pp_phoneNotificationAuths {
+    NSMutableOrderedSet<FIRAuth *> *auths = [NSMutableOrderedSet orderedSet];
+    if (self.pendingRuntime.auth) [auths addObject:self.pendingRuntime.auth];
+    if (self.activeRuntime.auth) [auths addObject:self.activeRuntime.auth];
+    if ([FIRApp defaultApp]) [auths addObject:[FIRAuth auth]];
+    return auths.array;
+}
+
 - (BOOL)canHandleAuthNotification:(NSDictionary *)userInfo {
     if (!userInfo) return NO;
-    if (self.pendingRuntime && [self.pendingRuntime.auth canHandleNotification:userInfo]) return YES;
-    if (self.activeRuntime && [self.activeRuntime.auth canHandleNotification:userInfo]) return YES;
-    return ![self pp_isMultiAccountRuntime] && [[FIRAuth auth] canHandleNotification:userInfo];
+    id data = userInfo[@"com.google.firebase.auth"];
+    if ([data isKindOfClass:NSString.class]) {
+        NSData *json = [data dataUsingEncoding:NSUTF8StringEncoding];
+        data = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
+    }
+    BOOL isProbe = [data isKindOfClass:NSDictionary.class] && data[@"warning"] != nil;
+    BOOL handled = NO;
+    for (FIRAuth *auth in [self pp_phoneNotificationAuths]) {
+        BOOL accepted = [auth canHandleNotification:userInfo];
+        handled = handled || accepted;
+        if (accepted && !isProbe) break;
+    }
+    return handled;
 }
 
 - (void)setAPNSTokenForActiveAuths:(NSData *)deviceToken {
     if (!deviceToken.length) return;
-    if (![self pp_isMultiAccountRuntime]) {
-        [[FIRAuth auth] setAPNSToken:deviceToken type:FIRAuthAPNSTokenTypeUnknown];
-    }
-    if (self.pendingRuntime.auth) {
-        [self.pendingRuntime.auth setAPNSToken:deviceToken type:FIRAuthAPNSTokenTypeUnknown];
-    }
-    if (self.activeRuntime.auth && self.activeRuntime.auth != self.pendingRuntime.auth) {
-        [self.activeRuntime.auth setAPNSToken:deviceToken type:FIRAuthAPNSTokenTypeUnknown];
+    self.cachedPhoneAPNSToken = [deviceToken copy];
+    for (FIRAuth *auth in [self pp_phoneNotificationAuths]) {
+        [auth setAPNSToken:deviceToken type:FIRAuthAPNSTokenTypeUnknown];
     }
 }
 
@@ -579,6 +601,16 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
     }
 }
 
+- (void)registerActiveWorkWarning:(PPProActiveWorkWarning)warning forKey:(NSString *)key {
+    if (!warning || !key.length) return;
+    @synchronized (self) { self.workWarnings[key] = [warning copy]; }
+}
+
+- (void)unregisterActiveWorkWarningForKey:(NSString *)key {
+    if (!key.length) return;
+    @synchronized (self) { [self.workWarnings removeObjectForKey:key]; }
+}
+
 - (void)registerAsyncActiveWorkValidator:(PPProAsyncActiveWorkValidator)validator forKey:(NSString *)key {
     if (!validator || !key.length) return;
     @synchronized (self) {
@@ -669,6 +701,91 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
     });
 }
 
+// Only voluntary transitions use this advisory. Security teardown is unchanged.
+- (void)pp_presentActiveWorkWarning:(NSString *)details
+                            reason:(NSString *)reason
+                        completion:(void (^)(BOOL))completion {
+#if defined(PPPRO_UNIT_TEST_STUB_FIREBASE)
+    completion(NO);
+#else
+    UIWindow *window = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive ||
+                ![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+                if (candidate.isKeyWindow) { window = candidate; break; }
+            }
+            if (window) break;
+        }
+    } else {
+        window = UIApplication.sharedApplication.keyWindow;
+    }
+    UIViewController *presenter = window.rootViewController;
+    if (!presenter) { completion(NO); return; }
+    BOOL loggingOut = [reason isEqualToString:@"logout"] || [reason hasPrefix:@"sign_out"];
+    NSString *body = [NSString stringWithFormat:@"%@\n\n%@", details,
+                      PPProRemovalText(@"DriverCockpit_ActiveWork_WarningBody")];
+    [PPAlertHelper showConfirmationIn:presenter
+                                title:PPProRemovalText(@"DriverCockpit_ActiveWork_WarningTitle")
+                             subtitle:body
+                        confirmButton:PPProRemovalText(loggingOut ? @"DriverCockpit_ActiveWork_YesLogout" : @"DriverCockpit_ActiveWork_YesSwitch")
+                         cancelButton:PPProRemovalText(@"DriverCockpit_ActiveWork_NoStay")
+                                 icon:[UIImage systemImageNamed:@"exclamationmark.triangle.fill"]
+                         confirmBlock:^(__unused NSString *text, BOOL confirmed) { completion(confirmed); }
+                          cancelBlock:^{ completion(NO); }];
+#endif
+}
+
+- (void)pp_confirmActiveWorkWarningForReason:(NSString *)reason
+                                 completion:(void (^)(BOOL, NSString * _Nullable, NSError * _Nullable))completion {
+    if (self.activeWorkWarningPending) {
+        if (completion) completion(NO, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, nil));
+        return;
+    }
+    NSArray<PPProActiveWorkWarning> *warnings;
+    @synchronized (self) { warnings = self.workWarnings.allValues; }
+    NSMutableOrderedSet<NSString *> *details = [NSMutableOrderedSet orderedSet];
+    for (PPProActiveWorkWarning warning in warnings) {
+        NSString *detail = warning();
+        if (detail.length) [details addObject:detail];
+    }
+    if (!details.count) {
+        if (completion) completion(YES, nil, nil);
+        return;
+    }
+    // Consent is scoped to this exact outgoing session and this one request.
+    NSString *uid = [self.activeUID copy];
+    NSUInteger generation = self.sessionGeneration;
+    PPProTransitionPhase phase = self.transitionCoordinator.phase;
+    self.activeWorkWarningPending = YES;
+    __block BOOL answered = NO;
+    [self pp_presentActiveWorkWarning:[details.array componentsJoinedByString:@"\n"]
+                               reason:reason
+                           completion:^(BOOL confirmed) {
+        [self pp_dispatchMain:^{
+            if (answered) return;
+            answered = YES;
+            self.activeWorkWarningPending = NO;
+            if (!confirmed) {
+                if (completion) completion(NO, nil, PPCoordinatorError(PPProSessionCoordinatorErrorUserCancelled, nil));
+                return;
+            }
+            BOOL sameUID = (uid == nil && self.activeUID == nil) || [uid isEqualToString:self.activeUID];
+            if (!sameUID || generation != self.sessionGeneration || phase != self.transitionCoordinator.phase || self.removalAttempt) {
+                if (completion) completion(NO, nil, PPCoordinatorError(PPProSessionCoordinatorErrorTransitionBusy, nil));
+                return;
+            }
+            NSString *blockReason = nil;
+            if ([self hasBlockingActiveWorkWithReason:&blockReason]) {
+                if (completion) completion(NO, blockReason, PPCoordinatorError(PPProSessionCoordinatorErrorActiveWorkBlocked, blockReason));
+                return;
+            }
+            if (completion) completion(YES, nil, nil);
+        }];
+    }];
+}
+
 - (void)preflightAccountTransitionForTargetUID:(nullable NSString *)targetUID
                                         reason:(NSString *)reason
                                     completion:(void (^)(BOOL, NSString * _Nullable, NSError * _Nullable))completion {
@@ -691,7 +808,13 @@ static BOOL PPProErrorLooksPermanentRevocation(NSError * _Nullable error) {
                          currentUID:[self.activeUID copy]
                           targetUID:targetUID
                              reason:reason
-                         completion:completion];
+                         completion:^(BOOL allowed, NSString * _Nullable blockReason, NSError * _Nullable error) {
+            if (!allowed) {
+                if (completion) completion(NO, blockReason, error);
+                return;
+            }
+            [self pp_confirmActiveWorkWarningForReason:reason completion:completion];
+        }];
     }];
 }
 

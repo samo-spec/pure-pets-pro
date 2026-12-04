@@ -4,13 +4,15 @@
 @protocol FIRListenerRegistration;
 @class UIImage;
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface PPMarketplaceBranch : NSObject
-@property (nonatomic, copy) NSString *branchID;
-@property (nonatomic, copy) NSString *code;
-@property (nonatomic, copy) NSString *nameAr;
-@property (nonatomic, copy) NSString *nameEn;
-@property (nonatomic, copy) NSString *address;
-@property (nonatomic, copy) NSString *phone;
+@property (nonatomic, copy, nullable) NSString *branchID;
+@property (nonatomic, copy, nullable) NSString *code;
+@property (nonatomic, copy, nullable) NSString *nameAr;
+@property (nonatomic, copy, nullable) NSString *nameEn;
+@property (nonatomic, copy, nullable) NSString *address;
+@property (nonatomic, copy, nullable) NSString *phone;
 @property (nonatomic, assign) double latitude;
 @property (nonatomic, assign) double longitude;
 @property (nonatomic, copy, nullable) NSString *locationPoints;
@@ -21,7 +23,7 @@
 @property (nonatomic, copy, nullable) NSString *taxNumber;
 @property (nonatomic, assign) BOOL active;
 @property (nonatomic, assign) BOOL defaultBranch;
-+ (instancetype)branchFromDictionary:(NSDictionary *)dictionary;
++ (instancetype)branchFromDictionary:(nullable NSDictionary *)dictionary;
 - (NSString *)displayName;
 - (NSDictionary *)pickupAddressPayload;
 @end
@@ -31,55 +33,57 @@
 + (instancetype)sharedManager;
 
 - (void)fetchInventoryForOwnerID:(NSString *)ownerID
-                         onChange:(void (^)(NSArray<PPProviderMarketItem *> *items, NSError *error))onChange;
+                        onChange:(nullable void (^)(NSArray<PPProviderMarketItem *> * _Nullable items, NSError * _Nullable error))onChange;
 
 - (void)createMarketItem:(NSDictionary *)fields
-              completion:(void (^)(BOOL success, NSString *itemID, NSString *message, NSError *error))completion;
+              completion:(nullable void (^)(BOOL success, NSString * _Nullable itemID, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)updateMarketItem:(NSString *)itemID
                   fields:(NSDictionary *)fields
-              completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+              completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)updateMarketStock:(NSString *)itemID
                 quantity:(NSInteger)quantity
-              completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+              completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)updateMarketOffer:(NSString *)itemID
          discountPercent:(double)discountPercent
           discountAmount:(double)discountAmount
                 hasOffer:(BOOL)hasOffer
-              completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+              completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)archiveMarketItemWithID:(NSString *)itemID
-                     completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+                     completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)publishMarketItemWithID:(NSString *)itemID
-                     completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+                     completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
-- (void)listMarketplaceBranchesWithCompletion:(void (^)(NSArray<PPMarketplaceBranch *> *branches, NSError *error))completion;
-- (void)saveMarketplaceBranchWithID:(NSString * _Nullable)branchID
+- (void)listMarketplaceBranchesWithCompletion:(nullable void (^)(NSArray<PPMarketplaceBranch *> * _Nullable branches, NSError * _Nullable error))completion;
+- (void)saveMarketplaceBranchWithID:(nullable NSString *)branchID
                              nameAr:(NSString *)nameAr
                              nameEn:(NSString *)nameEn
                             address:(NSString *)address
                               phone:(NSString *)phone
                           isDefault:(BOOL)isDefault
-                         completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
-- (void)saveMarketplaceBranchWithID:(NSString * _Nullable)branchID
+                         completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
+- (void)saveMarketplaceBranchWithID:(nullable NSString *)branchID
                              nameAr:(NSString *)nameAr
                              nameEn:(NSString *)nameEn
                             address:(NSString *)address
                               phone:(NSString *)phone
                            latitude:(double)latitude
                           longitude:(double)longitude
-                     locationPoints:(NSString * _Nullable)locationPoints
-                          stockMode:(NSString * _Nullable)stockMode
-                     operatingHours:(NSString * _Nullable)operatingHours
-                           crNumber:(NSString * _Nullable)crNumber
-                          taxNumber:(NSString * _Nullable)taxNumber
+                     locationPoints:(nullable NSString *)locationPoints
+                          stockMode:(nullable NSString *)stockMode
+                     operatingHours:(nullable NSString *)operatingHours
+                           crNumber:(nullable NSString *)crNumber
+                          taxNumber:(nullable NSString *)taxNumber
                           isDefault:(BOOL)isDefault
-                         completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+                         completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 - (void)setMarketplaceBranchID:(NSString *)branchID
                         active:(BOOL)active
-                    completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+                    completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 @end
+
+NS_ASSUME_NONNULL_END

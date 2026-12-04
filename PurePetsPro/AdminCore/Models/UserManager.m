@@ -776,7 +776,7 @@ NSString * const LanguageDidChangeNotification = @"LanguageDidChangeNotification
                                                                code:PPProSessionCoordinatorErrorActiveWorkBlocked
                                                            userInfo:@{NSLocalizedDescriptionKey: blockReason ?: @"Active work in progress"}];
             UIViewController *presenter = PPProUserManagerTopViewController();
-            if (presenter) {
+            if (presenter && !PPProSessionTransitionWasCancelled(err)) {
                 [PPAlertHelper showErrorIn:presenter
                                      title:kLang(@"Error")
                                   subtitle:err.localizedDescription];

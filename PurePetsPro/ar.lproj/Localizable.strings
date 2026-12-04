@@ -874,6 +874,7 @@
 "ProviderCountryPickerSubtitle" = "اختر رمز الدولة من قائمة دول المنصة.";
 "ProviderCountriesLoading" = "جارٍ تحميل قائمة الدول…";
 "ProviderCountriesUnavailable" = "قائمة الدول غير متاحة حالياً. يرجى المحاولة مرة أخرى.";
+"ProviderCountriesNoMatches" = "لا توجد دول مطابقة للبحث.";
 "ProviderCountryQatar" = "قطر";
 "ProviderCountrySaudiArabia" = "السعودية";
 "ProviderCountryUAE" = "الإمارات";
@@ -5108,3 +5109,55 @@
 "SOV11_Payment_Failed" = "فشل الدفع";
 "SOV11_Payment_Refunded" = "تم رد المبلغ";
 "SOV11_Payment_Cancelled" = "تم إلغاء الدفع";
+
+"AccessGateway_delivery" = "طلب صلاحية التوصيل";
+"AccessGateway_body" = "قدم طلباً للانضمام إلى أسطول التوصيل الرسمي. تُمنح الصلاحية بعد الموافقة فقط.";
+"AccessGateway_loading" = "جارٍ التحقق من الطلب";
+"AccessGateway_error" = "تعذر التحقق من طلبك. حدث الحالة للمحاولة مجدداً.";
+"AccessGateway_country" = "رمز الدولة (مثال QA)";
+"AccessGateway_city" = "المدينة";
+"AccessGateway_transport" = "وسيلة النقل";
+"AccessGateway_car" = "سيارة";
+"AccessGateway_motorcycle" = "دراجة نارية";
+"AccessGateway_bicycle" = "دراجة هوائية";
+"AccessGateway_other" = "أخرى";
+"AccessGateway_submit" = "إرسال الطلب";
+"AccessGateway_refresh" = "تحديث الحالة";
+"AccessGateway_verify" = "التحقق من صلاحية الدخول";
+"AccessGateway_SUBMITTED" = "تم الإرسال";
+"AccessGateway_UNDER_REVIEW" = "قيد المراجعة";
+"AccessGateway_INFORMATION_REQUIRED" = "معلومات إضافية مطلوبة";
+"AccessGateway_PROVISIONING" = "جارٍ إعداد الصلاحية";
+"AccessGateway_ACTIVE" = "تم التفعيل";
+"AccessGateway_REJECTED" = "لم تتم الموافقة";
+
+/* Voluntary account transition with active delivery work */
+"DriverCockpit_ActiveWork_WarningTitle" = "مهام توصيل نشطة";
+"DriverCockpit_ActiveWork_WarningBody" = "ستظل مهام التوصيل مرتبطة بهذا الحساب. ستتوقف تحديثات الموقع المباشر من هذا الجهاز حتى تعود إلى الحساب. هل تريد المتابعة؟";
+"DriverCockpit_ActiveWork_Count" = "مهام التوصيل النشطة: %ld";
+"DriverCockpit_ActiveWork_StatusLine" = "%1$ld · %2$@";
+"DriverCockpit_ActiveWork_YesLogout" = "نعم، تسجيل الخروج";
+"DriverCockpit_ActiveWork_YesSwitch" = "نعم، تبديل الحساب";
+"DriverCockpit_ActiveWork_NoStay" = "لا، البقاء";
+"DriverCockpit_ActiveWork_CommandPending" = "يجري إرسال إجراء توصيل أو التحقق منه. حاول مرة أخرى بعد انتهائه.";
+"DriverCockpit_ActiveWork_Uncertain" = "لم يتم تأكيد إجراء توصيل حديث. تحقق من حالته عند العودة.";
+
+"AccessGateway_choose" = "اختر مسارك";
+"AccessGateway_explain" = "استخدم حسابك الحالي في بيور بيتس. تتم مراجعة كل طلب بشكل مستقل.";
+"AccessGateway_provider" = "انضم كمقدّم خدمة أو شريك";
+"AccessGateway_providerBody" = "استعرض الأنشطة التجارية والباقات ومتطلبات الانضمام.";
+"AccessGateway_explore" = "استكشف خيارات الشراكة";
+"AccessGateway_providerUnavailable" = "جارٍ التحقق من خيارات الشراكة";
+"AccessGateway_checkWorkspace" = "التحقق من صلاحيات العمل الحالية";
+"AccessGateway_signedIn" = "تم تسجيل الدخول بنجاح";
+"AccessGateway_welcome" = "مرحباً بك في بيور بيتس برو";
+"AccessGateway_welcomeBody" = "حسابك جاهز. قدّم طلباً للانضمام كشريك أو للعمل في التوصيل.";
+
+"ProLoginPhoneVerificationUnavailable" = "تعذر إعداد التحقق برقم الجوال على هذا الجهاز. حاول مرة أخرى أو استخدم طريقة تسجيل دخول أخرى.";
+"ProLoginOTPInstruction" = "أدخل الرمز المكوّن من ستة أرقام من الرسالة النصية.";
+
+"AccessGateway_locationTitle" = "أين ستعمل في التوصيل؟";
+"AccessGateway_selectCountry" = "الدولة";
+"AccessGateway_chooseCountry" = "اختر الدولة";
+"AccessGateway_cityExample" = "أدخل اسم المدينة";
+"AccessGateway_reviewNote" = "يراجع فريق بيور بيتس طلبك قبل منح صلاحية التوصيل.";

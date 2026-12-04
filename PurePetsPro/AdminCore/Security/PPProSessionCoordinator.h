@@ -29,7 +29,14 @@ typedef NS_ENUM(NSInteger, PPProSessionCoordinatorErrorCode) {
     PPProSessionCoordinatorErrorProAccessDenied = 1010,
     PPProSessionCoordinatorErrorNotificationBarrierFailed = 1011,
     PPProSessionCoordinatorErrorRecoveryInProgress = 1012,
+    PPProSessionCoordinatorErrorUserCancelled = 1013,
 };
+
+/// A voluntary decision to stay is not an operational error.
+FOUNDATION_EXPORT BOOL PPProSessionTransitionWasCancelled(NSError * _Nullable error);
+
+/// Returns localized ongoing-work details, or nil when no warning is needed.
+typedef NSString * _Nullable (^PPProActiveWorkWarning)(void);
 
 /// Returns YES to block an account transition / removal, optionally setting `outReason`.
 typedef BOOL (^PPProActiveWorkBlocker)(NSString * _Nullable * _Nullable outReason);
@@ -140,6 +147,8 @@ typedef void (^PPProNotificationBarrierHandler)(NSString *reason, void (^done)(N
 
 - (void)registerActiveWorkBlocker:(PPProActiveWorkBlocker)blocker forKey:(NSString *)key;
 - (void)unregisterActiveWorkBlockerForKey:(NSString *)key;
+- (void)registerActiveWorkWarning:(PPProActiveWorkWarning)warning forKey:(NSString *)key;
+- (void)unregisterActiveWorkWarningForKey:(NSString *)key;
 - (void)registerAsyncActiveWorkValidator:(PPProAsyncActiveWorkValidator)validator forKey:(NSString *)key;
 - (void)unregisterAsyncActiveWorkValidatorForKey:(NSString *)key;
 - (void)registerSessionTeardownHandler:(PPProSessionTeardownHandler)handler forKey:(NSString *)key;

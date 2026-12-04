@@ -113,39 +113,45 @@ private struct ProCountry: Identifiable, Equatable {
     let phoneCode: String
     let flag: String
 
-    static var all: [ProCountry] {
-        CitiesManager.shared().countryDialCodeOptions().compactMap { option in
-            let iso = (option["iso"] ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .uppercased()
-            let phoneCode = (option["value"] ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let englishName = (option["enName"] ?? option["name"] ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let arabicName = (option["arName"] ?? option["name"] ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            guard !iso.isEmpty,
-                  !phoneCode.isEmpty,
-                  !englishName.isEmpty || !arabicName.isEmpty else {
-                return nil
-            }
-
-            return ProCountry(
-                id: iso,
-                name: englishName.isEmpty ? arabicName : englishName,
-                localizedName: arabicName.isEmpty ? englishName : arabicName,
-                phoneCode: phoneCode,
-                flag: option["flag"] ?? ""
-            )
-        }
-    }
-
-    // Non-personal test fixtures, never used by the production controller.
-    static let presentationFixtures = [
-        ProCountry(id: "QA", name: "Qatar", localizedName: "قطر", phoneCode: "+974", flag: "🇶🇦"),
-        ProCountry(id: "EG", name: "Egypt", localizedName: "مصر", phoneCode: "+20", flag: "🇪🇬")
+    // Offline phone dial-code catalog, based on the platform location seed and
+    // existing Android Pro dialing options. It is intentionally independent of
+    // authenticated Firestore, which cannot be accessed before phone sign-in.
+    // This catalog is not a service-country authorization policy.
+    static let all: [ProCountry] = [
+        entry("AE", "United Arab Emirates", "الإمارات العربية المتحدة", "+971"),
+        entry("BH", "Bahrain", "البحرين", "+973"),
+        entry("CA", "Canada", "كندا", "+1"),
+        entry("DE", "Germany", "ألمانيا", "+49"),
+        entry("DZ", "Algeria", "الجزائر", "+213"),
+        entry("EG", "Egypt", "مصر", "+20"),
+        entry("ES", "Spain", "إسبانيا", "+34"),
+        entry("FR", "France", "فرنسا", "+33"),
+        entry("GB", "United Kingdom", "المملكة المتحدة", "+44"),
+        entry("IN", "India", "الهند", "+91"),
+        entry("IQ", "Iraq", "العراق", "+964"),
+        entry("IT", "Italy", "إيطاليا", "+39"),
+        entry("JO", "Jordan", "الأردن", "+962"),
+        entry("KW", "Kuwait", "الكويت", "+965"),
+        entry("LB", "Lebanon", "لبنان", "+961"),
+        entry("LY", "Libya", "ليبيا", "+218"),
+        entry("MA", "Morocco", "المغرب", "+212"),
+        entry("OM", "Oman", "عُمان", "+968"),
+        entry("PH", "Philippines", "الفلبين", "+63"),
+        entry("PK", "Pakistan", "باكستان", "+92"),
+        entry("QA", "Qatar", "قطر", "+974"),
+        entry("SA", "Saudi Arabia", "المملكة العربية السعودية", "+966"),
+        entry("SD", "Sudan", "السودان", "+249"),
+        entry("SY", "Syria", "سوريا", "+963"),
+        entry("TN", "Tunisia", "تونس", "+216"),
+        entry("TR", "Turkey", "تركيا", "+90"),
+        entry("US", "United States", "الولايات المتحدة", "+1"),
+        entry("YE", "Yemen", "اليمن", "+967"),
     ]
+
+    private static func entry(_ iso: String, _ english: String, _ arabic: String, _ code: String) -> ProCountry {
+        let flag = iso.unicodeScalars.compactMap { UnicodeScalar($0.value + 127397) }.map(String.init).joined()
+        return ProCountry(id: iso, name: english, localizedName: arabic, phoneCode: code, flag: flag)
+    }
 
     static func sorted(for isRTL: Bool) -> [ProCountry] {
         all.sorted {
@@ -162,17 +168,14 @@ private struct PPCountryPickerView: View {
 
     let isRTL: Bool
     let selectedCode: String
-    let presentationTestMode: Bool
     let onSelect: (ProCountry) -> Void
 
     @State private var searchText = ""
-    @State private var countryRevision = 0
 
     private var palette: PPProPalette { .resolve(colorScheme) }
 
     private var filtered: [ProCountry] {
-        _ = countryRevision
-        let countries = presentationTestMode ? ProCountry.presentationFixtures : ProCountry.sorted(for: isRTL)
+        let countries = ProCountry.sorted(for: isRTL)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return countries }
         return countries.filter {
@@ -205,10 +208,7 @@ private struct PPCountryPickerView: View {
                     LazyVStack(spacing: 2) {
                         if filtered.isEmpty {
                             VStack(spacing: 10) {
-                                if CitiesManager.shared().isLoading {
-                                    ProgressView()
-                                }
-                                Text(localized(CitiesManager.shared().isLoading ? "ProviderCountriesLoading" : "ProviderCountriesUnavailable"))
+                                Text(localized("ProviderCountriesNoMatches"))
                                     .font(PPProType.regular(15))
                                     .foregroundStyle(palette.secondary)
                                     .multilineTextAlignment(.center)
@@ -272,17 +272,7 @@ private struct PPCountryPickerView: View {
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        .onAppear {
-            if !presentationTestMode { CitiesManager.shared().loadData() }
-            countryRevision &+= 1
-        }
-        .onReceive(
-            NotificationCenter.default
-                .publisher(for: Notification.Name("CitiesManagerDidUpdateNotification"))
-                .receive(on: RunLoop.main)
-        ) { _ in
-            countryRevision &+= 1
-        }
+
     }
 
     private func localized(_ key: String) -> String {
@@ -509,7 +499,6 @@ public final class PPProLoginSurfaceController: UIViewController {
         view.backgroundColor = .clear
         view.semanticContentAttribute = Language.isRTL() ? .forceRightToLeft : .forceLeftToRight
         model.presentationTestMode = presentationTestMode
-        if !presentationTestMode { CitiesManager.shared().loadData() }
 
         model.phoneText = phoneText
         model.countryCode = countryCode
@@ -1168,7 +1157,7 @@ private struct PPProIdentityGateView: View {
     }
 
     private var countryControl: some View {
-        let country = (model.presentationTestMode ? ProCountry.presentationFixtures : ProCountry.sorted(for: isRTL)).first { $0.phoneCode == model.countryCode }
+        let country = ProCountry.sorted(for: isRTL).first { $0.phoneCode == model.countryCode }
         return Button { showCountryPicker = true } label: {
             HStack(spacing: 6) {
                 if let country { Text(country.flag).accessibilityHidden(true) }
@@ -1223,7 +1212,7 @@ private struct PPProIdentityGateView: View {
                 .allowsHitTesting(false)
         }
         .sheet(isPresented: $showCountryPicker) {
-            PPCountryPickerView(isRTL: isRTL, selectedCode: model.countryCode, presentationTestMode: model.presentationTestMode) { country in
+            PPCountryPickerView(isRTL: isRTL, selectedCode: model.countryCode) { country in
                 model.countryCode = country.phoneCode
                 onCountryChanged(country.phoneCode)
             }
@@ -8809,3 +8798,137 @@ struct PPProMoreView_Previews: PreviewProvider {
     }
 }
 #endif
+
+// MARK: - AION verification station
+// One real input keeps SMS autofill, paste, selection and VoiceOver intact.
+private struct PPProOTPStation: View {
+    let phone: String
+    let resendAt: Date
+    let onVerify: (String) -> Void
+    let onResend: () -> Void
+    let onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var focused: Bool
+    @State private var code = ""
+    @State private var now = Date()
+    @State private var consumed = false
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private var palette: PPProPalette { .resolve(scheme) }
+    private var remaining: Int { max(0, Int(ceil(resendAt.timeIntervalSince(now)))) }
+    private func l(_ key: String) -> String { Language.get(key, alter: nil) }
+    private func finish(_ action: () -> Void) {
+        guard !consumed else { return }
+        consumed = true
+        focused = false
+        action()
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(palette.accentText)
+                        .frame(width: 52, height: 52)
+                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 17))
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Button { finish(onCancel) } label: {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                    }.buttonStyle(.plain).accessibilityLabel(l("Cancel"))
+                }
+                Text(l("ProLoginEnterCode")).font(PPProType.bold(30, relativeTo: .largeTitle)).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(l("ProLoginCodeSentTo")).foregroundStyle(palette.secondary)
+                    Text(phone).font(PPProType.bold(19)).environment(\.layoutDirection, .leftToRight)
+                        .accessibilityLabel(phone)
+                }
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(l("ProLoginOTPInstruction")).font(PPProType.medium(15)).foregroundStyle(palette.secondary)
+                    TextField("000000", text: $code)
+                        .font(PPProType.bold(32, relativeTo: .title))
+                        .monospacedDigit().multilineTextAlignment(.center)
+                        .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .focused($focused)
+                        .padding(.horizontal, 12).frame(minHeight: 64)
+                        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 17))
+                        .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(focused ? palette.accent : palette.hairline, lineWidth: focused ? 1.5 : 1))
+                        .accessibilityLabel(l("ProLoginEnterCode")).accessibilityIdentifier("pro.otp.code")
+                        .onChange(of: code) { _, value in
+                            code = String(value.compactMap { ch -> String? in
+                                guard let n = ch.wholeNumberValue, (0...9).contains(n), ch.unicodeScalars.count == 1,
+                                      ch.unicodeScalars.first?.properties.numericType == .decimal else { return nil }
+                                return String(n)
+                            }.prefix(6).joined())
+                        }
+                    HStack(spacing: 5) {
+                        ForEach(0..<6, id: \.self) { index in
+                            Capsule().fill(index < code.count ? palette.accent : palette.hairline).frame(height: 3)
+                        }
+                    }.environment(\.layoutDirection, .leftToRight).accessibilityHidden(true)
+                }
+                Button { finish { onVerify(code) } } label: {
+                    Label(l("ProLoginVerify"), systemImage: "arrow.forward")
+                        .font(PPProType.bold(18))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(code.count == 6 ? Color.white : palette.secondary)
+                        .background(code.count == 6 ? palette.accentStrong : palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
+                }.buttonStyle(.plain).disabled(code.count != 6 || consumed)
+                    .accessibilityIdentifier("pro.otp.verify")
+                Button { finish(onResend) } label: {
+                    HStack {
+                        Image(systemName: "arrow.clockwise")
+                        Text(l("ProLoginResendCode"))
+                        if remaining > 0 { Text(String(format: "%d:%02d", remaining / 60, remaining % 60)).monospacedDigit().environment(\.layoutDirection, .leftToRight) }
+                    }.font(PPProType.medium(16)).frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(remaining == 0 ? palette.accentText : palette.secondary)
+                }.buttonStyle(.plain).disabled(remaining > 0 || consumed).accessibilityIdentifier("pro.otp.resend")
+            }
+            .padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity)
+        }.background(palette.canvas)
+            .foregroundStyle(palette.text)
+            .font(PPProType.regular(16))
+            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+            .onReceive(timer) { now = $0 }
+            .task { focused = true }
+            .accessibilityAction(.escape) { finish(onCancel) }
+    }
+}
+
+@objc(PPProOTPHostingController)
+final class PPProOTPHostingController: UIViewController {
+    private let phone: String
+    private let resendAt: Date
+    private let verify: (String) -> Void
+    private let resend: () -> Void
+    private let cancel: () -> Void
+    @objc(initWithPhone:resendAt:onVerify:onResend:onCancel:)
+    init(phone: String, resendAt: Date, onVerify: @escaping (String) -> Void, onResend: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.phone = phone; self.resendAt = resendAt; self.verify = onVerify; self.resend = onResend; self.cancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let controller = UIHostingController(rootView: PPProOTPStation(phone: phone, resendAt: resendAt,
+            onVerify: { [weak self] code in guard let self else { return }; self.dismiss(animated: true) { self.verify(code) } },
+            onResend: { [weak self] in guard let self else { return }; self.dismiss(animated: true, completion: self.resend) },
+            onCancel: { [weak self] in guard let self else { return }; self.dismiss(animated: true, completion: self.cancel) }))
+        addChild(controller)
+        controller.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(controller.view)
+        NSLayoutConstraint.activate([
+            controller.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            controller.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        controller.didMove(toParent: self)
+        view.backgroundColor = .ppBackground
+        sheetPresentationController?.detents = [.large()]
+        sheetPresentationController?.prefersGrabberVisible = false
+    }
+}

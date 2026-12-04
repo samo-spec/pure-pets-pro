@@ -134,7 +134,7 @@ static BOOL PPProAccountIsBlocked(NSDictionary *root) {
         if (PPProStrictTrue(root[key])) return YES;
     }
     for (NSString *key in @[@"status", @"accountStatus"]) {
-        if ([@[@"blocked", @"deleted", @"suspended", @"disabled"] containsObject:PPAdminSafeClaimString(root[key])]) {
+        if ([@[@"blocked", @"deleted", @"suspended", @"disabled", @"banned", @"inactive", @"deactivated", @"rejected"] containsObject:PPAdminSafeClaimString(root[key])]) {
             return YES;
         }
     }
@@ -212,7 +212,7 @@ static void PPFetchUsersColRootForAuthIdentity(FIRFirestore *db,
 
     FIRDocumentReference *userRef =
         [[db collectionWithPath:kPPUsersCol] documentWithPath:safeUID];
-    [userRef getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+    [userRef getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
         if (error) {
             if (completion) completion(nil, error);
             return;

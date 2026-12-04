@@ -21,7 +21,7 @@ target 'PurePetsPro' do
   # ===== UI & Media =====
   pod 'SDWebImage'
   pod 'lottie-ios', '~> 2.5.3'
-  pod 'XLForm'
+ 
   pod 'IQKeyboardManager'
   
 

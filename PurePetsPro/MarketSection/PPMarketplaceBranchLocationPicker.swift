@@ -261,7 +261,7 @@ public final class PPMarketplaceBranchLocationPickerViewModel: NSObject, Observa
         let str = String(format: "%.6f, %.6f", currentCoordinate.latitude, currentCoordinate.longitude)
         UIPasteboard.general.string = str
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        showToast(Language.get("MarketplaceBranches_CoordsCopied", alter: "تم نسخ الإحداثيات بدقة") ?? "تم نسخ الإحداثيات بدقة")
+        showToast(Language.get("MarketplaceBranches_CoordsCopied", alter: "تم نسخ الإحداثيات بدقة"))
     }
 
     public func showToast(_ msg: String) {
@@ -525,7 +525,7 @@ public struct PPMarketplaceBranchLocationPicker: View {
                     .font(.system(size: 15))
                     .foregroundColor(Color(uiColor: .ppPrimary))
 
-                TextField(Language.get("MarketplaceBranches_SearchLocation", alter: "ابحث عن موقع أو شارع أو معلم في قطر…") ?? "ابحث عن موقع أو شارع أو معلم في قطر…", text: Binding(
+                TextField(Language.get("MarketplaceBranches_SearchLocation", alter: "ابحث عن موقع أو شارع أو معلم في قطر…"), text: Binding(
                     get: { viewModel.searchQuery },
                     set: { viewModel.updateSearchQuery($0) }
                 ))
@@ -623,7 +623,7 @@ public struct PPMarketplaceBranchLocationPicker: View {
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(Color(uiColor: .ppPrimary))
 
-                    Text(Language.get("MarketplaceBranches_QuickHubs", alter: "المراكز اللوجستية الكبرى في قطر") ?? "المراكز اللوجستية الكبرى في قطر")
+                    Text(Language.get("MarketplaceBranches_QuickHubs", alter: "المراكز اللوجستية الكبرى في قطر"))
                         .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                         .foregroundColor(Color(uiColor: .ppTextSecondary))
 
@@ -674,11 +674,11 @@ public struct PPMarketplaceBranchLocationPicker: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.get("MarketplaceBranches_PickupTitle", alter: "نقطة انطلاق واستلام المناديب الرسمية") ?? "نقطة انطلاق واستلام المناديب الرسمية")
+                        Text(Language.get("MarketplaceBranches_PickupTitle", alter: "نقطة انطلاق واستلام المناديب الرسمية"))
                             .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                             .foregroundColor(Color(uiColor: .ppTextPrimary))
 
-                        Text(Language.get("MarketplaceBranches_PickupDesc", alter: "هذه الإحداثيات هي التي سيتوجه إليها مندوبو التوصيل لاستلام الشحنات من الفرع.") ?? "هذه الإحداثيات هي التي سيتوجه إليها مندوبو التوصيل لاستلام الشحنات من الفرع.")
+                        Text(Language.get("MarketplaceBranches_PickupDesc", alter: "هذه الإحداثيات هي التي سيتوجه إليها مندوبو التوصيل لاستلام الشحنات من الفرع."))
                             .font(PPBeirutiFont.regular(10.5, relativeTo: .caption2))
                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                     }
@@ -701,12 +701,12 @@ public struct PPMarketplaceBranchLocationPicker: View {
                     if viewModel.isGeocoding {
                         HStack(spacing: 8) {
                             ProgressView().scaleEffect(0.8)
-                            Text(Language.get("MarketplaceBranches_ResolvingAddress", alter: "جارٍ تحديد العنوان الميداني بدقة…") ?? "جارٍ تحديد العنوان الميداني بدقة…")
+                            Text(Language.get("MarketplaceBranches_ResolvingAddress", alter: "جارٍ تحديد العنوان الميداني بدقة…"))
                                 .font(PPBeirutiFont.medium(13, relativeTo: .subheadline))
                                 .foregroundColor(Color(uiColor: .ppTextSecondary))
                         }
                     } else {
-                        Text(viewModel.formattedAddress.isEmpty ? (Language.get("MarketplaceBranches_SelectLocationPrompt", alter: "اسحب الخريطة لتحديد موقع الفرع بدقة") ?? "اسحب الخريطة لتحديد موقع الفرع بدقة") : viewModel.formattedAddress)
+                        Text(viewModel.formattedAddress.isEmpty ? Language.get("MarketplaceBranches_SelectLocationPrompt", alter: "اسحب الخريطة لتحديد موقع الفرع بدقة") : viewModel.formattedAddress)
                             .font(PPBeirutiFont.bold(14, relativeTo: .body))
                             .foregroundColor(Color(uiColor: .ppTextPrimary))
                             .lineLimit(2)
@@ -737,7 +737,7 @@ public struct PPMarketplaceBranchLocationPicker: View {
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: "doc.on.doc")
-                            Text(Language.get("Copy", alter: "نسخ") ?? "نسخ")
+                            Text(Language.get("Copy", alter: "نسخ"))
                         }
                         .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                         .foregroundColor(Color(uiColor: .ppPrimary))
@@ -757,7 +757,7 @@ public struct PPMarketplaceBranchLocationPicker: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 16, weight: .bold))
 
-                        Text(Language.get("MarketplaceBranches_ConfirmPickupPoint", alter: "اعتماد نقطة استلام الشحنات للفرع") ?? "اعتماد نقطة استلام الشحنات للفرع")
+                        Text(Language.get("MarketplaceBranches_ConfirmPickupPoint", alter: "اعتماد نقطة استلام الشحنات للفرع"))
                             .font(PPBeirutiFont.bold(16, relativeTo: .headline))
                     }
                     .foregroundColor(.white)

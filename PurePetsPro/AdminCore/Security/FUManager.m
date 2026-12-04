@@ -556,6 +556,7 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
     }
 
     __weak typeof(self) weakSelf = self;
+    void (^mergeVerifiedProfile)(void) = ^{
     [db runTransactionWithBlock:^id(FIRTransaction *transaction, NSError **errorPointer) {
         if (!isCurrent()) {
             *errorPointer = [NSError errorWithDomain:FUErrorDomain code:1301 userInfo:nil];
@@ -564,7 +565,10 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
         FIRDocumentSnapshot *existing = [transaction getDocument:ref error:errorPointer];
         if (!existing) return nil;
         NSMutableDictionary *payload = profile.mutableCopy;
-        if (!existing.exists) payload[@"createdAt"] = [FIRFieldValue fieldValueForServerTimestamp];
+        if (!existing.exists) {
+            *errorPointer = [NSError errorWithDomain:FUErrorDomain code:1302 userInfo:@{NSLocalizedDescriptionKey:@"Identity profile unavailable"}];
+            return nil;
+        }
         [transaction setData:payload forDocument:ref merge:YES];
         return nil;
     } completion:^(id result, NSError *error) {
@@ -590,7 +594,30 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
                 d.raw         = snap.data;
                 self.currentUserDoc = d;
             }
-            if (completion) completion(readError);
+            if (completion) completion(readError ?: (!snap.exists ? [NSError errorWithDomain:FUErrorDomain code:1302 userInfo:nil] : nil));
+        }];
+    }];
+    };
+    // Bootstrap only on a confirmed missing profile. A failed read is never absence.
+    [ref getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *snapshot, NSError *readError) {
+        if (!isCurrent() || readError || !snapshot) {
+            if (completion) completion(readError ?: [NSError errorWithDomain:FUErrorDomain code:1301 userInfo:nil]);
+            return;
+        }
+        if (snapshot.exists) { mergeVerifiedProfile(); return; }
+        FIRFunctions *functions = [PPProSessionCoordinator.shared bootstrapFunctionsForStagedSlot] ?: self.functions;
+        if (!functions) { if (completion) completion([NSError errorWithDomain:FUErrorDomain code:1302 userInfo:nil]); return; }
+        FIRHTTPSCallable *bootstrap = [functions HTTPSCallableWithName:@"bootstrapMyIdentity"];
+        bootstrap.timeoutInterval = 30;
+        [bootstrap callWithObject:@{} completion:^(FIRHTTPSCallableResult *result, NSError *error) {
+            NSDictionary *resultData = [result.data isKindOfClass:NSDictionary.class] ? result.data : @{};
+            BOOL valid = [resultData[@"uid"] isEqual:uid] && [resultData[@"contractVersion"] isEqual:@1] &&
+                [@[@"created", @"existing"] containsObject:resultData[@"state"] ?: NSNull.null];
+            if (!isCurrent() || error || !valid) {
+                if (completion) completion(error ?: [NSError errorWithDomain:FUErrorDomain code:1302 userInfo:nil]);
+                return;
+            }
+            mergeVerifiedProfile();
         }];
     }];
 }

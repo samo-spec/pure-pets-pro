@@ -18,7 +18,7 @@ const bootstrap = source.slice(source.indexOf('- (void)p_createOrMergeUserDocFor
 assert(!bootstrap.includes('@"providerIds"'), 'Auth providers are not owner profile fields.');
 assert(!bootstrap.includes('self.ref'), 'A login must not reuse another identity\'s mutable reference.');
 assert(bootstrap.includes('runTransactionWithBlock:'), 'Profile creation time must survive concurrent bootstraps.');
-assert(bootstrap.includes('if (!existing.exists) payload[@"createdAt"]'), 'Only the first creation sets createdAt.');
+assert(bootstrap.includes('if (!existing.exists) {') && bootstrap.includes('bootstrapMyIdentity'), 'Missing identity must use server bootstrap, never direct creation.');
 
 const createRule = rules.match(/function hasOnlySafeOwnerProfileCreateKeys\(data\) \{([\s\S]*?)\n    \}/)[1];
 const updateRule = rules.match(/function hasOnlySafeOwnerProfileChanges\(userID\) \{([\s\S]*?)\]\)/)[1];

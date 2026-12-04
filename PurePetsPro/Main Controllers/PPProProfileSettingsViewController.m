@@ -671,7 +671,7 @@ static void PPProApplyThemePreference(NSString *preference) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [PPHUD dismiss];
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (error && strongSelf && strongSelf.view.window) {
+            if (error && !PPProSessionTransitionWasCancelled(error) && strongSelf && strongSelf.view.window) {
                 [PPAlertHelper showErrorIn:strongSelf
                                      title:kLang(@"Error")
                                   subtitle:error.localizedDescription ?: kLang(@"StatusLoginFailed")];

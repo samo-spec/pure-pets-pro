@@ -1147,7 +1147,7 @@ extern BOOL PP_TouchDotsEnabled;
                             [strongSelf pp_sendNotificationV2RegistrationForUID:uid
                                                                       token:safeToken
                                                              installationId:safeInstallationId
-                                                                hostedStaff:NO
+                                                                hostedStaff:NO applicantOnly:NO
                                                          deliveryCompanyIDs:@[]
                                                                      reason:safeReason
                                                                       epoch:registrationEpoch];
@@ -1171,12 +1171,8 @@ extern BOOL PP_TouchDotsEnabled;
                                     [companyIDs addObject:profile.companyID];
                                 }
                             }
-                            if (!hostedStaff && companyIDs.count == 0) {
-                                [self pp_finishNotificationV2RegistrationCycle];
-                                return;
-                            }
                             [self pp_sendNotificationV2RegistrationForUID:uid token:safeToken installationId:safeInstallationId
-                                hostedStaff:hostedStaff deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
+                                hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0) deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
                                 reason:safeReason epoch:registrationEpoch];
                         }];
                     });
@@ -1190,6 +1186,7 @@ extern BOOL PP_TouchDotsEnabled;
                                           token:(NSString *)safeToken
                                  installationId:(NSString *)safeInstallationId
                                     hostedStaff:(BOOL)hostedStaff
+                                  applicantOnly:(BOOL)applicantOnly
                              deliveryCompanyIDs:(NSArray<NSString *> *)deliveryCompanyIDs
                                          reason:(NSString *)safeReason
                                           epoch:(NSUInteger)registrationEpoch {
@@ -1203,15 +1200,15 @@ extern BOOL PP_TouchDotsEnabled;
     NSString *apnsTokenHex = PPAdminRouteTrimmedString(self.apnsTokenHexString);
     // Hosted staff registrations carry no provider scope, no
     // providerIds and the staff capability alone (Infra contract).
-    NSArray<NSString *> *notificationScopes = hostedStaff
+    NSArray<NSString *> *notificationScopes = applicantOnly ? @[@"applicant.access"] : hostedStaff
         ? @[@"staff.delivery"]
         : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders"]
             : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements"]);
-    NSArray<NSString *> *providerIds = hostedStaff ? @[] : @[uid];
+    NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
     NSDictionary *capabilities = @{
         @"customer": @NO,
-        @"provider": @(!hostedStaff),
-        @"staff": @(hostedStaff)
+        @"provider": @(!applicantOnly && !hostedStaff),
+        @"staff": @(!applicantOnly && hostedStaff)
     };
 
     NSMutableDictionary *payload = [@{
@@ -1478,6 +1475,10 @@ extern BOOL PP_TouchDotsEnabled;
     (void)center;
     UNNotificationContent *content = notification.request.content;
     NSDictionary *payload = [content.userInfo isKindOfClass:NSDictionary.class] ? content.userInfo : @{};
+    if ([[PPProSessionCoordinator shared] canHandleAuthNotification:payload]) {
+        completionHandler(UNNotificationPresentationOptionNone);
+        return;
+    }
     if (!PPProPushIsForSignedInAccount(payload)) {
         // Addressed to another login on this device: never shown, and kept
         // out of Notification Center.
@@ -1521,6 +1522,10 @@ extern BOOL PP_TouchDotsEnabled;
     NSDictionary *payload = [response.notification.request.content.userInfo isKindOfClass:NSDictionary.class]
         ? response.notification.request.content.userInfo
         : @{};
+    if ([[PPProSessionCoordinator shared] canHandleAuthNotification:payload]) {
+        if (completionHandler) completionHandler();
+        return;
+    }
     if (!PPProPushIsForSignedInAccount(payload)) {
         // A banner left by the previous login opens nothing for this account.
         NSString *identifier = PPAdminRouteTrimmedString(response.notification.request.identifier);

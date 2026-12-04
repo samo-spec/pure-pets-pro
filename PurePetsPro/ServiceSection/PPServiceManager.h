@@ -34,27 +34,27 @@ typedef void(^PPBookingArrayBlock)(NSArray<PPServiceBookingItem *> * _Nullable b
                                                 onChange:(PPBookingArrayBlock)onChange;
 - (void)updateBookingStatus:(NSString *)requestID
                      status:(NSString *)status
-                 completion:(PPServiceVoidBlock)completion;
+                 completion:(nullable PPServiceVoidBlock)completion;
 - (void)saveBooking:(PPServiceBookingItem *)booking
-         completion:(PPServiceVoidBlock)completion;
+         completion:(nullable PPServiceVoidBlock)completion;
 
 // ── WRITE (provider-owned only) ──
 - (void)addService:(PPServiceModel *)service
              image:(UIImage * _Nullable)image
-        completion:(PPServiceVoidBlock)completion;
+        completion:(nullable PPServiceVoidBlock)completion;
 
 /// Updates only provider-controlled fields. Optionally uploads a new image.
 - (void)updateService:(PPServiceModel *)service
                 image:(UIImage * _Nullable)image
-           completion:(PPServiceVoidBlock)completion;
+           completion:(nullable PPServiceVoidBlock)completion;
 
 /// Toggle provider availability (isAvailable field).
 - (void)toggleAvailability:(BOOL)available
               forServiceID:(NSString *)serviceID
-                completion:(PPServiceVoidBlock)completion;
+                completion:(nullable PPServiceVoidBlock)completion;
 
 - (void)deleteService:(PPServiceModel *)service
-           completion:(PPServiceVoidBlock)completion;
+           completion:(nullable PPServiceVoidBlock)completion;
 
 // ── Image ──
 - (void)uploadImage:(UIImage *)image

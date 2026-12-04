@@ -333,9 +333,9 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
                     self.branchModels[branch.id]?.active = newStatus
                     if !newStatus && self.selectedBranchID == branch.id { self.selectedBranchID = nil }
                 }
-                let statusText = (newStatus ?
+                let statusText = newStatus ?
                     Language.get("MarketplaceBranches_ActivatedToast", alter: "تم تفعيل الفرع بنجاح") :
-                    Language.get("MarketplaceBranches_DeactivatedToast", alter: "تم إيقاف الفرع مؤقتاً")) ?? ""
+                    Language.get("MarketplaceBranches_DeactivatedToast", alter: "تم إيقاف الفرع مؤقتاً")
                 PPToast.toast(statusText, style: .success, haptic: true, duration: 1.8)
             } else if let err = error {
                 PPToast.toast(err.localizedDescription, style: .error, haptic: true, duration: 2.5)
@@ -364,7 +364,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
                     self.branchModels[self.branches[i].id]?.defaultBranch = self.branches[i].defaultBranch
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                PPToast.toast(Language.get("MarketplaceBranches_SetDefaultToast", alter: "تم تعيين الفرع الافتراضي") ?? "", style: .success, haptic: true, duration: 1.8)
+                PPToast.toast(Language.get("MarketplaceBranches_SetDefaultToast", alter: "تم تعيين الفرع الافتراضي"), style: .success, haptic: true, duration: 1.8)
             } else if let err = error {
                 PPToast.toast(err.localizedDescription, style: .error, haptic: true, duration: 2.5)
             }
@@ -401,7 +401,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     public func selectBranchForDispatch(_ branch: PPMarketplaceBranchItem) {
         guard branch.active else {
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            PPToast.toast(Language.get("MarketplaceBranches_CannotSelectInactive", alter: "هذا الفرع متوقف حالياً ولا يمكن اختياره") ?? "", style: .warning, haptic: true, duration: 2.0)
+            PPToast.toast(Language.get("MarketplaceBranches_CannotSelectInactive", alter: "هذا الفرع متوقف حالياً ولا يمكن اختياره"), style: .warning, haptic: true, duration: 2.0)
             return
         }
         selectedBranchID = branch.id
@@ -419,7 +419,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
         UIPasteboard.general.string = address
         copiedToastAddress = address
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        PPToast.toast(Language.get("MarketplaceBranches_AddressCopied", alter: "تم نسخ عنوان الاستلام") ?? "", style: .success, haptic: true, duration: 1.5)
+        PPToast.toast(Language.get("MarketplaceBranches_AddressCopied", alter: "تم نسخ عنوان الاستلام"), style: .success, haptic: true, duration: 1.5)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             if self?.copiedToastAddress == address {
                 self?.copiedToastAddress = nil
@@ -578,7 +578,7 @@ public struct PPMarketplaceBranchesNavBar: View {
                                 LinearGradient(
                                     colors: [
                                         Color(uiColor: .ppPrimary),
-                                        Color(uiColor: .ppPrimaryDarker ?? .ppPrimary)
+                                        Color(uiColor: .ppPrimaryDarker)
                                     ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -797,7 +797,7 @@ public struct PPMarketplaceBranchCard: View {
                 // Branch Code Tag
                 Text(branch.displayCode)
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(uiColor: .ppTextTertiary ?? .ppTextSecondary))
+                    .foregroundColor(Color(uiColor: .ppTextTertiary))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
@@ -1090,7 +1090,7 @@ public struct PPMarketplaceEmptyNetworkView: View {
                             LinearGradient(
                                 colors: [
                                     Color(uiColor: .ppPrimary),
-                                    Color(uiColor: .ppPrimaryDarker ?? .ppPrimary)
+                                    Color(uiColor: .ppPrimaryDarker)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -1399,7 +1399,7 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                                 .fill(
                                     viewModel.selectedBranchID != nil ?
                                     LinearGradient(
-                                        colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimaryDarker ?? .ppPrimary)],
+                                        colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimaryDarker)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     ) :
@@ -1961,7 +1961,7 @@ public struct PPMarketplaceBranchDossierView: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(
                                     LinearGradient(
-                                        colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimaryDarker ?? .ppPrimary)],
+                                        colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimaryDarker)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
@@ -1990,19 +1990,19 @@ public enum PPMarketplaceBranchRole: String, CaseIterable, Identifiable, Sendabl
 
     public var title: String {
         switch self {
-        case .mainHub: return Language.get("MarketplaceBranches_Editor_Role_Main", alter: "مركز رئيسي") ?? "مركز رئيسي"
-        case .retailStore: return Language.get("MarketplaceBranches_Editor_Role_Showroom", alter: "معرض ومحل") ?? "معرض ومحل"
-        case .warehouse: return Language.get("MarketplaceBranches_Editor_Role_Warehouse", alter: "مستودع تخزين") ?? "مستودع تخزين"
-        case .express: return Language.get("MarketplaceBranches_Editor_Role_Express", alter: "تسليم سريع") ?? "تسليم سريع"
+        case .mainHub: return Language.get("MarketplaceBranches_Editor_Role_Main", alter: "مركز رئيسي")
+        case .retailStore: return Language.get("MarketplaceBranches_Editor_Role_Showroom", alter: "معرض ومحل")
+        case .warehouse: return Language.get("MarketplaceBranches_Editor_Role_Warehouse", alter: "مستودع تخزين")
+        case .express: return Language.get("MarketplaceBranches_Editor_Role_Express", alter: "تسليم سريع")
         }
     }
 
     public var roleDescription: String {
         switch self {
-        case .mainHub: return Language.get("MarketplaceBranches_Editor_Role_Main_Desc", alter: "استلام مركزي لجميع منتجات المتجر") ?? "استلام مركزي لجميع منتجات المتجر"
-        case .retailStore: return Language.get("MarketplaceBranches_Editor_Role_Showroom_Desc", alter: "استلام فوري للعملاء ومندوبي التوصيل") ?? "استلام فوري للعملاء ومندوبي التوصيل"
-        case .warehouse: return Language.get("MarketplaceBranches_Editor_Role_Warehouse_Desc", alter: "تجهيز الشحنات الكبيرة وتخزين المخزون") ?? "تجهيز الشحنات الكبيرة وتخزين المخزون"
-        case .express: return Language.get("MarketplaceBranches_Editor_Role_Express_Desc", alter: "نقطة شحن فائق السرعة للطلبات العاجلة") ?? "نقطة شحن فائق السرعة للطلبات العاجلة"
+        case .mainHub: return Language.get("MarketplaceBranches_Editor_Role_Main_Desc", alter: "استلام مركزي لجميع منتجات المتجر")
+        case .retailStore: return Language.get("MarketplaceBranches_Editor_Role_Showroom_Desc", alter: "استلام فوري للعملاء ومندوبي التوصيل")
+        case .warehouse: return Language.get("MarketplaceBranches_Editor_Role_Warehouse_Desc", alter: "تجهيز الشحنات الكبيرة وتخزين المخزون")
+        case .express: return Language.get("MarketplaceBranches_Editor_Role_Express_Desc", alter: "نقطة شحن فائق السرعة للطلبات العاجلة")
         }
     }
 
@@ -2032,14 +2032,14 @@ public struct PPMarketplaceDistrictItem: Identifiable, Hashable, Sendable {
 
     public var localizedName: String {
         switch id {
-        case "lusail": return Language.get("MarketplaceBranches_Editor_District_Lusail", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "pearl": return Language.get("MarketplaceBranches_Editor_District_Pearl", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "alsadd": return Language.get("MarketplaceBranches_Editor_District_AlSadd", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "westbay": return Language.get("MarketplaceBranches_Editor_District_WestBay", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "alrayyan": return Language.get("MarketplaceBranches_Editor_District_AlRayyan", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "industrial": return Language.get("MarketplaceBranches_Editor_District_Industrial", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "alwakrah": return Language.get("MarketplaceBranches_Editor_District_AlWakrah", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
-        case "oldairport": return Language.get("MarketplaceBranches_Editor_District_OldAirport", alter: Language.isRTL() ? nameAr : nameEn) ?? (Language.isRTL() ? nameAr : nameEn)
+        case "lusail": return Language.get("MarketplaceBranches_Editor_District_Lusail", alter: Language.isRTL() ? nameAr : nameEn)
+        case "pearl": return Language.get("MarketplaceBranches_Editor_District_Pearl", alter: Language.isRTL() ? nameAr : nameEn)
+        case "alsadd": return Language.get("MarketplaceBranches_Editor_District_AlSadd", alter: Language.isRTL() ? nameAr : nameEn)
+        case "westbay": return Language.get("MarketplaceBranches_Editor_District_WestBay", alter: Language.isRTL() ? nameAr : nameEn)
+        case "alrayyan": return Language.get("MarketplaceBranches_Editor_District_AlRayyan", alter: Language.isRTL() ? nameAr : nameEn)
+        case "industrial": return Language.get("MarketplaceBranches_Editor_District_Industrial", alter: Language.isRTL() ? nameAr : nameEn)
+        case "alwakrah": return Language.get("MarketplaceBranches_Editor_District_AlWakrah", alter: Language.isRTL() ? nameAr : nameEn)
+        case "oldairport": return Language.get("MarketplaceBranches_Editor_District_OldAirport", alter: Language.isRTL() ? nameAr : nameEn)
         default: return Language.isRTL() ? nameAr : nameEn
         }
     }
@@ -2090,7 +2090,7 @@ public struct PPCourierWaybillSimulatorCard: View {
                     HStack(spacing: 6) {
                         Text("🇶🇦")
                             .font(.system(size: 13))
-                        Text(Language.get("MarketplaceBranches_Editor_WaybillNetwork", alter: "منظومة بيور بيتس اللوجستية") ?? "منظومة بيور بيتس اللوجستية")
+                        Text(Language.get("MarketplaceBranches_Editor_WaybillNetwork", alter: "منظومة بيور بيتس اللوجستية"))
                             .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                             .foregroundColor(Color(uiColor: .ppPrimary))
                     }
@@ -2123,7 +2123,7 @@ public struct PPCourierWaybillSimulatorCard: View {
                                 .frame(width: 8, height: 8)
                         }
 
-                        Text(Language.get("MarketplaceBranches_Editor_VerifiedNode", alter: "نقطة معتمدة") ?? "نقطة معتمدة")
+                        Text(Language.get("MarketplaceBranches_Editor_VerifiedNode", alter: "نقطة معتمدة"))
                             .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                             .foregroundColor(.green)
                     }
@@ -2149,7 +2149,7 @@ public struct PPCourierWaybillSimulatorCard: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             if primaryText.isEmpty {
-                                Text(Language.get("MarketplaceBranches_Editor_PlaceholderLiveHub", alter: "اسم الفرع يظهر هنا مباشرة...") ?? "اسم الفرع يظهر هنا مباشرة...")
+                                Text(Language.get("MarketplaceBranches_Editor_PlaceholderLiveHub", alter: "اسم الفرع يظهر هنا مباشرة..."))
                                     .font(PPBeirutiFont.bold(isCompact ? 17 : 20, relativeTo: .headline))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary).opacity(0.65))
                                     .italic()
@@ -2206,7 +2206,7 @@ public struct PPCourierWaybillSimulatorCard: View {
                         Image(systemName: "star.fill")
                             .font(.system(size: 11))
                             .foregroundColor(.yellow)
-                        Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "استخدامه كفرع الاستلام الافتراضي") ?? "استخدامه كفرع الاستلام الافتراضي")
+                        Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "استخدامه كفرع الاستلام الافتراضي"))
                             .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                             .foregroundColor(.white)
                             .multilineTextAlignment(.leading)
@@ -2265,13 +2265,13 @@ public struct PPCourierWaybillSimulatorCard: View {
                         )
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق") ?? "عنوان الاستلام الدقيق")
+                        Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق"))
                             .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                             .multilineTextAlignment(.leading)
 
                         if address.isEmpty {
-                            Text(Language.get("MarketplaceBranches_Editor_PlaceholderLiveAddress", alter: "أدخل عنوان الاستلام الدقيق ليظهر على خريطة المندوب...") ?? "أدخل عنوان الاستلام الدقيق ليظهر على خريطة المندوب...")
+                            Text(Language.get("MarketplaceBranches_Editor_PlaceholderLiveAddress", alter: "أدخل عنوان الاستلام الدقيق ليظهر على خريطة المندوب..."))
                                 .font(PPBeirutiFont.medium(12, relativeTo: .caption))
                                 .foregroundColor(Color(uiColor: .ppTextSecondary).opacity(0.65))
                                 .multilineTextAlignment(.leading)
@@ -2334,7 +2334,7 @@ public struct PPCourierWaybillSimulatorCard: View {
                     Image(systemName: "clock.badge.checkmark.fill")
                         .font(.system(size: 10))
                         .foregroundColor(Color(uiColor: .ppPrimary))
-                    Text(Language.get("MarketplaceBranches_Editor_EstimatedETA", alter: "زمن استجابة السائق المقدر: 15 دقيقة") ?? "زمن استجابة السائق المقدر: 15 دقيقة")
+                    Text(Language.get("MarketplaceBranches_Editor_EstimatedETA", alter: "زمن استجابة السائق المقدر: 15 دقيقة"))
                         .font(PPBeirutiFont.medium(10.5, relativeTo: .caption2))
                         .foregroundColor(Color(uiColor: .ppTextSecondary))
                         .multilineTextAlignment(.leading)
@@ -2363,7 +2363,7 @@ public struct PPCourierWaybillSimulatorCard: View {
                 .shadow(color: Color.black.opacity(0.04), radius: 14, x: 0, y: 6)
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(Language.get("MarketplaceBranches_Editor_WaybillNetwork", alter: "منظومة بيور بيتس اللوجستية") ?? ""): \(nameAr.isEmpty ? nameEn : nameAr)")
+        .accessibilityLabel("\(Language.get("MarketplaceBranches_Editor_WaybillNetwork", alter: "منظومة بيور بيتس اللوجستية")): \(nameAr.isEmpty ? nameEn : nameAr)")
     }
 }
 
@@ -2403,19 +2403,19 @@ public struct PPMarketplaceBranchEditorNavBar: View {
                                 )
                         )
                 }
-                .accessibilityLabel(Language.get("Cancel", alter: "إلغاء") ?? "إلغاء")
+                .accessibilityLabel(Language.get("Cancel", alter: "إلغاء"))
 
                 // Center Title & Live Telemetry Pill
                 VStack(alignment: .center, spacing: 3) {
-                    Text(Language.get("MarketplaceBranches_EditorEyebrow", alter: "موقع تسليم الطرود") ?? "موقع تسليم الطرود")
+                    Text(Language.get("MarketplaceBranches_EditorEyebrow", alter: "موقع تسليم الطرود"))
                         .font(PPBeirutiFont.bold(10.5, relativeTo: .caption2))
                         .foregroundColor(Color(uiColor: .ppPrimary))
                         .textCase(.uppercase)
 
                     HStack(spacing: 6) {
                         Text(isEditing ?
-                             (Language.get("MarketplaceBranches_Edit", alter: "تعديل الفرع") ?? "تعديل الفرع") :
-                             (Language.get("MarketplaceBranches_Add", alter: "إضافة فرع") ?? "إضافة فرع"))
+                             Language.get("MarketplaceBranches_Edit", alter: "تعديل الفرع") :
+                             Language.get("MarketplaceBranches_Add", alter: "إضافة فرع"))
                             .font(PPBeirutiFont.bold(16, relativeTo: .headline))
                             .foregroundColor(Color(uiColor: .ppTextPrimary))
 
@@ -2425,8 +2425,8 @@ public struct PPMarketplaceBranchEditorNavBar: View {
                                 .fill(isValid ? Color.green : Color.orange)
                                 .frame(width: 5, height: 5)
                             Text(isValid ?
-                                 (Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز") ?? "جاهز") :
-                                 (Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "مطلوب") ?? "مطلوب"))
+                                 Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز") :
+                                 Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "مطلوب"))
                                 .font(PPBeirutiFont.bold(10, relativeTo: .caption2))
                                 .foregroundColor(isValid ? .green : .orange)
                         }
@@ -2475,7 +2475,7 @@ public struct PPMarketplaceBranchEditorNavBar: View {
                     }
                 }
                 .disabled(!isValid || isSubmitting)
-                .accessibilityLabel(Language.get("Save", alter: "حفظ") ?? "حفظ")
+                .accessibilityLabel(Language.get("Save", alter: "حفظ"))
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
@@ -2550,7 +2550,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             Image(systemName: "square.grid.2x2.fill")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(uiColor: .ppPrimary))
-                            Text(Language.get("MarketplaceBranches_Editor_RoleChips_Title", alter: "نوع الفرع والنشاط اللوجستي") ?? "نوع الفرع والنشاط اللوجستي")
+                            Text(Language.get("MarketplaceBranches_Editor_RoleChips_Title", alter: "نوع الفرع والنشاط اللوجستي"))
                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                         }
@@ -2641,7 +2641,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             Image(systemName: "character.book.closed.fill")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(uiColor: .ppPrimary))
-                            Text(Language.get("MarketplaceBranches_EditorTitle", alter: "هوية الفرع والاسم التجاري") ?? "هوية الفرع والاسم التجاري")
+                            Text(Language.get("MarketplaceBranches_EditorTitle", alter: "هوية الفرع والاسم التجاري"))
                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                         }
@@ -2649,7 +2649,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                         // Arabic Name Field
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(Language.get("MarketplaceBranches_NameAr", alter: "اسم الفرع بالعربية") ?? "اسم الفرع بالعربية")
+                                Text(Language.get("MarketplaceBranches_NameAr", alter: "اسم الفرع بالعربية"))
                                     .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
 
@@ -2667,7 +2667,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             }
 
                             HStack(spacing: 8) {
-                                TextField(Language.get("MarketplaceBranches_PlaceholderNameAr", alter: "مثال: فرع لوسيل الرئيسي") ?? "مثال: فرع لوسيل الرئيسي", text: $nameAr)
+                                TextField(Language.get("MarketplaceBranches_PlaceholderNameAr", alter: "مثال: فرع لوسيل الرئيسي"), text: $nameAr)
                                     .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                     .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     .environment(\.layoutDirection, .rightToLeft)
@@ -2681,7 +2681,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                             .font(.system(size: 14))
                                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     }
-                                    .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل") ?? "مسح الحقل")
+                                    .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل"))
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -2699,7 +2699,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                         // English Name Field
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(Language.get("MarketplaceBranches_NameEn", alter: "اسم الفرع بالإنجليزية") ?? "اسم الفرع بالإنجليزية")
+                                Text(Language.get("MarketplaceBranches_NameEn", alter: "اسم الفرع بالإنجليزية"))
                                     .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
 
@@ -2717,7 +2717,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             }
 
                             HStack(spacing: 8) {
-                                TextField(Language.get("MarketplaceBranches_PlaceholderNameEn", alter: "e.g. Lusail Marina Hub") ?? "e.g. Lusail Marina Hub", text: $nameEn)
+                                TextField(Language.get("MarketplaceBranches_PlaceholderNameEn", alter: "e.g. Lusail Marina Hub"), text: $nameEn)
                                     .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                     .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     .environment(\.layoutDirection, .leftToRight)
@@ -2731,7 +2731,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                             .font(.system(size: 14))
                                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     }
-                                    .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل") ?? "مسح الحقل")
+                                    .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل"))
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -2759,14 +2759,14 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             Image(systemName: "mappin.circle.fill")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(uiColor: .ppPrimary))
-                            Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق") ?? "عنوان الاستلام الدقيق")
+                            Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق"))
                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                         }
 
                         // Detailed Address Input
                         HStack(spacing: 8) {
-                            TextField(Language.get("MarketplaceBranches_PlaceholderAddress", alter: "الشارع، المنطقة، رقم المبنى أو علامة مميزة") ?? "الشارع، المنطقة، رقم المبنى أو علامة مميزة", text: $address)
+                            TextField(Language.get("MarketplaceBranches_PlaceholderAddress", alter: "الشارع، المنطقة، رقم المبنى أو علامة مميزة"), text: $address)
                                 .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                                 .multilineTextAlignment(.leading)
@@ -2779,7 +2779,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                         .font(.system(size: 14))
                                         .foregroundColor(Color(uiColor: .ppTextSecondary))
                                 }
-                                .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل") ?? "مسح الحقل")
+                                .accessibilityLabel(Language.get("MarketplaceBranches_Editor_ClearField", alter: "مسح الحقل"))
                             }
                         }
                         .padding(.horizontal, 14)
@@ -2795,7 +2795,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
 
                         // Qatar District Selector Matrix (4x2 Responsive Grid)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(Language.get("MarketplaceBranches_Editor_DistrictChips_Title", alter: "المناطق الشائعة في قطر (اضغط للإضافة):") ?? "المناطق الشائعة في قطر (اضغط للإضافة):")
+                            Text(Language.get("MarketplaceBranches_Editor_DistrictChips_Title", alter: "المناطق الشائعة في قطر (اضغط للإضافة):"))
                                 .font(PPBeirutiFont.medium(11, relativeTo: .caption))
                                 .foregroundColor(Color(uiColor: .ppTextSecondary))
                                 .multilineTextAlignment(.leading)
@@ -2865,7 +2865,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             Image(systemName: "phone.circle.fill")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(uiColor: .ppPrimary))
-                            Text(Language.get("MarketplaceBranches_Phone", alter: "رقم هاتف الفرع المباشر") ?? "رقم هاتف الفرع المباشر")
+                            Text(Language.get("MarketplaceBranches_Phone", alter: "رقم هاتف الفرع المباشر"))
                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
 
@@ -2879,7 +2879,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                         .font(.system(size: 10))
                                         .foregroundColor(.green)
                                 }
-                                Text(String(format: Language.get("MarketplaceBranches_Editor_DigitCount_Format", alter: "%d من ٨ أرقام") ?? "%d من ٨ أرقام", digitCount))
+                                Text(String(format: Language.get("MarketplaceBranches_Editor_DigitCount_Format", alter: "%d من ٨ أرقام"), digitCount))
                                     .font(PPBeirutiFont.bold(10, relativeTo: .caption2))
                                     .foregroundColor(digitCount >= 8 ? .green : Color(uiColor: .ppTextSecondary))
                             }
@@ -2912,7 +2912,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             )
 
                             HStack(spacing: 6) {
-                                TextField(Language.get("MarketplaceBranches_PlaceholderPhone", alter: "0000 0000") ?? "0000 0000", text: $phone)
+                                TextField(Language.get("MarketplaceBranches_PlaceholderPhone", alter: "0000 0000"), text: $phone)
                                     .keyboardType(.phonePad)
                                     .font(PPBeirutiFont.bold(15, relativeTo: .body))
                                     .foregroundColor(Color(uiColor: .ppTextPrimary))
@@ -2941,7 +2941,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             )
                         }
 
-                        Text(Language.get("MarketplaceBranches_Editor_PhoneHint", alter: "هاتف مباشر للتنسيق السريع عند وصول السائق لبوابة الاستلام") ?? "هاتف مباشر للتنسيق السريع عند وصول السائق لبوابة الاستلام")
+                        Text(Language.get("MarketplaceBranches_Editor_PhoneHint", alter: "هاتف مباشر للتنسيق السريع عند وصول السائق لبوابة الاستلام"))
                             .font(PPBeirutiFont.medium(11, relativeTo: .caption))
                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                             .multilineTextAlignment(.leading)
@@ -2961,12 +2961,12 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                 .foregroundColor(.yellow)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "استخدامه كفرع الاستلام الافتراضي") ?? "استخدامه كفرع الاستلام الافتراضي")
+                                Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "استخدامه كفرع الاستلام الافتراضي"))
                                     .font(PPBeirutiFont.bold(14, relativeTo: .subheadline))
                                     .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     .multilineTextAlignment(.leading)
 
-                                Text(Language.get("MarketplaceBranches_DefaultSubLabel", alter: "يتم اختياره تلقائياً عند طلب تسليم الطلبات الجديدة") ?? "يتم اختياره تلقائياً عند طلب تسليم الطلبات الجديدة")
+                                Text(Language.get("MarketplaceBranches_DefaultSubLabel", alter: "يتم اختياره تلقائياً عند طلب تسليم الطلبات الجديدة"))
                                     .font(PPBeirutiFont.medium(11, relativeTo: .caption))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     .multilineTextAlignment(.leading)
@@ -3014,15 +3014,15 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(isValid ?
-                                 (Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز للاعتماد") ?? "جاهز للاعتماد") :
-                                 (Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "حقول مطلوبة") ?? "حقول مطلوبة"))
+                                 Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز للاعتماد") :
+                                 Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "حقول مطلوبة"))
                                 .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                                 .foregroundColor(isValid ? .green : .orange)
                                 .multilineTextAlignment(.leading)
 
                             Text(isValid ?
-                                 (Language.get("MarketplaceBranches_Saved", alter: "بيانات الاستلام مكتملة") ?? "بيانات الاستلام مكتملة") :
-                                 (Language.get("MarketplaceBranches_Required", alter: "أضف اسم الفرع وعنوان الاستلام") ?? "أضف اسم الفرع وعنوان الاستلام"))
+                                 Language.get("MarketplaceBranches_Saved", alter: "بيانات الاستلام مكتملة") :
+                                 Language.get("MarketplaceBranches_Required", alter: "أضف اسم الفرع وعنوان الاستلام"))
                                 .font(PPBeirutiFont.medium(9.5, relativeTo: .caption2))
                                 .foregroundColor(Color(uiColor: .ppTextSecondary))
                                 .lineLimit(1)
@@ -3046,7 +3046,7 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 15, weight: .bold))
                             }
-                            Text(Language.get("Save", alter: "حفظ الفرع") ?? "حفظ الفرع")
+                            Text(Language.get("Save", alter: "حفظ الفرع"))
                                 .font(PPBeirutiFont.bold(15, relativeTo: .headline))
                         }
                         .foregroundColor(.white)
@@ -3137,7 +3137,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
 
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 8) {
-                                    Text(Language.get("MarketplaceBranches_Editor_IPadNavTitle", alter: "استوديو فروع الاستلام والتسليم") ?? "استوديو فروع الاستلام والتسليم")
+                                    Text(Language.get("MarketplaceBranches_Editor_IPadNavTitle", alter: "استوديو فروع الاستلام والتسليم"))
                                         .font(PPBeirutiFont.bold(19, relativeTo: .title3))
                                         .foregroundColor(Color(uiColor: .ppTextPrimary))
 
@@ -3146,7 +3146,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         Circle()
                                             .fill(isValid ? Color.green : Color.orange)
                                             .frame(width: 7, height: 7)
-                                        Text("\(Int(readinessProgress * 100))% \(isValid ? (Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز للاعتماد") ?? "جاهز للاعتماد") : (Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "حقول مطلوبة") ?? "حقول مطلوبة"))")
+                                        Text("\(Int(readinessProgress * 100))% \(isValid ? Language.get("MarketplaceBranches_Editor_ReadyTelemetry", alter: "جاهز للاعتماد") : Language.get("MarketplaceBranches_Editor_MissingTelemetry", alter: "حقول مطلوبة"))")
                                             .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                                             .foregroundColor(isValid ? .green : .orange)
                                     }
@@ -3158,7 +3158,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                     )
                                 }
 
-                                Text(Language.get("MarketplaceBranches_Editor_IPadNavSubtitle", alter: "تهيئة بيانات استلام الطرود والتكامل المباشر مع أسطول التوصيل") ?? "تهيئة بيانات استلام الطرود والتكامل المباشر مع أسطول التوصيل")
+                                Text(Language.get("MarketplaceBranches_Editor_IPadNavSubtitle", alter: "تهيئة بيانات استلام الطرود والتكامل المباشر مع أسطول التوصيل"))
                                     .font(PPBeirutiFont.medium(12, relativeTo: .caption))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     .multilineTextAlignment(.leading)
@@ -3173,7 +3173,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 onDismiss()
                             }) {
-                                Text(Language.get("MarketplaceBranches_Editor_CancelShortcut", alter: "إلغاء (Esc)") ?? "إلغاء (Esc)")
+                                Text(Language.get("MarketplaceBranches_Editor_CancelShortcut", alter: "إلغاء (Esc)"))
                                     .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     .padding(.horizontal, 14)
@@ -3202,7 +3202,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.system(size: 13, weight: .bold))
                                     }
-                                    Text(Language.get("MarketplaceBranches_Editor_SaveShortcut", alter: "حفظ الفرع (⌘S)") ?? "حفظ الفرع (⌘S)")
+                                    Text(Language.get("MarketplaceBranches_Editor_SaveShortcut", alter: "حفظ الفرع (⌘S)"))
                                         .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                 }
                                 .foregroundColor(.white)
@@ -3255,7 +3255,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         Image(systemName: "square.grid.2x2.fill")
                                             .font(.system(size: 14))
                                             .foregroundColor(Color(uiColor: .ppPrimary))
-                                        Text(Language.get("MarketplaceBranches_Editor_RoleChips_Title", alter: "نوع الفرع والنشاط اللوجستي") ?? "نوع الفرع والنشاط اللوجستي")
+                                        Text(Language.get("MarketplaceBranches_Editor_RoleChips_Title", alter: "نوع الفرع والنشاط اللوجستي"))
                                             .font(PPBeirutiFont.bold(14, relativeTo: .headline))
                                             .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     }
@@ -3328,7 +3328,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         Image(systemName: "character.book.closed.fill")
                                             .font(.system(size: 14))
                                             .foregroundColor(Color(uiColor: .ppPrimary))
-                                        Text(Language.get("MarketplaceBranches_EditorTitle", alter: "هوية الفرع والاسم التجاري") ?? "هوية الفرع والاسم التجاري")
+                                        Text(Language.get("MarketplaceBranches_EditorTitle", alter: "هوية الفرع والاسم التجاري"))
                                             .font(PPBeirutiFont.bold(14, relativeTo: .headline))
                                             .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     }
@@ -3337,7 +3337,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         // Arabic Name
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack {
-                                                Text(Language.get("MarketplaceBranches_NameAr", alter: "اسم الفرع بالعربية") ?? "اسم الفرع بالعربية")
+                                                Text(Language.get("MarketplaceBranches_NameAr", alter: "اسم الفرع بالعربية"))
                                                     .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                                 Spacer()
@@ -3346,7 +3346,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                                     .foregroundColor(Color(uiColor: .ppPrimary))
                                             }
 
-                                            TextField(Language.get("MarketplaceBranches_PlaceholderNameAr", alter: "مثال: فرع لوسيل الرئيسي") ?? "مثال: فرع لوسيل الرئيسي", text: $nameAr)
+                                            TextField(Language.get("MarketplaceBranches_PlaceholderNameAr", alter: "مثال: فرع لوسيل الرئيسي"), text: $nameAr)
                                                 .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                                                 .environment(\.layoutDirection, .rightToLeft)
@@ -3366,7 +3366,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         // English Name
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack {
-                                                Text(Language.get("MarketplaceBranches_NameEn", alter: "اسم الفرع بالإنجليزية") ?? "اسم الفرع بالإنجليزية")
+                                                Text(Language.get("MarketplaceBranches_NameEn", alter: "اسم الفرع بالإنجليزية"))
                                                     .font(PPBeirutiFont.bold(12, relativeTo: .caption))
                                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                                 Spacer()
@@ -3375,7 +3375,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                             }
 
-                                            TextField(Language.get("MarketplaceBranches_PlaceholderNameEn", alter: "e.g. Lusail Marina Hub") ?? "e.g. Lusail Marina Hub", text: $nameEn)
+                                            TextField(Language.get("MarketplaceBranches_PlaceholderNameEn", alter: "e.g. Lusail Marina Hub"), text: $nameEn)
                                                 .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                                                 .environment(\.layoutDirection, .leftToRight)
@@ -3406,12 +3406,12 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         Image(systemName: "mappin.circle.fill")
                                             .font(.system(size: 14))
                                             .foregroundColor(Color(uiColor: .ppPrimary))
-                                        Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق") ?? "عنوان الاستلام الدقيق")
+                                        Text(Language.get("MarketplaceBranches_Address", alter: "عنوان الاستلام الدقيق"))
                                             .font(PPBeirutiFont.bold(14, relativeTo: .headline))
                                             .foregroundColor(Color(uiColor: .ppTextPrimary))
                                     }
 
-                                    TextField(Language.get("MarketplaceBranches_PlaceholderAddress", alter: "الشارع، المنطقة، رقم المبنى أو علامة مميزة") ?? "الشارع، المنطقة، رقم المبنى أو علامة مميزة", text: $address)
+                                    TextField(Language.get("MarketplaceBranches_PlaceholderAddress", alter: "الشارع، المنطقة، رقم المبنى أو علامة مميزة"), text: $address)
                                         .font(PPBeirutiFont.medium(14, relativeTo: .body))
                                         .foregroundColor(Color(uiColor: .ppTextPrimary))
                                         .multilineTextAlignment(.leading)
@@ -3428,7 +3428,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
 
                                     // District Grid
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Text(Language.get("MarketplaceBranches_Editor_DistrictChips_Title", alter: "المناطق الشائعة في قطر (اضغط للإضافة):") ?? "المناطق الشائعة في قطر (اضغط للإضافة):")
+                                        Text(Language.get("MarketplaceBranches_Editor_DistrictChips_Title", alter: "المناطق الشائعة في قطر (اضغط للإضافة):"))
                                             .font(PPBeirutiFont.medium(12, relativeTo: .caption))
                                             .foregroundColor(Color(uiColor: .ppTextSecondary))
                                             .multilineTextAlignment(.leading)
@@ -3490,7 +3490,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                             Image(systemName: "phone.circle.fill")
                                                 .font(.system(size: 13))
                                                 .foregroundColor(Color(uiColor: .ppPrimary))
-                                            Text(Language.get("MarketplaceBranches_Phone", alter: "هاتف الاستلام") ?? "هاتف الاستلام")
+                                            Text(Language.get("MarketplaceBranches_Phone", alter: "هاتف الاستلام"))
                                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                                         }
@@ -3506,7 +3506,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                                         .fill(Color(uiColor: .ppSurface))
                                                 )
 
-                                            TextField(Language.get("MarketplaceBranches_PlaceholderPhone", alter: "0000 0000") ?? "0000 0000", text: $phone)
+                                            TextField(Language.get("MarketplaceBranches_PlaceholderPhone", alter: "0000 0000"), text: $phone)
                                                 .keyboardType(.phonePad)
                                                 .font(PPBeirutiFont.bold(14, relativeTo: .body))
                                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
@@ -3529,12 +3529,12 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                     // Default Hub Switch Card
                                     Toggle(isOn: $isDefault) {
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "الفرع الافتراضي") ?? "الفرع الافتراضي")
+                                            Text(Language.get("MarketplaceBranches_DefaultLabel", alter: "الفرع الافتراضي"))
                                                 .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                                 .foregroundColor(Color(uiColor: .ppTextPrimary))
                                                 .multilineTextAlignment(.leading)
 
-                                            Text(Language.get("MarketplaceBranches_DefaultSubLabel", alter: "استخدامه تلقائياً للشحنات") ?? "استخدامه تلقائياً للشحنات")
+                                            Text(Language.get("MarketplaceBranches_DefaultSubLabel", alter: "استخدامه تلقائياً للشحنات"))
                                                 .font(PPBeirutiFont.medium(11, relativeTo: .caption))
                                                 .foregroundColor(Color(uiColor: .ppTextSecondary))
                                                 .multilineTextAlignment(.leading)
@@ -3569,7 +3569,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .font(.system(size: 16, weight: .bold))
                                         }
-                                        Text(Language.get("Save", alter: "حفظ الفرع اللوجستي") ?? "حفظ الفرع اللوجستي")
+                                        Text(Language.get("Save", alter: "حفظ الفرع اللوجستي"))
                                             .font(PPBeirutiFont.bold(16, relativeTo: .headline))
                                     }
                                     .foregroundColor(.white)
@@ -3594,11 +3594,11 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                             // Section Header & View Mode Switcher
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Language.get("MarketplaceBranches_Editor_LiveSimulatorTitle", alter: "محاكي تسليم الطرود للسائقين") ?? "محاكي تسليم الطرود للسائقين")
+                                    Text(Language.get("MarketplaceBranches_Editor_LiveSimulatorTitle", alter: "محاكي تسليم الطرود للسائقين"))
                                         .font(PPBeirutiFont.bold(15, relativeTo: .headline))
                                         .foregroundColor(Color(uiColor: .ppTextPrimary))
 
-                                    Text(Language.get("MarketplaceBranches_Editor_LiveSimulatorSubtitle", alter: "معاينة حية لما يظهر لمندوب التوصيل على هاتفه") ?? "معاينة حية لما يظهر لمندوب التوصيل على هاتفه")
+                                    Text(Language.get("MarketplaceBranches_Editor_LiveSimulatorSubtitle", alter: "معاينة حية لما يظهر لمندوب التوصيل على هاتفه"))
                                         .font(PPBeirutiFont.medium(12, relativeTo: .caption))
                                         .foregroundColor(Color(uiColor: .ppTextSecondary))
                                         .multilineTextAlignment(.leading)
@@ -3607,8 +3607,8 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                 Spacer()
 
                                 Picker("", selection: $previewMode) {
-                                    Text(Language.get("MarketplaceBranches_Editor_DriverView", alter: "واجهة المندوب") ?? "واجهة المندوب").tag(0)
-                                    Text(Language.get("MarketplaceBranches_Editor_WaybillView", alter: "بوليصة الشحن") ?? "بوليصة الشحن").tag(1)
+                                    Text(Language.get("MarketplaceBranches_Editor_DriverView", alter: "واجهة المندوب")).tag(0)
+                                    Text(Language.get("MarketplaceBranches_Editor_WaybillView", alter: "بوليصة الشحن")).tag(1)
                                 }
                                 .pickerStyle(SegmentedPickerStyle())
                                 .frame(width: 190)
@@ -3631,7 +3631,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                     Image(systemName: "checklist")
                                         .font(.system(size: 14))
                                         .foregroundColor(Color(uiColor: .ppPrimary))
-                                    Text(Language.get("MarketplaceBranches_Editor_ReadinessScore", alter: "قائمة التحقق اللوجستي للمتجر") ?? "قائمة التحقق اللوجستي للمتجر")
+                                    Text(Language.get("MarketplaceBranches_Editor_ReadinessScore", alter: "قائمة التحقق اللوجستي للمتجر"))
                                         .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
                                         .foregroundColor(Color(uiColor: .ppTextPrimary))
 
@@ -3659,19 +3659,19 @@ public struct PPMarketplaceBranchEditorIPadView: View {
 
                                 VStack(spacing: 8) {
                                     checklistItem(
-                                        title: Language.get("MarketplaceBranches_Editor_Checklist_NameAr", alter: "اسم الفرع بالعربية للمراسلات المحلية") ?? "اسم الفرع بالعربية للمراسلات المحلية",
+                                        title: Language.get("MarketplaceBranches_Editor_Checklist_NameAr", alter: "اسم الفرع بالعربية للمراسلات المحلية"),
                                         isDone: !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     )
                                     checklistItem(
-                                        title: Language.get("MarketplaceBranches_Editor_Checklist_NameEn", alter: "اسم الفرع بالإنجليزية للأنظمة اللوجستية") ?? "اسم الفرع بالإنجليزية للأنظمة اللوجستية",
+                                        title: Language.get("MarketplaceBranches_Editor_Checklist_NameEn", alter: "اسم الفرع بالإنجليزية للأنظمة اللوجستية"),
                                         isDone: !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     )
                                     checklistItem(
-                                        title: Language.get("MarketplaceBranches_Editor_Checklist_Address", alter: "عنوان دقيق مع علامة مميزة للمندوب") ?? "عنوان دقيق مع علامة مميزة للمندوب",
+                                        title: Language.get("MarketplaceBranches_Editor_Checklist_Address", alter: "عنوان دقيق مع علامة مميزة للمندوب"),
                                         isDone: !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     )
                                     checklistItem(
-                                        title: Language.get("MarketplaceBranches_Editor_Checklist_Phone", alter: "رقم اتصال محلي فعال للتنسيق (+974)") ?? "رقم اتصال محلي فعال للتنسيق (+974)",
+                                        title: Language.get("MarketplaceBranches_Editor_Checklist_Phone", alter: "رقم اتصال محلي فعال للتنسيق (+974)"),
                                         isDone: !phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     )
                                 }
@@ -3689,7 +3689,7 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                     .font(.system(size: 15))
                                     .foregroundColor(Color(uiColor: .ppPrimary))
 
-                                Text(Language.get("MarketplaceBranches_DriverNotice", alter: "سيصل مندوب التوصيل إلى هذا الموقع مباشرة عند قبول مهمة الاستلام. يرجى التأكد من جهوزية الطرود بالرقم المرجعي قبل وصول السائق.") ?? "سيصل مندوب التوصيل إلى هذا الموقع مباشرة عند قبول مهمة الاستلام. يرجى التأكد من جهوزية الطرود بالرقم المرجعي قبل وصول السائق.")
+                                Text(Language.get("MarketplaceBranches_DriverNotice", alter: "سيصل مندوب التوصيل إلى هذا الموقع مباشرة عند قبول مهمة الاستلام. يرجى التأكد من جهوزية الطرود بالرقم المرجعي قبل وصول السائق."))
                                     .font(PPBeirutiFont.medium(12, relativeTo: .caption))
                                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                                     .lineSpacing(3)
@@ -3833,7 +3833,7 @@ public struct PPMarketplaceBranchEditorSheet: View {
             }
             if success {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                PPToast.toast(Language.get("MarketplaceBranches_Saved", alter: "تم حفظ فرع الاستلام.") ?? "", style: .success, haptic: true, duration: 1.8)
+                PPToast.toast(Language.get("MarketplaceBranches_Saved", alter: "تم حفظ فرع الاستلام."), style: .success, haptic: true, duration: 1.8)
                 self.onSaved()
             }
         }

@@ -121,7 +121,7 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     NSString *fallback = Language.isRTL ? self.nameEn : self.nameAr;
     if (localized.length > 0) return localized;
     if (fallback.length > 0) return fallback;
-    return self.code.length > 0 ? self.code : self.branchID;
+    return self.code.length > 0 ? self.code : (self.branchID ?: @"");
 }
 
 - (NSDictionary *)pickupAddressPayload {

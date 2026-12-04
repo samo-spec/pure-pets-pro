@@ -546,7 +546,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                     [innerSelf pp_clearStagedAuthTransition];
                     innerSelf.isAddAccountFlow = NO;
                     [innerSelf pp_refreshSurfaceState];
-                    if (!signedOutAll || error) {
+                    if ((!signedOutAll || error) && !PPProSessionTransitionWasCancelled(error)) {
                         [PPAlertHelper showErrorIn:innerSelf
                                              title:kLang(@"Error")
                                           subtitle:error.localizedDescription ?: kLang(@"StatusLoginFailed")];
@@ -759,13 +759,26 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
             [self pp_setInteractionEnabled:YES];
             PPAdminSetLoginInProgress(NO);
             [self pp_refreshSurfaceState];
+            if (PPProSessionTransitionWasCancelled(prepError)) return;
             [PPAlertHelper showErrorIn:self
                                  title:kLang(@"Error")
                               subtitle:prepError.localizedDescription ?: kLang(@"ProLoginCodeSendFailed")];
             return;
         }
 
-        FIRPhoneAuthProvider *phoneProvider = [PPProSessionCoordinator.shared activePhoneProvider] ?: [FIRPhoneAuthProvider provider];
+        FIRPhoneAuthProvider *phoneProvider = [PPProSessionCoordinator.shared activePhoneProvider];
+        if (!phoneProvider) {
+            [PPHUD dismiss];
+            self.isAuthenticating = NO;
+            [self pp_setInteractionEnabled:YES];
+            PPAdminSetLoginInProgress(NO);
+            [PPProSessionCoordinator.shared cancelPendingAuthenticationForTicket:ticket completion:nil];
+            [self pp_clearStagedAuthTransition];
+            [self pp_refreshSurfaceState];
+            [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProLoginPhoneVerificationUnavailable")];
+            return;
+        }
+        [[UIApplication sharedApplication] registerForRemoteNotifications];
         [phoneProvider verifyPhoneNumber:fullPhone
                               UIDelegate:nil
                               completion:^(NSString * _Nullable verificationID, NSError * _Nullable error) {
@@ -776,6 +789,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                     return;
                 }
 
+                if (ticket && ![self.stagedTransitionTicket isEqual:ticket]) return;
                 self.isAuthenticating = NO;
                 [self pp_setInteractionEnabled:YES];
 
@@ -820,6 +834,9 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
     if (code == 17042) { // invalidPhoneNumber
         return kLang(@"ProLoginInvalidPhone");
     }
+    if (code == 17054) { // notificationNotForwarded
+        return kLang(@"ProLoginPhoneVerificationUnavailable");
+    }
     if (code == 17062) { // captchaCheckFailed
         return kLang(@"ProLoginCaptchaFailed");
     }
@@ -832,84 +849,41 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
 }
 
 - (void)pp_promptForVerificationCode:(NSString *)phone {
-    NSString *message = [NSString stringWithFormat:@"%@ %@", kLang(@"ProLoginCodeSentTo"), phone];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:kLang(@"ProLoginEnterCode")
-                                                                   message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = @"-  -  -  -  -  -";
-        textField.textContentType = UITextContentTypeOneTimeCode;
-    }];
-
+    NSString *challenge = [self.verificationID copy];
+    NSUUID *ticket = self.stagedTransitionTicket;
+    if (!challenge.length || self.presentedViewController) return;
+    NSDate *resendAt = [(self.lastSMSSentDate ?: [NSDate date]) dateByAddingTimeInterval:kPPSMSCooldownSeconds];
     __weak typeof(self) weakSelf = self;
-    UIAlertAction *verifyAction = [UIAlertAction actionWithTitle:kLang(@"ProLoginVerify")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *action) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) {
-            return;
-        }
-
-        NSString *code = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (code.length != 6) return;
-        [self pp_signInWithPhoneVerificationCode:code];
-    }];
-    verifyAction.enabled = NO;
-    [alert addAction:verifyAction];
-    UITextField *codeField = alert.textFields.firstObject;
-    __weak UIAlertAction *weakVerifyAction = verifyAction;
-    __weak UITextField *weakCodeField = codeField;
-    [codeField addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
-        (void)action;
-        UITextField *field = weakCodeField;
-        NSString *code = field.text ?: @"";
-        NSCharacterSet *notASCII = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
-        NSString *digits = [[code componentsSeparatedByCharactersInSet:notASCII] componentsJoinedByString:@""];
-        weakVerifyAction.enabled = digits.length == 6 && [digits isEqualToString:code];
-    }] forControlEvents:UIControlEventEditingChanged];
-
-    [alert addAction:[UIAlertAction actionWithTitle:kLang(@"ProLoginResendCode")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *action) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) {
-            return;
-        }
-
-        // Check cooldown before resending
-        if (self.lastSMSSentDate) {
-            NSTimeInterval elapsed = -[self.lastSMSSentDate timeIntervalSinceNow];
-            if (elapsed < kPPSMSCooldownSeconds) {
-                NSInteger remaining = (NSInteger)ceil(kPPSMSCooldownSeconds - elapsed);
-                NSString *msg = [NSString stringWithFormat:@"%@ %lds", kLang(@"ProLoginSMSCooldown"), (long)remaining];
-                [PPAlertHelper showWarningIn:self title:kLang(@"Warning") subtitle:msg];
-                // Re-show the verification prompt
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    [self pp_promptForVerificationCode:phone];
-                });
+    BOOL (^isCurrent)(AdminLoginViewController *) = ^BOOL(AdminLoginViewController *owner) {
+        return owner && [owner.verificationID isEqualToString:challenge] &&
+            (!ticket || [owner.stagedTransitionTicket isEqual:ticket]);
+    };
+    PPProOTPHostingController *sheet = [[PPProOTPHostingController alloc]
+        initWithPhone:phone resendAt:resendAt onVerify:^(NSString *code) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!isCurrent(self)) return;
+            [self pp_signInWithPhoneVerificationCode:code];
+        } onResend:^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!isCurrent(self)) return;
+            if ([resendAt timeIntervalSinceNow] > 0) {
+                [self pp_promptForVerificationCode:phone];
                 return;
             }
-        }
-
-        [self pp_sendVerificationCodeToPhone:phone isResend:YES];
-        // Successful resend completion opens the new challenge.
-    }]];
-
-    [alert addAction:[UIAlertAction actionWithTitle:kLang(@"Cancel")
-                                              style:UIAlertActionStyleCancel
-                                            handler:^(__unused UIAlertAction *action) {
-        __strong typeof(weakSelf) self = weakSelf;
-        PPAdminSetLoginInProgress(NO);
-        if (self) {
-            [PPProSessionCoordinator.shared cancelPendingAuthenticationForTicket:self.stagedTransitionTicket completion:nil];
+            self.verificationID = nil;
+            [self pp_sendVerificationCodeToPhone:phone isResend:YES];
+        } onCancel:^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!isCurrent(self)) return;
+            PPAdminSetLoginInProgress(NO);
+            self.verificationID = nil;
+            [PPProSessionCoordinator.shared cancelPendingAuthenticationForTicket:ticket completion:nil];
             [self pp_clearStagedAuthTransition];
             [self pp_refreshSurfaceState];
-        }
-    }]];
-
-    [self presentViewController:alert animated:YES completion:nil];
+        }];
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    sheet.modalInPresentation = YES;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)pp_signInWithPhoneVerificationCode:(NSString *)code {
@@ -920,7 +894,18 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
         return;
     }
 
-    FIRPhoneAuthProvider *phoneProvider = [PPProSessionCoordinator.shared activePhoneProvider] ?: [FIRPhoneAuthProvider provider];
+    FIRPhoneAuthProvider *phoneProvider = [PPProSessionCoordinator.shared activePhoneProvider];
+    if (!phoneProvider) {
+        PPAdminSetLoginInProgress(NO);
+        self.verificationID = nil;
+        [PPProSessionCoordinator.shared cancelPendingAuthenticationForTicket:self.stagedTransitionTicket completion:nil];
+        [self pp_clearStagedAuthTransition];
+        [self pp_refreshSurfaceState];
+        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProLoginPhoneVerificationUnavailable")];
+        return;
+    }
+    NSCharacterSet *nonDigits = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
+    if (code.length != 6 || [code rangeOfCharacterFromSet:nonDigits].location != NSNotFound) return;
     FIRAuthCredential *credential = [phoneProvider credentialWithVerificationID:verificationID
                                                                verificationCode:code];
     [PPHUD showIndeterminateIn:self.view title:kLang(@"ProLoginVerifyingCode") subtitle:nil];
@@ -1182,6 +1167,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
             [self pp_setInteractionEnabled:YES];
             [self pp_clearStagedAuthTransition];
             [self pp_refreshSurfaceState];
+            if (PPProSessionTransitionWasCancelled(prepError)) return;
             [PPAlertHelper showErrorIn:self
                                  title:kLang(@"Error")
                               subtitle:prepError.localizedDescription ?: kLang(@"StatusLoginFailed")];
@@ -1388,6 +1374,13 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                                         abortStagedSession(accessError, msg);
                                         return;
                                     }
+                                    if (documentError || !userDoc) {
+                                        NSString *msg = [gateSelf pp_errorLooksLikeAppCheckFailure:documentError]
+                                            ? kLang(@"StatusAppCheckInvalid")
+                                            : kLang(@"StatusUserDocError");
+                                        abortStagedSession(documentError, msg);
+                                        return;
+                                    }
 
                                     if (PPProLoginUserDocIsBlocked(userDoc ?: @{})) {
                                         gateSelf.noPermissionAttempts++;
@@ -1422,37 +1415,13 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                                             PPAdminSetLoginInProgress(NO);
                                             [memberSelf pp_setInteractionEnabled:YES];
                                             if (membershipErr) {
-                                                [PPAlertHelper showThreeActionConfirmationIn:memberSelf
-                                                                                       title:kLang(@"ProAccess_CheckFailedTitle")
-                                                                                    subtitle:kLang(@"ProAccess_CheckFailedBody")
-                                                                               primaryButton:kLang(@"TryAgain")
-                                                                                primaryStyle:UIAlertActionStyleDefault
-                                                                             secondaryButton:kLang(@"ProAccess_BecomePartner")
-                                                                              secondaryStyle:UIAlertActionStyleDefault
-                                                                              tertiaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                                                                               tertiaryStyle:UIAlertActionStyleDefault
-                                                                                primaryBlock:^{
-                                                    PPAdminSetLoginInProgress(YES);
-                                                    [memberSelf pp_signInWithCredential:credential displayName:name];
-                                                } secondaryBlock:^{
-                                                    memberSelf.resumePartnerApplicationAfterAuth = YES;
-                                                    commitAuthorizedSessionAndRoute();
-                                                } tertiaryBlock:^{
-                                                    abortStagedSession(nil, nil);
-                                                }];
+                                                // Identity is verified; no fleet grant is inferred from failure.
+                                                DLog(@"[ProGate] Staged fleet verification unavailable; applicant-only routing");
+                                                commitAuthorizedSessionAndRoute();
                                                 return;
                                             }
-                                            [PPAlertHelper showInfoIn:memberSelf
-                                                                title:kLang(@"ProAccess_NotEnabledTitle")
-                                                             subtitle:kLang(@"ProAccess_NotEnabledBody")
-                                                        primaryButton:kLang(@"ProAccess_BecomePartner")
-                                                      secondaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                                                         primaryBlock:^{
-                                                memberSelf.resumePartnerApplicationAfterAuth = YES;
-                                                commitAuthorizedSessionAndRoute();
-                                            } secondaryBlock:^{
-                                                abortStagedSession(nil, nil);
-                                            }];
+                                            // Verified identity with no membership enters application-only onboarding.
+                                            commitAuthorizedSessionAndRoute();
                                         });
                                     }];
                                 });
@@ -1554,51 +1523,14 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
         }
 
         if (error) {
-            // Failure to check membership is not evidence of no membership.
-            PPAdminSetLoginInProgress(NO);
-            [self pp_setInteractionEnabled:YES];
-            [PPAlertHelper showThreeActionConfirmationIn:self
-                                        title:kLang(@"ProAccess_CheckFailedTitle")
-                                     subtitle:kLang(@"ProAccess_CheckFailedBody")
-                                primaryButton:kLang(@"TryAgain")
-                                 primaryStyle:UIAlertActionStyleDefault
-                              secondaryButton:kLang(@"ProAccess_BecomePartner")
-                               secondaryStyle:UIAlertActionStyleDefault
-                               tertiaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                                tertiaryStyle:UIAlertActionStyleDefault
-                                 primaryBlock:^{
-                __strong typeof(weakSelf) retrySelf = weakSelf;
-                if (!retrySelf || ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-                PPAdminSetLoginInProgress(YES);
-                [retrySelf pp_gatekeepServiceProviderForUID:uid];
-            } secondaryBlock:^{
-                __strong typeof(weakSelf) onboardingSelf = weakSelf;
-                if (!onboardingSelf || ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-                onboardingSelf.resumePartnerApplicationAfterAuth = YES;
-                [onboardingSelf pp_continueToProviderOnboarding];
-            } tertiaryBlock:^{
-                if ([PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) [UserManager.shared forceSecuritySignOutWithCompletion:nil];
-            }];
-            return;
+            // The status screen independently verifies application eligibility.
+            // Do not infer missing membership or grant operations from an error.
+            DLog(@"[ProGate] Fleet verification unavailable; opening applicant-only status");
+            self.resumePartnerApplicationAfterAuth = NO;
         }
         PPAdminSetLoginInProgress(NO);
         [self pp_setInteractionEnabled:YES];
-        if (self.hasProviderApplicationInReview) {
-            [self pp_continueToProviderOnboarding];
-            return;
-        }
-        [PPAlertHelper showInfoIn:self title:kLang(@"ProAccess_NotEnabledTitle")
-                         subtitle:kLang(@"ProAccess_NotEnabledBody")
-                    primaryButton:kLang(@"ProAccess_BecomePartner")
-                  secondaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                     primaryBlock:^{
-            __strong typeof(weakSelf) onboardingSelf = weakSelf;
-            if (!onboardingSelf || ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-            onboardingSelf.resumePartnerApplicationAfterAuth = YES;
-            [onboardingSelf pp_continueToProviderOnboarding];
-        } secondaryBlock:^{
-            if ([PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) [UserManager.shared forceSecuritySignOutWithCompletion:nil];
-        }];
+        [self pp_continueToProviderOnboarding];
     }];
 }
 
@@ -1632,6 +1564,12 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                 PPAdminSetLoginInProgress(NO);
                 [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"StatusUserDocError")];
                 [UserManager.shared forceSecuritySignOutWithCompletion:nil];
+                return;
+            }
+
+            if (!userDoc) {
+                PPAdminSetLoginInProgress(NO);
+                [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"StatusUserDocError")];
                 return;
             }
 

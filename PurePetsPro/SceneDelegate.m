@@ -415,7 +415,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                      NSLog(@"[SceneDelegate] ⏸ skipping post-access-check routing — login in progress");
                      return;
                 }
-                if (error) {
+                if (error || !userDoc) {
                      NSLog(@"[SceneDelegate] access check error: %@", error.localizedDescription);
                      weakSelf.pp_requiresForegroundUnlock = NO;
                      weakSelf.pp_didAutoPromptForCurrentLockCycle = NO;
@@ -500,60 +500,18 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           }
 
           if (error) {
-               // A provider grant does not depend on the optional fleet lookup.
-               // No driver capability is added without a resolved membership.
-               if (hasProviderAccess) {
-                    self.pp_autoPresentProviderStatusOnNextRoot = NO;
-                    [self setRoot:fallbackRoot animated:animated];
-                    return;
-               }
+               // No delivery grant is added. Existing provider authority is independent.
                self.pp_autoPresentProviderStatusOnNextRoot = NO;
-               [self setRoot:AppRootLogin animated:animated completion:^{
-               __strong typeof(weakSelf) self = weakSelf;
-               if (!self || self.currentRoot != AppRootLogin || PPAdminLoginInProgress() ||
-                   ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-               [PPAlertHelper showThreeActionConfirmationIn:self.window.rootViewController
-                                           title:kLang(@"ProAccess_CheckFailedTitle")
-                                        subtitle:kLang(@"ProAccess_CheckFailedBody")
-                                   primaryButton:kLang(@"TryAgain")
-                                    primaryStyle:UIAlertActionStyleDefault
-                                 secondaryButton:kLang(@"ProAccess_BecomePartner")
-                                  secondaryStyle:UIAlertActionStyleDefault
-                                  tertiaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                                   tertiaryStyle:UIAlertActionStyleDefault
-                                    primaryBlock:^{
-                    if (![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-                    [weakSelf pp_applyAdminRoutingForAuthUser:PPProSessionCoordinator.shared.currentUser animated:YES];
-               } secondaryBlock:^{
-                    if (!weakSelf || ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-                    [weakSelf cancelPendingProAccessRouting];
-                    weakSelf.pp_autoPresentProviderStatusOnNextRoot = YES;
-                    [weakSelf setRoot:AppRootProviderStatus animated:YES];
-               } tertiaryBlock:^{
-                    if ([PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) [UserManager.shared forceSecuritySignOutWithCompletion:nil];
-               }];
-               }];
+               if (hasProviderAccess) {
+                    [self setRoot:fallbackRoot animated:animated];
+               } else {
+                    [self setRoot:AppRootProviderStatus animated:animated];
+               }
                return;
           }
-          if (!hasProviderAccess && fallbackRoot == AppRootProviderStatus && autoPresentOnboarding) {
+          if (!hasProviderAccess && fallbackRoot == AppRootProviderStatus) {
                self.pp_autoPresentProviderStatusOnNextRoot = NO;
-               [self setRoot:AppRootLogin animated:animated completion:^{
-               __strong typeof(weakSelf) self = weakSelf;
-               if (!self || self.currentRoot != AppRootLogin || PPAdminLoginInProgress() ||
-                   ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-               [PPAlertHelper showInfoIn:self.window.rootViewController title:kLang(@"ProAccess_NotEnabledTitle")
-                                subtitle:kLang(@"ProAccess_NotEnabledBody")
-                           primaryButton:kLang(@"ProAccess_BecomePartner")
-                         secondaryButton:kLang(@"ProAccess_UseAnotherAccount")
-                            primaryBlock:^{
-                    if (!weakSelf || ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) return;
-                    [weakSelf cancelPendingProAccessRouting];
-                    weakSelf.pp_autoPresentProviderStatusOnNextRoot = YES;
-                    [weakSelf setRoot:AppRootProviderStatus animated:YES];
-               } secondaryBlock:^{
-                    if ([PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid]) [UserManager.shared forceSecuritySignOutWithCompletion:nil];
-               }];
-               }];
+               [self setRoot:AppRootProviderStatus animated:animated];
                return;
           }
           self.pp_autoPresentProviderStatusOnNextRoot = autoPresentOnboarding;
@@ -1158,7 +1116,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                     dispatch_async(dispatch_get_main_queue(), ^{
                          if (!weakSelf || routingGeneration != weakSelf.pp_proAccessRoutingGeneration ||
                              ![[PPProSessionCoordinator.shared currentUser].uid isEqualToString:authUID]) return;
-                         if (error) {
+                         if (error || !userDoc) {
                               [weakSelf setRoot:AppRootLogin animated:YES];
                               return;
                          }
@@ -1663,6 +1621,7 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
                if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!allowed) {
+                    if (PPProSessionTransitionWasCancelled(error)) return;
                     UIViewController *presenter = [strongSelf pp_topViewController];
                     if (presenter) {
                          [PPAlertHelper showErrorIn:presenter
@@ -1712,6 +1671,7 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
                     [strongSelf setRoot:AppRootLogin animated:animated];
                     return;
                }
+               if (PPProSessionTransitionWasCancelled(error)) return;
                UIViewController *presenter = [strongSelf pp_topViewController];
                if (presenter) {
                     [PPAlertHelper showErrorIn:presenter
@@ -1736,6 +1696,7 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
                if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!signedOutAll) {
+                    if (PPProSessionTransitionWasCancelled(error)) return;
                     UIViewController *presenter = [strongSelf pp_topViewController];
                     if (presenter) {
                          [PPAlertHelper showErrorIn:presenter

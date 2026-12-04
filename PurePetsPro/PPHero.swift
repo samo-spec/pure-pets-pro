@@ -118,6 +118,10 @@ public final class PPHero: UIView, UIGestureRecognizerDelegate {
         addGestureRecognizer(depthGesture)
         configureParallax()
         registerForLifecycle()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
+            self.applyPalette()
+            self.refreshMotionState()
+        }
         applyPalette()
     }
 
@@ -198,15 +202,6 @@ public final class PPHero: UIView, UIGestureRecognizerDelegate {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         window == nil ? stopMotion() : startMotion()
-    }
-
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection == nil ||
-            traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            applyPalette()
-            refreshMotionState()
-        }
     }
 
     @objc public func reapplyPalette() {

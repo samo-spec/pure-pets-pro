@@ -78,6 +78,7 @@
     if (self) {
         _serviceToEdit = service;
         _isEditingMode = (service != nil);
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }
@@ -87,6 +88,7 @@
     if (self) {
         _templateModel = templateModel;
         _isEditingMode = NO;
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }
@@ -133,13 +135,14 @@
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.showsVerticalScrollIndicator = NO;
     _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    _scrollView.contentInset = UIEdgeInsetsMake(12, 0, 110, 0);
+    _scrollView.contentInset = UIEdgeInsetsZero;
+    _scrollView.alwaysBounceVertical = YES;
     [self.view addSubview:_scrollView];
 
     _contentStack = [[UIStackView alloc] init];
     _contentStack.translatesAutoresizingMaskIntoConstraints = NO;
     _contentStack.axis = UILayoutConstraintAxisVertical;
-    _contentStack.spacing = 20.0;
+    _contentStack.spacing = 12.0;
     _contentStack.alignment = UIStackViewAlignmentFill;
     [_scrollView addSubview:_contentStack];
 
@@ -147,13 +150,12 @@
         [_scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [_contentStack.topAnchor constraintEqualToAnchor:_scrollView.topAnchor constant:12.0],
-        [_contentStack.leadingAnchor constraintEqualToAnchor:_scrollView.leadingAnchor constant:16.0],
-        [_contentStack.trailingAnchor constraintEqualToAnchor:_scrollView.trailingAnchor constant:-16.0],
-        [_contentStack.bottomAnchor constraintEqualToAnchor:_scrollView.bottomAnchor constant:-20.0],
-        [_contentStack.widthAnchor constraintEqualToAnchor:_scrollView.widthAnchor constant:-32.0],
+        [_contentStack.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor constant:12.0],
+        [_contentStack.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor constant:16.0],
+        [_contentStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor constant:-16.0],
+        [_contentStack.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor constant:-16.0],
+        [_contentStack.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor constant:-32.0],
     ]];
 }
 
@@ -197,9 +199,9 @@
     _livePreviewCard.translatesAutoresizingMaskIntoConstraints = NO;
     _livePreviewCard.backgroundColor = [UIColor ppSurface];
     PPApplyContinuousCorners(_livePreviewCard, PPCornerCard);
-    _livePreviewCard.layer.borderWidth = 1.0;
+    _livePreviewCard.layer.borderWidth = 0.0;
     _livePreviewCard.layer.borderColor = [AppPrimaryClr colorWithAlphaComponent:0.25].CGColor;
-    PPApplyCardShadow(_livePreviewCard);
+
     [card addSubview:_livePreviewCard];
 
     _previewImageView = [UIImageView new];
@@ -309,7 +311,7 @@
     _photoImageView.clipsToBounds = YES;
     PPApplyContinuousCorners(_photoImageView, 18.0);
     _photoImageView.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.06];
-    _photoImageView.layer.borderWidth = 1.5;
+    _photoImageView.layer.borderWidth = 0.0;
     _photoImageView.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     _photoImageView.userInteractionEnabled = YES;
     [card addSubview:_photoImageView];
@@ -329,6 +331,10 @@
     photoPrompt.font = [Styling fontRegular:12.0];
     photoPrompt.textColor = SeconderyTextClr;
     photoPrompt.textAlignment = NSTextAlignmentCenter;
+    photoPrompt.numberOfLines = 0;
+    _photoImageView.isAccessibilityElement = YES;
+    _photoImageView.accessibilityTraits = UIAccessibilityTraitButton;
+    _photoImageView.accessibilityLabel = photoPrompt.text;
     [card addSubview:photoPrompt];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -338,8 +344,8 @@
 
         [_photoImageView.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.0],
         [_photoImageView.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
-        [_photoImageView.widthAnchor constraintEqualToConstant:140.0],
-        [_photoImageView.heightAnchor constraintEqualToConstant:110.0],
+        [_photoImageView.widthAnchor constraintEqualToAnchor:card.widthAnchor constant:-32.0],
+        [_photoImageView.heightAnchor constraintEqualToConstant:142.0],
 
         [cameraBadge.centerXAnchor constraintEqualToAnchor:_photoImageView.centerXAnchor],
         [cameraBadge.centerYAnchor constraintEqualToAnchor:_photoImageView.centerYAnchor],
@@ -410,7 +416,7 @@
         [typeStack.topAnchor constraintEqualToAnchor:typeHeader.bottomAnchor constant:10.0],
         [typeStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [typeStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [typeStack.heightAnchor constraintEqualToConstant:38.0],
+        [typeStack.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
 
         [speciesHeader.topAnchor constraintEqualToAnchor:typeStack.bottomAnchor constant:16.0],
         [speciesHeader.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
@@ -419,7 +425,7 @@
         [speciesStack.topAnchor constraintEqualToAnchor:speciesHeader.bottomAnchor constant:10.0],
         [speciesStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [speciesStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [speciesStack.heightAnchor constraintEqualToConstant:38.0],
+        [speciesStack.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
         [speciesStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
     ]];
 
@@ -510,7 +516,7 @@
 
     _priceField = [UITextField new];
     _priceField.translatesAutoresizingMaskIntoConstraints = NO;
-    _priceField.font = [Styling fontBold:18.0];
+    _priceField.font = [Styling fontBold:30.0];
     _priceField.textColor = [UIColor ppSuccess];
     _priceField.keyboardType = UIKeyboardTypeDecimalPad;
     _priceField.text = @"150";
@@ -560,12 +566,12 @@
         [_priceField.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.0],
         [_priceField.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [_priceField.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [_priceField.heightAnchor constraintEqualToConstant:48.0],
+        [_priceField.heightAnchor constraintEqualToConstant:60.0],
 
         [presetStack.topAnchor constraintEqualToAnchor:_priceField.bottomAnchor constant:10.0],
         [presetStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [presetStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [presetStack.heightAnchor constraintEqualToConstant:34.0],
+        [presetStack.heightAnchor constraintEqualToConstant:44.0],
         [presetStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
     ]];
 
@@ -628,7 +634,7 @@
         [durStack.topAnchor constraintEqualToAnchor:durHeader.bottomAnchor constant:10.0],
         [durStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [durStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [durStack.heightAnchor constraintEqualToConstant:36.0],
+        [durStack.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
 
         [delHeader.topAnchor constraintEqualToAnchor:durStack.bottomAnchor constant:16.0],
         [delHeader.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
@@ -637,7 +643,7 @@
         [delStack.topAnchor constraintEqualToAnchor:delHeader.bottomAnchor constant:10.0],
         [delStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [delStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [delStack.heightAnchor constraintEqualToConstant:36.0],
+        [delStack.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
         [delStack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
     ]];
 
@@ -743,7 +749,7 @@
 - (void)setupFloatingSaveDock {
     _floatingSaveDock = [UIView new];
     _floatingSaveDock.translatesAutoresizingMaskIntoConstraints = NO;
-    _floatingSaveDock.backgroundColor = [UIColor ppSurfaceOverlay];
+    _floatingSaveDock.backgroundColor = [UIColor ppSurface];
     [self.view addSubview:_floatingSaveDock];
 
     _saveButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -756,15 +762,16 @@
     [_saveButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     _saveButton.titleLabel.font = [Styling fontBold:16.0];
     PPApplyContinuousCorners(_saveButton, PPCornerMedium);
-    PPApplyButtonShadow(_saveButton);
+    _saveButton.layer.shadowOpacity = 0.0;
     [_saveButton addTarget:self action:@selector(saveServiceTapped) forControlEvents:UIControlEventTouchUpInside];
     [_floatingSaveDock addSubview:_saveButton];
 
     [NSLayoutConstraint activateConstraints:@[
         [_floatingSaveDock.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_floatingSaveDock.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_floatingSaveDock.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [_floatingSaveDock.heightAnchor constraintEqualToConstant:94.0],
+        [_floatingSaveDock.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [_floatingSaveDock.heightAnchor constraintEqualToConstant:70.0],
+        [_scrollView.bottomAnchor constraintEqualToAnchor:_floatingSaveDock.topAnchor],
 
         [_saveButton.topAnchor constraintEqualToAnchor:_floatingSaveDock.topAnchor constant:10.0],
         [_saveButton.leadingAnchor constraintEqualToAnchor:_floatingSaveDock.leadingAnchor constant:16.0],
@@ -781,7 +788,7 @@
         self.titleField.text = src.title;
         self.descriptionView.text = src.descriptionText;
         self.descPlaceholderLabel.hidden = (src.descriptionText.length > 0);
-        self.priceField.text = [NSString stringWithFormat:@"%.0f", src.price];
+        self.priceField.text = [NSString stringWithFormat:@"%.2f", src.price];
         self.selectedType = src.type;
         self.selectedPetKindID = src.petMainKindID > 0 ? src.petMainKindID : 1;
         self.availabilitySwitch.on = src.isAvailable;
@@ -936,13 +943,15 @@
         btn.backgroundColor = [UIColor ppPrimary];
         [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         btn.layer.borderWidth = 0.0;
-        PPApplyButtonShadow(btn);
+        btn.layer.shadowOpacity = 0.0;
+        btn.accessibilityTraits |= UIAccessibilityTraitSelected;
     } else {
         btn.backgroundColor = [UIColor ppSurface];
         [btn setTitleColor:PrimaryTextClr forState:UIControlStateNormal];
-        btn.layer.borderWidth = 1.0;
-        btn.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
+        btn.layer.borderWidth = 0.0;
+        btn.backgroundColor = [UIColor ppBackground];
         btn.layer.shadowOpacity = 0.0;
+        btn.accessibilityTraits &= ~UIAccessibilityTraitSelected;
     }
 }
 
@@ -969,6 +978,8 @@
     }]];
 
     [sheet addAction:[UIAlertAction actionWithTitle:kLang(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.photoImageView;
+    sheet.popoverPresentationController.sourceRect = self.photoImageView.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -1069,17 +1080,18 @@
     UIView *card = [UIView new];
     card.backgroundColor = [UIColor ppElevatedSurface];
     PPApplyContinuousCorners(card, PPCornerCard);
-    card.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    card.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyCardShadow(card);
+    card.layer.borderWidth = 0.0;
+    card.layer.shadowOpacity = 0.0;
     return card;
 }
 
 - (UILabel *)makeSectionHeaderTitle:(NSString *)title icon:(NSString *)iconName {
     UILabel *header = [UILabel new];
     header.translatesAutoresizingMaskIntoConstraints = NO;
-    header.text = [NSString stringWithFormat:@"%@  %@", iconName ? @"" : @"", title];
-    header.font = [Styling fontBold:14.5];
+    header.text = title;
+    header.numberOfLines = 0;
+    header.accessibilityTraits |= UIAccessibilityTraitHeader;
+    header.font = [Styling fontBold:16.0];
     header.textColor = PrimaryTextClr;
     header.textAlignment = Language.alignmentForCurrentLanguage;
     return header;
@@ -1090,6 +1102,8 @@
     btn.tag = tag;
     [btn setTitle:title forState:UIControlStateNormal];
     btn.titleLabel.font = [Styling fontBold:12.5];
+    btn.titleLabel.numberOfLines = 2;
+    btn.titleLabel.textAlignment = NSTextAlignmentCenter;
     PPApplyContinuousCorners(btn, 10.0);
     return btn;
 }
@@ -1104,6 +1118,8 @@
     btn.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     PPApplyContinuousCorners(btn, 10.0);
     btn.contentEdgeInsets = UIEdgeInsetsMake(8, 10, 8, 10);
+    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:44.0].active = YES;
+    btn.titleLabel.numberOfLines = 2;
     [btn addTarget:self action:@selector(inclusionToggled:) forControlEvents:UIControlEventTouchUpInside];
     return btn;
 }

@@ -157,8 +157,7 @@
     if (!country) return nil;
     
     NSString *flag = [self emojiFlagForCountryCode:country.iso];
-    NSData *data = [flag dataUsingEncoding:NSUTF8StringEncoding];
-    //NSLog(@"Flag: %@ (%@)", flag, data);
+     //NSLog(@"Flag: %@ (%@)", flag, data);
     NSString *name = Language.isRTL ? country.arName : country.enName;
     
     return flag.length ? [NSString stringWithFormat:@"%@ %@", flag, name] : name;

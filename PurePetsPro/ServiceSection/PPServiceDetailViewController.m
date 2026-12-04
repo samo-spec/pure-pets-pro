@@ -67,19 +67,20 @@
     [self setupHeroHeader];
     [self setupInfoSections];
     [self setupActionBar];
+
+    __weak typeof(self) weakSelf = self;
+    [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]]
+                      withHandler:^(__kindof id<UITraitEnvironment> _Nonnull traitEnvironment, UITraitCollection * _Nonnull previousCollection) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.view.backgroundColor = [strongSelf pp_canvasColor];
+        [strongSelf pp_updateGlowsForStyle];
+    }];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self pp_configureNavigation];
-}
-
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
-        self.view.backgroundColor = [self pp_canvasColor];
-        [self pp_updateGlowsForStyle];
-    }
 }
 
 #pragma mark - Navigation & Background

@@ -11,6 +11,7 @@
 import SwiftUI
 import UIKit
 import FirebaseAuth
+import FirebaseFunctions
 
 // MARK: - Review Milestone Token
 
@@ -80,7 +81,17 @@ public struct PPProviderApplicationStatusStudioView: View {
                 if isLoading && state == nil {
                     loadingCockpitView
                 } else if let error = errorMessage, state == nil {
-                    errorCockpitView(error: error)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            errorCockpitView(error: error)
+                            if !boundUID.isEmpty {
+                                applicationGateway(providerReady: false)
+                            }
+                        }
+                        .padding(20)
+                        .frame(maxWidth: 680)
+                        .frame(maxWidth: .infinity)
+                    }
                 } else {
                     mainContentScrollView
                 }
@@ -245,11 +256,18 @@ public struct PPProviderApplicationStatusStudioView: View {
                             workspaceSection(state)
                         }
                         if state.initialDataAuthoritative && errorMessage == nil {
-                            eligibleTracksSection(state)
+                            if !hasDriverWorkspace && !hasActiveProfile(state) {
+                                applicationGateway(providerReady: !state.eligibleProviderTypes().isEmpty)
+                            } else {
+                                eligibleTracksSection(state)
+                            }
                         } else {
                             Label(text("ProStatus_VerifyingEligibility"), systemImage: "arrow.clockwise")
                                 .font(PPBrandFont.medium(15, relativeTo: .body))
                                 .foregroundStyle(palette.secondary)
+                            if !hasDriverWorkspace && !hasActiveProfile(state) {
+                                applicationGateway(providerReady: false)
+                            }
                         }
                         if hasChangesRequested(state) { changesRequestedCard.disabled(!state.initialDataAuthoritative || errorMessage != nil) }
                         if isCurrentUnderReview { reviewTimelineCard }
@@ -331,6 +349,66 @@ public struct PPProviderApplicationStatusStudioView: View {
     private func activeTypes(_ state: PPProviderOnboardingState) -> [PPProviderType] {
         let types: [PPProviderType] = [.marketplace, .deliveryCompany, .vet, .pharmacy, .service, .deliverySubscription]
         return types.filter { PPProviderTypeIsEnabledInProApp($0) && state.isActive(for: $0) }
+    }
+
+    // AION decision lanes: identity is already authenticated; privileges are not implied.
+    private func applicationGateway(providerReady: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text("AccessGateway_choose"))
+                .font(PPBrandFont.bold(23, relativeTo: .title2))
+                .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+            Text(text("AccessGateway_explain"))
+                .font(PPBrandFont.regular(15, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { onPresentApply(.unspecified) } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "storefront")
+                            .font(.system(size: 23, weight: .semibold))
+                            .foregroundStyle(palette.accentText)
+                            .frame(width: 48, height: 48)
+                            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 15))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(text("AccessGateway_provider"))
+                                .font(PPBrandFont.bold(20, relativeTo: .title3))
+                                .foregroundStyle(palette.text)
+                            Text(text("AccessGateway_providerBody"))
+                                .font(PPBrandFont.regular(15, relativeTo: .body))
+                                .foregroundStyle(palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(text(providerReady ? "AccessGateway_explore" : "AccessGateway_providerUnavailable"))
+                        .font(PPBrandFont.bold(15, relativeTo: .subheadline))
+                        .foregroundStyle(providerReady ? palette.accentText : palette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(!providerReady || isActivating)
+            .accessibilityIdentifier("pro.access.provider")
+            PPDeliveryAccessApplicationCard(uid: boundUID, onVerify: onTransitionToDashboard)
+                .id(boundUID)
+            Button(action: onTransitionToDashboard) {
+                Label(text("AccessGateway_checkWorkspace"), systemImage: "arrow.clockwise")
+                    .font(PPBrandFont.medium(15, relativeTo: .body))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .tint(palette.accentText)
+            .accessibilityIdentifier("pro.access.recheck")
+        }
     }
 
     private func eligibleTracksSection(_ state: PPProviderOnboardingState) -> some View {
@@ -446,9 +524,9 @@ public struct PPProviderApplicationStatusStudioView: View {
             )
         } else {
             return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "جاهز للتقديم" : "Ready to Join",
-                headline: Language.isRTL() ? "انضم إلى شبكة شركاء بيور بيتس" : "Join Pure Pets Network",
-                subtitle: Language.isRTL() ? "اختر نوع الشريك المناسب لنشاطك، حدد باقتك وأرسل طلبك للاعتماد." : "Select your provider archetype and submit your credentials.",
+                badgeText: text("AccessGateway_signedIn"),
+                headline: text("AccessGateway_welcome"),
+                subtitle: text("AccessGateway_welcomeBody"),
                 symbol: "sparkles",
                 accentColor: .accentColor
             )
@@ -1067,5 +1145,213 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
         ])
 
         host.didMove(toParent: self)
+    }
+}
+
+// Delivery workforce requests are separate from commercial provider subscriptions.
+@MainActor
+private struct PPDeliveryAccessApplicationCard: View {
+    let uid: String
+    let onVerify: () -> Void
+    @State private var status: String? = nil
+    @State private var reason = ""
+    @State private var country = ""
+    @State private var city = ""
+    @State private var transport = "car"
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var failed = false
+    @State private var showForm = false
+    @State private var showCountrySelection = false
+    @FocusState private var cityFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+    private var palette: PPProPalette { .resolve(scheme) }
+    private var canSubmit: Bool { status == nil || status == "INFORMATION_REQUIRED" }
+    private func l(_ key: String) -> String { Language.get("AccessGateway_" + key, alter: nil) }
+    private var valid: Bool { Locale.Region.isoRegions.contains { $0.identifier == country } && !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && city.count <= 100 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "steeringwheel")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(palette.accentText)
+                    .frame(width: 48, height: 48)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(l("delivery"))
+                        .font(PPBrandFont.bold(20, relativeTo: .title3))
+                        .foregroundStyle(palette.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(l("body"))
+                        .font(PPBrandFont.regular(15, relativeTo: .body))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            if busy { ProgressView().accessibilityLabel(l("loading")) }
+            if failed {
+                Label(l("error"), systemImage: "exclamationmark.circle")
+                    .foregroundStyle(palette.secondary)
+                    .font(PPBrandFont.medium(14, relativeTo: .body))
+            }
+            if loaded {
+                if let status { Text(l(status)).font(PPBrandFont.bold(17, relativeTo: .headline)); if !reason.isEmpty { Text(reason).font(PPBrandFont.regular(15, relativeTo: .body)) } }
+                if canSubmit {
+                    if showForm {
+                        applicationForm
+                    } else {
+                        Button { showForm = true } label: { Text(l("delivery")).frame(maxWidth: .infinity, minHeight: 44) }
+                            .buttonStyle(.borderedProminent).tint(palette.accentStrong).disabled(busy)
+                            .accessibilityIdentifier("pro.access.delivery")
+                    }
+                }
+                if status == "ACTIVE" { Button(action: onVerify) { Text(l("verify")).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.borderedProminent).disabled(busy) }
+            }
+            Button { Task { await perform(submit: false) } } label: {
+                Label(l("refresh"), systemImage: "arrow.clockwise")
+                    .font(PPBrandFont.medium(15, relativeTo: .body))
+                    .foregroundStyle(palette.accentText)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.plain).disabled(busy)
+        }
+        .font(PPBrandFont.medium(16, relativeTo: .body))
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .task(id: uid) { await perform(submit: false) }
+        .sheet(isPresented: $showCountrySelection) {
+            PPDeliveryCountrySelection(selected: country) { selection in
+                country = selection
+                showCountrySelection = false
+            }
+        }
+    }
+
+    private var locale: Locale { Locale(identifier: Language.isRTL() ? "ar" : "en") }
+    private func nameForCountry(_ code: String) -> String { locale.localizedString(forRegionCode: code) ?? code }
+    private var applicationForm: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text(l("locationTitle")).font(PPBrandFont.bold(17, relativeTo: .headline)).foregroundStyle(palette.text)
+            Button { cityFocused = false; showCountrySelection = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "globe").font(.system(size: 20, weight: .medium)).foregroundStyle(palette.accentText)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(l("selectCountry")).font(PPBrandFont.medium(13, relativeTo: .caption)).foregroundStyle(palette.secondary)
+                        Text(country.isEmpty ? l("chooseCountry") : nameForCountry(country))
+                            .font(PPBrandFont.bold(17, relativeTo: .body)).foregroundStyle(palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.secondary)
+                }.padding(13).frame(minHeight: 58).background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+            }.buttonStyle(.plain).disabled(busy).accessibilityIdentifier("pro.delivery.country")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(l("city")).font(PPBrandFont.medium(14, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
+                TextField(l("cityExample"), text: $city)
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+                    .focused($cityFocused).submitLabel(.done)
+                    .onSubmit { cityFocused = false }
+                    .padding(13).frame(minHeight: 50)
+                    .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(cityFocused ? palette.accent : palette.hairline, lineWidth: 1))
+                    .onChange(of: city) { _, value in city = String(value.prefix(100)) }
+                    .accessibilityIdentifier("pro.delivery.city").disabled(busy)
+            }
+            Text(l("transport")).font(PPBrandFont.bold(17, relativeTo: .headline)).foregroundStyle(palette.text)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                ForEach(["car","motorcycle","bicycle","other"], id: \.self) { value in
+                    let selected = transport == value
+                    Button { cityFocused = false; transport = value } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Image(systemName: transportIcon(value)).font(.system(size: 20, weight: .medium)).accessibilityHidden(true)
+                                Spacer(minLength: 0)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.system(size: 14)).accessibilityHidden(true)
+                            }
+                            Text(l(value)).font(PPBrandFont.medium(15, relativeTo: .body))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.foregroundStyle(selected ? palette.accentText : palette.text)
+                            .padding(12).frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                            .background(selected ? palette.accentSoft : palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? palette.accent : palette.hairline, lineWidth: 1))
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("pro.delivery.transport." + value).disabled(busy)
+                }
+            }
+            Label(l("reviewNote"), systemImage: "shield.checkered")
+                .font(PPBrandFont.regular(14, relativeTo: .body)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { cityFocused = false; Task { await perform(submit: true) } } label: {
+                Label(l("submit"), systemImage: "arrow.forward")
+                    .font(PPBrandFont.bold(17, relativeTo: .body))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(valid && !busy ? Color.white : palette.secondary)
+                    .background(valid && !busy ? palette.accentStrong : palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 15))
+            }.buttonStyle(.plain).disabled(busy || !valid || !loaded)
+                .accessibilityIdentifier("pro.delivery.submit")
+        }
+    }
+    private func transportIcon(_ value: String) -> String {
+        switch value { case "car": return "car.side"; case "motorcycle": return "motorcycle"; case "bicycle": return "bicycle"; default: return "ellipsis.circle" }
+    }
+    private func perform(submit: Bool) async {
+        let session = PPProSessionCoordinator.shared()
+        guard !busy, !uid.isEmpty, session.activeUID == uid, session.currentUser()?.uid == uid, let functions = session.activeFunctions() else { return }
+        if submit && (!loaded || !canSubmit || !valid) { return }
+        let generation = session.sessionGeneration
+        busy = true; failed = false
+        defer { busy = false }
+        do {
+            let result: HTTPSCallableResult
+            if submit { result = try await functions.httpsCallable("submitDeliveryAccessRequest").call(["country": country, "city": city.trimmingCharacters(in: .whitespacesAndNewlines), "transport": transport]) }
+            else { result = try await functions.httpsCallable("getMyAccessRequests").call([String: Any]()) }
+            guard !Task.isCancelled, session.activeUID == uid, session.sessionGeneration == generation, session.currentUser()?.uid == uid else { return }
+            guard let payload = result.data as? [String: Any] else { throw NSError(domain: "AccessGateway", code: 1) }
+            let rows: [[String: Any]]
+            if submit { guard let row = payload["request"] as? [String: Any] else { throw NSError(domain: "AccessGateway", code: 2) }; rows = [row] }
+            else { guard let values = payload["requests"] as? [[String: Any]], values.count <= 1 else { throw NSError(domain: "AccessGateway", code: 3) }; rows = values }
+            if let row = rows.first {
+                guard row["uid"] as? String == uid, let current = row["status"] as? String, ["SUBMITTED","UNDER_REVIEW","INFORMATION_REQUIRED","PROVISIONING","ACTIVE","REJECTED"].contains(current), let form = row["form"] as? [String: Any], let c = form["country"] as? String, let town = form["city"] as? String, let mode = form["transport"] as? String, ["car","motorcycle","bicycle","other"].contains(mode) else { throw NSError(domain: "AccessGateway", code: 4) }
+                status = current; reason = row["reason"] as? String ?? ""; country = c; city = town; transport = mode
+            } else { status = nil; reason = "" }
+            loaded = true; if submit { showForm = false }
+        } catch { guard !Task.isCancelled, session.activeUID == uid, session.sessionGeneration == generation else { return }; failed = true; loaded = false }
+    }
+}
+
+private struct PPDeliveryCountrySelection: View {
+    let selected: String
+    let onSelect: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var query = ""
+    private var palette: PPProPalette { .resolve(scheme) }
+    private var locale: Locale { Locale(identifier: Language.isRTL() ? "ar" : "en") }
+    private func l(_ key: String) -> String { Language.get("AccessGateway_" + key, alter: nil) }
+    private func name(_ code: String) -> String { locale.localizedString(forRegionCode: code) ?? code }
+    private var codes: [String] {
+        Locale.Region.isoRegions.map(\.identifier).filter { code in
+            code.count == 2 && (query.isEmpty || name(code).localizedCaseInsensitiveContains(query) ||
+                code.localizedCaseInsensitiveContains(query) || (Locale(identifier: "en").localizedString(forRegionCode: code) ?? "").localizedCaseInsensitiveContains(query))
+        }.sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(codes, id: \.self) { code in
+                    Button { onSelect(code) } label: {
+                        HStack(spacing: 12) {
+                            Text(name(code)).font(PPBrandFont.medium(17, relativeTo: .body)).foregroundStyle(palette.text)
+                            Spacer(minLength: 0)
+                            Text(code).font(PPBrandFont.medium(13, relativeTo: .caption)).foregroundStyle(palette.secondary)
+                            if selected == code { Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accentText) }
+                        }.frame(minHeight: 44)
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected == code ? .isSelected : [])
+                }
+            }.searchable(text: $query, prompt: l("chooseCountry"))
+                .navigationTitle(l("selectCountry")).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Language.get("Cancel", alter: nil)) { dismiss() }.font(PPBrandFont.medium(16, relativeTo: .body)) } }
+        }.environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
     }
 }

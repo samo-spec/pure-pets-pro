@@ -10,6 +10,7 @@
 #import "UserModel.h"
 #import "PPDeliveryCompanyService.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <math.h>
 
 NSString * const PPDeliveryOrdersDidChangeNotification = @"PPDeliveryOrdersDidChangeNotification";
 static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL20262214";
@@ -234,6 +235,7 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
                              note:(NSString *)note
                    fulfillmentIDs:(NSArray<NSString *> *)fulfillmentIDs
                        completion:(PPDeliveryActionBlock)completion;
+- (void)pp_routeV1AcceptanceForOrderID:(NSString *)orderID note:(NSString *)note fulfillmentIDs:(NSArray<NSString *> *)ids actorUID:(NSString *)uid completion:(PPDeliveryActionBlock)completion;
 - (void)pp_reloadAfterV1ConflictForOrderID:(NSString *)orderID action:(NSString *)action;
 @end
 
@@ -1083,7 +1085,7 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
 
     if ([action isEqualToString:@"order_accept_delivery"]) {
         FIRDocumentReference *parentReference = [[firestore collectionWithPath:@"Orders"] documentWithPath:orderID ?: @""];
-        [parentReference getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+        [parentReference getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:actorUID]) return;
                 if (error || !snapshot.exists || ![snapshot.data isKindOfClass:NSDictionary.class]) {
@@ -1132,11 +1134,7 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
                     if (completion) completion(NO, projectionError.localizedDescription, projectionError);
                     return;
                 }
-                [self pp_submitV1DeliveryAction:action
-                                        orderID:orderID
-                                           note:note
-                                 fulfillmentIDs:resolvedIDs.copy
-                                     completion:completion];
+                [self pp_routeV1AcceptanceForOrderID:orderID note:note fulfillmentIDs:resolvedIDs.copy actorUID:actorUID completion:completion];
             });
         }];
         return;
@@ -1212,6 +1210,69 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
                          fulfillmentIDs:eligibleIDs.copy
                              completion:completion];
     });
+}
+
+// Staff and individual-provider acceptance are distinct server-authorized commands.
+- (void)pp_routeV1AcceptanceForOrderID:(NSString *)orderID note:(NSString *)note fulfillmentIDs:(NSArray<NSString *> *)ids actorUID:(NSString *)uid completion:(PPDeliveryActionBlock)completion {
+    FIRFirestore *firestore = [PPProSessionCoordinator.shared activeFirestore];
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    void (^fail)(NSError *) = ^(NSError *error) {
+        if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
+        [self pp_reloadAfterV1ConflictForOrderID:orderID action:@"order_accept_delivery"];
+        if (completion) completion(NO, error.localizedDescription, error);
+    };
+    NSError *conflict = [NSError errorWithDomain:@"PPDeliveryManager" code:409 userInfo:@{NSLocalizedDescriptionKey:kLang(@"DeliveryStateChangedReload")}];
+    NSError *workspace = [NSError errorWithDomain:@"PPDeliveryManager" code:403 userInfo:@{NSLocalizedDescriptionKey:kLang(@"DriverCockpit_UseDriverWorkspace")}];
+    if (!firestore || !functions || !uid.length || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) { fail(workspace); return; }
+    [[[firestore collectionWithPath:@"UsersCol"] documentWithPath:uid] getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *account, NSError *readError) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
+            if (readError || !account.exists) { fail(readError ?: workspace); return; }
+            NSString *type = PPDeliveryBranchText(account.data[@"accountType"]);
+            if ([type isEqualToString:@"user"]) {
+                [self pp_submitV1DeliveryAction:@"order_accept_delivery" orderID:orderID note:note fulfillmentIDs:ids completion:completion];
+                return;
+            }
+            // The driver callable is single-child. Never silently partially claim a multi-stop parent.
+            if (![type isEqualToString:@"staff"] || ids.count != 1 || ids.firstObject.length > 128) { fail(workspace); return; }
+            NSString *child = ids.firstObject;
+            FIRHTTPSCallable *read = [functions HTTPSCallableWithName:@"getDriverDeliveryWorkspace"];
+            read.timeoutInterval = 30;
+            [read callWithObject:@{@"taskId":child, @"authority":@"FULFILLMENT_V1"} completion:^(FIRHTTPSCallableResult *result, NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
+                    if (error) { fail(error); return; }
+                    NSDictionary *envelope = [result.data isKindOfClass:NSDictionary.class] ? result.data : @{};
+                    NSDictionary *task = [envelope[@"task"] isKindOfClass:NSDictionary.class] ? envelope[@"task"] : @{};
+                    NSNumber *revision = [task[@"revision"] isKindOfClass:NSNumber.class] ? task[@"revision"] : nil;
+                    NSString *company = PPDeliveryBranchText(task[@"companyId"]);
+                    id mine = task[@"mine"];
+                    NSArray *actions = [task[@"actions"] isKindOfClass:NSArray.class] ? task[@"actions"] : @[];
+                    BOOL exact = [task[@"taskId"] isEqual:child] && [task[@"orderId"] isEqual:orderID] &&
+                        [task[@"authority"] isEqual:@"FULFILLMENT_V1"] && [task[@"status"] isEqual:@"delivery_requested"] &&
+                        [mine isEqual:@NO] && company.length > 0 && company.length <= 128 && ![company containsString:@"/"] &&
+                        revision != nil && CFGetTypeID((__bridge CFTypeRef)revision) != CFBooleanGetTypeID() &&
+                        isfinite(revision.doubleValue) && revision.doubleValue >= 0 && revision.doubleValue <= 9007199254740991.0 &&
+                        floor(revision.doubleValue) == revision.doubleValue && [actions containsObject:@"CLAIM"];
+                    if (!exact) { fail(conflict); return; }
+                    NSString *command = PPDeliveryV1CommandID(uid, orderID, ids, @"workforce-CLAIM", revision.stringValue);
+                    FIRHTTPSCallable *claim = [functions HTTPSCallableWithName:@"executeDriverDeliveryTask"];
+                    claim.timeoutInterval = 30;
+                    [claim callWithObject:@{@"taskId":child, @"authority":@"FULFILLMENT_V1", @"action":@"CLAIM",
+                        @"expectedRevision":revision, @"expectedState":@"delivery_requested", @"commandId":command}
+                        completion:^(FIRHTTPSCallableResult *claimResult, NSError *claimError) {
+                        (void)claimResult;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
+                            if (claimError) { fail(claimError); return; }
+                            [self pp_reloadAfterV1ConflictForOrderID:orderID action:@"order_accept_delivery"];
+                            if (completion) completion(YES, kLang(@"DeliverySuccess"), nil);
+                        });
+                    }];
+                });
+            }];
+        });
+    }];
 }
 
 - (void)pp_submitV1DeliveryAction:(NSString *)action

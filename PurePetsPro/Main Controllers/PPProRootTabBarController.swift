@@ -1,23 +1,59 @@
 import UIKit
 import SwiftUI
 
-// MARK: - Official Root Tab Bar for Pure Pets Pro
-//
-// Replaces the custom SwiftUI dock (PPProPulseDock) with a system UITabBarController
-// that lives at the window root. Four persistent lanes mirror the former dock:
-//
-//  • Pulse (dashboard)      – waveform.path.ecg
-//  • Menu / Atlas (map)     – square.grid.2x2
-//  • Notifications / Inbox  – bell
-//  • More                   – ellipsis
-//
-// The transient "Work" action from the former dock is not a persistent tab; its
-// operation remains reachable inside Pulse's decision stage and queue. This
-// matches the Admin tab-bar contract (Dashboard / Chats / Notifications / Settings)
-// and keeps the UITabBar to four items for density and reachability.
-//
-// All titles, badges and RTL handling use the existing Language and Styling
-// contracts; appearance mirrors PurePetsAdmin's pp_buildDashboardTabBarController.
+// MARK: - AION Pro operational dock
+// The four native tabs remain the sole navigation owner. The artwork is an
+// independent visual system: outline tools become solid, cut-out semi-square
+// markers at selection. No overlay, duplicate controls or private UIKit views.
+
+@MainActor
+private enum PPProDockArt {
+    case pulse, menu, inbox, more
+
+    private var symbol: String {
+        switch self {
+        case .pulse: return "waveform.path.ecg"
+        case .menu: return "square.grid.2x2"
+        case .inbox: return "bell"
+        case .more: return "ellipsis"
+        }
+    }
+
+    static func item(_ lane: PPProDockArt, title: String) -> UITabBarItem {
+        let item = UITabBarItem(title: title, image: lane.artwork(selected: false),
+                                selectedImage: lane.artwork(selected: true))
+        item.accessibilityLabel = title
+        return item
+    }
+
+    private func artwork(selected: Bool) -> UIImage? {
+        // Both states share optical bounds so selection never shifts the glyph
+        // or badge. Template alpha lets UIKit resolve the active appearance.
+        let configuration = UIImage.SymbolConfiguration(pointSize: 19, weight: selected ? .semibold : .medium)
+        guard let glyph = UIImage(systemName: symbol, withConfiguration: configuration) else { return nil }
+        let size = CGSize(width: 30, height: 28)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let maxWidth: CGFloat = selected ? 20 : 24
+            let maxHeight: CGFloat = selected ? 18 : 23
+            let scale = min(maxWidth / glyph.size.width, maxHeight / glyph.size.height, 1)
+            let glyphSize = CGSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
+            let glyphRect = CGRect(x: (size.width - glyphSize.width) / 2,
+                                   y: (size.height - glyphSize.height) / 2,
+                                   width: glyphSize.width, height: glyphSize.height)
+            let mask = glyph.withTintColor(.white, renderingMode: .alwaysOriginal)
+            if selected {
+                UIColor.white.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 1, y: 1, width: 28, height: 26), cornerRadius: 8).fill()
+                mask.draw(in: glyphRect, blendMode: .destinationOut, alpha: 1)
+            } else {
+                mask.draw(in: glyphRect)
+            }
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+}
 
 @objcMembers
 public final class PPProRootTabBarController: UITabBarController, UITabBarControllerDelegate {
@@ -41,6 +77,8 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         configureAppearance()
         buildTabs()
         observeLanguageChanges()
+        NotificationCenter.default.addObserver(self, selector: #selector(dockTypeSizeChanged),
+                                               name: UIContentSizeCategory.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(finishTabTransition),
                                                name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(finishTabTransition),
@@ -71,38 +109,51 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     // MARK: Appearance
 
     private func configureAppearance() {
-        let tintColor = UIColor.ppPrimary
-        let unselected = UIColor.ppTextSecondary.withAlphaComponent(0.72)
-
+        let tintColor = UIColor.ppAccentText
+        let unselected = UIColor.ppTextSecondary
+        let metrics = UIFontMetrics(forTextStyle: .caption2)
         let normalAttrs: [NSAttributedString.Key: Any] = [
-            .font: Styling.fontMedium(10),
+            .font: metrics.scaledFont(for: Styling.fontMedium(11), maximumPointSize: 14, compatibleWith: traitCollection),
             .foregroundColor: unselected
         ]
         let selectedAttrs: [NSAttributedString.Key: Any] = [
-            .font: Styling.fontMedium(10),
+            .font: metrics.scaledFont(for: Styling.fontBold(11), maximumPointSize: 14, compatibleWith: traitCollection),
             .foregroundColor: tintColor
         ]
-
-        if #available(iOS 15.0, *) {
-            let appearance = UITabBarAppearance()
+        let badgeAttrs: [NSAttributedString.Key: Any] = [
+            .font: Styling.fontBold(10), .foregroundColor: UIColor.white
+        ]
+        let appearance = UITabBarAppearance()
+        if #available(iOS 26.0, *) {
+            // Preserve the platform-owned floating bar, safe areas and system
+            // contrast/transparency adaptation on the newer OS.
             appearance.configureWithDefaultBackground()
-            appearance.backgroundEffect = UIBlurEffect(style: .systemThinMaterial)
-            appearance.stackedLayoutAppearance.normal.titleTextAttributes = normalAttrs
-            appearance.stackedLayoutAppearance.selected.titleTextAttributes = selectedAttrs
-            appearance.inlineLayoutAppearance.normal.titleTextAttributes = normalAttrs
-            appearance.inlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
-            appearance.compactInlineLayoutAppearance.normal.titleTextAttributes = normalAttrs
-            appearance.compactInlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
-            tabBar.standardAppearance = appearance
-            tabBar.scrollEdgeAppearance = appearance
+            tabBar.isTranslucent = true
         } else {
-            UITabBarItem.appearance().setTitleTextAttributes(normalAttrs, for: .normal)
-            UITabBarItem.appearance().setTitleTextAttributes(selectedAttrs, for: .selected)
+            appearance.configureWithOpaqueBackground()
+            appearance.backgroundColor = .ppSurfaceElevated
+            appearance.shadowColor = .ppSeparator
+            tabBar.isTranslucent = false
         }
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
+                       appearance.compactInlineLayoutAppearance] {
+            layout.normal.titleTextAttributes = normalAttrs
+            layout.normal.iconColor = unselected
+            layout.selected.titleTextAttributes = selectedAttrs
+            layout.selected.iconColor = tintColor
+            for state in [layout.normal, layout.selected] {
+                state.badgeBackgroundColor = .ppPrimary
+                state.badgeTextAttributes = badgeAttrs
+            }
+        }
+        tabBar.standardAppearance = appearance
+        tabBar.scrollEdgeAppearance = appearance
         tabBar.tintColor = tintColor
         tabBar.unselectedItemTintColor = unselected
-        // 1px hairline is supplied by UITabBarAppearance; ensure translucent blur
-        tabBar.isTranslucent = true
+    }
+
+    @objc private func dockTypeSizeChanged() {
+        configureAppearance()
     }
 
     // MARK: Tabs
@@ -120,9 +171,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             dashNav.perform(Selector(("pp_applyPurePetsNavAppearance")))
         }
         let pulseTitle = Language.get("PulseCommand_Dock_Pulse", alter: "Pulse")
-        let pulseIcon = UIImage(systemName: "waveform.path.ecg")
-        let pulseSelected = UIImage(systemName: "waveform.path.ecg")
-        dashNav.tabBarItem = UITabBarItem(title: pulseTitle, image: pulseIcon, selectedImage: pulseSelected)
+        dashNav.tabBarItem = PPProDockArt.item(.pulse, title: pulseTitle)
         dashNav.tabBarItem.tag = 0
         dashNav.tabBarItem.accessibilityLabel = pulseTitle
 
@@ -159,9 +208,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             menuNav.perform(Selector(("pp_applyPurePetsNavAppearance")))
         }
         let menuTitle = Language.get("PulseCommand_Dock_MenuMap", alter: "Menu")
-        menuNav.tabBarItem = UITabBarItem(title: menuTitle,
-                                          image: UIImage(systemName: "square.grid.2x2"),
-                                          selectedImage: UIImage(systemName: "square.grid.2x2.fill"))
+        menuNav.tabBarItem = PPProDockArt.item(.menu, title: menuTitle)
         menuNav.tabBarItem.tag = 1
         menuNav.tabBarItem.accessibilityLabel = menuTitle
         menuHostNav = menuNav
@@ -174,9 +221,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             notifNavInstance.perform(Selector(("pp_applyPurePetsNavAppearance")))
         }
         let notifTitle = Language.get("NotificationsTitle", alter: "Inbox")
-        notifNavInstance.tabBarItem = UITabBarItem(title: notifTitle,
-                                                   image: UIImage(systemName: "bell"),
-                                                   selectedImage: UIImage(systemName: "bell.fill"))
+        notifNavInstance.tabBarItem = PPProDockArt.item(.inbox, title: notifTitle)
         notifNavInstance.tabBarItem.tag = 2
         notifNavInstance.tabBarItem.accessibilityLabel = notifTitle
         notifNav = notifNavInstance
@@ -208,9 +253,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             moreNavInstance.perform(Selector(("pp_applyPurePetsNavAppearance")))
         }
         let moreTitle = Language.get("PulseCommand_Dock_More", alter: "More")
-        moreNavInstance.tabBarItem = UITabBarItem(title: moreTitle,
-                                                  image: UIImage(systemName: "ellipsis"),
-                                                  selectedImage: UIImage(systemName: "ellipsis"))
+        moreNavInstance.tabBarItem = PPProDockArt.item(.more, title: moreTitle)
         moreNavInstance.tabBarItem.tag = 3
         moreNavInstance.tabBarItem.accessibilityLabel = moreTitle
         moreHostNav = moreNavInstance

@@ -350,7 +350,7 @@ private final class PPProQuickActionCard: UIControl {
             )
         default:
             return (
-                primary: UIColor.ppPrimary ?? UIColor(red: 0.85, green: 0.12, blue: 0.27, alpha: 1.0),
+                primary: UIColor.ppPrimary,
                 secondary: UIColor(red: 0.98, green: 0.35, blue: 0.45, alpha: 1.0)
             )
         }
@@ -425,7 +425,7 @@ public final class PPProQuickActionsDeckView: UIView {
 
         // Telemetry Live Signal Pill
         telemetryPill.translatesAutoresizingMaskIntoConstraints = false
-        telemetryPill.backgroundColor = (UIColor.ppPrimary ?? .systemPink).withAlphaComponent(0.12)
+        telemetryPill.backgroundColor = UIColor.ppPrimary.withAlphaComponent(0.12)
         telemetryPill.layer.cornerRadius = 10.0
         telemetryPill.layer.cornerCurve = .continuous
         telemetryPill.layer.masksToBounds = true
@@ -454,9 +454,15 @@ public final class PPProQuickActionsDeckView: UIView {
         let isDark = traitCollection.userInterfaceStyle == .dark
         trailingButton.layer.borderColor = isDark ? UIColor(white: 1.0, alpha: 0.12).cgColor : UIColor(white: 0.0, alpha: 0.08).cgColor
         trailingButton.backgroundColor = isDark ? UIColor(white: 0.20, alpha: 0.40) : UIColor.white.withAlphaComponent(0.60)
-        trailingButton.contentEdgeInsets = UIEdgeInsets(top: 5.0, left: 11.0, bottom: 5.0, right: 11.0)
-        trailingButton.titleLabel?.font = Styling.fontMedium(12.0)
-        trailingButton.setTitleColor(UIColor.ppTextPrimary, for: .normal)
+        var trailingConfig = UIButton.Configuration.plain()
+        trailingConfig.contentInsets = NSDirectionalEdgeInsets(top: 5.0, leading: 11.0, bottom: 5.0, trailing: 11.0)
+        trailingConfig.baseForegroundColor = UIColor.ppTextPrimary
+        trailingConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = Styling.fontMedium(12.0)
+            return outgoing
+        }
+        trailingButton.configuration = trailingConfig
         trailingButton.addTarget(self, action: #selector(didTapTrailingButton), for: .touchUpInside)
         headerStack.addArrangedSubview(trailingButton)
 
@@ -500,7 +506,9 @@ public final class PPProQuickActionsDeckView: UIView {
         let trailingTitle = trailingTitleKey.flatMap { Language.get($0, alter: $0) }
         let hasTrailing = trailingTitle != nil && !trailingTitle!.isEmpty && trailingHandler != nil
         trailingButton.isHidden = !hasTrailing
-        trailingButton.setTitle(trailingTitle, for: .normal)
+        var config = trailingButton.configuration
+        config?.title = trailingTitle
+        trailingButton.configuration = config
     }
 
     private func rebuildGrid() {

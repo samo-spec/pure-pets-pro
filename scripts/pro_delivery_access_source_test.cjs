@@ -1,0 +1,10 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const login=fs.readFileSync('PurePetsPro/AdminCore/Auth/AdminLoginViewController.m','utf8');
+const status=fs.readFileSync('PurePetsPro/ProviderOnboarding/PPProviderApplicationStatusStudioView.swift','utf8');
+assert.match(login,/\/\/ Verified identity with no membership enters application-only onboarding\.[\s\S]{0,150}commitAuthorizedSessionAndRoute\(\)/);
+assert.match(status,/PPDeliveryAccessApplicationCard/);
+assert.match(status,/httpsCallable\("getMyAccessRequests"\)/);
+assert.match(status,/httpsCallable\("submitDeliveryAccessRequest"\)/);
+assert.match(status,/session\.sessionGeneration == generation/);
+assert.match(status,/canSubmit.*INFORMATION_REQUIRED/);
+console.log('PASS Pro iOS access route and callable source contracts; not runtime verification');

@@ -198,7 +198,7 @@
             dispatch_async(dispatch_get_main_queue(), ^{
                 [PPHUD dismiss];
                 self.isClosingStatus = NO;
-                if (error && self.view.window) {
+                if (error && !PPProSessionTransitionWasCancelled(error) && self.view.window) {
                     [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:error.localizedDescription ?: kLang(@"StatusLoginFailed")];
                 }
                 // UserManager publishes the verified auth change to SceneDelegate.

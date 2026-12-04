@@ -168,14 +168,15 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
 public final class PPServiceCockpitStore: ObservableObject {
     @Published public var services: [PPServiceItemDisplayModel] = []
     @Published public var bookings: [PPServiceBookingDisplayModel] = []
+    @Published public private(set) var bookingsLoaded = false
 
     // Horizon Switcher: 0 = Services & Pricing Atelier, 1 = Live Floor & Bookings
     @Published public var selectedHorizon: Int = 0
 
     // Master Duty & Salon Atmosphere
     @Published public var isMasterDutyOn: Bool = true
-    @Published public var closingTimeText: String = "8:00 م"
-    @Published public var hoursRemainingText: String = "متبقي ساعتان و15 دقيقة"
+    @Published public var closingTimeText: String = ""
+    @Published public var hoursRemainingText: String = ""
 
     // Filter & Search
     @Published public var selectedCategory: PPServiceCategoryKind = .all
@@ -191,65 +192,7 @@ public final class PPServiceCockpitStore: ObservableObject {
     // Toast and Feedback
     @Published public var toastMessage: String? = nil
 
-    public init() {
-        self.setupSampleDataIfNeeded()
-    }
-
-    private func setupSampleDataIfNeeded() {
-        // Will be populated by updateFromServices; provide robust defaults for instant preview
-        if bookings.isEmpty {
-            bookings = [
-                PPServiceBookingDisplayModel(
-                    id: "REQ-101",
-                    serviceTitle: "باقة العناية والحلاقة الملكية",
-                    petName: "روكي",
-                    petBreed: "جولدن ريتريفر",
-                    customerName: "سارة المهندي",
-                    customerPhone: "+974 5512 3456",
-                    bookingDateText: "اليوم · 4:30 مساءً",
-                    locationText: "الدوحة، اللؤلؤة (زيارة منزلية)",
-                    price: 150.0,
-                    status: "new"
-                ),
-                PPServiceBookingDisplayModel(
-                    id: "REQ-102",
-                    serviceTitle: "استحمام طبي وعناية بالجلد",
-                    petName: "ميشو",
-                    petBreed: "قط شيرازي",
-                    customerName: "فهد الكواري",
-                    customerPhone: "+974 6623 8899",
-                    bookingDateText: "غداً · 11:00 صباحاً",
-                    locationText: "في المركز (الوعب)",
-                    price: 120.0,
-                    status: "new"
-                ),
-                PPServiceBookingDisplayModel(
-                    id: "REQ-103",
-                    serviceTitle: "جلسة تدريب وتعديل سلوك",
-                    petName: "ماكس",
-                    petBreed: "جيرمن شيبرد",
-                    customerName: "عبدالله الهاجري",
-                    customerPhone: "+974 3345 7711",
-                    bookingDateText: "الخميس القادم · 5:00 مساءً",
-                    locationText: "الدفنة، الدوحة",
-                    price: 250.0,
-                    status: "scheduled"
-                ),
-                PPServiceBookingDisplayModel(
-                    id: "REQ-104",
-                    serviceTitle: "استضافة ورعاية فندقية يومية",
-                    petName: "لونا",
-                    petBreed: "بوميرانيان",
-                    customerName: "مريم العطية",
-                    customerPhone: "+974 5599 0011",
-                    bookingDateText: "نشطة حالياً · تنتهي 8:00 م",
-                    locationText: "في مركز الرعاية",
-                    price: 180.0,
-                    status: "in_progress"
-                )
-            ]
-        }
-    }
+    public init() {}
 
     public func updateFromServices(_ rawServices: [PPServiceModel]) {
         self.services = rawServices.map { s in
@@ -277,16 +220,16 @@ public final class PPServiceCockpitStore: ObservableObject {
             }
 
             return PPServiceItemDisplayModel(
-                id: s.serviceID ?? UUID().uuidString,
-                title: s.title ?? (isRTL ? "خدمة بدون عنوان" : "Untitled Service"),
-                descriptionText: s.descriptionText ?? "",
+                id: s.serviceID,
+                title: s.title,
+                descriptionText: s.descriptionText,
                 price: s.price,
                 currency: s.currency.isEmpty ? "QAR" : s.currency,
-                category: s.category ?? "",
-                categoryID: s.categoryID ?? "",
+                category: s.category,
+                categoryID: s.categoryID,
                 petMainKindID: s.petMainKindID,
                 type: s.type == .grooming ? 1 : 0,
-                imageURL: s.imageURL ?? "",
+                imageURL: s.imageURL,
                 isAvailable: s.isAvailable,
                 isLive: s.isLive(),
                 durationText: dur,
@@ -360,14 +303,6 @@ public final class PPServiceCockpitStore: ObservableObject {
         return String(format: "%.0f QAR", avg)
     }
 
-    public var estimatedWeeklyYieldFormatted: String {
-        guard !services.isEmpty else { return "0 QAR" }
-        let sum = services.reduce(0.0) { $0 + $1.price }
-        let avg = sum / Double(services.count)
-        let est = avg * 7.0 // 7 bookings per week baseline
-        return String(format: "~%.0f QAR", est)
-    }
-
     // Direct Toggles & Interactions
     public func toggleServiceAvailability(id: String) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -431,7 +366,6 @@ public final class PPServiceCockpitStore: ObservableObject {
     }
 
     public func updateFromBookings(_ rawBookings: [PPServiceBookingItem]) {
-        guard !rawBookings.isEmpty else { return }
         self.bookings = rawBookings.map { b in
             PPServiceBookingDisplayModel(
                 id: b.requestID,
@@ -444,17 +378,18 @@ public final class PPServiceCockpitStore: ObservableObject {
                 locationText: b.locationText,
                 price: b.price,
                 status: b.status,
-                petPhotoURL: b.petPhotoURL ?? ""
+                petPhotoURL: b.petPhotoURL
             )
         }
+        bookingsLoaded = true
     }
 
     public func toggleMasterDuty() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         isMasterDutyOn.toggle()
         let status = isMasterDutyOn
-            ? (Language.isRTL() ? "تم فتح الصالة واستقبال الحجوزات 🟢" : "Salon is open for bookings 🟢")
-            : (Language.isRTL() ? "تم إيقاف الحجز الفوري مؤقتاً ⏸️" : "Instant booking paused ⏸️")
+            ? (Language.isRTL() ? "تم تحديث التفضيل المحلي" : "Local preference updated")
+            : (Language.isRTL() ? "تم تحديث التفضيل المحلي" : "Local preference updated")
         showToast(status)
     }
 
@@ -531,17 +466,13 @@ public struct PPProviderServicesReinventionView: View {
                             liveFloorPipelineContent
                         }
 
-                        // Bottom Safe Padding for floating dock
-                        Color.clear.frame(height: 90)
                     }
                     .padding(.top, 8)
                 }
+                bottomOperatingFloatingStrip
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
             }
-
-            // Bottom Floating Quick Operating Strip
-            bottomOperatingFloatingStrip
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
 
             // Dynamic Toast
             if let toast = store.toastMessage {
@@ -615,136 +546,63 @@ public struct PPProviderServicesReinventionView: View {
     // MARK: - Atmospheric Header & Salon Radar
 
     private var atmosphericRadarHeader: some View {
-        VStack(spacing: 12) {
-            // Main Top Bar: Back, Title, Actions
-            HStack(spacing: 12) {
-                // Back Button
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Button { onDismiss?() } label: {
+                    Image(systemName: isRTL ? "arrow.right" : "arrow.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 13))
+                }.accessibilityLabel(isRTL ? "رجوع" : "Back")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isRTL ? "طلبات وعروض الخدمة" : "Service workspace")
+                        .font(PPFont.bold(23))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(isRTL ? "إدارة العروض والحجوزات" : "Manage offers and bookings")
+                        .font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
+                }
+                Spacer(minLength: 0)
+            }.foregroundStyle(Color(UIColor.label))
+            HStack(spacing: 8) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    onAddService?()
+                } label: {
+                    Label(isRTL ? "إنشاء خدمة جديدة" : "New service", systemImage: "plus")
+                        .font(PPFont.bold(15)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(UIColor.ppPrimary), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain)
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    onDismiss?()
+                    if let onOpenTemplatePicker { onOpenTemplatePicker() }
+                    else { store.showTemplatePickerSheet = true }
                 } label: {
-                    Image(systemName: isRTL ? "arrow.right" : "arrow.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(Color(UIColor.label))
-                        .frame(width: 40, height: 40)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: Circle())
-                        .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-                }
-
-                // Title & Subtitle
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isRTL ? "طلبات وعروض الخدمة" : "Service Orders & Atelier")
-                        .font(PPFont.bold(20))
-                        .foregroundColor(Color(UIColor.label))
-
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
-                            .frame(width: 8, height: 8)
-                        Text(store.isMasterDutyOn ? (isRTL ? "صالتك تستقبل الحجوزات" : "Salon is Live") : (isRTL ? "الحجز متوقف مؤقتاً" : "Booking Paused"))
-                            .font(PPFont.medium(12))
-                            .foregroundColor(Color(UIColor.secondaryLabel))
-                    }
-                }
-
-                Spacer()
-
-                // Actions: Templates & + New Service
-                HStack(spacing: 8) {
-                    // Template Picker Shortcut
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        store.showTemplatePickerSheet = true
-                    } label: {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                            .frame(width: 40, height: 40)
-                            .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.1), in: Circle())
-                    }
-
-                    // + Add Service Pill
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        onAddService?()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 13, weight: .bold))
-                            Text(isRTL ? "خدمة" : "Service")
-                                .font(PPFont.bold(14))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(red: 0.94, green: 0.25, blue: 0.45), Color(red: 0.85, green: 0.18, blue: 0.38)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule()
-                        )
-                        .shadow(color: Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.3), radius: 8, x: 0, y: 3)
-                    }
-                }
+                    Label(isRTL ? "قوالب الخدمة" : "Templates", systemImage: "sparkles")
+                        .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-
-            // Master Availability Island (Atmospheric Radar Canopy)
-            HStack(spacing: 14) {
-                // Pulse Ring & Icon
-                ZStack {
-                    Circle()
-                        .fill(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.15) : Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.15))
-                        .frame(width: 44, height: 44)
-
-                    Image(systemName: store.isMasterDutyOn ? "antenna.radiowaves.left.and.right" : "moon.zzz.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
+            HStack(spacing: 10) {
+                Image(systemName: store.isMasterDutyOn ? "antenna.radiowaves.left.and.right" : "moon.zzz")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color(UIColor.ppPrimary))
+                    .frame(width: 40, height: 40)
+                    .background(Color(UIColor.ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(isRTL ? "حالة التوفر" : "Availability").font(PPFont.bold(16))
+                    Text(isRTL ? "تفضيل العرض الحالي" : "Current local preference")
+                        .font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
                 }
-
-                // Text Description
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(isRTL ? "حالة التوفر الشامل في قطر" : "National Live Duty Status")
-                            .font(PPFont.bold(14))
-                            .foregroundColor(Color(UIColor.label))
-
-                        Circle()
-                            .fill(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
-                            .frame(width: 7, height: 7)
-                    }
-
-                    Text(store.isMasterDutyOn
-                         ? (isRTL ? "خدماتك ظاهرة لجميع العملاء وقابلة للحجز الفوري" : "Visible to all clients & instant booking ready")
-                         : (isRTL ? "الصالة في وضع الراحة أو مغلقة مؤقتاً" : "Salon is on resting mode or temporarily closed"))
-                        .font(PPFont.regular(12))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                // Master Toggle Switch
-                Toggle("", isOn: Binding(
-                    get: { store.isMasterDutyOn },
-                    set: { _ in store.toggleMasterDuty() }
-                ))
-                .labelsHidden()
-                .toggleStyle(SwitchToggleStyle(tint: Color(red: 0.13, green: 0.77, blue: 0.36)))
+                Spacer(minLength: 0)
+                Toggle(isRTL ? "حالة التوفر" : "Availability", isOn: Binding(get: { store.isMasterDutyOn }, set: { _ in store.toggleMasterDuty() }))
+                    .labelsHidden().tint(Color(UIColor.ppSuccess))
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.25) : Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
-            .padding(.horizontal, 16)
-        }
+            .padding(12)
+            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 17))
+        }.padding(.horizontal, 16).padding(.top, 8)
     }
 
     // MARK: - Dual-Horizon Navigator (Offers Atelier vs Live Floor)
@@ -863,73 +721,35 @@ public struct PPProviderServicesReinventionView: View {
     // MARK: - Velocity Telemetry Canopy
 
     private var velocityTelemetryCanopy: some View {
-        HStack(spacing: 10) {
-            // Tile 1: Active Services Count
-            Button {
-                withAnimation(.spring()) {
-                    store.selectedCategory = (store.selectedCategory == .available) ? .all : .available
-                }
-            } label: {
-                VStack(spacing: 4) {
-                    Text("\(store.activeServicesCount) " + (isRTL ? "عرض نشط" : "Live"))
-                        .font(PPFont.bold(15))
-                        .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-
-                    Text(isRTL ? "جاهز للطلب الفوري" : "Instant Ready")
-                        .font(PPFont.regular(11))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(store.selectedCategory == .available ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-                )
-            }
-
-            // Tile 2: Today's Bookings
-            Button {
-                withAnimation(.spring()) {
-                    store.selectedHorizon = 1
-                }
-            } label: {
-                VStack(spacing: 4) {
-                    Text("\(store.todayBookingsCount) " + (isRTL ? "حجز اليوم" : "Today"))
-                        .font(PPFont.bold(15))
-                        .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-
-                    Text(isRTL ? "في الصالة والزيارات" : "Salon & Visits")
-                        .font(PPFont.regular(11))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-                )
-            }
-
-            // Tile 3: Average Yield
-            VStack(spacing: 4) {
-                Text(isRTL ? "متوسط " + store.averagePriceFormatted : "Avg " + store.averagePriceFormatted)
-                    .font(PPFont.bold(15))
-                    .foregroundColor(Color(UIColor.label))
-
-                Text(isRTL ? "العائد: " + store.estimatedWeeklyYieldFormatted : "Yield: " + store.estimatedWeeklyYieldFormatted)
-                    .font(PPFont.regular(11))
-                    .foregroundColor(Color(UIColor.secondaryLabel))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-            )
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { telemetryTiles }
+            VStack(spacing: 8) { telemetryTiles }
         }
+        .padding(10)
+        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder private var telemetryTiles: some View {
+        Button {
+            store.selectedCategory = store.selectedCategory == .available ? .all : .available
+        } label: {
+            telemetryTile(symbol: "bolt.circle", title: isRTL ? "عروض نشطة" : "Active offers", value: String(store.activeServicesCount), tint: Color(UIColor.ppSuccess))
+        }.buttonStyle(.plain)
+        Button { store.selectedHorizon = 1 } label: {
+            telemetryTile(symbol: "calendar", title: isRTL ? "الحجوزات" : "Bookings", value: store.bookingsLoaded ? String(store.todayBookingsCount) : "—", tint: Color(UIColor.ppPrimary))
+        }.buttonStyle(.plain)
+        telemetryTile(symbol: "tag", title: isRTL ? "متوسط سعر العرض" : "Average offer price", value: store.averagePriceFormatted, tint: Color(UIColor.label))
+    }
+
+    private func telemetryTile(symbol: String, title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
+            Text(value).font(PPFont.bold(20)).foregroundStyle(tint).monospacedDigit()
+            Text(title).font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(UIColor.ppBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: - Omni-Search Bar
@@ -1143,73 +963,23 @@ public struct PPProviderServicesReinventionView: View {
     // MARK: - Bottom Floating Operating Strip
 
     private var bottomOperatingFloatingStrip: some View {
-        HStack(spacing: 12) {
-            // Salon Status Beacon
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(store.isMasterDutyOn ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
-                    .frame(width: 9, height: 9)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(isRTL ? "صالتك مفتوحة اليوم حتى \(store.closingTimeText)" : "Salon open today until \(store.closingTimeText)")
-                        .font(PPFont.bold(13))
-                        .foregroundColor(Color(UIColor.label))
-                    Text(store.hoursRemainingText)
-                        .font(PPFont.regular(11))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                }
-            }
-
-            Spacer()
-
-            // Schedule Button
+        HStack(spacing: 10) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                store.showScheduleSheet = true
+                if let onOpenSchedule { onOpenSchedule() }
+                else { store.showScheduleSheet = true }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock.badge.checkmark")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(isRTL ? "تعديل الساعات" : "Schedule")
-                        .font(PPFont.bold(12.5))
-                }
-                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.12), in: Capsule())
-            }
-
-            // Quick Bookings Pill Button
-            Button {
-                withAnimation(.spring()) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    store.selectedHorizon = 1
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(isRTL ? "الحجوزات" : "Bookings")
-                        .font(PPFont.bold(13))
-                    Text("(\(store.todayBookingsCount))")
-                        .font(PPFont.bold(12))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: Capsule())
-                .shadow(color: Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.3), radius: 6, x: 0, y: 2)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            Color(UIColor.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color(UIColor.separator).opacity(0.35), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 14, x: 0, y: 4)
+                Label(isRTL ? "ساعات العمل" : "Operating hours", systemImage: "clock")
+                    .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.plain)
+            Button { store.selectedHorizon = 1 } label: {
+                Label((isRTL ? "الحجوزات" : "Bookings") + (store.bookingsLoaded ? " (\(store.todayBookingsCount))" : ""), systemImage: "calendar")
+                    .font(PPFont.bold(14)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color(UIColor.ppPrimary), in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain)
+        }.padding(8)
+            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16))
     }
 
     // MARK: - Empty Atelier State
@@ -1285,147 +1055,67 @@ public struct PPServiceAtelierCardView: View {
     private var isRTL: Bool { Language.isRTL() }
 
     public var body: some View {
-        Button {
-            onTapCard()
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                // Top Row: Image, Title, Price Badge, Menu
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onTapCard) {
                 HStack(alignment: .top, spacing: 12) {
-                    // Service Image Thumbnail
-                    ZStack {
+                    Group {
                         if !service.imageURL.isEmpty, let url = URL(string: service.imageURL) {
                             AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                case .failure, .empty:
-                                    fallbackImage
-                                @unknown default:
-                                    fallbackImage
-                                }
+                                if let image = phase.image { image.resizable().scaledToFill() }
+                                else { fallbackImage }
                             }
-                        } else {
-                            fallbackImage
+                        } else { fallbackImage }
+                    }
+                    .frame(width: 86, height: 86)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(service.title).font(PPFont.bold(18)).foregroundStyle(Color(UIColor.label))
+                        Text(service.descriptionText).font(PPFont.regular(13)).foregroundStyle(Color(UIColor.secondaryLabel))
+                            .lineLimit(3)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { metadata }
+                            VStack(alignment: .leading, spacing: 4) { metadata }
                         }
                     }
-                    .frame(width: 78, height: 78)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color(UIColor.separator).opacity(0.2), lineWidth: 0.8)
-                    )
-
-                    // Title & Description
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(service.title)
-                                .font(PPFont.bold(16))
-                                .foregroundColor(Color(UIColor.label))
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            // Interactive Price Pill (Tap to quick price!)
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                onTapQuickPrice()
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(String(format: "%.0f", service.price))
-                                        .font(PPFont.bold(15))
-                                    Text(service.currency)
-                                        .font(PPFont.medium(11))
-                                }
-                                .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: Capsule())
-                            }
-                        }
-
-                        if !service.descriptionText.isEmpty {
-                            Text(service.descriptionText)
-                                .font(PPFont.regular(12.5))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                                .lineLimit(2)
-                                .lineSpacing(2)
-                        }
-
-                        // Tags: Audience, Duration, Location
-                        HStack(spacing: 6) {
-                            // Audience Chip
-                            Text(service.audienceText)
-                                .font(PPFont.medium(11))
-                                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                            // Duration Chip
-                            HStack(spacing: 2) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 9))
-                                Text(service.durationText)
-                            }
-                            .font(PPFont.regular(11))
-                            .foregroundColor(Color(UIColor.secondaryLabel))
-
-                            Spacer()
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-
-                Divider()
-                    .background(Color(UIColor.separator).opacity(0.4))
-
-                // Bottom Controls Row: Availability Status & Direct Switch
-                HStack {
-                    // Availability Status Pill
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(service.isAvailable ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
-                            .frame(width: 7, height: 7)
-
-                        Text(service.isAvailable ? (isRTL ? "متاح للطلب الفوري" : "Live for Instant Booking") : (isRTL ? "متوقف مؤقتاً" : "Paused Temporarily"))
-                            .font(PPFont.medium(12))
-                            .foregroundColor(service.isAvailable ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(red: 0.96, green: 0.62, blue: 0.04))
-                    }
-
-                    Spacer()
-
-                    // Quick Edit Action Button
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onEdit()
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(Color(UIColor.secondaryLabel))
-                            .frame(width: 32, height: 32)
-                            .background(Color(UIColor.tertiarySystemGroupedBackground), in: Circle())
-                    }
-
-                    // Direct Toggle Switch
-                    Toggle("", isOn: Binding(
-                        get: { service.isAvailable },
-                        set: { _ in onToggleAvailability() }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(SwitchToggleStyle(tint: Color(red: 0.13, green: 0.77, blue: 0.36)))
-                }
+                    Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain)
+            HStack {
+                Label(service.isAvailable ? (isRTL ? "متاح" : "Available") : (isRTL ? "متوقف مؤقتاً" : "Paused"),
+                      systemImage: service.isAvailable ? "checkmark.circle.fill" : "pause.circle")
+                    .font(PPFont.medium(13))
+                    .foregroundStyle(service.isAvailable ? Color(UIColor.ppSuccess) : Color(UIColor.secondaryLabel))
+                Spacer(minLength: 4)
+                Toggle(isRTL ? "توفر الخدمة" : "Service availability", isOn: Binding(get: { service.isAvailable }, set: { _ in onToggleAvailability() }))
+                    .labelsHidden().tint(Color(UIColor.ppSuccess))
             }
-            .padding(14)
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(service.isAvailable ? Color.clear : Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.3), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
-        }
-        .buttonStyle(PlainButtonStyle())
+            Divider()
+            HStack(spacing: 8) {
+                Button(action: onTapQuickPrice) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isRTL ? "السعر" : "Price").font(PPFont.regular(11))
+                        Text(String(format: "%.2f %@", service.price, service.currency)).font(PPFont.bold(18)).monospacedDigit()
+                    }.foregroundStyle(Color(UIColor.ppPrimary))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.buttonStyle(.plain)
+                Button(action: onEdit) {
+                    Label(isRTL ? "تعديل" : "Edit", systemImage: "pencil")
+                        .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Color(UIColor.ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain)
+                Button(action: onTapCard) {
+                    Image(systemName: "chevron.forward").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(UIColor.secondaryLabel)).frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel(isRTL ? "التفاصيل" : "Details")
+            }
+        }.padding(14)
+            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder private var metadata: some View {
+        Label(service.audienceText, systemImage: "pawprint").font(PPFont.regular(12)).foregroundStyle(Color(UIColor.ppPrimary))
+        Label(service.durationText, systemImage: "clock").font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
     }
 
     private var fallbackImage: some View {
@@ -1840,7 +1530,7 @@ public struct PPServiceDetailDossierSheetView: View {
 
                             Spacer()
 
-                            Text(String(format: "%.0f %@", service.price, service.currency))
+                            Text(String(format: "%.2f %@", service.price, service.currency))
                                 .font(PPFont.bold(20))
                                 .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
                         }
@@ -1870,12 +1560,15 @@ public struct PPServiceDetailDossierSheetView: View {
                         }
                     }
                     .padding(16)
-                    .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
+                    Text(isRTL ? "بيانات الأداء غير متاحة حالياً" : "Verified performance data is unavailable")
+                        .font(PPFont.regular(13)).foregroundStyle(Color(UIColor.secondaryLabel))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     // Performance KPIs
-                    HStack(spacing: 12) {
+                    VStack(spacing: 8) {
                         VStack(spacing: 4) {
-                            Text("18")
+                            Text("—")
                                 .font(PPFont.bold(20))
                                 .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
                             Text(isRTL ? "حجز مكتمل" : "Completed")
@@ -1884,10 +1577,10 @@ public struct PPServiceDetailDossierSheetView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                         VStack(spacing: 4) {
-                            Text("4.9 ★")
+                            Text("—")
                                 .font(PPFont.bold(20))
                                 .foregroundColor(Color(red: 0.96, green: 0.62, blue: 0.04))
                             Text(isRTL ? "تقييم العملاء" : "Client Rating")
@@ -1896,10 +1589,10 @@ public struct PPServiceDetailDossierSheetView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                         VStack(spacing: 4) {
-                            Text("4,500 QAR")
+                            Text("—")
                                 .font(PPFont.bold(17))
                                 .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
                             Text(isRTL ? "إجمالي العائد" : "Total Revenue")
@@ -1908,11 +1601,11 @@ public struct PPServiceDetailDossierSheetView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
 
                     // Action Shortcuts
-                    HStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         Button {
                             onQuickPrice()
                         } label: {
@@ -1923,7 +1616,7 @@ public struct PPServiceDetailDossierSheetView: View {
                             .font(PPFont.bold(14))
                             .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 48)
+                            .frame(minHeight: 48)
                             .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
 
@@ -1937,7 +1630,7 @@ public struct PPServiceDetailDossierSheetView: View {
                             .font(PPFont.bold(14))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 48)
+                            .frame(minHeight: 48)
                             .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                     }

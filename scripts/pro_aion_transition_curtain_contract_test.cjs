@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const s = fs.readFileSync(path.join(__dirname, '../PurePetsPro/SceneDelegate.m'), 'utf8');
+const curtain = s.split('- (void)pp_showTransitionPrivacyCurtainWithStatusKey:(nullable NSString *)statusKey {')[1].split('- (void)pp_bringTransitionPrivacyCurtainToFrontIfVisible')[0];
+assert(curtain.includes('curtain.backgroundColor = [UIColor ppBackground]') && curtain.includes('curtain.opaque = YES') && curtain.includes('curtain.userInteractionEnabled = YES'));
+assert(curtain.includes('curtain.accessibilityViewIsModal = YES'));
+assert(!curtain.includes('UIBlurEffect') && !curtain.includes('curtain.alpha = 0.0'));
+assert(curtain.includes('PPProTransitionOrbitView'), 'Use one integrated branded indeterminate orbit');
+assert(!curtain.includes('UIActivityIndicatorView') && !curtain.includes('badge.layer'), 'Remove duplicate spinner and modal card');
+assert(curtain.includes('label.adjustsFontForContentSizeCategory = YES') && curtain.includes('label.numberOfLines = 0'));
+assert(curtain.includes('pp_localizedTransitionStatusTextForKey:statusKey'));
+assert(s.includes('UIAccessibilityReduceMotionStatusDidChangeNotification') && s.includes('UIAccessibilityIsReduceMotionEnabled()'));
+assert(s.includes('didMoveToWindow') && s.includes('removeAnimationForKey:@"pro.transition.orbit"'));
+console.log('PASS AION compact privacy curtain, adaptive motion and preserved privacy contract');

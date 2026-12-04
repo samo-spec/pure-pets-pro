@@ -240,6 +240,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var showDiscardAlert: Bool = false
     @State private var initialDraft: [String]?
     @State private var previewExpanded = false
+    @State private var selectedWorkbenchSection: WorkbenchSection = .listing
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Environment(\.colorScheme) private var colorScheme
@@ -389,45 +390,43 @@ public struct PPProviderMarketItemStudioScreen: View {
     // MARK: - Navigation Header Bar
 
     private var navigationHeaderBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button(action: {
-                if hasUnsavedEdits { showDiscardAlert = true } else { onDismiss() }
-            }) {
-                Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    .frame(width: 44, height: 44)
-                    .background(cardBackground, in: RoundedRectangle(cornerRadius: 15))
-                    .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(hairlineColor, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(Language.isRTL() ? "رجوع" : "Back"))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Language.isRTL() ? "استوديو السوق" : "MARKETPLACE STUDIO")
-                    .font(PPFont.medium(12, relativeTo: .caption))
-                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                Text(isEditing
-                     ? (Language.isRTL() ? "تعديل المنتج" : "Edit product")
-                     : (Language.isRTL() ? "إضافة منتج" : "Add product"))
-                    .font(PPFont.bold(22, relativeTo: .title2))
-                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(Language.isRTL() ? "الاكتمال" : "Completeness")
-                    .font(PPFont.medium(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
+                Button {
+                    if hasUnsavedEdits { showDiscardAlert = true } else { onDismiss() }
+                } label: {
+                    Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        .frame(width: 44, height: 44)
+                        .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(Language.isRTL() ? "رجوع" : "Back"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Language.isRTL() ? "استوديو السوق" : "Marketplace studio")
+                        .font(PPFont.medium(12, relativeTo: .caption))
+                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    Text(isEditing ? (Language.isRTL() ? "تعديل المنتج" : "Edit product") : (Language.isRTL() ? "إضافة منتج" : "Add product"))
+                        .font(PPFont.bold(23, relativeTo: .title2))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 4)
                 Text("\(Int(completionProgress * 100))%")
-                    .font(PPFont.bold(17, relativeTo: .headline))
-                    .foregroundStyle(primaryBrandPink)
+                    .font(PPFont.bold(20, relativeTo: .headline))
+                    .monospacedDigit()
+                    .foregroundStyle(primaryAccent)
+                    .accessibilityLabel(Text(Language.isRTL() ? "الاكتمال" : "Completeness"))
+                    .accessibilityValue(Text("\(Int(completionProgress * 100))%"))
             }
-            .accessibilityElement(children: .combine)
+            ProgressView(value: completionProgress)
+                .tint(primaryAccent)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(canvasBackground)
+        .background(cardBackground)
     }
 
     // MARK: - Phone Ergonomic Flow
@@ -459,6 +458,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     HStack(spacing: 8) {
                         ForEach(WorkbenchSection.allCases, id: \.self) { section in
                             Button {
+                                selectedWorkbenchSection = section
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                                     proxy.scrollTo(section, anchor: .top)
@@ -469,17 +469,20 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 } icon: {
                                     Image(systemName: section.symbol).font(.system(size: 14, weight: .medium))
                                 }
-                                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                                .foregroundStyle(selectedWorkbenchSection == section ? primaryAccent : Color(uiColor: .ppTextPrimary))
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 44)
-                                .background(cardBackground, in: RoundedRectangle(cornerRadius: 13))
+                                .background(selectedWorkbenchSection == section ? primaryAccent.opacity(0.10) : surfaceBackground, in: RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selectedWorkbenchSection == section ? .isSelected : [])
+                            .accessibilityHint(Text(Language.isRTL() ? "انتقل إلى هذا القسم" : "Jump to this section"))
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
+                .background(cardBackground)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let err = errorMessage { errorBanner(err) }
@@ -580,7 +583,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
         .padding(16)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(hairlineColor, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(hairlineColor.opacity(0.45), lineWidth: 0.5))
     }
 
     // MARK: - iPad Panoramic Cockpit
@@ -841,6 +844,34 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .background(primaryBrandPink.opacity(0.10), in: Capsule())
             }
 
+            if cloudImageURLs.isEmpty && localImages.isEmpty {
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "photo.badge.plus")
+                            .font(.system(size: 25, weight: .medium))
+                            .foregroundStyle(primaryAccent)
+                            .frame(width: 58, height: 58)
+                            .background(primaryAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Language.isRTL() ? "أضف غلاف المنتج" : "Add a product cover")
+                                .font(PPFont.bold(17, relativeTo: .headline))
+                                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                            Text(Language.isRTL() ? "اختر حتى ٥ صور" : "Choose up to five photos")
+                                .font(PPFont.regular(13, relativeTo: .footnote))
+                                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(primaryAccent)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 17))
+                }
+                .buttonStyle(.plain)
+            } else {
             // Photos Filmstrip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -864,7 +895,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                                     .font(PPFont.bold(11, relativeTo: .caption2))
                                     .foregroundStyle(primaryBrandPink)
                             }
-                            .frame(width: 96, height: 104)
+                            .frame(width: 112, height: 100)
                             .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -902,11 +933,12 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
                 .padding(.vertical, 2)
             }
+            }
         }
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     private func photoThumbnailCard(image: UIImage, isPrimary: Bool, onDelete: @escaping () -> Void) -> some View {
@@ -1071,7 +1103,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     // MARK: - 4. Description Workshop Deck
@@ -1197,7 +1229,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     private func quickPromptChip(title: String, snippet: String) -> some View {
@@ -1213,9 +1245,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .font(PPFont.bold(11, relativeTo: .caption2))
                 .foregroundStyle(primaryAccent)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(primaryAccent.opacity(0.08), in: Capsule())
-                .overlay(Capsule().strokeBorder(primaryAccent.opacity(0.25), lineWidth: 0.75))
+                .frame(minHeight: 44)
+                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11))
         }
     }
 
@@ -1368,7 +1399,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     private func pricingAddChip(label: String, delta: Double) -> some View {
@@ -1381,9 +1412,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .font(PPFont.bold(12, relativeTo: .caption))
                 .foregroundStyle(primaryAccent)
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(primaryAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(primaryAccent.opacity(0.20), lineWidth: 0.75))
+                .frame(minHeight: 44)
+                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
     }
 
@@ -1499,7 +1529,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     private func stockChip(label: String, delta: Int) -> some View {
@@ -1511,9 +1541,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .font(PPFont.bold(11.5, relativeTo: .caption2))
                 .foregroundStyle(primaryAccent)
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .background(primaryAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(primaryAccent.opacity(0.20), lineWidth: 0.75))
+                .frame(minHeight: 44)
+                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
     }
 
@@ -1555,8 +1584,9 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 Text(item.emoji)
                                     .font(.system(size: 22))
                                 Text(item.localizedTitle)
-                                    .font(PPFont.bold(11, relativeTo: .caption2))
-                                    .lineLimit(1)
+                                    .font(PPFont.medium(13, relativeTo: .caption))
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -1566,11 +1596,12 @@ public struct PPProviderMarketItemStudioScreen: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(isSelected ? primaryAccent : hairlineColor, lineWidth: isSelected ? 1.5 : 0.75)
+                                    .strokeBorder(isSelected ? primaryAccent : hairlineColor.opacity(0.40), lineWidth: isSelected ? 1.25 : 0.5)
                             )
                             .foregroundStyle(isSelected ? primaryAccent : Color(UIColor.label))
                         }
                         .buttonStyle(PlainButtonStyle())
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }
@@ -1578,7 +1609,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     // MARK: - 8. Variant Matrix Studio Gateway
@@ -1641,15 +1672,15 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
                 .foregroundStyle(primaryAccent)
                 .padding(.horizontal, 14)
-                .frame(height: 44)
-                .background(primaryAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(primaryAccent.opacity(0.25), lineWidth: 0.75))
+                .padding(.vertical, 10)
+                .frame(minHeight: 48)
+                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     // MARK: - 9. Marketplace Catalog Visibility & Status
@@ -1711,7 +1742,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         .padding(16)
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
     }
 
     // MARK: - Catalyst Action Dock
@@ -1742,45 +1773,45 @@ public struct PPProviderMarketItemStudioScreen: View {
                             .font(.system(size: 12, weight: .black))
                     }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(isFormValid ? Color.white : Color(uiColor: .ppTextSecondary))
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
                 .frame(minHeight: 52)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(
-                            isFormValid
-                                ? LinearGradient(colors: [primaryBrandPink, primaryBrandPink.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                : LinearGradient(colors: [Color.gray.opacity(0.5), Color.gray.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
-                )
+                .background(isFormValid ? primaryBrandPink : surfaceBackground, in: RoundedRectangle(cornerRadius: 15))
             }
             .disabled(!isFormValid || isSaving)
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 12)
         }
-        .background(surfaceBackground.opacity(0.94).background(.ultraThinMaterial))
+        .background(cardBackground)
     }
 
     // MARK: - Saving HUD Overlay
 
     private var savingHUDOverlay: some View {
         ZStack {
-            Color.black.opacity(0.40).ignoresSafeArea()
-
-            VStack(spacing: 12) {
+            Color.black.opacity(0.32).ignoresSafeArea()
+            HStack(spacing: 14) {
                 ProgressView()
-                    .scaleEffect(1.3)
-                    .tint(.white)
+                    .tint(primaryAccent)
+                    .frame(width: 46, height: 46)
+                    .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityHidden(true)
                 Text(savingStatusMessage.isEmpty
                      ? (Language.isRTL() ? "جارٍ نشر المنتج في السوق..." : "Publishing to catalog...")
-                     : savingStatusMessage
-                )
-                .font(PPFont.bold(14, relativeTo: .subheadline))
-                .foregroundStyle(.white)
+                     : savingStatusMessage)
+                    .font(PPFont.bold(17, relativeTo: .headline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
+            .padding(18)
+            .frame(maxWidth: 360)
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 22))
             .padding(24)
-            .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
         }
         .transition(.opacity)
     }
@@ -1810,23 +1841,23 @@ public struct PPProviderMarketItemStudioScreen: View {
     // MARK: - Section Header Reusable Primitive
 
     private func sectionHeader(title: String, subtitle: String, symbol: String) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(primaryAccent.opacity(0.12))
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(primaryAccent)
-            }
-            .frame(width: 32, height: 32)
-
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(primaryAccent)
+                .frame(width: 36, height: 36)
+                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(PPFont.bold(15, relativeTo: .headline))
-                    .foregroundStyle(Color(UIColor.label))
+                    .font(PPFont.bold(17, relativeTo: .headline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 Text(subtitle)
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
+                    .font(PPFont.regular(13, relativeTo: .footnote))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }

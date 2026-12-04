@@ -1,0 +1,12 @@
+const fs = require('node:fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync('PurePetsPro/AdminCore/Auth/PPProLoginSurfaceController.swift','utf8');
+const stage = source.slice(source.indexOf('private struct PPProAttentionStage: View'), source.indexOf('private struct PPProPriorityBeacon: View'));
+assert.match(stage, /signal\.id == "fulfillment"/);
+assert.match(stage, /fulfillmentStage/);
+const card = stage.slice(stage.indexOf('private var fulfillmentStage:'), stage.indexOf('// MARK: Context'));
+assert.match(card, /Button\(action: onFocus\)/);
+assert.match(card, /Button\(action: isAct \? onExecute : onWorkspace\)/);
+for(const token of ['signal.title','signal.subtitle','signal.badgeCount','actionTitle','isAccessibilitySize','isRTL','palette.surfaceElevated','PPProType.bold','PulseCommand_CountFormat']) assert.ok(card.includes(token), token);
+assert.doesNotMatch(card,/LinearGradient|RadialGradient|\.shadow\(/);
+assert.match(stage, /contextControl[\s\S]*actionControl/);
+console.log('Fulfillment card source contracts passed');

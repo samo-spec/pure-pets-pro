@@ -13,13 +13,6 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString * const kPPNotificationDeactivationReasonLogout;
 FOUNDATION_EXPORT NSString * const kPPNotificationDeactivationReasonAccountSwitch;
 
-typedef NS_ENUM(NSInteger, PPNotificationAudience) {
-    PPNotificationAudienceSpecificUsers = 0,
-    PPNotificationAudienceAllUsers,
-    PPNotificationAudienceAdmins,
-    PPNotificationAudienceEveryone
-};
-
 @interface PPNotificationsManager : NSObject
 
 + (instancetype)sharedManager;
@@ -42,57 +35,6 @@ typedef NS_ENUM(NSInteger, PPNotificationAudience) {
 
 // Check notification permissions
 - (void)checkNotificationPermissions:(void (^)(BOOL granted, BOOL provisional))completion;
-
-- (void)sendMessageToUser:(NSString *)receiverId
-                    title:(NSString *)title
-                     body:(NSString *)body;
-
-// Functions URL configuration (override is optional)
-+ (NSString *)functionsBaseURL;
-+ (void)setFunctionsBaseURLOverride:(nullable NSString *)baseURL;
-
-// Unified audience-based send API
-+ (void)sendNotificationWithTitle:(NSString *)title
-                             body:(NSString *)body
-                             data:(nullable NSDictionary *)data
-                         audience:(PPNotificationAudience)audience
-                          userIDs:(nullable NSArray<NSString *> *)userIDs
-                       completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-//=======================================================================================================================================//
-
-+ (void)sendToUser:(NSString *)uid
-             title:(NSString *)title
-              body:(NSString *)body
-              data:(NSDictionary *)data
-        completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-+ (void)sendToToken:(NSString *)token
-              title:(NSString *)title
-               body:(NSString *)body
-               data:(NSDictionary *)data
-         completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-+ (void)sendToUsers:(NSArray<NSString *> *)uids
-              title:(NSString *)title
-               body:(NSString *)body
-               data:(NSDictionary *)data
-         completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-+ (void)sendToAllUsersWithTitle:(NSString *)title
-                           body:(NSString *)body
-                           data:(NSDictionary *)data
-                     completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-+ (void)sendToAdminsWithTitle:(NSString *)title
-                         body:(NSString *)body
-                         data:(NSDictionary *)data
-                   completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
-
-+ (void)sendToAllWithTitle:(NSString *)title
-                      body:(NSString *)body
-                      data:(NSDictionary *)data
-                completion:(void (^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
 
 @end
 

@@ -70,7 +70,6 @@
 		F266EA3B2E5B2C490072C2C2 /* NotificationCell.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA3A2E5B2C490072C2C2 /* NotificationCell.m */; };
 		F266EA3E2E5B2C6A0072C2C2 /* NotificationsListViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA3D2E5B2C590072C2C2 /* NotificationsListViewController.m */; };
 		F266EA412E5B2C790072C2C2 /* NotificationDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA402E5B2C790072C2C2 /* NotificationDetailViewController.m */; };
-		F266EA442E5B2CA10072C2C2 /* NotificationComposerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA432E5B2C8A0072C2C2 /* NotificationComposerViewController.m */; };
 		F266EA472E5B2CAF0072C2C2 /* NotificationSettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA462E5B2CAF0072C2C2 /* NotificationSettingsViewController.m */; };
 		F266EA4A2E5B32340072C2C2 /* PPSymbolHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA492E5B32340072C2C2 /* PPSymbolHelper.m */; };
 		F266EA4D2E5B3D5F0072C2C2 /* UserManager+Refs.m in Sources */ = {isa = PBXBuildFile; fileRef = F266EA4C2E5B3D5F0072C2C2 /* UserManager+Refs.m */; };
@@ -452,8 +451,6 @@
 		F266EA3D2E5B2C590072C2C2 /* NotificationsListViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NotificationsListViewController.m; sourceTree = "<group>"; };
 		F266EA3F2E5B2C740072C2C2 /* NotificationDetailViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NotificationDetailViewController.h; sourceTree = "<group>"; };
 		F266EA402E5B2C790072C2C2 /* NotificationDetailViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NotificationDetailViewController.m; sourceTree = "<group>"; };
-		F266EA422E5B2C860072C2C2 /* NotificationComposerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NotificationComposerViewController.h; sourceTree = "<group>"; };
-		F266EA432E5B2C8A0072C2C2 /* NotificationComposerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NotificationComposerViewController.m; sourceTree = "<group>"; };
 		F266EA452E5B2CAB0072C2C2 /* NotificationSettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NotificationSettingsViewController.h; sourceTree = "<group>"; };
 		F266EA462E5B2CAF0072C2C2 /* NotificationSettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NotificationSettingsViewController.m; sourceTree = "<group>"; };
 		F266EA482E5B32120072C2C2 /* PPSymbolHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPSymbolHelper.h; sourceTree = "<group>"; };
@@ -1075,8 +1072,6 @@
 				F266EA502E5B582B0072C2C2 /* NotificationManager+Targets.m */,
 				F266EA452E5B2CAB0072C2C2 /* NotificationSettingsViewController.h */,
 				F266EA462E5B2CAF0072C2C2 /* NotificationSettingsViewController.m */,
-				F266EA422E5B2C860072C2C2 /* NotificationComposerViewController.h */,
-				F266EA432E5B2C8A0072C2C2 /* NotificationComposerViewController.m */,
 				F266EA3F2E5B2C740072C2C2 /* NotificationDetailViewController.h */,
 				F266EA402E5B2C790072C2C2 /* NotificationDetailViewController.m */,
 				F266EA3C2E5B2C540072C2C2 /* NotificationsListViewController.h */,
@@ -2302,7 +2297,6 @@
 				F2A1BB0B2E75205900B86BF9 /* PPImageCacheHelper.m in Sources */,
 				F28AE1482E5690E3007279F5 /* Language.m in Sources */,
 				F28A76602E68838500D40BCF /* PPParallax.m in Sources */,
-				F266EA442E5B2CA10072C2C2 /* NotificationComposerViewController.m in Sources */,
 				F22482452E57C8980018025A /* AdminCell.m in Sources */,
 				F27434E52E5E31CD0054C091 /* PPPickOptionCell.m in Sources */,
 				F266EA4A2E5B32340072C2C2 /* PPSymbolHelper.m in Sources */,

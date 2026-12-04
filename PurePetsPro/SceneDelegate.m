@@ -28,6 +28,98 @@ static BOOL _pp_adminLoginInProgress = NO;
 BOOL PPAdminLoginInProgress(void) { return _pp_adminLoginInProgress; }
 void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inProgress; }
 
+// AION — a single branded indeterminate activity mark.
+@interface PPProTransitionOrbitView : UIView
+@property (nonatomic, strong) CAShapeLayer *trackLayer;
+@property (nonatomic, strong) CAShapeLayer *arcLayer;
+@end
+
+@implementation PPProTransitionOrbitView
+- (instancetype)initWithFrame:(CGRect)frame {
+     self = [super initWithFrame:frame];
+     if (self) {
+          self.userInteractionEnabled = NO;
+          self.accessibilityElementsHidden = YES;
+          self.trackLayer = [CAShapeLayer layer];
+          self.arcLayer = [CAShapeLayer layer];
+          for (CAShapeLayer *ring in @[self.trackLayer, self.arcLayer]) {
+               ring.fillColor = UIColor.clearColor.CGColor;
+               ring.lineWidth = 3.0;
+               ring.lineCap = kCALineCapRound;
+               [self.layer addSublayer:ring];
+          }
+          self.arcLayer.strokeEnd = 0.29;
+          [self pp_updateOrbitColors];
+          UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AD_LOGO"]];
+          logo.translatesAutoresizingMaskIntoConstraints = NO;
+          logo.contentMode = UIViewContentModeScaleAspectFit;
+          [self addSubview:logo];
+          [NSLayoutConstraint activateConstraints:@[
+               [logo.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+               [logo.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+               [logo.widthAnchor constraintEqualToConstant:42.0],
+               [logo.heightAnchor constraintEqualToConstant:42.0],
+          ]];
+          [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pp_motionPreferenceChanged:) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+     }
+     return self;
+}
+
+- (void)dealloc {
+     [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)layoutSubviews {
+     [super layoutSubviews];
+     [CATransaction begin];
+     [CATransaction setDisableActions:YES];
+     for (CAShapeLayer *ring in @[self.trackLayer, self.arcLayer]) {
+          ring.frame = self.bounds;
+          ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(ring.bounds, 5.0, 5.0)].CGPath;
+     }
+     [CATransaction commit];
+}
+
+- (void)pp_updateOrbitColors {
+     UIColor *accent = [[UIColor ppPrimary] resolvedColorWithTraitCollection:self.traitCollection];
+     [CATransaction begin];
+     [CATransaction setDisableActions:YES];
+     self.trackLayer.strokeColor = [[[UIColor ppSurfaceBorder] resolvedColorWithTraitCollection:self.traitCollection] colorWithAlphaComponent:0.65].CGColor;
+     self.arcLayer.strokeColor = accent.CGColor;
+     [CATransaction commit];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+     [super traitCollectionDidChange:previousTraitCollection];
+     [self pp_updateOrbitColors];
+}
+
+- (void)didMoveToWindow {
+     [super didMoveToWindow];
+     [self pp_updateOrbitMotion];
+}
+
+- (void)pp_motionPreferenceChanged:(NSNotification *)notification {
+     (void)notification;
+     [self pp_updateOrbitMotion];
+}
+
+- (void)pp_updateOrbitMotion {
+     if (!self.window || UIAccessibilityIsReduceMotionEnabled()) {
+          [self.arcLayer removeAnimationForKey:@"pro.transition.orbit"];
+          return;
+     }
+     if ([self.arcLayer animationForKey:@"pro.transition.orbit"]) return;
+     CABasicAnimation *rotation = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+     rotation.fromValue = @0.0;
+     rotation.toValue = @(6.283185307179586);
+     rotation.duration = 1.25;
+     rotation.repeatCount = HUGE_VALF;
+     rotation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+     [self.arcLayer addAnimation:rotation forKey:@"pro.transition.orbit"];
+}
+@end
+
 @interface SceneDelegate ()
 @property (nonatomic) AppRoot currentRoot;
 @property (nonatomic) FIRAuthStateDidChangeListenerHandle authHandle;
@@ -1405,78 +1497,59 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           curtain.accessibilityIdentifier = @"pro.transition.privacyCurtain";
           curtain.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
-          // SOV11: solid privacy boundary, never reveal the outgoing identity underneath.
+          // AION: the outgoing identity stays completely concealed throughout the transition.
           curtain.backgroundColor = [UIColor ppBackground];
           curtain.opaque = YES;
 
-          UIView *badge = [[UIView alloc] init];
-          badge.translatesAutoresizingMaskIntoConstraints = NO;
-          badge.backgroundColor = [UIColor ppSurface];
-          badge.layer.cornerRadius = 26.0;
-          if (@available(iOS 13.0, *)) {
-               badge.layer.cornerCurve = kCACornerCurveContinuous;
-          }
-          badge.layer.borderWidth = 0.5;
-          badge.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-          badge.layer.shadowColor = [UIColor ppShadow].CGColor;
-          badge.layer.shadowOpacity = 0.07;
-          badge.layer.shadowRadius = 20.0;
-          badge.layer.shadowOffset = CGSizeMake(0.0, 10.0);
-
-          UIImageView *shield = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"lock.shield.fill"]];
-          shield.translatesAutoresizingMaskIntoConstraints = NO;
-          shield.tintColor = [UIColor ppPrimary];
-          shield.contentMode = UIViewContentModeScaleAspectFit;
-
-          UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-          spinner.translatesAutoresizingMaskIntoConstraints = NO;
-          spinner.color = [UIColor ppPrimary];
-          [spinner startAnimating];
+          PPProTransitionOrbitView *orbit = [[PPProTransitionOrbitView alloc] initWithFrame:CGRectZero];
+          orbit.translatesAutoresizingMaskIntoConstraints = NO;
 
           UILabel *label = [[UILabel alloc] init];
           label.translatesAutoresizingMaskIntoConstraints = NO;
-          label.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[Styling fontBold:24.0]];
+          label.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline] scaledFontForFont:[Styling fontBold:20.0]];
           label.adjustsFontForContentSizeCategory = YES;
           label.textColor = [UIColor ppTextPrimary];
           label.textAlignment = NSTextAlignmentCenter;
           label.numberOfLines = 0;
+          label.accessibilityTraits |= UIAccessibilityTraitUpdatesFrequently;
+          label.accessibilityIdentifier = @"pro.transition.status";
+          [label setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
 
-          UIImageView *brand = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AD_LOGO"]];
-          brand.translatesAutoresizingMaskIntoConstraints = NO;
-          brand.contentMode = UIViewContentModeScaleAspectFit;
-          brand.accessibilityElementsHidden = YES;
-          UIView *seal = [[UIView alloc] init];
-          seal.translatesAutoresizingMaskIntoConstraints = NO;
-          seal.backgroundColor = [UIColor ppSoftRose];
-          seal.layer.cornerRadius = 38.0;
-          seal.layer.masksToBounds = YES;
-          [seal addSubview:shield];
-          UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[brand, seal, label, spinner]];
+          UIImageView *lock = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"lock.shield"]];
+          lock.translatesAutoresizingMaskIntoConstraints = NO;
+          lock.tintColor = [UIColor ppPrimary];
+          lock.contentMode = UIViewContentModeScaleAspectFit;
+          lock.accessibilityElementsHidden = YES;
+
+          UIStackView *status = [[UIStackView alloc] initWithArrangedSubviews:@[lock, label]];
+          status.axis = UIContentSizeCategoryIsAccessibilityCategory(curtain.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+          status.alignment = UIStackViewAlignmentCenter;
+          status.spacing = 8.0;
+
+          UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[orbit, status]];
           stack.translatesAutoresizingMaskIntoConstraints = NO;
           stack.axis = UILayoutConstraintAxisVertical;
           stack.alignment = UIStackViewAlignmentCenter;
-          stack.spacing = 16.0;
-          [badge addSubview:stack];
-          [curtain addSubview:badge];
+          stack.spacing = 20.0;
+          [curtain addSubview:stack];
+          curtain.accessibilityElements = @[label];
 
+          UILayoutGuide *safe = curtain.safeAreaLayoutGuide;
+          NSLayoutConstraint *preferredWidth = [stack.widthAnchor constraintEqualToConstant:300.0];
+          preferredWidth.priority = UILayoutPriorityDefaultHigh;
           [NSLayoutConstraint activateConstraints:@[
-               [brand.widthAnchor constraintEqualToConstant:52.0],
-               [brand.heightAnchor constraintEqualToConstant:52.0],
-               [seal.widthAnchor constraintEqualToConstant:76.0],
-               [seal.heightAnchor constraintEqualToConstant:76.0],
-               [shield.centerXAnchor constraintEqualToAnchor:seal.centerXAnchor],
-               [shield.centerYAnchor constraintEqualToAnchor:seal.centerYAnchor],
-               [shield.widthAnchor constraintEqualToConstant:34.0],
-               [shield.heightAnchor constraintEqualToConstant:34.0],
-               [badge.centerXAnchor constraintEqualToAnchor:curtain.centerXAnchor],
-               [badge.centerYAnchor constraintEqualToAnchor:curtain.centerYAnchor],
-               [badge.leadingAnchor constraintGreaterThanOrEqualToAnchor:curtain.safeAreaLayoutGuide.leadingAnchor constant:24.0],
-               [badge.trailingAnchor constraintLessThanOrEqualToAnchor:curtain.safeAreaLayoutGuide.trailingAnchor constant:-24.0],
-               [badge.widthAnchor constraintLessThanOrEqualToConstant:360.0],
-               [stack.topAnchor constraintEqualToAnchor:badge.topAnchor constant:22.0],
-               [stack.bottomAnchor constraintEqualToAnchor:badge.bottomAnchor constant:-22.0],
-               [stack.leadingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:22.0],
-               [stack.trailingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:-22.0],
+               [orbit.widthAnchor constraintEqualToConstant:92.0],
+               [orbit.heightAnchor constraintEqualToConstant:92.0],
+               [lock.widthAnchor constraintEqualToConstant:18.0],
+               [lock.heightAnchor constraintEqualToConstant:18.0],
+               [status.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+               [stack.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+               [stack.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+               [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:20.0],
+               [stack.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-20.0],
+               [stack.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8.0],
+               [stack.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8.0],
+               preferredWidth,
           ]];
 
           self.pp_transitionPrivacyCurtain = curtain;

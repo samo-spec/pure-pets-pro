@@ -6,7 +6,6 @@
 //
 
 #import "NotificationManager.h"
-#import "PPNotificationsManager.h"
 #import "PPStaffAuth.h"
 
 #import "PPFirebaseCompat.h"
@@ -550,71 +549,6 @@
             if (completion) completion(error);
         });
     }];
-}
-
-- (void)sendToUser:(NSString *)uid
-             model:(NotificationModel *)model
-        completion:(void (^)(NSError * _Nullable))completion {
-    FIRCollectionReference *ref = [self inboxForUser:uid];
-    if (!ref) {
-        if (completion) completion([self.class pp_notificationErrorWithMessage:@"Unable to resolve inbox for user."]);
-        return;
-    }
-
-    NSMutableDictionary *payload = model.toDict.mutableCopy;
-    payload[@"isRead"] = @NO;
-    [[ref documentWithAutoID] setData:payload completion:completion];
-}
-
-- (void)sendBroadcast:(NotificationModel *)model completion:(void (^)(NSError * _Nullable))completion {
-    [[[self adminCollection] documentWithAutoID] setData:model.toDict completion:completion];
-}
-
-#pragma mark - Cloud function wrappers
-
-+ (void)sendToUserWithUID:(NSString *)uid
-                    title:(NSString *)title
-                     body:(NSString *)body
-                     data:(NSDictionary *)data
-               completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToUser:uid title:title body:body data:data completion:completion];
-}
-
-+ (void)sendToUserWithToken:(NSString *)token
-                      title:(NSString *)title
-                       body:(NSString *)body
-                       data:(NSDictionary *)data
-                 completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToToken:token title:title body:body data:data completion:completion];
-}
-
-+ (void)sendToUsersWithUIDs:(NSArray<NSString *> *)uids
-                      title:(NSString *)title
-                       body:(NSString *)body
-                       data:(NSDictionary *)data
-                 completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToUsers:uids title:title body:body data:data completion:completion];
-}
-
-+ (void)sendToAllUsersWithTitle:(NSString *)title
-                           body:(NSString *)body
-                           data:(NSDictionary *)data
-                     completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToAllUsersWithTitle:title body:body data:data completion:completion];
-}
-
-+ (void)sendToAdminsWithTitle:(NSString *)title
-                         body:(NSString *)body
-                         data:(NSDictionary *)data
-                   completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToAdminsWithTitle:title body:body data:data completion:completion];
-}
-
-+ (void)sendToAllWithTitle:(NSString *)title
-                      body:(NSString *)body
-                      data:(NSDictionary *)data
-                completion:(void (^)(NSDictionary *, NSError *))completion {
-    [PPNotificationsManager sendToAllWithTitle:title body:body data:data completion:completion];
 }
 
 + (NSError *)pp_notificationErrorWithMessage:(NSString *)message {

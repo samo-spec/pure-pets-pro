@@ -10,11 +10,6 @@
 #import <UIKit/UIKit.h>
 #import "NotificationManager.h"
 
-typedef NS_ENUM(NSInteger, PPAudience) {
-    PPAudienceAppUsers = 0,   // all registered app users
-    PPAudienceAllUsers = 1    // literally everyone (falls back to broadcast)
-};
-
 typedef NS_ENUM(NSInteger, PPProNotificationTargetKind) {
     PPProNotificationTargetKindUnknown = 0,
     PPProNotificationTargetKindCompanyDelivery,
@@ -27,17 +22,6 @@ typedef NS_ENUM(NSInteger, PPProNotificationTargetKind) {
 FOUNDATION_EXPORT NSString * _Nonnull const PPPartnerLifecycleRouteNotification;
 
 @interface NotificationManager (Targets)
-
-/// Send to a logical audience (app users vs all users)
-- (void)sendToAudience:(PPAudience)audience
-                 model:(NotificationModel *_Nullable)model
-            completion:(void(^_Nullable)(NSError * _Nullable error))completion;
-
-/// Send to users with any of the given roles (e.g. Moderator/Admin)
-/// Pass NSNumber-wrapped integers of your UserRole enum.
-- (void)sendToRoles:(NSArray<NSNumber * > *_Nullable)roles
-              model:(NotificationModel *_Nullable)model
-         completion:(void(^_Nullable)(NSError * _Nullable error))completion;
 
 + (NSDictionary * _Nullable)routingPayloadForNotificationModel:(NotificationModel *_Nullable)model;
 + (PPProNotificationTargetKind)targetKindForPayload:(NSDictionary * _Nullable)payload;

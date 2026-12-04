@@ -4511,18 +4511,148 @@ private struct PPProAttentionStage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            contextControl
-            actionControl
+        Group {
+            if signal.id == "fulfillment" {
+                fulfillmentStage
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    contextControl
+                    actionControl
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(stageBackground)
+                .overlay(stageBorder)
+            }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(stageBackground)
-        .overlay(stageBorder)
         .matchedGeometryEffect(
             id: reduceMotion ? "stage-static-\(signal.id)" : "signal-\(signal.id)",
             in: namespace
         )
+    }
+
+    // MARK: Fulfillment — compact dispatch ticket
+    // Presentation-only: keep the two original controls and their descriptor routing.
+    private var fulfillmentStage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onFocus) {
+                VStack(alignment: .leading, spacing: 7) {
+                    if isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 8) {
+                            fulfillmentIdentity
+                            fulfillmentCount
+                        }
+                    } else {
+                        HStack(alignment: .center, spacing: 12) {
+                            fulfillmentIdentity
+                            Spacer(minLength: 4)
+                            fulfillmentCount
+                        }
+                    }
+
+                    if !signal.subtitle.isEmpty {
+                        Text(signal.subtitle)
+                            .font(PPProType.regular(13, relativeTo: .body))
+                            .foregroundStyle(palette.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PPProCommandPressStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([signal.title, signal.subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityValue([eyebrow, signal.badgeCount > 0
+                ? String(format: localized("PulseCommand_CountFormat"), String(signal.badgeCount))
+                : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+
+            Rectangle()
+                .fill(palette.hairline.opacity(0.65))
+                .frame(height: 1)
+                .accessibilityHidden(true)
+
+            Button(action: isAct ? onExecute : onWorkspace) {
+                HStack(spacing: 10) {
+                    Text(actionTitle)
+                        .font(PPProType.bold(16, relativeTo: .headline))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Image(systemName: isRTL ? "arrow.left" : "arrow.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(isAct ? Color.white : palette.accentText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(isAct ? palette.accent : palette.accentSoft)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PPProCommandPressStyle())
+            .accessibilityLabel(actionTitle)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            palette.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(palette.hairline.opacity(0.7), lineWidth: 0.8)
+        }
+    }
+
+    private var fulfillmentIdentity: some View {
+        HStack(alignment: .center, spacing: 9) {
+            Image(systemName: signal.symbolName)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(palette.accentText)
+                .frame(width: 36, height: 36)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(eyebrow)
+                    .font(PPProType.medium(11, relativeTo: .caption))
+                    .foregroundStyle(isAct ? palette.accentText : palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(signal.title)
+                    .font(PPProType.bold(22, relativeTo: .title2))
+                    .foregroundStyle(palette.text)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder
+    private var fulfillmentCount: some View {
+        if signal.badgeCount > 0 {
+            HStack(spacing: 7) {
+                if !isAccessibilitySize {
+                    Capsule()
+                        .fill(isAct ? palette.accent : palette.hairline)
+                        .frame(width: 2, height: 27)
+                }
+                Text(signal.badgeCount > 99 ? "99+" : String(signal.badgeCount))
+                    .font(PPProType.bold(32, relativeTo: .title))
+                    .monospacedDigit()
+                    .foregroundStyle(isAct ? palette.accentText : palette.text)
+                    .fixedSize()
+            }
+            .accessibilityHidden(true)
+        }
     }
 
     // MARK: Context — opens focus

@@ -5161,3 +5161,13 @@
 "AccessGateway_chooseCountry" = "اختر الدولة";
 "AccessGateway_cityExample" = "أدخل اسم المدينة";
 "AccessGateway_reviewNote" = "يراجع فريق بيور بيتس طلبك قبل منح صلاحية التوصيل.";
+
+"AccessGateway_correctionInstructions" = "إجراء مطلوب: اقرأ رسالة المراجع، وحدّث طلبك ثم أعد إرساله.";
+"AccessGateway_reviewInProgress" = "يراجع فريقنا طلبك. لا يلزم اتخاذ إجراء الآن.";
+"AccessGateway_reviewerMessage" = "رسالة المراجع";
+"AccessGateway_respond" = "الرد على طلب المعلومات";
+"AccessGateway_resubmit" = "إعادة إرسال الطلب";
+
+"AccessGateway_responseTitle" = "ردّك";
+"AccessGateway_responsePlaceholder" = "اكتب ردك للمراجع (اختياري)";
+"AccessGateway_responsePrivacy" = "لا تدخل كلمات المرور أو أرقام الهوية أو بيانات الدفع.";

@@ -5132,3 +5132,13 @@
 "AccessGateway_chooseCountry" = "Choose a country";
 "AccessGateway_cityExample" = "Enter your city";
 "AccessGateway_reviewNote" = "Your request is reviewed by the Pure Pets team before delivery access is granted.";
+
+"AccessGateway_correctionInstructions" = "Action required: read the reviewer’s message, update your application and resubmit.";
+"AccessGateway_reviewInProgress" = "Our team is reviewing your application. No action is needed right now.";
+"AccessGateway_reviewerMessage" = "Reviewer’s message";
+"AccessGateway_respond" = "Respond to request";
+"AccessGateway_resubmit" = "Resubmit application";
+
+"AccessGateway_responseTitle" = "Your response";
+"AccessGateway_responsePlaceholder" = "Reply to the reviewer (optional)";
+"AccessGateway_responsePrivacy" = "Do not enter passwords, identity numbers or payment details.";

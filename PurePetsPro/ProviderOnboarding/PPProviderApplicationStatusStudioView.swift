@@ -12,6 +12,7 @@ import SwiftUI
 import UIKit
 import FirebaseAuth
 import FirebaseFunctions
+import CoreFoundation
 
 // MARK: - Review Milestone Token
 
@@ -1207,6 +1208,90 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
 }
 
 // Delivery workforce requests are separate from commercial provider subscriptions.
+// MARK: - Delivery access response contract
+private struct PPDeliveryAccessResponse {
+    struct Submission {
+        let country: String
+        let cities: [String]
+        let transport: String
+        let expectedRevision: Int?
+    }
+
+    let status: String
+    let revision: Int
+    let country: String
+    let cities: [String]
+    let transport: String
+    let reason: String
+
+    private static func invalid(_ code: Int) -> NSError {
+        NSError(domain: "AccessGateway", code: code)
+    }
+
+    // Firebase callable responses bridge through NSNumber, including wrapped
+    // protobuf integers. Booleans must never be accepted as revisions.
+    private static func positiveRevision(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.doubleValue
+        guard value.isFinite, value >= 1, value <= 9_007_199_254_740_991,
+              value.rounded(.towardZero) == value else { return nil }
+        return Int(exactly: value)
+    }
+
+    static func decode(_ data: Any, uid: String, submission: Submission?) throws -> Self? {
+        guard !uid.isEmpty, let payload = data as? [String: Any] else { throw invalid(1) }
+        let rows: [[String: Any]]
+        if submission != nil {
+            guard let row = payload["request"] as? [String: Any] else { throw invalid(2) }
+            rows = [row]
+        } else {
+            guard let values = payload["requests"] as? [[String: Any]],
+                  values.count <= 1 else { throw invalid(3) }
+            rows = values
+        }
+        guard let row = rows.first else { return nil }
+        guard row["uid"] as? String == uid,
+              let status = row["status"] as? String,
+              ["SUBMITTED", "UNDER_REVIEW", "INFORMATION_REQUIRED", "PROVISIONING", "ACTIVE", "REJECTED"].contains(status),
+              let revision = positiveRevision(row["revision"]),
+              let form = row["form"] as? [String: Any],
+              let country = form["country"] as? String, !country.isEmpty,
+              let city = form["city"] as? String,
+              !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, city.count <= 100,
+              let transport = form["transport"] as? String,
+              ["car", "motorcycle", "bicycle", "other"].contains(transport) else { throw invalid(4) }
+
+        // Read compatibility for older single-city records. Never infer
+        // successful multi-city writes from a missing or null coverage array.
+        let hasCoverage = form["cities"] != nil && !(form["cities"] is NSNull)
+        let cities: [String]
+        if hasCoverage {
+            guard let values = form["cities"] as? [String],
+                  (1...10).contains(values.count), values.first == city,
+                  values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 100 }),
+                  Set(values.map { $0.precomposedStringWithCompatibilityMapping.lowercased() }).count == values.count
+            else { throw invalid(5) }
+            cities = values
+        } else {
+            cities = [city]
+        }
+
+        if let submission {
+            guard hasCoverage, cities == submission.cities, country == submission.country,
+                  transport == submission.transport, status == "SUBMITTED"
+            else { throw invalid(6) }
+            if let expected = submission.expectedRevision {
+                guard expected < 9_007_199_254_740_991,
+                      revision == expected + 1 else { throw invalid(7) }
+            }
+        }
+        return Self(status: status, revision: revision, country: country, cities: cities,
+                    transport: transport, reason: row["reason"] as? String ?? "")
+    }
+}
+// MARK: - End delivery access response contract
+
 @MainActor
 private struct PPDeliveryAccessApplicationCard: View {
     let uid: String
@@ -1465,41 +1550,59 @@ private struct PPDeliveryAccessApplicationCard: View {
         busy = true; failed = false
         defer { busy = false }
         do {
+            // Snapshot the submitted fields before suspension so the returned
+            // projection is compared with the actual command, not later edits.
+            let expectedSubmission: PPDeliveryAccessResponse.Submission?
             let result: HTTPSCallableResult
             if submit {
-                var submission: [String: Any] = ["country": country, "city": cities.first ?? "", "cities": cities, "transport": transport]
+                let correctionRevision: Int?
                 if status == "INFORMATION_REQUIRED" {
                     guard let revision else { throw NSError(domain: "AccessGateway", code: 7) }
+                    correctionRevision = revision
+                } else {
+                    correctionRevision = nil
+                }
+                let command = PPDeliveryAccessResponse.Submission(
+                    country: country, cities: cities, transport: transport,
+                    expectedRevision: correctionRevision
+                )
+                expectedSubmission = command
+                var submission: [String: Any] = ["country": command.country, "city": command.cities.first ?? "", "cities": command.cities, "transport": command.transport]
+                if let revision = correctionRevision {
                     submission["expectedRevision"] = revision
                     submission["responseNote"] = responseNote
                 }
                 result = try await functions.httpsCallable("submitDeliveryAccessRequest").call(submission)
+            } else {
+                expectedSubmission = nil
+                result = try await functions.httpsCallable("getMyAccessRequests").call([String: Any]())
             }
-            else { result = try await functions.httpsCallable("getMyAccessRequests").call([String: Any]()) }
             guard !Task.isCancelled, session.activeUID == uid, session.sessionGeneration == generation, session.currentUser()?.uid == uid else { return }
-            guard let payload = result.data as? [String: Any] else { throw NSError(domain: "AccessGateway", code: 1) }
-            let rows: [[String: Any]]
-            if submit { guard let row = payload["request"] as? [String: Any] else { throw NSError(domain: "AccessGateway", code: 2) }; rows = [row] }
-            else { guard let values = payload["requests"] as? [[String: Any]], values.count <= 1 else { throw NSError(domain: "AccessGateway", code: 3) }; rows = values }
-            if let row = rows.first {
-                guard row["uid"] as? String == uid, let current = row["status"] as? String, let nextRevision = row["revision"] as? Int, nextRevision > 0, ["SUBMITTED","UNDER_REVIEW","INFORMATION_REQUIRED","PROVISIONING","ACTIVE","REJECTED"].contains(current), let form = row["form"] as? [String: Any], let c = form["country"] as? String, let town = form["city"] as? String, let mode = form["transport"] as? String, ["car","motorcycle","bicycle","other"].contains(mode) else { throw NSError(domain: "AccessGateway", code: 4) }
-                let coverage: [String]
-                if let raw = form["cities"] {
-                    guard let values = raw as? [String], (1...10).contains(values.count), values.first == town,
-                          values.allSatisfy({ !$0.isEmpty && $0.count <= 100 }) else { throw NSError(domain: "AccessGateway", code: 5) }
-                    coverage = values
-                } else { coverage = [town] }
-                if submit {
-                    guard form["cities"] != nil, coverage == cities, c == country, mode == transport else {
-                        throw NSError(domain: "AccessGateway", code: 6)
-                    }
-                }
-                if revision != nextRevision { responseNote = "" }
-                revision = nextRevision
-                status = current; reason = row["reason"] as? String ?? ""; country = c; cities = coverage; transport = mode
-            } else { status = nil; reason = ""; revision = nil; responseNote = "" }
+            if let row = try PPDeliveryAccessResponse.decode(result.data, uid: uid, submission: expectedSubmission) {
+                if revision != row.revision { responseNote = "" }
+                revision = row.revision
+                status = row.status
+                reason = row.reason
+                country = row.country
+                cities = row.cities
+                transport = row.transport
+            } else {
+                status = nil; reason = ""; revision = nil; responseNote = ""
+            }
             loaded = true; if submit { showForm = false }
-        } catch { guard !Task.isCancelled, session.activeUID == uid, session.sessionGeneration == generation else { return }; failed = true; loaded = false }
+        } catch {
+            guard !Task.isCancelled, session.activeUID == uid,
+                  session.sessionGeneration == generation, session.currentUser()?.uid == uid else { return }
+            let failure = error as NSError
+            // Diagnostic category only: never log identities, phone numbers,
+            // reviewer notes, application payloads, or authentication tokens.
+            NSLog("[ProAccess] %@ failed (%@:%ld)",
+                  submit ? "submit" : "status",
+                  failure.domain == "AccessGateway" ? "response-contract" : "callable",
+                  failure.code)
+            failed = true
+            loaded = false
+        }
     }
 }
 

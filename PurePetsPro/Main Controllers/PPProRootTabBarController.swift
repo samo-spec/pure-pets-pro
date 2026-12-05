@@ -1,16 +1,15 @@
 import UIKit
 import SwiftUI
 
-// MARK: - AION Pro operational dock
-// The four native tabs remain the sole navigation owner. The artwork is an
-// independent visual system: outline tools become solid, cut-out semi-square
-// markers at selection. No overlay, duplicate controls or private UIKit views.
+// MARK: - Pro root navigation artwork
+// UITabBarController remains the only navigation owner. Its native bar is a
+// safe-area/visibility host; PPProCustomDockView owns the visible interaction.
 
 @MainActor
-private enum PPProDockArt {
+private enum PPProDockArt: Int, CaseIterable {
     case pulse, menu, inbox, more
 
-    private var symbol: String {
+    var symbol: String {
         switch self {
         case .pulse: return "waveform.path.ecg"
         case .menu: return "square.grid.2x2"
@@ -20,38 +19,9 @@ private enum PPProDockArt {
     }
 
     static func item(_ lane: PPProDockArt, title: String) -> UITabBarItem {
-        let item = UITabBarItem(title: title, image: lane.artwork(selected: false),
-                                selectedImage: lane.artwork(selected: true))
+        let item = UITabBarItem(title: title, image: nil, tag: lane.rawValue)
         item.accessibilityLabel = title
         return item
-    }
-
-    private func artwork(selected: Bool) -> UIImage? {
-        // Both states share optical bounds so selection never shifts the glyph
-        // or badge. Template alpha lets UIKit resolve the active appearance.
-        let configuration = UIImage.SymbolConfiguration(pointSize: 19, weight: selected ? .semibold : .medium)
-        guard let glyph = UIImage(systemName: symbol, withConfiguration: configuration) else { return nil }
-        let size = CGSize(width: 30, height: 28)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            let maxWidth: CGFloat = selected ? 20 : 24
-            let maxHeight: CGFloat = selected ? 18 : 23
-            let scale = min(maxWidth / glyph.size.width, maxHeight / glyph.size.height, 1)
-            let glyphSize = CGSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
-            let glyphRect = CGRect(x: (size.width - glyphSize.width) / 2,
-                                   y: (size.height - glyphSize.height) / 2,
-                                   width: glyphSize.width, height: glyphSize.height)
-            let mask = glyph.withTintColor(.white, renderingMode: .alwaysOriginal)
-            if selected {
-                UIColor.white.setFill()
-                UIBezierPath(roundedRect: CGRect(x: 1, y: 1, width: 28, height: 26), cornerRadius: 8).fill()
-                mask.draw(in: glyphRect, blendMode: .destinationOut, alpha: 1)
-            } else {
-                mask.draw(in: glyphRect)
-            }
-        }
-        return image.withRenderingMode(.alwaysTemplate)
     }
 }
 
@@ -68,6 +38,8 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     private var menuBadgeCount: Int = 0
     private var notificationBadgeCount: Int = 0
     private var tabTransition: PPProTabTransitionAnimator?
+    @nonobjc private var customDock: PPProCustomDockView?
+    @nonobjc private var lastDockSelectedIndex: Int?
 
     // MARK: Lifecycle
 
@@ -76,6 +48,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         delegate = self
         configureAppearance()
         buildTabs()
+        installCustomDock()
         observeLanguageChanges()
         NotificationCenter.default.addObserver(self, selector: #selector(dockTypeSizeChanged),
                                                name: UIContentSizeCategory.didChangeNotification, object: nil)
@@ -102,6 +75,54 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         super.viewWillTransition(to: size, with: coordinator)
     }
 
+    public override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard !tabBar.isHidden else { return }
+
+        // Do not fight UIKit's hide animation for a pushed destination that
+        // explicitly owns a hidden bottom bar.
+        if !selectedDestinationHidesDock {
+            enforceBottomDockSafeArea()
+        }
+        guard let customDock else { return }
+        tabBar.bringSubviewToFront(customDock)
+        tabBar.accessibilityElements = customDock.accessibilityControls
+        syncDockSelection(animated: false)
+        customDock.setNeedsLayout()
+    }
+
+    private var selectedDestinationHidesDock: Bool {
+        let topController = (selectedViewController as? UINavigationController)?.topViewController
+            ?? selectedViewController
+        return topController?.hidesBottomBarWhenPushed ?? false
+    }
+
+    private func enforceBottomDockSafeArea() {
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              let window = view.window else { return }
+        let safeBottom = window.safeAreaInsets.bottom
+        let scaledDockLabelFont = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: Styling.fontMedium(10),
+            compatibleWith: traitCollection
+        )
+        let minimumDockContentHeight = max(48, ceil(24 + scaledDockLabelFont.pointSize + 6))
+        let desiredHeight = minimumDockContentHeight + safeBottom
+        let current = tabBar.frame
+        let targetHeight = desiredHeight
+        let targetFrame = CGRect(
+            x: 0,
+            y: view.bounds.height - targetHeight,
+            width: view.bounds.width,
+            height: targetHeight
+        )
+        guard abs(current.minX - targetFrame.minX) > 0.5 ||
+              abs(current.minY - targetFrame.minY) > 0.5 ||
+              abs(current.width - targetFrame.width) > 0.5 ||
+              abs(current.height - targetFrame.height) > 0.5 else { return }
+        tabBar.frame = targetFrame
+        tabBar.setNeedsLayout()
+    }
+
     @objc private func finishTabTransition() {
         tabTransition?.finishImmediately()
     }
@@ -109,51 +130,105 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     // MARK: Appearance
 
     private func configureAppearance() {
-        let tintColor = UIColor.ppAccentText
-        let unselected = UIColor.ppTextSecondary
         let metrics = UIFontMetrics(forTextStyle: .caption2)
-        let normalAttrs: [NSAttributedString.Key: Any] = [
-            .font: metrics.scaledFont(for: Styling.fontMedium(11), maximumPointSize: 14, compatibleWith: traitCollection),
-            .foregroundColor: unselected
+        let hiddenTitleAttributes: [NSAttributedString.Key: Any] = [
+            .font: metrics.scaledFont(for: Styling.fontMedium(10), maximumPointSize: 10, compatibleWith: traitCollection),
+            .foregroundColor: UIColor.clear
         ]
-        let selectedAttrs: [NSAttributedString.Key: Any] = [
-            .font: metrics.scaledFont(for: Styling.fontBold(11), maximumPointSize: 14, compatibleWith: traitCollection),
-            .foregroundColor: tintColor
+        let hiddenBadgeAttributes: [NSAttributedString.Key: Any] = [
+            .font: Styling.fontBold(10),
+            .foregroundColor: UIColor.clear
         ]
-        let badgeAttrs: [NSAttributedString.Key: Any] = [
-            .font: Styling.fontBold(10), .foregroundColor: UIColor.white
-        ]
+
+        // The native bar stays in place for UITabBarController's safe-area,
+        // selection and hidesBottomBarWhenPushed contracts. Only its artwork
+        // is suppressed; the custom dock is rendered above it.
         let appearance = UITabBarAppearance()
-        if #available(iOS 26.0, *) {
-            // Preserve the platform-owned floating bar, safe areas and system
-            // contrast/transparency adaptation on the newer OS.
-            appearance.configureWithDefaultBackground()
-            tabBar.isTranslucent = true
-        } else {
-            appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = .ppSurfaceElevated
-            appearance.shadowColor = .ppSeparator
-            tabBar.isTranslucent = false
-        }
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .ppBackground
+        appearance.shadowColor = UIColor.ppSeparator.withAlphaComponent(0.28)
+
         for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
                        appearance.compactInlineLayoutAppearance] {
-            layout.normal.titleTextAttributes = normalAttrs
-            layout.normal.iconColor = unselected
-            layout.selected.titleTextAttributes = selectedAttrs
-            layout.selected.iconColor = tintColor
+            layout.normal.titleTextAttributes = hiddenTitleAttributes
+            layout.normal.iconColor = .clear
+            layout.selected.titleTextAttributes = hiddenTitleAttributes
+            layout.selected.iconColor = .clear
             for state in [layout.normal, layout.selected] {
-                state.badgeBackgroundColor = .ppPrimary
-                state.badgeTextAttributes = badgeAttrs
+                state.badgeBackgroundColor = .clear
+                state.badgeTextAttributes = hiddenBadgeAttributes
             }
         }
+
         tabBar.standardAppearance = appearance
         tabBar.scrollEdgeAppearance = appearance
-        tabBar.tintColor = tintColor
-        tabBar.unselectedItemTintColor = unselected
+        tabBar.tintColor = .clear
+        tabBar.unselectedItemTintColor = .clear
+        tabBar.isTranslucent = false
+        tabBar.backgroundColor = .ppBackground
+        tabBar.clipsToBounds = false
+        tabBar.layer.masksToBounds = false
     }
 
     @objc private func dockTypeSizeChanged() {
         configureAppearance()
+        customDock?.setNeedsLayout()
+        view.setNeedsLayout()
+    }
+
+    private func installCustomDock() {
+        guard customDock == nil else { return }
+        let dock = PPProCustomDockView()
+        dock.translatesAutoresizingMaskIntoConstraints = false
+        dock.onSelectIndex = { [weak self] index in
+            self?.selectDockItem(at: index)
+        }
+        tabBar.addSubview(dock)
+        NSLayoutConstraint.activate([
+            dock.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor),
+            dock.trailingAnchor.constraint(equalTo: tabBar.trailingAnchor),
+            dock.topAnchor.constraint(equalTo: tabBar.topAnchor),
+            dock.bottomAnchor.constraint(equalTo: tabBar.bottomAnchor)
+        ])
+        customDock = dock
+        refreshDockContent()
+        tabBar.accessibilityElements = dock.accessibilityControls
+    }
+
+    private func refreshDockContent() {
+        guard let controllers = viewControllers, controllers.count >= 4 else { return }
+        let titles = controllers.prefix(4).map { $0.tabBarItem.title ?? "" }
+        let symbols = PPProDockArt.allCases.map { $0.symbol }
+        customDock?.configure(titles: titles, symbols: symbols, isRTL: Language.isRTL())
+        tabBar.accessibilityElements = customDock?.accessibilityControls
+        lastDockSelectedIndex = nil
+        syncDockSelection(animated: false)
+        refreshDockBadges()
+    }
+
+    private func syncDockSelection(animated: Bool) {
+        guard lastDockSelectedIndex != selectedIndex else { return }
+        lastDockSelectedIndex = selectedIndex
+        customDock?.setSelectedIndex(selectedIndex, animated: animated)
+    }
+
+    private func refreshDockBadges() {
+        guard let controllers = viewControllers else { return }
+        for (index, controller) in controllers.prefix(4).enumerated() {
+            customDock?.setBadgeValue(controller.tabBarItem.badgeValue, for: index)
+        }
+    }
+
+    private func selectDockItem(at index: Int) {
+        guard let controllers = viewControllers,
+              controllers.indices.contains(index),
+              tabBarController(self, shouldSelect: controllers[index]) else { return }
+        guard selectedIndex != index else {
+            customDock?.setSelectedIndex(selectedIndex, animated: false)
+            return
+        }
+        selectedIndex = index
+        syncDockSelection(animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     // MARK: Tabs
@@ -293,6 +368,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         // Titles on hosted VCs also need refresh for nav bar visible title
         (menuHostNav?.viewControllers.first as? UIViewController)?.title = menuTitle
         (moreHostNav?.viewControllers.first as? UIViewController)?.title = moreTitle
+        refreshDockContent()
         applyBadges()
     }
 
@@ -333,6 +409,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             } else {
                 notifItem!.badgeValue = nil
             }
+            self.refreshDockBadges()
         }
     }
 
@@ -348,6 +425,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             } else {
                 item?.badgeValue = nil
             }
+            self.refreshDockBadges()
         }
     }
 
@@ -363,6 +441,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             } else {
                 item?.badgeValue = nil
             }
+            self.refreshDockBadges()
         }
     }
 
@@ -378,6 +457,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
             } else {
                 item?.badgeValue = nil
             }
+            self.refreshDockBadges()
         }
     }
 
@@ -507,8 +587,348 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     }
 
     public func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-        // Pop to root when re-selecting the same tab (UITabBarController standard)
-        // UIKit already handles this for the selected nav, but we ensure haptics.
+        // Programmatic route selection and custom dock taps both converge here
+        // or through viewDidLayoutSubviews; UIKit remains the state owner.
+        syncDockSelection(animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+}
+
+
+// MARK: - Custom Pro bottom dock
+
+@MainActor
+private final class PPProCustomDockView: UIView {
+    private let shadowShell = UIView()
+    private let materialSurface = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let itemsStack = UIStackView()
+    private var buttons: [PPProDockItemControl] = []
+
+    var onSelectIndex: ((Int) -> Void)?
+    var accessibilityControls: [Any] { buttons }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        layer.masksToBounds = false
+
+        shadowShell.backgroundColor = .clear
+        shadowShell.layer.cornerRadius = 24
+        shadowShell.layer.cornerCurve = .continuous
+        shadowShell.layer.shadowColor = UIColor.ppShadow.cgColor
+        shadowShell.layer.shadowOpacity = 0.16
+        shadowShell.layer.shadowRadius = 12
+        shadowShell.layer.shadowOffset = CGSize(width: 0, height: 4)
+        addSubview(shadowShell)
+
+        materialSurface.layer.cornerRadius = 24
+        materialSurface.layer.cornerCurve = .continuous
+        materialSurface.clipsToBounds = true
+        materialSurface.layer.borderWidth = 1
+        materialSurface.layer.borderColor = UIColor.ppSeparator.withAlphaComponent(0.78).cgColor
+        materialSurface.contentView.backgroundColor = UIColor.ppSurfaceElevated.withAlphaComponent(0.78)
+        shadowShell.addSubview(materialSurface)
+
+        itemsStack.axis = .horizontal
+        itemsStack.alignment = .fill
+        itemsStack.distribution = .fillEqually
+        itemsStack.spacing = 2
+        itemsStack.translatesAutoresizingMaskIntoConstraints = false
+        materialSurface.contentView.addSubview(itemsStack)
+        NSLayoutConstraint.activate([
+            itemsStack.leadingAnchor.constraint(equalTo: materialSurface.contentView.leadingAnchor, constant: 5),
+            itemsStack.trailingAnchor.constraint(equalTo: materialSurface.contentView.trailingAnchor, constant: -5),
+            itemsStack.topAnchor.constraint(equalTo: materialSurface.contentView.topAnchor),
+            itemsStack.bottomAnchor.constraint(equalTo: materialSurface.contentView.bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(titles: [String], symbols: [String], isRTL: Bool) {
+        guard titles.count == symbols.count else { return }
+        for arranged in itemsStack.arrangedSubviews {
+            itemsStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+
+        buttons.removeAll(keepingCapacity: true)
+        for (index, pair) in zip(titles, symbols).enumerated() {
+            let button = PPProDockItemControl(index: index, title: pair.0, symbol: pair.1)
+            button.addTarget(self, action: #selector(didTapItem(_:)), for: .touchUpInside)
+            buttons.append(button)
+            itemsStack.addArrangedSubview(button)
+        }
+
+        let direction: UISemanticContentAttribute = isRTL ? .forceRightToLeft : .forceLeftToRight
+        semanticContentAttribute = direction
+        itemsStack.semanticContentAttribute = direction
+        accessibilityElements = buttons
+        setNeedsLayout()
+    }
+
+    func setSelectedIndex(_ index: Int, animated: Bool) {
+        for (buttonIndex, button) in buttons.enumerated() {
+            button.setDockSelected(buttonIndex == index, animated: animated)
+        }
+    }
+
+    func setBadgeValue(_ value: String?, for index: Int) {
+        guard buttons.indices.contains(index) else { return }
+        buttons[index].setBadgeValue(value)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        // UITabBarController extends its bar through the home-indicator region.
+        // The capsule ends at the safe-area boundary; the native bar's semantic
+        // background continues beneath the home indicator.
+        let bottomInset = min(bounds.height, window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom)
+        let contentBottom = max(0, bounds.height - bottomInset)
+        let compact = contentBottom < 44
+        let surfaceHeight = max(44, contentBottom - 2)
+        let horizontalInset: CGFloat = bounds.width >= 700 ? 24 : 12
+        let surfaceWidth = min(620, max(0, bounds.width - horizontalInset * 2))
+        let surfaceX = (bounds.width - surfaceWidth) / 2
+        let surfaceY = max(0, contentBottom - surfaceHeight - 1)
+
+        shadowShell.frame = CGRect(x: surfaceX, y: surfaceY, width: surfaceWidth, height: surfaceHeight)
+        materialSurface.frame = shadowShell.bounds
+        buttons.forEach { $0.setCompact(compact) }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        shadowShell.layer.shadowColor = UIColor.ppShadow.cgColor
+        materialSurface.layer.borderColor = UIColor.ppSeparator.withAlphaComponent(0.78).cgColor
+        materialSurface.contentView.backgroundColor = UIColor.ppSurfaceElevated.withAlphaComponent(0.78)
+    }
+
+    @objc private func didTapItem(_ sender: PPProDockItemControl) {
+        onSelectIndex?(sender.index)
+    }
+}
+
+@MainActor
+private final class PPProDockItemControl: UIControl {
+    let index: Int
+    private var title: String
+    private let symbol: String
+    private let selectedSurface = UIView()
+    private let contentStack = UIStackView()
+    private let iconPlate = UIView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let badgePill = UIView()
+    private let badgeLabel = UILabel()
+    private var iconWidth: NSLayoutConstraint!
+    private var iconHeight: NSLayoutConstraint!
+    private var compact = false
+
+    override init(frame: CGRect) {
+        index = 0
+        title = ""
+        symbol = "circle"
+        super.init(frame: frame)
+        configureControl()
+    }
+
+    init(index: Int, title: String, symbol: String) {
+        self.index = index
+        self.title = title
+        self.symbol = symbol
+        super.init(frame: .zero)
+        configureControl()
+        updateTitle(title)
+        applyDockSelection(false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureControl() {
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        layer.cornerCurve = .continuous
+
+        selectedSurface.backgroundColor = UIColor.ppPrimaryShiner
+        selectedSurface.layer.cornerRadius = 16
+        selectedSurface.layer.cornerCurve = .continuous
+        selectedSurface.isUserInteractionEnabled = false
+        selectedSurface.alpha = 0
+        selectedSurface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(selectedSurface)
+
+        iconPlate.backgroundColor = .clear
+        iconPlate.layer.cornerRadius = 8
+        iconPlate.layer.cornerCurve = .continuous
+        iconPlate.translatesAutoresizingMaskIntoConstraints = false
+        iconPlate.addSubview(iconView)
+
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconWidth = iconView.widthAnchor.constraint(equalToConstant: 18)
+        iconHeight = iconView.heightAnchor.constraint(equalToConstant: 18)
+        NSLayoutConstraint.activate([
+            iconPlate.widthAnchor.constraint(equalToConstant: 24),
+            iconPlate.heightAnchor.constraint(equalToConstant: 24),
+            iconView.centerXAnchor.constraint(equalTo: iconPlate.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconPlate.centerYAnchor),
+            iconWidth,
+            iconHeight
+        ])
+
+        contentStack.axis = .vertical
+        contentStack.alignment = .center
+        contentStack.distribution = .fill
+        contentStack.spacing = 1
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(iconPlate)
+
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 1
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.72
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        contentStack.addArrangedSubview(titleLabel)
+        addSubview(contentStack)
+
+        badgePill.backgroundColor = UIColor.ppPrimary
+        badgePill.layer.cornerRadius = 7.5
+        badgePill.clipsToBounds = true
+        badgePill.isHidden = true
+        badgePill.translatesAutoresizingMaskIntoConstraints = false
+        badgePill.addSubview(badgeLabel)
+        badgeLabel.font = Styling.fontBold(9)
+        badgeLabel.textColor = .white
+        badgeLabel.textAlignment = .center
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(badgePill)
+        NSLayoutConstraint.activate([
+            selectedSurface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            selectedSurface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            selectedSurface.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            selectedSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+
+            contentStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            contentStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            badgePill.heightAnchor.constraint(equalToConstant: 15),
+            badgePill.widthAnchor.constraint(greaterThanOrEqualToConstant: 15),
+            badgePill.topAnchor.constraint(equalTo: iconPlate.topAnchor, constant: -3),
+            badgePill.trailingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: 7),
+
+            badgeLabel.leadingAnchor.constraint(equalTo: badgePill.leadingAnchor, constant: 4),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgePill.trailingAnchor, constant: -4),
+            badgeLabel.topAnchor.constraint(equalTo: badgePill.topAnchor),
+            badgeLabel.bottomAnchor.constraint(equalTo: badgePill.bottomAnchor)
+        ])
+        applyDockSelection(false)
+    }
+
+    func updateTitle(_ value: String) {
+        title = value
+        titleLabel.text = value
+        accessibilityLabel = value
+        accessibilityIdentifier = "pro.rootTab.\(index)"
+        applyTypography()
+    }
+
+    func setBadgeValue(_ value: String?) {
+        let normalized = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        badgeLabel.text = normalized
+        badgePill.isHidden = normalized?.isEmpty != false
+        accessibilityValue = normalized
+    }
+
+    func setCompact(_ value: Bool) {
+        guard compact != value else { return }
+        compact = value
+        titleLabel.isHidden = value
+        iconWidth.constant = value ? 20 : 18
+        iconHeight.constant = value ? 20 : 18
+        contentStack.spacing = value ? 0 : 1
+        setNeedsLayout()
+    }
+
+    func setDockSelected(_ selected: Bool, animated: Bool) {
+        guard isSelected != selected else { return }
+        isSelected = selected
+        accessibilityTraits = selected ? [.button, .selected] : .button
+        applyDockSelection(selected, animated: animated)
+    }
+
+    private func applyTypography() {
+        let baseFont = isSelected ? Styling.fontBold(10) : Styling.fontMedium(10)
+        titleLabel.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: baseFont,
+            compatibleWith: traitCollection
+        )
+    }
+
+    private func applyDockSelection(_ selected: Bool, animated: Bool = false) {
+        let changes = {
+            self.selectedSurface.alpha = selected ? 1 : 0
+            self.iconPlate.backgroundColor = selected ? UIColor.ppPrimary : .clear
+            self.iconView.tintColor = selected ? .white : UIColor.ppTextSecondary
+            self.titleLabel.textColor = selected ? UIColor.ppTextPrimary : UIColor.ppTextSecondary
+            self.iconView.image = UIImage(
+                systemName: self.symbol,
+                withConfiguration: UIImage.SymbolConfiguration(
+                    pointSize: 17,
+                    weight: selected ? .semibold : .medium
+                )
+            )
+            self.applyTypography()
+        }
+
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: changes
+            )
+        } else {
+            changes()
+        }
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            let scale: CGFloat = isHighlighted ? 0.96 : 1
+            UIView.animate(
+                withDuration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.12,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.transform = CGAffineTransform(scaleX: scale, y: scale)
+            }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyDockSelection(isSelected)
     }
 }
 

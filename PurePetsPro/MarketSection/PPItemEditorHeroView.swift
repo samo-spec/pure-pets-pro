@@ -216,6 +216,12 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var selectedSpeciesID: Int = 1
     @State private var selectedSpeciesName: String = "الكلاب"
     @State private var selectedSubCategoryID: Int = 0
+    // The Admin inventory editor is the authority for this taxonomy. The Pro editor
+    // hydrates the same MainKindsCollection at runtime instead of maintaining a
+    // second hard-coded species list.
+    @State private var liveSpeciesCatalog: [PPMarketSpeciesItem] = []
+    @State private var isLoadingSpeciesCatalog = false
+    @State private var speciesCatalogError: String?
 
     // Marketplace Catalog Visibility
     @State private var showInAppMarket: Bool = true
@@ -333,6 +339,64 @@ public struct PPProviderMarketItemStudioScreen: View {
             if initialDraft == nil {
                 seedFormFromItem()
                 initialDraft = draftFingerprint
+                loadLiveSpeciesCatalog()
+            }
+        }
+    }
+
+    // MARK: - Live taxonomy contract
+
+    private var speciesItems: [PPMarketSpeciesItem] {
+        liveSpeciesCatalog.isEmpty ? PPMarketSpeciesCatalog.items : liveSpeciesCatalog
+    }
+
+    /// Mirrors Admin's MainKindsArrayManager contract:
+    /// MainKindsCollection ordered by sortingKey, using the document's ID/name
+    /// fields as the single source for the Pro marketplace target selector.
+    private func loadLiveSpeciesCatalog() {
+        guard !isLoadingSpeciesCatalog else { return }
+        isLoadingSpeciesCatalog = true
+        speciesCatalogError = nil
+        let query = Firestore.firestore()
+            .collection("MainKindsCollection")
+            .order(by: "sortingKey", descending: false)
+
+        query.getDocuments(source: .server) { snapshot, error in
+            DispatchQueue.main.async {
+                self.isLoadingSpeciesCatalog = false
+                if let error {
+                    self.speciesCatalogError = error.localizedDescription
+                    return
+                }
+                let parsed: [PPMarketSpeciesItem] = (snapshot?.documents ?? []).compactMap { document in
+                    let data = document.data()
+                    let rawID = data["ID"] as? NSNumber
+                        ?? (data["id"] as? NSNumber)
+                    let id = rawID?.intValue
+                        ?? Int(data["ID"] as? String ?? "")
+                        ?? Int(data["id"] as? String ?? "")
+                        ?? Int(document.documentID)
+                        ?? 0
+                    guard id > 0 else { return nil }
+                    let titleAr = (data["KindNameAr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ?? (data["nameAr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ?? ""
+                    let titleEn = (data["KindNameEn"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ?? (data["nameEn"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ?? titleAr
+                    guard !titleAr.isEmpty || !titleEn.isEmpty else { return nil }
+                    let icon = (data["emoji"] as? String)
+                        ?? (data["KindIconName"] as? String)
+                        ?? "🐾"
+                    return PPMarketSpeciesItem(id: id, emoji: icon, titleAr: titleAr.isEmpty ? titleEn : titleAr, titleEn: titleEn.isEmpty ? titleAr : titleEn)
+                }
+                if !parsed.isEmpty {
+                    self.liveSpeciesCatalog = parsed
+                    if !parsed.contains(where: { $0.id == self.selectedSpeciesID }), let first = parsed.first {
+                        self.selectedSpeciesID = first.id
+                        self.selectedSpeciesName = first.titleAr
+                    }
+                }
             }
         }
     }
@@ -1566,18 +1630,28 @@ public struct PPProviderMarketItemStudioScreen: View {
 
             // Target Animal Species Grid
             VStack(alignment: .leading, spacing: 6) {
-                Text(Language.isRTL() ? "فصيلة الحيوان المستهدفة" : "Target Pet Species")
+                HStack(spacing: 8) {
+                    Text(Language.isRTL() ? "فصيلة الحيوان المستهدفة" : "Target Pet Species")
+                    if isLoadingSpeciesCatalog {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    Text(Language.isRTL() ? "من الكتالوج الرئيسي" : "Live catalog")
+                        .font(PPFont.medium(10, relativeTo: .caption2))
+                        .foregroundStyle(primaryAccent)
+                }
                     .font(PPFont.bold(12, relativeTo: .caption))
                     .foregroundStyle(Color(UIColor.secondaryLabel))
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
-                    ForEach(PPMarketSpeciesCatalog.items) { item in
+                    ForEach(speciesItems) { item in
                         let isSelected = (selectedSpeciesID == item.id)
                         Button(action: {
                             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                             withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
                                 selectedSpeciesID = item.id
                                 selectedSpeciesName = item.titleAr
+                                selectedSubCategoryID = 0
                             }
                         }) {
                             VStack(spacing: 4) {
@@ -1604,6 +1678,12 @@ public struct PPProviderMarketItemStudioScreen: View {
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
+            }
+            if let speciesCatalogError {
+                Text(Language.isRTL() ? "تعذر تحميل فئات الحيوانات من الكتالوج. يتم عرض آخر خيارات متاحة." : "The live species catalog could not be loaded. Showing the last available options.")
+                    .font(PPFont.regular(11, relativeTo: .caption2))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .accessibilityHint(Text(speciesCatalogError))
             }
         }
         .padding(16)
@@ -1925,11 +2005,11 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var selectedSpeciesEmoji: String {
-        PPMarketSpeciesCatalog.items.first(where: { $0.id == selectedSpeciesID })?.emoji ?? "🐾"
+        speciesItems.first(where: { $0.id == selectedSpeciesID })?.emoji ?? "🐾"
     }
 
     private var selectedSpeciesLocalizedName: String {
-        PPMarketSpeciesCatalog.items.first(where: { $0.id == selectedSpeciesID })?.localizedTitle ?? selectedSpeciesName
+        speciesItems.first(where: { $0.id == selectedSpeciesID })?.localizedTitle ?? selectedSpeciesName
     }
 
     // MARK: - Photo Picker Processing

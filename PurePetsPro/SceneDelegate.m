@@ -162,6 +162,8 @@ void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inP
                              autoPresentOnboarding:(BOOL)autoPresentOnboarding
                                             animated:(BOOL)animated;
 - (void)pp_handleNotificationPayloadTap:(NSNotification *)notification;
+- (void)pp_handlePartnerLifecycleRouteNotification:(NSNotification *)notification;
+- (void)pp_handlePartnerLifecyclePayload:(NSDictionary *)payload;
 - (void)pp_consumePendingNotificationRouteIfPossible;
 - (UINavigationController * _Nullable)pp_notificationsNavigationController;
 - (NotificationsListViewController *)pp_openNotificationsScreenAndReturnController;
@@ -437,6 +439,10 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      [[NSNotificationCenter defaultCenter] addObserver:self
                                               selector:@selector(pp_handleCompanyDeliveryNotification:)
                                                   name:PPProCompanyDeliveryNotificationTappedNotification
+                                                object:nil];
+     [[NSNotificationCenter defaultCenter] addObserver:self
+                                              selector:@selector(pp_handlePartnerLifecycleRouteNotification:)
+                                                  name:PPPartnerLifecycleRouteNotification
                                                 object:nil];
      NSDictionary *notificationPayload = connectionOptions.notificationResponse.notification.request.content.userInfo;
      if ([notificationPayload isKindOfClass:NSDictionary.class] &&
@@ -927,10 +933,45 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      [self openNotificationsTabFromNotificationPayload:payload];
 }
 
+- (void)pp_handlePartnerLifecycleRouteNotification:(NSNotification *)notification
+{
+     NSDictionary *payload = [notification.userInfo isKindOfClass:NSDictionary.class] ? notification.userInfo : @{};
+     [self pp_handlePartnerLifecyclePayload:payload];
+}
+
+- (void)pp_handlePartnerLifecyclePayload:(NSDictionary *)payload
+{
+     NSDictionary *safePayload = [payload isKindOfClass:NSDictionary.class] ? payload : @{};
+     if (![AppDelegate pp_isNotificationPayloadRoutable:safePayload]) return;
+     NSDictionary *meta = [safePayload[@"meta"] isKindOfClass:NSDictionary.class] ? safePayload[@"meta"] : @{};
+     NSString *lifecycleEvent = PPSceneTrimmed(safePayload[@"lifecycleEvent"]);
+     if (lifecycleEvent.length == 0) lifecycleEvent = PPSceneTrimmed(meta[@"lifecycleEvent"]);
+     NSString *route = PPSceneTrimmed(safePayload[@"route"]).lowercaseString;
+     if (route.length == 0) route = PPSceneTrimmed(meta[@"route"]).lowercaseString;
+     if (![lifecycleEvent hasPrefix:@"partner."] ||
+         ![@[@"onboarding", @"dashboard", @"restrictions", @"offboarding"] containsObject:route]) return;
+
+     FIRUser *currentUser = PPProSessionCoordinator.shared.currentUser;
+     NSString *activeUID = PPSceneTrimmed(PPProSessionCoordinator.shared.activeUID);
+     if (!currentUser.uid.length || ![currentUser.uid isEqualToString:activeUID]) return;
+
+     [self cancelPendingProAccessRouting];
+     if ([route isEqualToString:@"dashboard"]) {
+          [self pp_applyAdminRoutingForAuthUser:currentUser animated:YES];
+          return;
+     }
+     self.pp_autoPresentProviderStatusOnNextRoot = NO;
+     [self setRoot:AppRootProviderStatus animated:YES];
+}
+
 - (void)openNotificationsTabFromNotificationPayload:(NSDictionary *)payload
 {
      NSDictionary *safePayload = [payload isKindOfClass:NSDictionary.class] ? [payload copy] : nil;
      if (![AppDelegate pp_isNotificationPayloadRoutable:safePayload]) return;
+     if ([NotificationManager targetKindForPayload:safePayload] == PPProNotificationTargetKindPartnerLifecycle) {
+          [self pp_handlePartnerLifecyclePayload:safePayload];
+          return;
+     }
      NSString *signature = PPSceneNotificationRouteSignature(safePayload);
      CFTimeInterval now = CACurrentMediaTime();
      if (signature.length > 0 &&

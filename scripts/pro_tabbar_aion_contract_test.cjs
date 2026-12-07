@@ -8,60 +8,99 @@ const s = fs.readFileSync(sourcePath, 'utf8');
 assert.match(s, /private enum PPProDockArt: Int, CaseIterable/);
 assert.match(s, /private final class PPProCustomDockView: UIView/);
 assert.match(s, /private final class PPProDockItemControl: UIControl/);
+
 for (const [lane, symbol] of [
   ['pulse', 'waveform.path.ecg'],
   ['menu', 'square.grid.2x2'],
   ['inbox', 'bell'],
-  ['more', 'ellipsis'],
+  ['more', 'ellipsis.circle'],
 ]) {
   assert.ok(s.includes('case .' + lane + ': return "' + symbol + '"'));
 }
+for (const symbol of ['square.grid.2x2.fill', 'bell.fill', 'ellipsis.circle.fill']) {
+  assert.ok(s.includes('return "' + symbol + '"'));
+}
+
 assert.match(s, /viewControllers = \[dashNav, menuNav, notifNavInstance, moreNavInstance\]/);
 for (const [name, id] of [['dashNav', 0], ['menuNav', 1], ['notifNavInstance', 2], ['moreNavInstance', 3]]) {
   assert.ok(s.includes(name + '.tabBarItem.tag = ' + id));
 }
 
-// UIKit remains the navigation, stack, and visibility owner; the custom dock
-// is an overlay of the native bar, so hidesBottomBarWhenPushed still applies.
-assert.match(s, /UITabBarControllerDelegate/);
-assert.match(s, /tabBar.addSubview\(dock\)/);
-assert.match(s, /tabBar.bringSubviewToFront\(customDock\)/);
-assert.match(s, /vc.hidesBottomBarWhenPushed = true/);
-assert.match(s, /selectedDestinationHidesDock/);
-assert.match(s, /if !selectedDestinationHidesDock/);
-assert.match(s, /tabBarController\(self, shouldSelect: controllers\[index\]\)/);
-assert.match(s, /selectedIndex = index/);
-assert.match(s, /tabBarController\(_ tabBarController: UITabBarController, didSelect viewController: UIViewController\)/);
+// UIKit remains the only navigation/stack/visibility owner.
+for (const source of [
+  'UITabBarControllerDelegate',
+  'tabBar.addSubview(dock)',
+  'tabBar.bringSubviewToFront(customDock)',
+  'vc.hidesBottomBarWhenPushed = true',
+  'selectedDestinationHidesDock',
+  'if !selectedDestinationHidesDock',
+  'tabBarController(self, shouldSelect: controllers[index])',
+  'selectedIndex = index',
+  'tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController)',
+  'PPProTabTransitionAnimator'
+]) assert.ok(s.includes(source), 'Missing navigation contract: ' + source);
 
-// The bar and dock both use the actual device safe-area boundary.
-assert.match(s, /let minimumDockContentHeight = max\(48, ceil\(24 \+ scaledDockLabelFont\.pointSize \+ 6\)\)/);
-assert.match(s, /desiredHeight = minimumDockContentHeight \+ safeBottom/);
-assert.match(s, /y: view.bounds.height - targetHeight/);
-assert.match(s, /let bottomInset = min\(bounds.height, window\?\.safeAreaInsets.bottom \?\? safeAreaInsets.bottom\)/);
-assert.match(s, /let contentBottom = max\(0, bounds.height - bottomInset\)/);
-assert.match(s, /let surfaceHeight = max\(44, contentBottom - 2\)/);
-assert.match(s, /let surfaceY = max\(0, contentBottom - surfaceHeight - 1\)/);
+// Admin V6 full-width material plane, hairline and safe-area geometry.
+for (const source of [
+  'UIBlurEffect(style: .systemMaterial)',
+  'let alpha: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.88 : 0.94',
+  'UIAccessibility.isReduceTransparencyEnabled',
+  'traitCollection.accessibilityContrast == .high',
+  'UIColor.ppSurfaceBorder.withAlphaComponent(highContrast ? 1 : 0.55)',
+  'let bottomSpacer = max(10, bottomInset)',
+  'let rowHeight = max(48, bounds.height - bottomSpacer - 12)',
+  'private let phoneHorizontalInset: CGFloat = 12',
+  'private let wideHorizontalInset: CGFloat = 20',
+  'private let wideRailMaximum: CGFloat = 760',
+  'itemsStack.spacing = railSpacing',
+  'private let railSpacing: CGFloat = 4',
+  'scrollView.frame = CGRect(x: layout.originX, y: 8, width: layout.width, height: rowHeight)',
+  'bounds.height - bottomSpacer - 12',
+  'preferredContentHeight(forWidth: view.bounds.width) ?? 68',
+  'desiredHeight = minimumDockContentHeight + max(10, safeBottom)'
+]) assert.ok(s.includes(source), 'Missing Admin V6 layout contract: ' + source);
 
-// Selection, accessibility, localization, and responsive behavior.
-assert.match(s, /tabBar.accessibilityElements = customDock.accessibilityControls/);
-assert.match(s, /accessibilityTraits = selected \? \[\.button, \.selected\] : \.button/);
-assert.match(s, /adjustsFontForContentSizeCategory = true/);
-assert.match(s, /Language\.isRTL\(\)/);
-assert.match(s, /semanticContentAttribute = direction/);
-assert.match(s, /UIAccessibility\.isReduceMotionEnabled/);
-assert.match(s, /UISelectionFeedbackGenerator\(\)\.selectionChanged\(\)/);
-assert.match(s, /surfaceWidth = min\(620/);
-assert.match(s, /compact = contentBottom < 44/);
+// Admin V6 selected plate, Beiruti typography, icon geometry and causal motion.
+for (const source of [
+  'selectionPlate.layer.cornerRadius = 15',
+  'UIColor.ppPrimary.withAlphaComponent(',
+  'traitCollection.userInterfaceStyle == .dark ? 0.23 : 0.10',
+  'width: 20',
+  'height: highContrast ? 3 : 2',
+  'selectionPlate.layer.borderWidth = highContrast ? 1.5 : 0',
+  'Styling.fontBold(13)',
+  'Styling.fontMedium(13)',
+  'UIFontMetrics(forTextStyle: .caption)',
+  'iconPlate.widthAnchor.constraint(equalToConstant: 25)',
+  'iconView.widthAnchor.constraint(equalToConstant: 20)',
+  'contentStack.spacing = 3',
+  'withDuration: 0.32',
+  'usingSpringWithDamping: 0.86',
+  'self.alpha = self.isHighlighted ? 0.76 : 1',
+  'CGAffineTransform(scaleX: 0.96, y: 0.96)',
+  'withDuration: 0.12'
+]) assert.ok(s.includes(source), 'Missing Admin V6 interaction contract: ' + source);
 
-// Preserve source-owned menu/more capability routing and existing badges.
-assert.match(s, /surface\.makeMenuMapViewController/);
-assert.match(s, /surface\.makeMoreViewController/);
-assert.match(s, /self\.notificationBadgeCount > 99 \? "99\+"/);
-assert.match(s, /self\.pulseBadgeCount > 99 \? "99\+"/);
-assert.match(s, /self\.menuBadgeCount > 99 \? "99\+"/);
-assert.match(s, /refreshDockBadges\(\)/);
-assert.match(s, /updateAllTabBadges\(updates: Int, workspaces: Int, unread: Int\)/);
-assert.match(s, /PPProTabTransitionAnimator/);
+// Adaptation, localization direction, selection semantics and retained badges.
+for (const source of [
+  'accessibilityTraits = selected ? [.button, .selected] : .button',
+  'Language.isRTL()',
+  'scrollView.semanticContentAttribute = direction',
+  'itemsStack.semanticContentAttribute = direction',
+  'UIAccessibility.isReduceMotionEnabled',
+  'accessibilityElements = buttons',
+  'accessibilityIdentifier = "pro.rootTab.',
+  'adjustsFontForContentSizeCategory = true',
+  'isAccessibilityCategory',
+  '? 104 : 76',
+  'self.notificationBadgeCount > 99 ? "99+"',
+  'self.pulseBadgeCount > 99 ? "99+"',
+  'self.menuBadgeCount > 99 ? "99+"',
+  'refreshDockBadges()',
+  'updateAllTabBadges(updates: Int, workspaces: Int, unread: Int)'
+]) assert.ok(s.includes(source), 'Missing adaptation/accessibility contract: ' + source);
+
+assert.doesNotMatch(s, /shadowShell|layer\.shadowOpacity = 0\.16|surfaceWidth = min\(620/);
 assert.doesNotMatch(s, /UIGraphicsImageRenderer/);
 
-console.log('PASS custom Pro safe-area dock, four navigation stacks, badges, RTL, accessibility and motion contracts (source only)');
+console.log('PASS Admin V6 visual-pattern parity contract, Pro navigation, badges, safe areas, RTL, accessibility and motion (source only)');

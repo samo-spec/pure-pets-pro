@@ -1200,10 +1200,10 @@ extern BOOL PP_TouchDotsEnabled;
     NSString *apnsTokenHex = PPAdminRouteTrimmedString(self.apnsTokenHexString);
     // Hosted staff registrations carry no provider scope, no
     // providerIds and the staff capability alone (Infra contract).
-    NSArray<NSString *> *notificationScopes = applicantOnly ? @[@"applicant.access"] : hostedStaff
+    NSArray<NSString *> *notificationScopes = applicantOnly ? @[@"applicant.access", @"provider.onboarding"] : hostedStaff
         ? @[@"staff.delivery"]
-        : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders"]
-            : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements"]);
+        : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding"]
+            : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements", @"provider.onboarding"]);
     NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
     NSDictionary *capabilities = @{
         @"customer": @NO,

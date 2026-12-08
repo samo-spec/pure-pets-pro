@@ -36,6 +36,6 @@ The umbrella execution policy governs agent-run iOS verification when local docs
 
 When the umbrella brain is available, compare this repository HEAD with the recorded Pro snapshot and inspect only task-relevant changed ranges on mismatch.
 
-## NextGen V9 default native design owner
+## Native design owner and UX command triggers
 
-For Pro iOS visual, interaction, motion, layout, and accessibility redesign work, route to `orion` and its nine specialist engines, as established by the umbrella `docs/agent/maps/SKILL_ROUTING.md`. All earlier native design engines are retired; use ORION v1.0 ABSOLUTE OMEGA for material UI work. Preserve existing Objective-C/UIKit service ownership, provider identity, permission checks, Firebase contracts, navigation and project-brain governance. Backend mutations still route to Mission Control V3. Do not substitute a visual mock for native runtime evidence.
+ORION v1.0 ABSOLUTE OMEGA is the default Pro iOS visual, interaction, motion, layout and accessibility design owner. For explicit `Apex UX` / `UXDesign Apex` requests, use the APEX protocol and mandatory opening in the umbrella `docs/agent/ux-protocols/TRIGGER_ROUTING.md`, invoking `$apex` for that task only. For explicit `Orion UX` requests, invoke `$orion`. This invocation-level selection does not change the default route. Preserve existing Objective-C/UIKit service ownership, provider identity, permission checks, Firebase contracts, navigation and project-brain governance. Backend mutations still route to Mission Control V3. Do not substitute a visual mock for native runtime evidence.

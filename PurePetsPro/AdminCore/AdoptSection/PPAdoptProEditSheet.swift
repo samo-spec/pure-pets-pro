@@ -22,7 +22,9 @@ public struct PPAdoptProEditSheet: View {
 
     // Form fields
     @State private var draft: PPAdoptListingDraft
-    @State private var newImageURLString: String = ""
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var selectedPhotoData: [Data] = []
+    @State private var isLoadingPhotos = false
     @State private var isSubmitting: Bool = false
     @State private var localErrorMessage: String?
 
@@ -30,7 +32,11 @@ public struct PPAdoptProEditSheet: View {
         self.mode = mode
         switch mode {
         case .create:
-            _draft = State(initialValue: PPAdoptListingDraft())
+            var newDraft = PPAdoptListingDraft()
+            let stableID = UUID().uuidString.lowercased()
+            newDraft.id = stableID
+            newDraft.petId = stableID
+            _draft = State(initialValue: newDraft)
         case .edit(let listing):
             _draft = State(initialValue: PPAdoptListingDraft(from: listing))
         }
@@ -115,6 +121,9 @@ public struct PPAdoptProEditSheet: View {
                 }
             }
         }
+        .onChange(of: photoPickerItems) { newItems in
+            Task { await loadSelectedPhotos(newItems) }
+        }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
     }
 
@@ -145,73 +154,126 @@ public struct PPAdoptProEditSheet: View {
     // MARK: - Media Upload Section
 
     private var mediaUploadSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(Language.isRTL() ? "صور الأليف" : "Pet Photos", systemImage: "photo.stack.fill")
-                .font(AdminType.headlineBold)
-                .foregroundStyle(AdminSurface.primaryText)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(Language.isRTL() ? "صور الأليف" : "Pet Photos", systemImage: "photo.stack.fill")
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+                Spacer()
+                Text("\(draft.mediaAssetIDs.count + selectedPhotoData.count)/8")
+                    .font(AdminType.captionBold.monospacedDigit())
+                    .foregroundStyle(AdminSurface.secondaryText)
+            }
 
-            if !draft.mediaURLs.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(Array(draft.mediaURLs.enumerated()), id: \.offset) { index, urlString in
-                            ZStack(alignment: .topTrailing) {
-                                if let url = URL(string: urlString) {
-                                    AsyncImage(url: url) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().aspectRatio(contentMode: .fill)
-                                        } else {
-                                            Color.gray.opacity(0.2)
-                                        }
-                                    }
-                                    .frame(width: 100, height: 100)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                }
-
-                                Button {
-                                    draft.mediaURLs.remove(at: index)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 20))
-                                        .foregroundStyle(Color.white, Color.black.opacity(0.6))
-                                }
-                                .padding(4)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 10)], spacing: 10) {
+                ForEach(Array(draft.mediaURLs.enumerated()), id: \.offset) { index, urlString in
+                    ZStack(alignment: .topTrailing) {
+                        AsyncImage(url: URL(string: urlString)) { phase in
+                            if let image = phase.image {
+                                image.resizable().aspectRatio(contentMode: .fill)
+                            } else {
+                                RoundedRectangle(cornerRadius: 14).fill(AdminSurface.control)
+                                    .overlay(Image(systemName: "pawprint").foregroundStyle(AdminSurface.secondaryText))
                             }
                         }
+                        .frame(height: 96)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        Button {
+                            draft.mediaURLs.remove(at: index)
+                            if index < draft.mediaAssetIDs.count {
+                                draft.mediaAssetIDs.remove(at: index)
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white, .black.opacity(0.65))
+                        }
+                        .padding(5)
+                        .accessibilityLabel(Language.isRTL() ? "حذف الصورة" : "Remove photo")
+                    }
+                }
+
+                ForEach(Array(selectedPhotoData.enumerated()), id: \.offset) { index, data in
+                    ZStack(alignment: .topTrailing) {
+                        if let image = UIImage(data: data) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(height: 96)
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        Button {
+                            selectedPhotoData.remove(at: index)
+                            if index < photoPickerItems.count { photoPickerItems.remove(at: index) }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white, .black.opacity(0.65))
+                        }
+                        .padding(5)
+                        .accessibilityLabel(Language.isRTL() ? "حذف الصورة المحددة" : "Remove selected photo")
                     }
                 }
             }
 
-            // Image URL Input Row
-            HStack(spacing: 8) {
-                Image(systemName: "link")
-                    .foregroundStyle(AdminSurface.secondaryText)
-                TextField(Language.isRTL() ? "أدخل رابط صورة (HTTPS)…" : "Paste image URL (HTTPS)…", text: $newImageURLString)
-                    .font(AdminType.callout)
-                    .textInputAutocapitalization(.never)
-                    .disableAutocorrection(true)
-
-                Button {
-                    let trimmed = newImageURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    draft.mediaURLs.append(trimmed)
-                    newImageURLString = ""
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } label: {
-                    Text(Language.isRTL() ? "إضافة" : "Add")
-                        .font(AdminType.captionBold)
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(AdminSurface.primary, in: Capsule())
+            PhotosPicker(
+                selection: $photoPickerItems,
+                maxSelectionCount: max(0, 8 - draft.mediaAssetIDs.count),
+                matching: .images
+            ) {
+                HStack(spacing: 10) {
+                    if isLoadingPhotos {
+                        ProgressView().tint(AdminSurface.primary)
+                    } else {
+                        Image(systemName: "plus.rectangle.on.folder")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Language.isRTL() ? "اختيار صور من المكتبة" : "Choose photos from library")
+                            .font(AdminType.calloutBold)
+                            .foregroundStyle(AdminSurface.primaryText)
+                        Text(Language.isRTL() ? "تُرفع الصور وتُراجع عبر مسار الرفع الآمن" : "Photos are uploaded and reviewed through the secure media pipeline")
+                            .font(AdminType.caption)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AdminSurface.secondaryText)
                 }
-                .disabled(newImageURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(14)
+                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .padding(12)
-            .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .disabled(isLoadingPhotos || draft.mediaAssetIDs.count + selectedPhotoData.count >= 8)
+
+            if isLoadingPhotos {
+                ProgressView(Language.isRTL() ? "جارٍ تجهيز الصور…" : "Preparing photos…")
+                    .font(AdminType.caption)
+                    .tint(AdminSurface.primary)
+            }
+            Text(Language.isRTL()
+                 ? "يجب إضافة صورة واحدة على الأقل. لا تُقبل روابط الصور الخارجية."
+                 : "At least one photo is required. External image URLs are not accepted.")
+                .font(AdminType.caption)
+                .foregroundStyle(AdminSurface.secondaryText)
         }
         .padding(18)
         .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 0.8))
+    }
+
+    private func loadSelectedPhotos(_ items: [PhotosPickerItem]) async {
+        isLoadingPhotos = true
+        defer { isLoadingPhotos = false }
+        var loaded: [Data] = []
+        for item in items.prefix(max(0, 8 - draft.mediaAssetIDs.count)) {
+            if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                loaded.append(data)
+            }
+        }
+        selectedPhotoData = loaded
     }
 
     // MARK: - Basic Information Section
@@ -388,48 +450,95 @@ public struct PPAdoptProEditSheet: View {
     // MARK: - Adoption Conditions Section
 
     private var adoptionConditionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(Language.isRTL() ? "شروط التبني للأسر" : "Adoption Requirements", systemImage: "checklist")
+        VStack(alignment: .leading, spacing: 14) {
+            Label(Language.isRTL() ? "سبب التبني ومتطلبات الأسرة" : "Adoption Reason & Requirements", systemImage: "checklist")
                 .font(AdminType.headlineBold)
                 .foregroundStyle(AdminSurface.primaryText)
 
-            TextField(
-                Language.isRTL() ? "مثال: منزل بدون أطفال صغار، التعهد بعدم البيع…" : "e.g. Home with garden, no reselling commitment…",
-                text: $draft.adoptionConditions
-            )
-            .font(AdminType.callout)
-            .padding(12)
-            .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(Language.isRTL() ? "لماذا يحتاج الأليف إلى التبني؟ *" : "Why does this pet need adoption? *")
+                    .font(AdminType.captionBold)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                TextEditor(text: $draft.adoptionReason)
+                    .frame(minHeight: 72)
+                    .padding(8)
+                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(Language.isRTL() ? "متطلبات الأسرة (كل شرط في سطر)" : "Family requirements (one per line)")
+                    .font(AdminType.captionBold)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                TextEditor(text: $draft.requirementsText)
+                    .frame(minHeight: 80)
+                    .padding(8)
+                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Language.isRTL() ? "التوافق مع المنزل" : "Home Compatibility")
+                    .font(AdminType.calloutBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+                compatibilityPicker(title: Language.isRTL() ? "الأطفال" : "Children", value: $draft.childrenCompatibility)
+                compatibilityPicker(title: Language.isRTL() ? "الكلاب" : "Dogs", value: $draft.dogsCompatibility)
+                compatibilityPicker(title: Language.isRTL() ? "القطط" : "Cats", value: $draft.catsCompatibility)
+                compatibilityPicker(title: Language.isRTL() ? "الشقق" : "Apartment living", value: $draft.apartmentCompatibility)
+                Picker(Language.isRTL() ? "خبرة الأسرة" : "Family experience", selection: $draft.experienceLevel) {
+                    Text(Language.isRTL() ? "أي مستوى" : "Any experience").tag("any")
+                    Text(Language.isRTL() ? "مبتدئة" : "First-time").tag("first_time")
+                    Text(Language.isRTL() ? "ذات خبرة" : "Experienced").tag("experienced")
+                }
+                .font(AdminType.callout)
+            }
         }
         .padding(18)
         .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 0.8))
     }
 
+    private func compatibilityPicker(title: String, value: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+                .font(AdminType.callout)
+                .foregroundStyle(AdminSurface.primaryText)
+            Spacer()
+            Picker(title, selection: value) {
+                Text(Language.isRTL() ? "غير محدد" : "Not specified").tag("unknown")
+                Text(Language.isRTL() ? "مناسب" : "Suitable").tag("yes")
+                Text(Language.isRTL() ? "غير مناسب" : "Not suitable").tag("no")
+                Text(Language.isRTL() ? "بإشراف" : "Supervised").tag("supervised")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+        }
+    }
+
     // MARK: - Location & Contact Section
 
     private var locationAndContactSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(Language.isRTL() ? "الموقع وبيانات التواصل" : "Location & Contact", systemImage: "mappin.and.ellipse")
+            Label(Language.isRTL() ? "موقع الأليف" : "Pet Location", systemImage: "mappin.and.ellipse")
                 .font(AdminType.headlineBold)
                 .foregroundStyle(AdminSurface.primaryText)
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
+                    Text(Language.isRTL() ? "كود الدولة" : "Country code")
+                        .font(AdminType.captionBold)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                    TextField("EG", text: $draft.countryCode)
+                        .font(AdminType.callout)
+                        .textInputAutocapitalization(.characters)
+                        .padding(12)
+                        .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .frame(maxWidth: 92)
+
+                VStack(alignment: .leading, spacing: 5) {
                     Text(Language.isRTL() ? "المدينة" : "City")
                         .font(AdminType.captionBold)
                         .foregroundStyle(AdminSurface.secondaryText)
-                    TextField(Language.isRTL() ? "مثال: الدوحة" : "e.g. Doha", text: $draft.city)
-                        .font(AdminType.callout)
-                        .padding(12)
-                        .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(Language.isRTL() ? "الحي / المنطقة" : "District")
-                        .font(AdminType.captionBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                    TextField(Language.isRTL() ? "مثال: الوعب" : "e.g. Al Waab", text: $draft.district)
+                    TextField(Language.isRTL() ? "مثال: القاهرة" : "e.g. Cairo", text: $draft.city)
                         .font(AdminType.callout)
                         .padding(12)
                         .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -437,25 +546,20 @@ public struct PPAdoptProEditSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(Language.isRTL() ? "رقم الهاتف للتواصل" : "Contact Phone")
+                Text(Language.isRTL() ? "الحي / المنطقة" : "District")
                     .font(AdminType.captionBold)
                     .foregroundStyle(AdminSurface.secondaryText)
-                TextField(Language.isRTL() ? "مثال: +974 5555 1234" : "e.g. +974 5555 1234", text: $draft.ownerPhone)
+                TextField(Language.isRTL() ? "مثال: المعادي" : "e.g. Maadi", text: $draft.district)
                     .font(AdminType.callout)
-                    .keyboardType(.phonePad)
                     .padding(12)
                     .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(Language.isRTL() ? "اسم الجمعية / المنظمة (اختياري)" : "Organization / Shelter (Optional)")
-                    .font(AdminType.captionBold)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                TextField(Language.isRTL() ? "مثال: ملجأ قطر للأليف" : "e.g. Qatar Animal Rescue", text: $draft.organizationName)
-                    .font(AdminType.callout)
-                    .padding(12)
-                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
+            Text(Language.isRTL()
+                 ? "تتم مشاركة بيانات التواصل من خلال محادثة طلب التبني الآمنة، ولا تُنشر أرقام الهواتف في الإعلان."
+                 : "Contact stays inside the secure adoption case chat; phone numbers are not published in the listing.")
+                .font(AdminType.caption)
+                .foregroundStyle(AdminSurface.secondaryText)
         }
         .padding(18)
         .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -498,6 +602,21 @@ public struct PPAdoptProEditSheet: View {
             localErrorMessage = Language.isRTL() ? "عنوان القائمة مطلوب." : "Title is required."
             return
         }
+        guard draft.adoptionReason.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10 else {
+            localErrorMessage = Language.isRTL() ? "اكتب سبباً واضحاً للتبني (10 أحرف على الأقل)." : "Add a clear adoption reason (at least 10 characters)."
+            return
+        }
+        guard draft.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10 else {
+            localErrorMessage = Language.isRTL() ? "أضف وصفاً واضحاً للأليف." : "Add a clear pet description."
+            return
+        }
+        guard !draft.mediaAssetIDs.isEmpty || !selectedPhotoData.isEmpty else {
+            localErrorMessage = Language.isRTL() ? "أضف صورة واحدة على الأقل." : "Add at least one pet photo."
+            return
+        }
+
+        draft.story = draft.descriptionText
+        draft.medicalNotes = draft.specialNeeds
 
         isSubmitting = true
         localErrorMessage = nil
@@ -506,11 +625,11 @@ public struct PPAdoptProEditSheet: View {
         Task {
             switch mode {
             case .create:
-                let success = await store.createListing(draft: draft)
+                let success = await store.createListing(draft: draft, mediaData: selectedPhotoData)
                 isSubmitting = false
                 if success { dismiss() }
             case .edit(let existing):
-                let success = await store.updateListing(id: existing.id, draft: draft, expectedVersion: existing.version)
+                let success = await store.updateListing(id: existing.id, draft: draft, expectedVersion: existing.version, mediaData: selectedPhotoData)
                 isSubmitting = false
                 if success { dismiss() }
             }

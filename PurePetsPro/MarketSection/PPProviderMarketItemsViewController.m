@@ -172,6 +172,9 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 @property (nonatomic, strong) PPProviderMarketItem *item;
 @property (nonatomic, copy) void (^onUpdated)(void);
 @property (nonatomic, assign) NSInteger currentQuantity;
+@property (nonatomic, copy, nullable) NSString *pendingStockCommandID;
+@property (nonatomic, assign) NSInteger pendingStockCommandRevision;
+@property (nonatomic, assign) NSInteger pendingStockCommandQuantity;
 @property (nonatomic, strong) UILabel *quantityLabel;
 @property (nonatomic, strong) UILabel *healthStatusLabel;
 @property (nonatomic, strong) UIView *healthStatusBadge;
@@ -510,8 +513,20 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.saveButton.titleLabel.alpha = 0.0;
     self.saveButton.enabled = NO;
 
+    if (!self.pendingStockCommandID.length ||
+        self.pendingStockCommandRevision != self.item.revision ||
+        self.pendingStockCommandQuantity != self.currentQuantity) {
+        self.pendingStockCommandID = NSUUID.UUID.UUIDString;
+        self.pendingStockCommandRevision = self.item.revision;
+        self.pendingStockCommandQuantity = self.currentQuantity;
+    }
+
     __weak typeof(self) ws = self;
-    [[PPProviderMarketplaceManager sharedManager] updateMarketStock:self.item.itemID quantity:self.currentQuantity completion:^(BOOL success, NSString *message, NSError *error) {
+    [[PPProviderMarketplaceManager sharedManager] updateMarketStock:self.item.itemID
+                                                          quantity:self.currentQuantity
+                                                   expectedRevision:self.item.revision
+                                                         commandID:self.pendingStockCommandID
+                                                        completion:^(BOOL success, NSString *message, NSError *error) {
         __strong typeof(ws) self = ws;
         [self.saveSpinner stopAnimating];
         self.saveButton.titleLabel.alpha = 1.0;
@@ -521,6 +536,11 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
             [PPToast toast:(message ?: error.localizedDescription) style:PPToastStyleError haptic:YES duration:3.0];
             return;
         }
+
+        self.item.quantity = self.currentQuantity;
+        self.item.noStock = self.currentQuantity <= 0;
+        self.item.revision = self.pendingStockCommandRevision + 1;
+        self.pendingStockCommandID = nil;
 
         UINotificationFeedbackGenerator *haptic = [[UINotificationFeedbackGenerator alloc] init];
         [haptic notificationOccurred:UINotificationFeedbackTypeSuccess];

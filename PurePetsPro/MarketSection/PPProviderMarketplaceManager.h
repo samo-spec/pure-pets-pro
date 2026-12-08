@@ -44,6 +44,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)updateMarketStock:(NSString *)itemID
                 quantity:(NSInteger)quantity
+         expectedRevision:(NSInteger)expectedRevision
+               commandID:(NSString *)commandID
               completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
 
 - (void)updateMarketOffer:(NSString *)itemID

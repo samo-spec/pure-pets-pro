@@ -18,6 +18,9 @@ public struct PPAdoptProApplicationsView: View {
     @State private var pendingAction: String = ""
     @State private var transitionReason: String = ""
     @State private var showingActionAlert = false
+    @State private var showingChatSheet = false
+    @State private var activeChatThread: ChatThreadModel?
+    @State private var openingChatApplicationID: String?
 
     public init(listing: PPAdoptListingModel) {
         self.listing = listing
@@ -25,9 +28,9 @@ public struct PPAdoptProApplicationsView: View {
 
     private var filteredApplications: [PPAdoptApplicationModel] {
         if selectedStatusFilter.isEmpty {
-            return store.applications
+            return store.selectedApplications
         }
-        return store.applications.filter { $0.status.lowercased() == selectedStatusFilter }
+        return store.selectedApplications.filter { $0.status.lowercased() == selectedStatusFilter }
     }
 
     public var body: some View {
@@ -63,6 +66,12 @@ public struct PPAdoptProApplicationsView: View {
                     .foregroundStyle(AdminSurface.primary)
                 }
             }
+            .sheet(isPresented: $showingChatSheet) {
+                if let activeChatThread {
+                    PPAdoptProChatHost(thread: activeChatThread)
+                        .ignoresSafeArea()
+                }
+            }
             .alert(
                 Language.isRTL() ? "تأكيد الإجراء على الطلب" : "Confirm Application Action",
                 isPresented: $showingActionAlert
@@ -72,11 +81,26 @@ public struct PPAdoptProApplicationsView: View {
                 Button(Language.isRTL() ? "تأكيد" : "Confirm") {
                     if let app = selectedAppForAction {
                         Task {
+                            let note = transitionReason.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if pendingAction == "reject" && note.count < 10 {
+                                store.errorMessage = Language.isRTL()
+                                    ? "اكتب سبب رفض واضحاً (10 أحرف على الأقل)."
+                                    : "Enter a meaningful rejection reason (at least 10 characters)."
+                                return
+                            }
+                            if pendingAction == "request_questions" && note.isEmpty {
+                                store.errorMessage = Language.isRTL()
+                                    ? "اكتب رسالة أو سؤالاً للمتقدم."
+                                    : "Enter a message or question for the applicant."
+                                return
+                            }
+                            let extra: [String: Any] = pendingAction == "request_questions" ? ["message": note] : [:]
                             _ = await store.transitionApplication(
                                 id: app.id,
                                 action: pendingAction,
-                                reason: transitionReason,
-                                expectedVersion: app.version
+                                reason: note,
+                                expectedVersion: app.version,
+                                additionalPayload: extra
                             )
                         }
                     }
@@ -89,6 +113,23 @@ public struct PPAdoptProApplicationsView: View {
         .onAppear {
             store.observeApplications(for: listing.id)
         }
+        .overlay(alignment: .top) {
+            if let message = store.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(message).font(AdminType.captionBold)
+                    Spacer()
+                    Button { store.clearMessages() } label: {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                    }
+                }
+                .foregroundStyle(AdminSurface.primaryText)
+                .padding(12)
+                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(AdminSurface.hairline, lineWidth: 1))
+                .padding(12)
+            }
+        }
     }
 
     private var actionConfirmationMessage: String {
@@ -96,11 +137,11 @@ public struct PPAdoptProApplicationsView: View {
         case "approve":
             return Language.isRTL() ? "هل أنت متأكد من قبول هذا الطلب وتأهيل الأسرة لاستلام الأليف؟" : "Approve this applicant for pet placement?"
         case "reject":
-            return Language.isRTL() ? "هل أنت متأكد من رفض هذا الطلب؟" : "Reject this application?"
-        case "schedule_handover":
-            return Language.isRTL() ? "الانتقال لمرحلة تسليم الأليف واستلام الأسرة له؟" : "Transition to physical handover stage?"
-        case "complete":
-            return Language.isRTL() ? "تأكيد اكتمال عملية التبني بنجاح؟" : "Mark adoption as successfully completed?"
+            return Language.isRTL() ? "اكتب سبب الرفض قبل التأكيد." : "Enter a reason before rejecting this application."
+        case "request_questions":
+            return Language.isRTL() ? "اكتب الرسالة أو الأسئلة التي تريد إرسالها للأسرة." : "Write the message or follow-up questions for the family."
+        case "start_handover":
+            return Language.isRTL() ? "بدء مرحلة التسليم الفعلي للأليف للأسرة المختارة؟" : "Start the physical handover stage for the selected family?"
         default:
             return Language.isRTL() ? "تأكيد تغيير حالة الطلب؟" : "Confirm status transition?"
         }
@@ -123,7 +164,7 @@ public struct PPAdoptProApplicationsView: View {
                 Text(listing.title)
                     .font(AdminType.headlineBold)
                     .foregroundStyle(AdminSurface.primaryText)
-                Text(String(format: Language.isRTL() ? "إجمالي الطلبات المسجلة: %d" : "Total Applications: %d", store.applications.count))
+                Text(String(format: Language.isRTL() ? "إجمالي الطلبات المسجلة: %d" : "Total Applications: %d", store.selectedApplications.count))
                     .font(AdminType.caption)
                     .foregroundStyle(AdminSurface.secondaryText)
             }
@@ -139,11 +180,11 @@ public struct PPAdoptProApplicationsView: View {
     private var statusFilterRibbon: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filterPill(id: "", title: Language.isRTL() ? "الكل" : "All", count: store.applications.count)
-                filterPill(id: "submitted", title: Language.isRTL() ? "جديدة" : "Submitted", count: store.applications.filter { $0.status == "submitted" }.count)
-                filterPill(id: "under_review", title: Language.isRTL() ? "قيد المراجعة" : "Under Review", count: store.applications.filter { $0.status == "under_review" }.count)
-                filterPill(id: "approved", title: Language.isRTL() ? "مقبولة" : "Approved", count: store.applications.filter { $0.status == "approved" }.count)
-                filterPill(id: "completed", title: Language.isRTL() ? "مكتملة" : "Completed", count: store.applications.filter { $0.status == "completed" }.count)
+                filterPill(id: "", title: Language.isRTL() ? "الكل" : "All", count: store.selectedApplications.count)
+                filterPill(id: "submitted", title: Language.isRTL() ? "جديدة" : "Submitted", count: store.selectedApplications.filter { $0.status == "submitted" }.count)
+                filterPill(id: "under_review", title: Language.isRTL() ? "قيد المراجعة" : "Under Review", count: store.selectedApplications.filter { $0.status == "under_review" }.count)
+                filterPill(id: "approved", title: Language.isRTL() ? "مقبولة" : "Approved", count: store.selectedApplications.filter { $0.status == "approved" }.count)
+                filterPill(id: "completed", title: Language.isRTL() ? "مكتملة" : "Completed", count: store.selectedApplications.filter { $0.status == "completed" }.count)
             }
             .padding(.vertical, 2)
         }
@@ -204,29 +245,36 @@ public struct PPAdoptProApplicationsView: View {
                     .background(application.statusTone.opacity(0.12), in: Capsule())
             }
 
-            // Contact Row
-            if !application.applicantPhone.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(hex: "#10B981"))
-                    Text(application.applicantPhone)
+            HStack(spacing: 10) {
+                Image(systemName: "lock.message.fill")
+                    .foregroundStyle(Color(hex: "#10B981"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Language.isRTL() ? "محادثة طلب التبني" : "Adoption case conversation")
                         .font(AdminType.captionBold)
                         .foregroundStyle(AdminSurface.primaryText)
-                    Spacer()
-                    Button {
-                        if let url = URL(string: "tel://\(application.applicantPhone)") {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        Text(Language.isRTL() ? "اتصال" : "Call")
-                            .font(AdminType.caption2Bold)
-                            .foregroundStyle(Color(hex: "#10B981"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(hex: "#10B981").opacity(0.1), in: Capsule())
-                    }
+                    Text(Language.isRTL() ? "التواصل داخل محادثة موثقة مرتبطة بهذا الطلب" : "Private messaging linked to this exact application")
+                        .font(AdminType.caption2)
+                        .foregroundStyle(AdminSurface.secondaryText)
                 }
+                Spacer()
+                Button {
+                    openChat(for: application)
+                } label: {
+                    HStack(spacing: 5) {
+                        if openingChatApplicationID == application.id {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                        }
+                        Text(Language.isRTL() ? "مراسلة" : "Message")
+                    }
+                    .font(AdminType.captionBold)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(Color(hex: "#10B981"), in: Capsule())
+                }
+                .disabled(store.isLoadingChat)
             }
 
             // Message
@@ -295,16 +343,17 @@ public struct PPAdoptProApplicationsView: View {
                 }
 
                 if application.status == "under_review" || application.status == "submitted" {
+                    actionButton(title: Language.isRTL() ? "طلب إجابات إضافية" : "Ask Questions", action: "request_questions", tone: .blue, app: application)
                     actionButton(title: Language.isRTL() ? "قبول الطلب" : "Approve", action: "approve", tone: Color(hex: "#10B981"), app: application)
                     actionButton(title: Language.isRTL() ? "رفض" : "Reject", action: "reject", tone: Color(hex: "#EF4444"), app: application)
                 }
 
                 if application.status == "approved" {
-                    actionButton(title: Language.isRTL() ? "جدولة التسليم" : "Schedule Handover", action: "schedule_handover", tone: .blue, app: application)
+                    actionButton(title: Language.isRTL() ? "بدء التسليم" : "Start Handover", action: "start_handover", tone: .blue, app: application)
                 }
 
-                if application.status == "handover" {
-                    actionButton(title: Language.isRTL() ? "إتمام التبني بنجاح" : "Complete Adoption", action: "complete", tone: Color(hex: "#10B981"), app: application)
+                if ["questions", "meet_and_greet", "home_check"].contains(application.status) {
+                    actionButton(title: Language.isRTL() ? "إعادة للمراجعة" : "Back to Review", action: "start_review", tone: .indigo, app: application)
                 }
             }
         }
@@ -329,6 +378,20 @@ public struct PPAdoptProApplicationsView: View {
                 .background(tone, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private func openChat(for application: PPAdoptApplicationModel) {
+        guard openingChatApplicationID == nil else { return }
+        openingChatApplicationID = application.id
+        Task {
+            defer { openingChatApplicationID = nil }
+            do {
+                activeChatThread = try await store.createChatThread(for: application)
+                showingChatSheet = true
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func localizedQuestionKey(_ key: String) -> String {
@@ -393,4 +456,16 @@ fileprivate extension Color {
             opacity: Double(a) / 255
         )
     }
+}
+
+
+private struct PPAdoptProChatHost: UIViewControllerRepresentable {
+    let thread: ChatThreadModel
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let chat = PPUserMessagesViewController(chatThread: thread)
+        return UINavigationController(rootViewController: chat)
+    }
+
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 }

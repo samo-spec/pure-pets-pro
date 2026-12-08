@@ -2,662 +2,571 @@
 //  PPAdoptProStore.swift
 //  PurePetsPro
 //
-//  NextGen V10 Category-Defining State & Service Store for Community Adoption Suite.
-//  Maintains live Firestore subscriptions, server callable mutations, and staff oversight.
+//  Firecore-only adoption repository. All adoption reads and mutations use
+//  authenticated callable contracts; Firestore is used only by the existing
+//  Chat V2 thread host after the server creates the canonical thread.
 //
 
+import Foundation
 import SwiftUI
-import Combine
-import FirebaseFirestore
+import UIKit
+import CryptoKit
 import FirebaseAuth
+import FirebaseFirestore
 import FirebaseFunctions
-
-public enum PPAdoptSheetType: Identifiable, Sendable {
-    case create
-    case edit(String)
-    case applications(String)
-    case transition(String)
-
-    public var id: String {
-        switch self {
-        case .create: return "create"
-        case .edit(let id): return "edit-\(id)"
-        case .applications(let id): return "applications-\(id)"
-        case .transition(let id): return "transition-\(id)"
-        }
-    }
-}
+import FirebaseStorage
 
 @MainActor
 public final class PPAdoptProStore: ObservableObject {
     public static let shared = PPAdoptProStore()
 
-    // MARK: - Published State
-
     @Published public private(set) var listings: [PPAdoptListingModel] = []
     @Published public private(set) var applications: [PPAdoptApplicationModel] = []
+    @Published public private(set) var selectedApplications: [PPAdoptApplicationModel] = []
     @Published public private(set) var overviewStats: [String: Int] = [:]
-
-    @Published public var selectedListing: PPAdoptListingModel?
-    @Published public var selectedApplication: PPAdoptApplicationModel?
-    @Published public var activeSheet: PPAdoptSheetType?
-
-    @Published public var statusFilter: String = ""
-    @Published public var speciesFilter: String = ""
-    @Published public var searchText: String = ""
-
-    @Published public private(set) var isLoading: Bool = false
-    @Published public private(set) var isRefreshing: Bool = false
-    @Published public private(set) var isMutating: Bool = false
+    @Published public private(set) var isLoading = false
+    @Published public private(set) var isRefreshing = false
+    @Published public private(set) var isLoadingChat = false
     @Published public var errorMessage: String?
-    @Published public var successMessage: String?
-
-    // MARK: - Internal Dependencies
-
-    private var db: Firestore? { PPProSessionCoordinator.shared().activeFirestore() }
-    private var functions: Functions? { PPProSessionCoordinator.shared().activeFunctions() }
-    private var listingsListener: ListenerRegistration?
-    private var legacyListener: ListenerRegistration?
-    private var applicationsListener: ListenerRegistration?
-    private var suspendObserver: NSObjectProtocol?
-    private var hasStarted = false
-
-    public init() {
-        suspendObserver = NotificationCenter.default.addObserver(
-            forName: NSNotification.Name.PPProSessionDidSuspend,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.listingsListener?.remove()
-                self.listingsListener = nil
-                self.legacyListener?.remove()
-                self.legacyListener = nil
-                self.applicationsListener?.remove()
-                self.applicationsListener = nil
-                self.hasStarted = false
-                self.listings = []
-                self.applications = []
-            }
-        }
-    }
-
-    isolated deinit {
-        if let suspendObserver {
-            NotificationCenter.default.removeObserver(suspendObserver)
-        }
-        listingsListener?.remove()
-        legacyListener?.remove()
-        applicationsListener?.remove()
-    }
-
-    // MARK: - Filtered Listings
-
-    public var filteredListings: [PPAdoptListingModel] {
-        var result = listings
-
-        // Status Filter
-        if !statusFilter.isEmpty {
-            result = result.filter { $0.status.rawValue == statusFilter }
-        }
-
-        // Species Filter
-        if !speciesFilter.isEmpty {
-            result = result.filter { listing in
-                if speciesFilter == "other" {
-                    return listing.species == .other
-                }
-                return listing.species.rawValue == speciesFilter
-            }
-        }
-
-        // Search Query Filter
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !query.isEmpty {
-            result = result.filter { listing in
-                listing.title.lowercased().contains(query) ||
-                listing.breed.lowercased().contains(query) ||
-                listing.city.lowercased().contains(query) ||
-                listing.district.lowercased().contains(query) ||
-                listing.publisherDisplay.lowercased().contains(query)
-            }
-        }
-
-        return result
-    }
-
-    // MARK: - Calculated Statistics
+    @Published public private(set) var successMessage: String?
+    @Published public var statusFilter: String = PPAdoptListingStatus.all.rawValue
+    @Published public var speciesFilter: String = PPAdoptSpecies.all.rawValue
+    @Published public var searchText: String = ""
 
     public var totalCount: Int { listings.count }
     public var publishedCount: Int { listings.filter { $0.status == .published }.count }
     public var pendingCount: Int { listings.filter { $0.status == .pendingReview || $0.status == .needsChanges }.count }
     public var adoptedCount: Int { listings.filter { $0.status == .adopted }.count }
-    public var totalApplicationsCount: Int {
-        listings.reduce(0) { $0 + $1.applicationCount }
+
+    public var filteredListings: [PPAdoptListingModel] {
+        listings.filter { listing in
+            let matchesStatus = statusFilter.isEmpty || listing.status.rawValue == statusFilter
+            let matchesSpecies = speciesFilter.isEmpty || listing.species.rawValue == speciesFilter
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchesSearch = query.isEmpty ||
+                listing.title.localizedCaseInsensitiveContains(query) ||
+                listing.breed.localizedCaseInsensitiveContains(query) ||
+                listing.locationDisplay.localizedCaseInsensitiveContains(query)
+            return matchesStatus && matchesSpecies && matchesSearch
+        }
     }
 
-    // MARK: - Lifecycle & Live Observations
+    private var hasStarted = false
+    private var selectedListingID: String?
+
+    public init() {}
 
     public func start() {
         guard !hasStarted else { return }
         hasStarted = true
-        setupLiveSubscriptions()
-        Task { await fetchOverviewMetrics() }
+        Task { await refresh() }
     }
 
     public func refresh() async {
+        guard !isRefreshing else { return }
         isRefreshing = true
-        errorMessage = nil
-        await fetchOverviewMetrics()
-        // Allow a small delay for tactile pull-to-refresh
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        isRefreshing = false
-    }
-
-    private func setupLiveSubscriptions() {
-        guard let db else {
+        if listings.isEmpty { isLoading = true }
+        defer {
             isLoading = false
-            return
+            isRefreshing = false
         }
-        isLoading = listings.isEmpty
-
-        // 1. Primary canonical collection: adoptionListings
-        listingsListener = db.collection("adoptionListings")
-            .order(by: "createdAt", descending: true)
-            .limit(to: 150)
-            .addSnapshotListener { [weak self] snapshot, error in
-                guard let self else { return }
-                self.isLoading = false
-                if let error {
-                    #if DEBUG
-                    print("[PPAdoptProStore] adoptionListings listen note: \(error.localizedDescription)")
-                    #endif
-                    // Fall back to direct fetching if rules require callable
-                    self.fetchViaAdminCallableIfNeeded()
-                    return
-                }
-                guard let snapshot else { return }
-
-                var loaded: [PPAdoptListingModel] = []
-                for doc in snapshot.documents {
-                    if let model = PPAdoptListingModel(dict: doc.data(), documentID: doc.documentID) {
-                        loaded.append(model)
-                    }
-                }
-
-                // If adoptionListings has records, use them as primary
-                if !loaded.isEmpty {
-                    self.listings = loaded
-                } else {
-                    // Check legacy adopt_pets collection as fallback
-                    self.setupLegacyListenerIfNeeded()
-                }
-            }
-    }
-
-    private func setupLegacyListenerIfNeeded() {
-        guard legacyListener == nil, let db else { return }
-        legacyListener = db.collection("adopt_pets")
-            .limit(to: 100)
-            .addSnapshotListener { [weak self] snapshot, _ in
-                guard let self, let snapshot else { return }
-                guard self.listings.isEmpty else { return }
-
-                var legacyItems: [PPAdoptListingModel] = []
-                for doc in snapshot.documents {
-                    if let model = PPAdoptListingModel(dict: doc.data(), documentID: doc.documentID) {
-                        legacyItems.append(model)
-                    }
-                }
-                legacyItems.sort { ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) }
-                if !legacyItems.isEmpty {
-                    self.listings = legacyItems
-                }
-            }
-    }
-
-    private func fetchViaAdminCallableIfNeeded() {
-        guard let functions else { return }
-        Task {
-            do {
-                let callable = functions.httpsCallable("communityAdminRead")
-                let result = try await callable.call(["action": "adoption_listings", "limit": 100])
-                guard let data = result.data as? [String: Any],
-                      let items = data["records"] as? [[String: Any]] ?? data["items"] as? [[String: Any]] else {
-                    return
-                }
-                let parsed = items.compactMap { dict -> PPAdoptListingModel? in
-                    let id = (dict["id"] as? String) ?? (dict["listingId"] as? String) ?? UUID().uuidString
-                    return PPAdoptListingModel(dict: dict, documentID: id)
-                }
-                if !parsed.isEmpty {
-                    self.listings = parsed
-                }
-            } catch {
-                #if DEBUG
-                print("[PPAdoptProStore] communityAdminRead error: \(error.localizedDescription)")
-                #endif
-            }
-        }
-    }
-
-    private func fetchOverviewMetrics() async {
-        guard let functions else { return }
-        do {
-            let callable = functions.httpsCallable("communityAdminRead")
-            let result = try await callable.call(["action": "overview"])
-            if let data = result.data as? [String: Any],
-               let counts = data["overview"] as? [String: Int] ?? data["metrics"] as? [String: Int] {
-                self.overviewStats = counts
-            }
-        } catch {
-            // Non-critical, fallback to local listing aggregates
-        }
-    }
-
-    // MARK: - Applications Management
-
-    public func observeApplications(for listingId: String) {
-        applicationsListener?.remove()
-        guard let db else { return }
-        applicationsListener = db.collection("adoptionApplications")
-            .whereField("listingId", isEqualTo: listingId)
-            .addSnapshotListener { [weak self] snapshot, error in
-                guard let self else { return }
-                if let error {
-                    #if DEBUG
-                    print("[PPAdoptProStore] Applications error: \(error.localizedDescription)")
-                    #endif
-                    return
-                }
-                guard let snapshot else { return }
-                var list: [PPAdoptApplicationModel] = []
-                for doc in snapshot.documents {
-                    if let app = PPAdoptApplicationModel(dict: doc.data(), documentID: doc.documentID) {
-                        list.append(app)
-                    }
-                }
-                list.sort { ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) }
-                self.applications = list
-            }
-    }
-
-    // MARK: - Mutations
-
-    /// Creates a brand new adoption listing using canonical `createAdoptionListing` callable
-    public func createListing(draft: PPAdoptListingDraft) async -> Bool {
-        guard let uid = PPProSessionCoordinator.shared().activeUID, !uid.isEmpty,
-              let functions else {
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-
-        let trimmedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
-            self.errorMessage = Language.isRTL() ? "عنوان القائمة واسم الأليف مطلوب." : "Listing title is required."
-            return false
-        }
-
-        isMutating = true
-        errorMessage = nil
-
-        let commandId = "pro-adopt-create-\(UUID().uuidString.lowercased())"
-        let payload: [String: Any] = [
-            "commandId": commandId,
-            "title": trimmedTitle,
-            "description": draft.descriptionText,
-            "pet": [
-                "name": trimmedTitle,
-                "species": draft.species.rawValue.isEmpty ? "other" : draft.species.rawValue,
-                "breed": draft.breed,
-                "gender": draft.gender,
-                "age": draft.age,
-                "ageMonths": draft.ageMonths
-            ],
-            "health": [
-                "vaccinated": draft.isVaccinated,
-                "neutered": draft.isNeutered,
-                "passport": draft.hasPassport,
-                "microchipped": draft.isMicrochipped,
-                "specialNeeds": draft.specialNeeds
-            ],
-            "area": [
-                "city": draft.city,
-                "district": draft.district
-            ],
-            "adoptionConditions": draft.adoptionConditions,
-            "media": draft.mediaURLs.map { ["url": $0, "previewUrl": $0] },
-            "imageURLs": draft.mediaURLs,
-            "ownerPhone": draft.ownerPhone,
-            "organizationName": draft.organizationName,
-            "visibility": 0
-        ]
 
         do {
-            let callable = functions.httpsCallable("createAdoptionListing")
-            let result = try await callable.call(payload)
-            isMutating = false
-
-            if let resp = result.data as? [String: Any], resp["ok"] as? Bool == true {
-                self.successMessage = Language.isRTL() ? "تم إنشاء قائمة التبني بنجاح." : "Adoption listing created successfully."
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                return true
-            }
-
-            // Fallback to direct Firestore creation if callable returned alternate format
-            return try await fallbackDirectCreate(draft: draft, uid: uid)
+            try await loadMyActivity()
+            errorMessage = nil
+            successMessage = nil
         } catch {
-            #if DEBUG
-            print("[PPAdoptProStore] Callable failed, trying direct persistence: \(error.localizedDescription)")
-            #endif
-            return await fallbackDirectCreate(draft: draft, uid: uid)
-        }
-    }
-
-    private func fallbackDirectCreate(draft: PPAdoptListingDraft, uid: String) async -> Bool {
-        guard let db else {
-            isMutating = false
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-        do {
-            let col = db.collection("adoptionListings")
-            let doc = col.document()
-            let now = FieldValue.serverTimestamp()
-
-            var payload = PPAdoptListingModel(
-                id: doc.documentID,
-                title: draft.title,
-                descriptionText: draft.descriptionText,
-                status: .published,
-                species: draft.species,
-                breed: draft.breed,
-                gender: draft.gender,
-                age: draft.age,
-                ageMonths: draft.ageMonths,
-                city: draft.city,
-                district: draft.district,
-                mediaURLs: draft.mediaURLs,
-                isVaccinated: draft.isVaccinated,
-                isNeutered: draft.isNeutered,
-                hasPassport: draft.hasPassport,
-                isMicrochipped: draft.isMicrochipped,
-                specialNeeds: draft.specialNeeds,
-                adoptionConditions: draft.adoptionConditions,
-                ownerUid: uid,
-                ownerPhone: draft.ownerPhone,
-                organizationName: draft.organizationName
-            ).toDictionary()
-
-            payload["createdAt"] = now
-            payload["updatedAt"] = now
-            payload["createdBy"] = uid
-            payload["updatedBy"] = uid
-
-            try await doc.setData(payload)
-            isMutating = false
-            self.successMessage = Language.isRTL() ? "تم إنشاء قائمة التبني بنجاح." : "Adoption listing created successfully."
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return true
-        } catch {
-            isMutating = false
-            self.errorMessage = error.localizedDescription
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            return false
-        }
-    }
-
-    /// Updates existing listing details
-    public func updateListing(id: String, draft: PPAdoptListingDraft, expectedVersion: Int) async -> Bool {
-        guard let functions else {
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-        isMutating = true
-        errorMessage = nil
-
-        let commandId = "pro-adopt-update-\(UUID().uuidString.lowercased())"
-        let payload: [String: Any] = [
-            "commandId": commandId,
-            "listingId": id,
-            "expectedVersion": expectedVersion,
-            "title": draft.title,
-            "description": draft.descriptionText,
-            "pet": [
-                "name": draft.title,
-                "species": draft.species.rawValue,
-                "breed": draft.breed,
-                "gender": draft.gender,
-                "age": draft.age,
-                "ageMonths": draft.ageMonths
-            ],
-            "health": [
-                "vaccinated": draft.isVaccinated,
-                "neutered": draft.isNeutered,
-                "passport": draft.hasPassport,
-                "microchipped": draft.isMicrochipped,
-                "specialNeeds": draft.specialNeeds
-            ],
-            "area": [
-                "city": draft.city,
-                "district": draft.district
-            ],
-            "adoptionConditions": draft.adoptionConditions,
-            "media": draft.mediaURLs.map { ["url": $0, "previewUrl": $0] },
-            "imageURLs": draft.mediaURLs,
-            "ownerPhone": draft.ownerPhone,
-            "organizationName": draft.organizationName
-        ]
-
-        do {
-            let callable = functions.httpsCallable("updateAdoptionListing")
-            _ = try await callable.call(payload)
-            isMutating = false
-            self.successMessage = Language.isRTL() ? "تم تحديث بيانات القائمة بنجاح." : "Listing updated successfully."
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return true
-        } catch {
-            // Direct Firestore fallback
-            guard let db else {
-                isMutating = false
-                self.errorMessage = error.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-            do {
-                let doc = db.collection("adoptionListings").document(id)
-                try await doc.updateData([
-                    "title": draft.title,
-                    "description": draft.descriptionText,
-                    "pet.name": draft.title,
-                    "pet.species": draft.species.rawValue,
-                    "pet.breed": draft.breed,
-                    "pet.gender": draft.gender,
-                    "pet.age": draft.age,
-                    "pet.ageMonths": draft.ageMonths,
-                    "health.vaccinated": draft.isVaccinated,
-                    "health.neutered": draft.isNeutered,
-                    "health.passport": draft.hasPassport,
-                    "health.microchipped": draft.isMicrochipped,
-                    "health.specialNeeds": draft.specialNeeds,
-                    "area.city": draft.city,
-                    "area.district": draft.district,
-                    "adoptionConditions": draft.adoptionConditions,
-                    "media": draft.mediaURLs.map { ["url": $0] },
-                    "imageURLs": draft.mediaURLs,
-                    "ownerPhone": draft.ownerPhone,
-                    "organizationName": draft.organizationName,
-                    "version": expectedVersion + 1,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
-                isMutating = false
-                self.successMessage = Language.isRTL() ? "تم تحديث بيانات القائمة بنجاح." : "Listing updated successfully."
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                return true
-            } catch let directError {
-                isMutating = false
-                self.errorMessage = directError.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-        }
-    }
-
-    /// Transitions listing status (published, paused, applications_closed, adopted, archived, etc.)
-    public func transitionListing(id: String, action: String, reason: String = "", expectedVersion: Int) async -> Bool {
-        guard let functions else {
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-        isMutating = true
-        errorMessage = nil
-
-        let commandId = "pro-adopt-trans-\(UUID().uuidString.lowercased())"
-        let payload: [String: Any] = [
-            "commandId": commandId,
-            "listingId": id,
-            "action": action,
-            "expectedVersion": expectedVersion,
-            "reason": reason
-        ]
-
-        do {
-            let callable = functions.httpsCallable("transitionAdoptionListing")
-            _ = try await callable.call(payload)
-            isMutating = false
-            self.successMessage = Language.isRTL() ? "تم تغيير حالة القائمة بنجاح." : "Listing status changed successfully."
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return true
-        } catch {
-            // Direct Firestore fallback
-            guard let db else {
-                isMutating = false
-                self.errorMessage = error.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-            do {
-                let doc = db.collection("adoptionListings").document(id)
-                let mappedStatus: String = {
-                    switch action {
-                    case "publish", "make_available": return "published"
-                    case "pause", "hide": return "paused"
-                    case "close_applications": return "applications_closed"
-                    case "mark_adopted", "adopt": return "adopted"
-                    case "archive": return "archived"
-                    default: return action
-                    }
-                }()
-
-                try await doc.updateData([
-                    "status": mappedStatus,
-                    "isAdopted": mappedStatus == "adopted",
-                    "statusReason": reason.isEmpty ? NSNull() : reason,
-                    "version": expectedVersion + 1,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
-                isMutating = false
-                self.successMessage = Language.isRTL() ? "تم تغيير حالة القائمة بنجاح." : "Listing status changed successfully."
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                return true
-            } catch let directError {
-                isMutating = false
-                self.errorMessage = directError.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-        }
-    }
-
-    /// Transitions application status (under_review, approved, rejected, handover, completed)
-    public func transitionApplication(id: String, action: String, reason: String = "", expectedVersion: Int) async -> Bool {
-        guard let functions else {
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-        isMutating = true
-        errorMessage = nil
-
-        let commandId = "pro-app-trans-\(UUID().uuidString.lowercased())"
-        let payload: [String: Any] = [
-            "commandId": commandId,
-            "applicationId": id,
-            "action": action,
-            "expectedVersion": expectedVersion,
-            "reason": reason
-        ]
-
-        do {
-            let callable = functions.httpsCallable("transitionAdoptionApplication")
-            _ = try await callable.call(payload)
-            isMutating = false
-            self.successMessage = Language.isRTL() ? "تم تحديث حالة الطلب بنجاح." : "Application status updated successfully."
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return true
-        } catch {
-            // Direct fallback
-            guard let db else {
-                isMutating = false
-                self.errorMessage = error.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-            do {
-                let doc = db.collection("adoptionApplications").document(id)
-                let nextStatus: String = {
-                    switch action {
-                    case "start_review": return "under_review"
-                    case "approve": return "approved"
-                    case "reject": return "rejected"
-                    case "schedule_handover": return "handover"
-                    case "complete": return "completed"
-                    default: return action
-                    }
-                }()
-                try await doc.updateData([
-                    "status": nextStatus,
-                    "statusReason": reason.isEmpty ? NSNull() : reason,
-                    "version": expectedVersion + 1,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ])
-                isMutating = false
-                self.successMessage = Language.isRTL() ? "تم تحديث حالة الطلب بنجاح." : "Application status updated successfully."
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                return true
-            } catch let directError {
-                isMutating = false
-                self.errorMessage = directError.localizedDescription
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                return false
-            }
-        }
-    }
-
-    /// Deletes or archives a listing
-    public func deleteListing(id: String, expectedVersion: Int) async -> Bool {
-        // Try transition to archived first
-        let archived = await transitionListing(id: id, action: "archive", reason: "Deleted by staff", expectedVersion: expectedVersion)
-        if archived { return true }
-
-        // Hard delete fallback
-        guard let db else {
-            self.errorMessage = Language.isRTL() ? "يرجى تسجيل الدخول أولاً." : "Please sign in first."
-            return false
-        }
-        do {
-            try await db.collection("adoptionListings").document(id).delete()
-            self.successMessage = Language.isRTL() ? "تم حذف القائمة بنجاح." : "Listing deleted successfully."
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return true
-        } catch {
-            self.errorMessage = error.localizedDescription
-            return false
+            errorMessage = friendlyError(error)
         }
     }
 
     public func clearMessages() {
         errorMessage = nil
         successMessage = nil
+    }
+
+    public func observeApplications(for listingID: String) {
+        selectedListingID = listingID
+        selectedApplications = applications
+            .filter { $0.listingId == listingID }
+            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    }
+
+    public func createListing(
+        draft: PPAdoptListingDraft,
+        mediaData: [Data] = []
+    ) async -> Bool {
+        do {
+            let listingID = (draft.id?.isEmpty == false) ? draft.id! : UUID().uuidString.lowercased()
+            let petID = (draft.petId?.isEmpty == false) ? draft.petId! : listingID
+            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: listingID)
+            let assetIDs = uniqueStrings(draft.mediaAssetIDs + uploadedAssetIDs)
+            guard !assetIDs.isEmpty else {
+                throw PPAdoptProStoreError.validation(localized("Add at least one processed pet photo.", "أضف صورة واحدة على الأقل للأليف."))
+            }
+
+            var payload = listingPayload(draft, mediaAssetIDs: assetIDs)
+            payload["listingId"] = listingID
+            payload["petId"] = petID
+            payload["commandId"] = stableCommandID(prefix: "pro-adopt-create", payload: payload)
+
+            _ = try await call("createAdoptionListing", payload: payload)
+            successMessage = localized("Adoption listing submitted successfully.", "تم إرسال إعلان التبني بنجاح.")
+            await refresh()
+            return true
+        } catch {
+            errorMessage = friendlyError(error)
+            return false
+        }
+    }
+
+    public func updateListing(
+        id: String,
+        draft: PPAdoptListingDraft,
+        expectedVersion: Int,
+        mediaData: [Data] = []
+    ) async -> Bool {
+        do {
+            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: id)
+            let assetIDs = uniqueStrings(draft.mediaAssetIDs + uploadedAssetIDs)
+            guard !assetIDs.isEmpty else {
+                throw PPAdoptProStoreError.validation(localized("Keep at least one processed pet photo.", "احتفظ بصورة واحدة على الأقل للأليف."))
+            }
+
+            var payload = listingPayload(draft, mediaAssetIDs: assetIDs)
+            payload["listingId"] = id
+            payload["petId"] = draft.petId ?? id
+            payload["expectedVersion"] = expectedVersion
+            payload["commandId"] = stableCommandID(prefix: "pro-adopt-update", payload: payload)
+
+            _ = try await call("updateAdoptionListing", payload: payload)
+            successMessage = localized("Adoption listing updated.", "تم تحديث إعلان التبني.")
+            await refresh()
+            return true
+        } catch {
+            errorMessage = friendlyError(error)
+            return false
+        }
+    }
+
+    public func transitionListing(
+        id: String,
+        action: String,
+        reason: String = "",
+        expectedVersion: Int
+    ) async -> Bool {
+        do {
+            var payload: [String: Any] = [
+                "listingId": id,
+                "action": action,
+                "expectedVersion": expectedVersion
+            ]
+            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload["reason"] = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            payload["commandId"] = stableCommandID(prefix: "pro-adopt-listing-transition", payload: payload)
+            _ = try await call("transitionAdoptionListing", payload: payload)
+            successMessage = localized("Listing status updated.", "تم تحديث حالة الإعلان.")
+            await refresh()
+            return true
+        } catch {
+            errorMessage = friendlyError(error)
+            return false
+        }
+    }
+
+    public func transitionApplication(
+        id: String,
+        action: String,
+        reason: String = "",
+        expectedVersion: Int,
+        additionalPayload: [String: Any] = [:]
+    ) async -> Bool {
+        do {
+            var payload: [String: Any] = [
+                "applicationId": id,
+                "action": action,
+                "expectedVersion": expectedVersion
+            ]
+            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload["reason"] = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            for (key, value) in additionalPayload {
+                payload[key] = value
+            }
+            payload["commandId"] = stableCommandID(prefix: "pro-adopt-application-transition", payload: payload)
+            _ = try await call("transitionAdoptionApplication", payload: payload)
+            successMessage = localized("Application updated.", "تم تحديث طلب التبني.")
+            await refresh()
+            return true
+        } catch {
+            errorMessage = friendlyError(error)
+            return false
+        }
+    }
+
+    public func deleteListing(id: String, expectedVersion: Int) async -> Bool {
+        // Adoption listings are never hard-deleted; the server owns archival.
+        await transitionListing(id: id, action: "archive", expectedVersion: expectedVersion)
+    }
+
+    public func loadApplicationDetail(id: String) async throws -> [String: Any] {
+        let response = try await call("communityBrowse", payload: [
+            "action": "adoption_application_detail",
+            "id": id
+        ])
+        return response
+    }
+
+    public func createChatThread(for application: PPAdoptApplicationModel) async throws -> ChatThreadModel {
+        guard !application.applicantUid.isEmpty else {
+            throw PPAdoptProStoreError.validation(localized("Applicant identity is unavailable.", "بيانات المتقدم غير متاحة."))
+        }
+        isLoadingChat = true
+        defer { isLoadingChat = false }
+
+        let response = try await call("chatMessageCommand", payload: [
+            "action": "create_or_get",
+            "receiverID": application.applicantUid,
+            "contextType": "adoption_application",
+            "contextID": application.id,
+            "sourceApp": "pro_ios",
+            "sourcePlatform": "ios"
+        ])
+
+        guard let threadID = (response["threadID"] as? String) ?? (response["threadId"] as? String),
+              !threadID.isEmpty else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+
+        let firestore = try requireFirestore()
+        let threadSnapshot = try await firestore.collection("Chats").document(threadID).getDocument()
+        guard threadSnapshot.exists, let threadData = threadSnapshot.data() else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+
+        let thread = ChatThreadModel(dictionary: threadData)
+        thread.ID = threadID
+        thread.otherUser = UserModel(dict: [
+            "ID": application.applicantUid,
+            "uid": application.applicantUid,
+            "UserName": application.applicantName,
+            "displayName": application.applicantName
+        ])
+        thread.sourcePlatform = "ios"
+        return thread
+    }
+
+    // MARK: - Server-owned read model
+
+    private func loadMyActivity() async throws {
+        let uid = try requireUID()
+        let response = try await call("communityBrowse", payload: [
+            "action": "my_activity",
+            "limit": 100
+        ])
+        let activity = response["activity"] as? [String: Any] ?? response
+        let rawListings = activity["adoptionListings"] as? [[String: Any]] ?? []
+        let rawApplications = activity["adoptionApplications"] as? [[String: Any]] ?? []
+
+        let parsedListings = rawListings.compactMap { item -> PPAdoptListingModel? in
+            let id = (item["id"] as? String)
+                ?? (item["listingId"] as? String)
+                ?? ""
+            guard !id.isEmpty else { return nil }
+            return PPAdoptListingModel(dict: item, documentID: id)
+        }
+
+        // my_activity returns both submitted-by-me and received-by-me cases.
+        // The provider queue contains only cases where the current UID is not
+        // the applicant; organization reviewers are included by the server.
+        let receivedApplications = rawApplications.filter {
+            let applicantUID = $0["applicantUid"] as? String ?? ""
+            return !applicantUID.isEmpty && applicantUID != uid
+        }
+        let parsedApplications = receivedApplications.compactMap { item -> PPAdoptApplicationModel? in
+            let id = (item["id"] as? String)
+                ?? (item["applicationId"] as? String)
+                ?? ""
+            guard !id.isEmpty else { return nil }
+            return PPAdoptApplicationModel(dict: item, documentID: id)
+        }
+
+        listings = parsedListings.sorted {
+            ($0.updatedAt ?? $0.createdAt ?? .distantPast) > ($1.updatedAt ?? $1.createdAt ?? .distantPast)
+        }
+        applications = parsedApplications.sorted {
+            ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast)
+        }
+
+        overviewStats = [
+            "total": listings.count,
+            "published": listings.filter { $0.status == .published }.count,
+            "pending": listings.filter { $0.status == .pendingReview || $0.status == .needsChanges }.count,
+            "adopted": listings.filter { $0.status == .adopted }.count,
+            "applications": applications.filter { !["completed", "rejected", "withdrawn", "not_selected", "listing_closed"].contains($0.status.lowercased()) }.count
+        ]
+
+        if let selectedListingID {
+            selectedApplications = applications
+                .filter { $0.listingId == selectedListingID }
+                .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        } else {
+            selectedApplications = []
+        }
+    }
+
+    // MARK: - Canonical listing payload
+
+    private func listingPayload(_ draft: PPAdoptListingDraft, mediaAssetIDs: [String]) -> [String: Any] {
+        let requirements = draft.requirementsText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(10)
+
+        let categoryID: Int
+        switch draft.species {
+        case .dog: categoryID = 1
+        case .cat: categoryID = 2
+        case .bird: categoryID = 3
+        case .all, .other: categoryID = 4
+        }
+
+        let profile: [String: Any] = [
+            "name": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            "species": draft.species.rawValue,
+            "categoryName": draft.species.localizedTitle,
+            "categoryId": categoryID,
+            "breed": draft.breed.trimmingCharacters(in: .whitespacesAndNewlines),
+            "breedId": 0,
+            "gender": draft.gender,
+            "ageInMonths": max(0, draft.ageMonths),
+            "size": draft.size,
+            "colors": draft.colors,
+            "distinctiveMarks": draft.distinctiveMarks
+        ]
+
+        return [
+            "title": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            "description": draft.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines),
+            "adoptionReason": draft.adoptionReason.trimmingCharacters(in: .whitespacesAndNewlines),
+            "requirements": Array(requirements),
+            "location": [
+                "countryCode": draft.countryCode.isEmpty ? "EG" : draft.countryCode,
+                "city": draft.city.trimmingCharacters(in: .whitespacesAndNewlines),
+                "district": draft.district.trimmingCharacters(in: .whitespacesAndNewlines)
+            ],
+            "story": draft.story.trimmingCharacters(in: .whitespacesAndNewlines),
+            "medicalNotes": (draft.medicalNotes.isEmpty ? draft.specialNeeds : draft.medicalNotes).trimmingCharacters(in: .whitespacesAndNewlines),
+            "compatibility": [
+                "children": draft.childrenCompatibility,
+                "dogs": draft.dogsCompatibility,
+                "cats": draft.catsCompatibility,
+                "apartment": draft.apartmentCompatibility,
+                "experienceLevel": draft.experienceLevel
+            ],
+            "health": [
+                "vaccinated": draft.isVaccinated,
+                "neutered": draft.isNeutered,
+                "passport": draft.hasPassport,
+                "microchipped": draft.isMicrochipped,
+                "specialNeeds": draft.specialNeeds.trimmingCharacters(in: .whitespacesAndNewlines)
+            ],
+            "profile": profile,
+            "mediaAssetIds": mediaAssetIDs
+        ]
+    }
+
+    // MARK: - Canonical community media pipeline
+
+    private func uploadMedia(_ rawData: [Data], contextID: String) async throws -> [String] {
+        guard !rawData.isEmpty else { return [] }
+        guard rawData.count <= 8 else {
+            throw PPAdoptProStoreError.validation(localized("Choose up to eight photos.", "اختر حتى ٨ صور."))
+        }
+
+        let normalized = try rawData.map { data -> Data in
+            guard let image = UIImage(data: data),
+                  let jpeg = image.jpegData(compressionQuality: 0.88),
+                  !jpeg.isEmpty,
+                  jpeg.count <= 10 * 1024 * 1024 else {
+                throw PPAdoptProStoreError.validation(localized("One selected photo is invalid or too large.", "إحدى الصور غير صالحة أو حجمها كبير."))
+            }
+            return jpeg
+        }
+
+        let uid = try requireUID()
+        let storage = try requireStorage()
+        let descriptors: [[String: Any]] = normalized.map { data in
+            [
+                "contentType": "image/jpeg",
+                "byteSize": data.count,
+                "sha256": sha256(data)
+            ]
+        }
+        let prepareFingerprint = [
+            "contextType": "adoption_listing",
+            "contextId": contextID,
+            "media": descriptors
+        ] as [String: Any]
+        let prepared = try await call("prepareCommunityMediaUpload", payload: [
+            "commandId": stableCommandID(prefix: "pro-adopt-media-prepare", payload: prepareFingerprint),
+            "contextType": "adoption_listing",
+            "contextId": contextID,
+            "media": descriptors
+        ])
+
+        guard let sessionID = prepared["sessionId"] as? String,
+              let remoteAssets = prepared["assets"] as? [[String: Any]],
+              remoteAssets.count == normalized.count else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+
+        for index in normalized.indices {
+            let asset = remoteAssets[index]
+            guard let assetID = asset["assetId"] as? String,
+                  let storagePath = asset["storagePath"] as? String else {
+                throw PPAdoptProStoreError.invalidResponse
+            }
+            let metadata = StorageMetadata()
+            metadata.contentType = "image/jpeg"
+            metadata.customMetadata = [
+                "owner_uid": uid,
+                "asset_id": assetID,
+                "session_id": sessionID,
+                "content_sha256": descriptors[index]["sha256"] as? String ?? ""
+            ]
+            try await put(normalized[index], at: storage.reference(withPath: storagePath), metadata: metadata)
+        }
+
+        let finalized = try await call("finalizeCommunityMediaUpload", payload: [
+            "commandId": "pro-adopt-media-finalize-" + sessionID,
+            "sessionId": sessionID
+        ], timeout: 330)
+
+        if finalized["rejected"] as? Bool == true || finalized["requiresManualReview"] as? Bool == true {
+            throw PPAdoptProStoreError.validation(localized("A selected photo needs review before it can be published.", "إحدى الصور تحتاج إلى مراجعة قبل النشر."))
+        }
+
+        let assets = finalized["assets"] as? [[String: Any]] ?? []
+        let assetIDs = assets.compactMap { $0["assetId"] as? String }
+        guard assetIDs.count == normalized.count else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+        return assetIDs
+    }
+
+    private func put(_ data: Data, at reference: StorageReference, metadata: StorageMetadata) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.putData(data, metadata: metadata) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ())
+                }
+            }
+        }
+    }
+
+    // MARK: - Firebase / command helpers
+
+    private func call(
+        _ name: String,
+        payload: [String: Any],
+        timeout: TimeInterval = 45
+    ) async throws -> [String: Any] {
+        let functions = try requireFunctions()
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
+            let callable = functions.httpsCallable(name)
+            callable.timeoutInterval = timeout
+            callable.call(payload) { result, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                guard let response = result?.data as? [String: Any],
+                      response["ok"] as? Bool != false else {
+                    continuation.resume(throwing: PPAdoptProStoreError.invalidResponse)
+                    return
+                }
+                continuation.resume(returning: response)
+            }
+        }
+    }
+
+    private func requireUID() throws -> String {
+        guard let uid = PPProSessionCoordinator.shared().activeUID,
+              !uid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PPAdoptProStoreError.validation(localized("Sign in to continue.", "سجّل الدخول للمتابعة."))
+        }
+        return uid
+    }
+
+    private func requireFunctions() throws -> Functions {
+        guard let functions = PPProSessionCoordinator.shared().activeFunctions() else {
+            throw PPAdoptProStoreError.validation(localized("Your secure session is unavailable. Sign in again.", "جلسة الدخول الآمنة غير متاحة. سجّل الدخول مرة أخرى."))
+        }
+        return functions
+    }
+
+    private func requireFirestore() throws -> Firestore {
+        guard let firestore = PPProSessionCoordinator.shared().activeFirestore() else {
+            throw PPAdoptProStoreError.validation(localized("Your secure session is unavailable. Sign in again.", "جلسة الدخول الآمنة غير متاحة. سجّل الدخول مرة أخرى."))
+        }
+        return firestore
+    }
+
+    private func requireStorage() throws -> Storage {
+        guard let storage = PPProSessionCoordinator.shared().activeStorage() else {
+            throw PPAdoptProStoreError.validation(localized("Your secure session is unavailable. Sign in again.", "جلسة الدخول الآمنة غير متاحة. سجّل الدخول مرة أخرى."))
+        }
+        return storage
+    }
+
+    private func stableCommandID(prefix: String, payload: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data()
+        return prefix + "-" + String(sha256(data).prefix(40))
+    }
+
+    private func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func uniqueStrings(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter {
+            let value = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !value.isEmpty && seen.insert(value).inserted
+        }
+    }
+
+    private func localized(_ english: String, _ arabic: String) -> String {
+        Language.isRTL() ? arabic : english
+    }
+
+    private func friendlyError(_ error: Error) -> String {
+        if let storeError = error as? PPAdoptProStoreError {
+            return storeError.localizedDescription
+        }
+        let description = (error as NSError).localizedDescription
+        return description.isEmpty
+            ? localized("The server could not complete this action. Please retry.", "تعذّر على الخادم إتمام الإجراء. حاول مرة أخرى.")
+            : description
+    }
+}
+
+private enum PPAdoptProStoreError: LocalizedError {
+    case validation(String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .validation(let message): return message
+        case .invalidResponse:
+            return Language.isRTL()
+                ? "استجابة غير مكتملة من الخادم. أعد تحميل البيانات."
+                : "The server returned an incomplete response. Refresh and retry."
+        }
     }
 }

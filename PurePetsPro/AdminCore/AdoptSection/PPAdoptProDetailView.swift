@@ -73,11 +73,12 @@ public struct PPAdoptProDetailView: View {
 
                         Divider()
 
-                        Button(role: .destructive) {
-                            showingDeleteConfirmation = true
+                        Button {
+                            performTransition("archive")
                         } label: {
-                            Label(Language.isRTL() ? "حذف القائمة" : "Delete Listing", systemImage: "trash.fill")
+                            Label(Language.isRTL() ? "أرشفة القائمة" : "Archive Listing", systemImage: "archivebox.fill")
                         }
+                        .disabled(![.pendingReview, .needsChanges, .rejected, .published, .paused, .applicationsClosed].contains(currentListing.status))
                     } label: {
                         Image(systemName: "ellipsis.circle.fill")
                             .font(.system(size: 20))
@@ -200,37 +201,51 @@ public struct PPAdoptProDetailView: View {
 
     private var quickActionBar: some View {
         HStack(spacing: 10) {
-            // Status Transitions Menu
+            // Server-supported lifecycle transitions only.
             Menu {
-                if currentListing.status != .published {
+                if currentListing.status == .paused {
                     Button {
-                        performTransition("publish")
+                        performTransition("resume")
                     } label: {
-                        Label(Language.isRTL() ? "نشر كقائمة نشطة" : "Publish", systemImage: "checkmark.seal.fill")
+                        Label(Language.isRTL() ? "استئناف النشر" : "Resume", systemImage: "play.circle.fill")
                     }
                 }
 
-                if currentListing.status != .paused {
+                if currentListing.status == .published {
                     Button {
                         performTransition("pause")
                     } label: {
-                        Label(Language.isRTL() ? "إيقاف مؤقت (إخفاء)" : "Pause (Hide)", systemImage: "pause.circle.fill")
+                        Label(Language.isRTL() ? "إيقاف مؤقت" : "Pause", systemImage: "pause.circle.fill")
                     }
-                }
-
-                if currentListing.status != .adopted {
-                    Button {
-                        performTransition("mark_adopted")
-                    } label: {
-                        Label(Language.isRTL() ? "تحديد كمتبنى" : "Mark as Adopted", systemImage: "house.and.flag.fill")
-                    }
-                }
-
-                if currentListing.status != .applicationsClosed {
                     Button {
                         performTransition("close_applications")
                     } label: {
                         Label(Language.isRTL() ? "إغلاق استقبال الطلبات" : "Close Applications", systemImage: "lock.fill")
+                    }
+                }
+
+                if currentListing.status == .applicationsClosed {
+                    Button {
+                        performTransition("reopen_applications")
+                    } label: {
+                        Label(Language.isRTL() ? "إعادة فتح الطلبات" : "Reopen Applications", systemImage: "lock.open.fill")
+                    }
+                }
+
+                if currentListing.status == .matchInProgress {
+                    Button {
+                        performTransition("complete_adoption")
+                    } label: {
+                        Label(Language.isRTL() ? "تأكيد اكتمال التبني" : "Complete Adoption", systemImage: "house.and.flag.fill")
+                    }
+                }
+
+                if [.pendingReview, .needsChanges, .rejected, .published, .paused, .applicationsClosed].contains(currentListing.status) {
+                    Divider()
+                    Button(role: .destructive) {
+                        showingDeleteConfirmation = true
+                    } label: {
+                        Label(Language.isRTL() ? "أرشفة القائمة" : "Archive Listing", systemImage: "archivebox.fill")
                     }
                 }
             } label: {

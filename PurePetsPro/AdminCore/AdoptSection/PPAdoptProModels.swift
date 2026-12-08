@@ -205,7 +205,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
     public var ageMonths: Int
     public var city: String
     public var district: String
+    public var countryCode: String
+    public var petId: String
     public var mediaURLs: [String]
+    public var mediaAssetIDs: [String]
+    public var adoptionReason: String
+    public var requirements: [String]
+    public var story: String
+    public var medicalNotes: String
+    public var childrenCompatibility: String
+    public var dogsCompatibility: String
+    public var catsCompatibility: String
+    public var apartmentCompatibility: String
+    public var experienceLevel: String
     public var isVaccinated: Bool
     public var isNeutered: Bool
     public var hasPassport: Bool
@@ -267,7 +279,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         ageMonths: Int = 0,
         city: String = "",
         district: String = "",
+        countryCode: String = "",
+        petId: String = "",
         mediaURLs: [String] = [],
+        mediaAssetIDs: [String] = [],
+        adoptionReason: String = "",
+        requirements: [String] = [],
+        story: String = "",
+        medicalNotes: String = "",
+        childrenCompatibility: String = "unknown",
+        dogsCompatibility: String = "unknown",
+        catsCompatibility: String = "unknown",
+        apartmentCompatibility: String = "unknown",
+        experienceLevel: String = "any",
         isVaccinated: Bool = false,
         isNeutered: Bool = false,
         hasPassport: Bool = false,
@@ -297,7 +321,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.ageMonths = ageMonths
         self.city = city
         self.district = district
+        self.countryCode = countryCode
+        self.petId = petId
         self.mediaURLs = mediaURLs
+        self.mediaAssetIDs = mediaAssetIDs
+        self.adoptionReason = adoptionReason
+        self.requirements = requirements
+        self.story = story
+        self.medicalNotes = medicalNotes
+        self.childrenCompatibility = childrenCompatibility
+        self.dogsCompatibility = dogsCompatibility
+        self.catsCompatibility = catsCompatibility
+        self.apartmentCompatibility = apartmentCompatibility
+        self.experienceLevel = experienceLevel
         self.isVaccinated = isVaccinated
         self.isNeutered = isNeutered
         self.hasPassport = hasPassport
@@ -320,8 +356,9 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
     public init?(dict: [String: Any], documentID: String) {
         let pet = (dict["pet"] as? [String: Any]) ?? [:]
         let owner = (dict["owner"] as? [String: Any]) ?? [:]
-        let area = (dict["area"] as? [String: Any]) ?? [:]
+        let area = (dict["location"] as? [String: Any]) ?? (dict["area"] as? [String: Any]) ?? [:]
         let health = (dict["health"] as? [String: Any]) ?? [:]
+        let compatibility = (dict["compatibility"] as? [String: Any]) ?? [:]
 
         let titleStr = (pet["name"] as? String)
             ?? (pet["displayName"] as? String)
@@ -345,6 +382,7 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? ""
 
         let genderStr = (pet["gender"] as? String)
+            ?? (pet["sex"] as? String)
             ?? (dict["gender"] as? String)
             ?? ""
 
@@ -353,7 +391,8 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["age"] as? String)
             ?? ""
 
-        let ageMonthsVal = (pet["ageMonths"] as? Int)
+        let ageMonthsVal = (pet["ageInMonths"] as? Int)
+            ?? (pet["ageMonths"] as? Int)
             ?? (dict["ageMonths"] as? Int)
             ?? 0
 
@@ -366,12 +405,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["district"] as? String)
             ?? ""
 
+        let mediaList = dict["media"] as? [[String: Any]] ?? []
+        let assetIDs = (dict["mediaAssetIds"] as? [String])
+            ?? mediaList.compactMap { $0["assetId"] as? String }
         var urls: [String] = []
-        if let mediaList = dict["media"] as? [[String: Any]] {
-            for item in mediaList {
-                if let url = (item["url"] as? String) ?? (item["previewUrl"] as? String) ?? (item["thumbnailUrl"] as? String), !url.isEmpty {
-                    urls.append(url)
-                }
+        for item in mediaList {
+            let variants = item["variants"] as? [String: Any] ?? [:]
+            if let url = (item["url"] as? String)
+                ?? (item["previewUrl"] as? String)
+                ?? (variants["medium"] as? String)
+                ?? (variants["large"] as? String)
+                ?? (variants["thumbnail"] as? String)
+                ?? (item["thumbnailUrl"] as? String), !url.isEmpty {
+                urls.append(url)
             }
         }
         if urls.isEmpty, let petMedia = pet["media"] as? [[String: Any]] {
@@ -422,7 +468,15 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
 
         let conditions = (dict["adoptionConditions"] as? String)
             ?? (dict["conditions"] as? String)
-            ?? ""
+            ?? ((dict["requirements"] as? [String])?.joined(separator: "\n") ?? "")
+        let reason = (dict["adoptionReason"] as? String) ?? ""
+        let requirements = (dict["requirements"] as? [String]) ?? []
+        let locationCountry = (area["countryCode"] as? String) ?? ""
+        let storyText = (dict["story"] as? String) ?? ""
+        let medicalNotesText = (dict["medicalNotes"] as? String) ?? ""
+        let experience = (compatibility["experienceLevel"] as? String) ?? "any"
+        let petID = (dict["petId"] as? String) ?? (pet["petId"] as? String) ?? ""
+        let organization = (dict["organization"] as? [String: Any]) ?? [:]
 
         let appCount = (dict["applicationCount"] as? Int)
             ?? (dict["applicationsCount"] as? Int)
@@ -447,7 +501,7 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["adopterContact"] as? String)
             ?? ""
 
-        let orgStr = (dict["organizationName"] as? String) ?? ""
+        let orgStr = (organization["displayName"] as? String) ?? (dict["organizationName"] as? String) ?? ""
         let selectedApp = dict["selectedApplicationId"] as? String
 
         let ver = (dict["version"] as? Int) ?? 1
@@ -476,7 +530,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.ageMonths = ageMonthsVal
         self.city = cityStr
         self.district = districtStr
+        self.countryCode = locationCountry
+        self.petId = petID
         self.mediaURLs = urls
+        self.mediaAssetIDs = assetIDs
+        self.adoptionReason = reason
+        self.requirements = requirements
+        self.story = storyText
+        self.medicalNotes = medicalNotesText
+        self.childrenCompatibility = (compatibility["children"] as? String) ?? "unknown"
+        self.dogsCompatibility = (compatibility["dogs"] as? String) ?? "unknown"
+        self.catsCompatibility = (compatibility["cats"] as? String) ?? "unknown"
+        self.apartmentCompatibility = (compatibility["apartment"] as? String) ?? "unknown"
+        self.experienceLevel = experience
         self.isVaccinated = vaccinated
         self.isNeutered = neutered
         self.hasPassport = passport
@@ -521,9 +587,23 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
                 "microchipped": isMicrochipped,
                 "specialNeeds": specialNeeds
             ],
-            "area": [
+            "location": [
+                "countryCode": countryCode,
                 "city": city,
                 "district": district
+            ],
+            "petId": petId,
+            "mediaAssetIds": mediaAssetIDs,
+            "adoptionReason": adoptionReason,
+            "requirements": requirements,
+            "story": story,
+            "medicalNotes": medicalNotes,
+            "compatibility": [
+                "children": childrenCompatibility,
+                "dogs": dogsCompatibility,
+                "cats": catsCompatibility,
+                "apartment": apartmentCompatibility,
+                "experienceLevel": experienceLevel
             ],
             "adoptionConditions": adoptionConditions,
             "media": mediaURLs.map { ["url": $0, "previewUrl": $0] },
@@ -560,10 +640,14 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
     public let id: String
     public let listingId: String
     public let applicantUid: String
+    public let listingOwnerUid: String
     public let applicantName: String
     public let applicantPhone: String
     public var status: String
     public let message: String
+    public let statusReason: String
+    public let statusReasonCode: String
+    public let activeQuestionRequestId: String
     public let answers: [String: String]
     public let questionAnswers: [PPAdoptQuestionAnswer]
     public let version: Int
@@ -582,6 +666,8 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
         case "withdrawn": return Language.isRTL() ? "ملغي" : "Withdrawn"
         case "handover": return Language.isRTL() ? "تسليم الأليف" : "Handover"
         case "completed": return Language.isRTL() ? "مكتمل" : "Completed"
+        case "not_selected": return Language.isRTL() ? "تم اختيار متقدم آخر" : "Not Selected"
+        case "listing_closed": return Language.isRTL() ? "أُغلق الإعلان" : "Listing Closed"
         default: return status
         }
     }
@@ -591,6 +677,7 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
         case "submitted": return Color(hex: "#F59E0B")
         case "under_review": return Color(hex: "#8B5CF6")
         case "approved", "completed": return Color(hex: "#10B981")
+        case "not_selected", "listing_closed": return Color(hex: "#6B7280")
         case "rejected", "withdrawn": return Color(hex: "#EF4444")
         case "meet_and_greet", "handover": return Color(hex: "#3B82F6")
         default: return Color(hex: "#6B7280")
@@ -601,10 +688,15 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
         self.id = documentID
         self.listingId = (dict["listingId"] as? String) ?? ""
         self.applicantUid = (dict["applicantUid"] as? String) ?? (dict["userId"] as? String) ?? ""
-        self.applicantName = (dict["applicantName"] as? String) ?? (dict["name"] as? String) ?? (Language.isRTL() ? "متقدم للتبني" : "Applicant")
-        self.applicantPhone = (dict["applicantPhone"] as? String) ?? (dict["phone"] as? String) ?? ""
+        self.listingOwnerUid = (dict["listingOwnerUid"] as? String) ?? ""
+        let applicant = dict["applicant"] as? [String: Any] ?? [:]
+        self.applicantName = (applicant["displayName"] as? String) ?? (dict["applicantName"] as? String) ?? (dict["name"] as? String) ?? (Language.isRTL() ? "متقدم للتبني" : "Applicant")
+        self.applicantPhone = (applicant["phoneNumber"] as? String) ?? (dict["applicantPhone"] as? String) ?? (dict["phone"] as? String) ?? ""
         self.status = (dict["status"] as? String) ?? "submitted"
         self.message = (dict["message"] as? String) ?? (dict["notes"] as? String) ?? ""
+        self.statusReason = (dict["statusReason"] as? String) ?? ""
+        self.statusReasonCode = (dict["statusReasonCode"] as? String) ?? ""
+        self.activeQuestionRequestId = (dict["activeQuestionRequestId"] as? String) ?? ""
         self.answers = (dict["answers"] as? [String: String]) ?? [:]
 
         var parsedQA: [PPAdoptQuestionAnswer] = []
@@ -665,6 +757,7 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
 
 public struct PPAdoptListingDraft: Sendable {
     public var id: String?
+    public var petId: String?
     public var title: String = ""
     public var descriptionText: String = ""
     public var species: PPAdoptSpecies = .dog
@@ -674,7 +767,21 @@ public struct PPAdoptListingDraft: Sendable {
     public var ageMonths: Int = 12
     public var city: String = ""
     public var district: String = ""
+    public var countryCode: String = "EG"
     public var mediaURLs: [String] = []
+    public var mediaAssetIDs: [String] = []
+    public var adoptionReason: String = ""
+    public var requirementsText: String = ""
+    public var story: String = ""
+    public var medicalNotes: String = ""
+    public var childrenCompatibility: String = "unknown"
+    public var dogsCompatibility: String = "unknown"
+    public var catsCompatibility: String = "unknown"
+    public var apartmentCompatibility: String = "unknown"
+    public var experienceLevel: String = "any"
+    public var size: String = "medium"
+    public var colors: [String] = []
+    public var distinctiveMarks: String = ""
     public var isVaccinated: Bool = true
     public var isNeutered: Bool = false
     public var hasPassport: Bool = false
@@ -689,6 +796,7 @@ public struct PPAdoptListingDraft: Sendable {
 
     public init(from listing: PPAdoptListingModel) {
         self.id = listing.id
+        self.petId = listing.petId.isEmpty ? listing.id : listing.petId
         self.title = listing.title
         self.descriptionText = listing.descriptionText
         self.species = listing.species
@@ -698,13 +806,25 @@ public struct PPAdoptListingDraft: Sendable {
         self.ageMonths = listing.ageMonths
         self.city = listing.city
         self.district = listing.district
+        self.countryCode = listing.countryCode.isEmpty ? "EG" : listing.countryCode
         self.mediaURLs = listing.mediaURLs
+        self.mediaAssetIDs = listing.mediaAssetIDs
+        self.adoptionReason = listing.adoptionReason
+        self.requirementsText = listing.requirements.joined(separator: "\n")
+        self.story = listing.story
+        self.medicalNotes = listing.medicalNotes
+        self.childrenCompatibility = listing.childrenCompatibility
+        self.dogsCompatibility = listing.dogsCompatibility
+        self.catsCompatibility = listing.catsCompatibility
+        self.apartmentCompatibility = listing.apartmentCompatibility
+        self.experienceLevel = listing.experienceLevel
         self.isVaccinated = listing.isVaccinated
         self.isNeutered = listing.isNeutered
         self.hasPassport = listing.hasPassport
         self.isMicrochipped = listing.isMicrochipped
         self.specialNeeds = listing.specialNeeds
         self.adoptionConditions = listing.adoptionConditions
+        self.size = "medium"
         self.status = listing.status
         self.ownerPhone = listing.ownerPhone
         self.organizationName = listing.organizationName

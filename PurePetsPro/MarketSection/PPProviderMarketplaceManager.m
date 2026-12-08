@@ -313,8 +313,18 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     [self callFunction:@"providerUpdateMarketItem" payload:p completion:completion];
 }
 
-- (void)updateMarketStock:(NSString *)itemID quantity:(NSInteger)quantity completion:(void (^)(BOOL, NSString *, NSError *))completion {
-    [self callFunction:@"providerUpdateMarketStock" payload:@{@"itemID": itemID ?: @"", @"quantity": @(quantity)} completion:completion];
+- (void)updateMarketStock:(NSString *)itemID
+                  quantity:(NSInteger)quantity
+           expectedRevision:(NSInteger)expectedRevision
+                 commandID:(NSString *)commandID
+                completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSDictionary *payload = @{
+        @"itemID": itemID ?: @"",
+        @"quantity": @(quantity),
+        @"expectedRevision": @(MAX(0, expectedRevision)),
+        @"commandId": commandID.length ? commandID : NSUUID.UUID.UUIDString,
+    };
+    [self callFunction:@"providerUpdateMarketStock" payload:payload completion:completion];
 }
 
 - (void)updateMarketOffer:(NSString *)itemID discountPercent:(double)dp discountAmount:(double)da hasOffer:(BOOL)ho completion:(void (^)(BOOL, NSString *, NSError *))completion {

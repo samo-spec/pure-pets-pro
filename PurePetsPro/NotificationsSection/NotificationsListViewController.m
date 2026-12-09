@@ -511,7 +511,8 @@ static UIFont *PPNotificationsScaledFont(UIFont *base, UIFontTextStyle style)
         case PPNotificationLensChat:
             return kind == PPProNotificationTargetKindChat;
         case PPNotificationLensUpdates:
-            return kind == PPProNotificationTargetKindUnknown;
+            return kind == PPProNotificationTargetKindUnknown
+                || kind == PPProNotificationTargetKindAdoptionApplication;
         default:
             return YES;
     }

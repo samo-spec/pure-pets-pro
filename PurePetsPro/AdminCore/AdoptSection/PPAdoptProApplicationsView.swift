@@ -7,11 +7,14 @@
 //
 
 import SwiftUI
+import UIKit
 
 @MainActor
 public struct PPAdoptProApplicationsView: View {
     let listing: PPAdoptListingModel
+    let focusedApplicationID: String?
     @StateObject private var store = PPAdoptProStore.shared
+    @State private var didApplyInitialFocus = false
     @Environment(\.dismiss) private var dismiss
     @State private var selectedStatusFilter: String = ""
     @State private var selectedAppForAction: PPAdoptApplicationModel?
@@ -19,11 +22,18 @@ public struct PPAdoptProApplicationsView: View {
     @State private var transitionReason: String = ""
     @State private var showingActionAlert = false
     @State private var showingChatSheet = false
+    @State private var showingStructuredActionSheet = false
+    @State private var structuredAction = ""
+    @State private var showingTimelineSheet = false
+    @State private var timelineEvents: [[String: Any]] = []
+    @State private var timelineApplicantName = ""
+    @State private var loadingTimelineApplicationID: String?
     @State private var activeChatThread: ChatThreadModel?
     @State private var openingChatApplicationID: String?
 
-    public init(listing: PPAdoptListingModel) {
+    public init(listing: PPAdoptListingModel, focusedApplicationID: String? = nil) {
         self.listing = listing
+        self.focusedApplicationID = focusedApplicationID
     }
 
     private var filteredApplications: [PPAdoptApplicationModel] {
@@ -38,21 +48,43 @@ public struct PPAdoptProApplicationsView: View {
             ZStack {
                 AdminSurface.background.ignoresSafeArea()
 
-                ScrollView {
-                    LazyVStack(spacing: 16) {
-                        heroSummaryCard
-                        statusFilterRibbon
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            heroSummaryCard
+                            statusFilterRibbon
 
-                        if store.applications.isEmpty {
-                            emptyStateCard
-                        } else {
-                            ForEach(filteredApplications) { application in
-                                applicationCard(application)
+                            if store.selectedApplications.isEmpty || filteredApplications.isEmpty {
+                                emptyStateCard
+                            } else {
+                                ForEach(filteredApplications) { application in
+                                    applicationCard(application)
+                                        .id(application.id)
+                                }
+                            }
+                        }
+                        .padding(16)
+                        .padding(.bottom, 30)
+                    }
+                    .onAppear {
+                        guard let focusedApplicationID else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.32)) {
+                                proxy.scrollTo(focusedApplicationID, anchor: .top)
                             }
                         }
                     }
-                    .padding(16)
-                    .padding(.bottom, 30)
+                    .onChange(of: store.selectedApplications.map(\.id)) { identifiers in
+                        guard !didApplyInitialFocus,
+                              let focusedApplicationID,
+                              identifiers.contains(focusedApplicationID) else { return }
+                        didApplyInitialFocus = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.32)) {
+                                proxy.scrollTo(focusedApplicationID, anchor: .top)
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle(Language.isRTL() ? "طلبات التبني المقدمة" : "Adoption Applications")
@@ -72,6 +104,30 @@ public struct PPAdoptProApplicationsView: View {
                         .ignoresSafeArea()
                 }
             }
+            .sheet(isPresented: $showingTimelineSheet) {
+                PPAdoptProApplicationTimelineSheet(applicantName: timelineApplicantName, events: timelineEvents)
+            }
+            .sheet(isPresented: $showingStructuredActionSheet) {
+                if let selectedAppForAction {
+                    PPAdoptProApplicationActionSheet(
+                        action: structuredAction,
+                        applicantName: selectedAppForAction.applicantName,
+                        onCancel: { showingStructuredActionSheet = false },
+                        onSubmit: { reason, payload in
+                            showingStructuredActionSheet = false
+                            Task {
+                                _ = await store.transitionApplication(
+                                    id: selectedAppForAction.id,
+                                    action: structuredAction,
+                                    reason: reason,
+                                    expectedVersion: selectedAppForAction.version,
+                                    additionalPayload: payload
+                                )
+                            }
+                        }
+                    )
+                }
+            }
             .alert(
                 Language.isRTL() ? "تأكيد الإجراء على الطلب" : "Confirm Application Action",
                 isPresented: $showingActionAlert
@@ -82,7 +138,7 @@ public struct PPAdoptProApplicationsView: View {
                     if let app = selectedAppForAction {
                         Task {
                             let note = transitionReason.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if pendingAction == "reject" && note.count < 10 {
+                            if ["reject", "cancel_handover"].contains(pendingAction) && note.count < 10 {
                                 store.errorMessage = Language.isRTL()
                                     ? "اكتب سبب رفض واضحاً (10 أحرف على الأقل)."
                                     : "Enter a meaningful rejection reason (at least 10 characters)."
@@ -111,6 +167,7 @@ public struct PPAdoptProApplicationsView: View {
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .onAppear {
+            if focusedApplicationID != nil { selectedStatusFilter = "" }
             store.observeApplications(for: listing.id)
         }
         .overlay(alignment: .top) {
@@ -142,6 +199,8 @@ public struct PPAdoptProApplicationsView: View {
             return Language.isRTL() ? "اكتب الرسالة أو الأسئلة التي تريد إرسالها للأسرة." : "Write the message or follow-up questions for the family."
         case "start_handover":
             return Language.isRTL() ? "بدء مرحلة التسليم الفعلي للأليف للأسرة المختارة؟" : "Start the physical handover stage for the selected family?"
+        case "cancel_handover":
+            return Language.isRTL() ? "اكتب سبب إلغاء المطابقة قبل التأكيد." : "Enter a reason for cancelling the handover."
         default:
             return Language.isRTL() ? "تأكيد تغيير حالة الطلب؟" : "Confirm status transition?"
         }
@@ -183,7 +242,11 @@ public struct PPAdoptProApplicationsView: View {
                 filterPill(id: "", title: Language.isRTL() ? "الكل" : "All", count: store.selectedApplications.count)
                 filterPill(id: "submitted", title: Language.isRTL() ? "جديدة" : "Submitted", count: store.selectedApplications.filter { $0.status == "submitted" }.count)
                 filterPill(id: "under_review", title: Language.isRTL() ? "قيد المراجعة" : "Under Review", count: store.selectedApplications.filter { $0.status == "under_review" }.count)
+                filterPill(id: "questions", title: Language.isRTL() ? "أسئلة" : "Questions", count: store.selectedApplications.filter { $0.status == "questions" }.count)
+                filterPill(id: "meet_and_greet", title: Language.isRTL() ? "لقاء" : "Meet & Greet", count: store.selectedApplications.filter { $0.status == "meet_and_greet" }.count)
+                filterPill(id: "home_check", title: Language.isRTL() ? "فحص المنزل" : "Home Check", count: store.selectedApplications.filter { $0.status == "home_check" }.count)
                 filterPill(id: "approved", title: Language.isRTL() ? "مقبولة" : "Approved", count: store.selectedApplications.filter { $0.status == "approved" }.count)
+                filterPill(id: "handover", title: Language.isRTL() ? "التسليم" : "Handover", count: store.selectedApplications.filter { $0.status == "handover" }.count)
                 filterPill(id: "completed", title: Language.isRTL() ? "مكتملة" : "Completed", count: store.selectedApplications.filter { $0.status == "completed" }.count)
             }
             .padding(.vertical, 2)
@@ -246,6 +309,27 @@ public struct PPAdoptProApplicationsView: View {
             }
 
             HStack(spacing: 10) {
+                Button {
+                    openTimeline(for: application)
+                } label: {
+                    HStack(spacing: 6) {
+                        if loadingTimelineApplicationID == application.id {
+                            ProgressView().tint(AdminSurface.primary)
+                        } else {
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        Text(Language.isRTL() ? "السجل" : "History")
+                    }
+                    .font(AdminType.captionBold)
+                    .foregroundStyle(AdminSurface.primary)
+                    .padding(.horizontal, 11)
+                    .frame(height: 36)
+                    .background(AdminSurface.control, in: Capsule())
+                }
+                .disabled(loadingTimelineApplicationID != nil)
+                Spacer(minLength: 0)
+                if !["completed", "rejected", "withdrawn", "not_selected", "listing_closed"].contains(application.status.lowercased()) {
+                HStack(spacing: 10) {
                 Image(systemName: "lock.message.fill")
                     .foregroundStyle(Color(hex: "#10B981"))
                 VStack(alignment: .leading, spacing: 2) {
@@ -275,6 +359,8 @@ public struct PPAdoptProApplicationsView: View {
                     .background(Color(hex: "#10B981"), in: Capsule())
                 }
                 .disabled(store.isLoadingChat)
+            }
+            }
             }
 
             // Message
@@ -342,14 +428,21 @@ public struct PPAdoptProApplicationsView: View {
                     actionButton(title: Language.isRTL() ? "بدء المراجعة" : "Start Review", action: "start_review", tone: .indigo, app: application)
                 }
 
-                if application.status == "under_review" || application.status == "submitted" {
+                if ["under_review", "submitted", "questions", "meet_and_greet", "home_check"].contains(application.status) {
                     actionButton(title: Language.isRTL() ? "طلب إجابات إضافية" : "Ask Questions", action: "request_questions", tone: .blue, app: application)
+                    actionButton(title: Language.isRTL() ? "لقاء تعارف" : "Meet & Greet", action: "schedule_meet_and_greet", tone: .indigo, app: application)
+                    actionButton(title: Language.isRTL() ? "فحص المنزل" : "Home Check", action: "request_home_check", tone: .orange, app: application)
                     actionButton(title: Language.isRTL() ? "قبول الطلب" : "Approve", action: "approve", tone: Color(hex: "#10B981"), app: application)
                     actionButton(title: Language.isRTL() ? "رفض" : "Reject", action: "reject", tone: Color(hex: "#EF4444"), app: application)
                 }
 
                 if application.status == "approved" {
                     actionButton(title: Language.isRTL() ? "بدء التسليم" : "Start Handover", action: "start_handover", tone: .blue, app: application)
+                    actionButton(title: Language.isRTL() ? "إلغاء المطابقة" : "Cancel Match", action: "cancel_handover", tone: .red, app: application)
+                }
+
+                if application.status == "handover" {
+                    actionButton(title: Language.isRTL() ? "إلغاء التسليم" : "Cancel Handover", action: "cancel_handover", tone: .red, app: application)
                 }
 
                 if ["questions", "meet_and_greet", "home_check"].contains(application.status) {
@@ -368,7 +461,12 @@ public struct PPAdoptProApplicationsView: View {
             selectedAppForAction = app
             pendingAction = action
             transitionReason = ""
-            showingActionAlert = true
+            if action == "schedule_meet_and_greet" || action == "request_home_check" {
+                structuredAction = action
+                showingStructuredActionSheet = true
+            } else {
+                showingActionAlert = true
+            }
         } label: {
             Text(title)
                 .font(AdminType.captionBold)
@@ -378,6 +476,22 @@ public struct PPAdoptProApplicationsView: View {
                 .background(tone, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private func openTimeline(for application: PPAdoptApplicationModel) {
+        guard loadingTimelineApplicationID == nil else { return }
+        loadingTimelineApplicationID = application.id
+        Task {
+            defer { loadingTimelineApplicationID = nil }
+            do {
+                let detail = try await store.loadApplicationDetail(id: application.id)
+                timelineEvents = detail["events"] as? [[String: Any]] ?? []
+                timelineApplicantName = application.applicantName
+                showingTimelineSheet = true
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func openChat(for application: PPAdoptApplicationModel) {
@@ -468,4 +582,329 @@ private struct PPAdoptProChatHost: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UINavigationController, context: Context) {}
+}
+
+
+private struct PPAdoptProApplicationActionSheet: View {
+    let action: String
+    let applicantName: String
+    let onCancel: () -> Void
+    let onSubmit: (String, [String: Any]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var note = ""
+    @State private var mode = "in_person"
+    @State private var proposedDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86_400)
+    @State private var location = ""
+    @State private var meetingLink = ""
+    @State private var instructions = ""
+
+    private var isMeeting: Bool { action == "schedule_meet_and_greet" }
+    private var canSubmit: Bool {
+        proposedDate > Date() &&
+        (mode != "in_person" || !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) &&
+        (action != "request_home_check" || instructions.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10) &&
+        (mode != "video" || !meetingLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(applicantName)
+                        .font(AdminType.headlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                    Picker(Language.isRTL() ? "الطريقة" : "Format", selection: $mode) {
+                        Text(Language.isRTL() ? "حضوري" : "In person").tag("in_person")
+                        if isMeeting {
+                            Text(Language.isRTL() ? "مرئي" : "Video").tag("video")
+                            Text(Language.isRTL() ? "هاتف" : "Phone").tag("phone")
+                        } else {
+                            Text(Language.isRTL() ? "عن بُعد" : "Virtual").tag("virtual")
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    DatePicker(
+                        Language.isRTL() ? "الموعد المقترح" : "Proposed date and time",
+                        selection: $proposedDate,
+                        in: Date().addingTimeInterval(60)...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    if mode == "in_person" {
+                        TextField(Language.isRTL() ? "الموقع أو العنوان" : "Location or address", text: $location)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    if isMeeting && mode == "video" {
+                        TextField(Language.isRTL() ? "رابط اللقاء" : "Meeting link", text: $meetingLink)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    if !isMeeting {
+                        TextEditor(text: $instructions)
+                            .frame(minHeight: 110)
+                            .padding(8)
+                            .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Text(Language.isRTL() ? "تعليمات واضحة لا تقل عن 10 أحرف." : "Clear instructions are required (at least 10 characters).")
+                            .font(AdminType.caption)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                    } else {
+                        TextEditor(text: $note)
+                            .frame(minHeight: 80)
+                            .padding(8)
+                            .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+                .padding(18)
+            }
+            .background(AdminSurface.background)
+            .navigationTitle(isMeeting ? (Language.isRTL() ? "جدولة لقاء" : "Schedule Meet & Greet") : (Language.isRTL() ? "طلب فحص المنزل" : "Request Home Check"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(Language.isRTL() ? "إلغاء" : "Cancel") { onCancel(); dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Language.isRTL() ? "إرسال" : "Send") {
+                        let formatter = ISO8601DateFormatter()
+                        if isMeeting {
+                            var details: [String: Any] = [
+                                "mode": mode,
+                                "startsAt": formatter.string(from: proposedDate),
+                                "message": note.trimmingCharacters(in: .whitespacesAndNewlines)
+                            ]
+                            if !location.isEmpty { details["location"] = location }
+                            if !meetingLink.isEmpty { details["meetingLink"] = meetingLink }
+                            onSubmit(note, ["meetingDetails": details])
+                        } else {
+                            var details: [String: Any] = [
+                                "mode": mode,
+                                "proposedAt": formatter.string(from: proposedDate),
+                                "instructions": instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                            ]
+                            if !location.isEmpty { details["location"] = location }
+                            onSubmit(instructions, ["homeCheckDetails": details])
+                        }
+                        dismiss()
+                    }
+                    .disabled(!canSubmit)
+                }
+            }
+        }
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+    }
+}
+
+
+private struct PPAdoptProApplicationTimelineSheet: View {
+    let applicantName: String
+    let events: [[String: Any]]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    Text(applicantName)
+                        .font(AdminType.headlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if events.isEmpty {
+                        VStack(spacing: 9) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 26))
+                                .foregroundStyle(AdminSurface.secondaryText)
+                            Text(Language.isRTL() ? "لا يوجد سجل بعد" : "No history yet")
+                                .font(AdminType.calloutBold)
+                                .foregroundStyle(AdminSurface.primaryText)
+                            Text(Language.isRTL() ? "ستظهر هنا تحديثات الطلب." : "Application updates will appear here.")
+                                .font(AdminType.caption)
+                                .foregroundStyle(AdminSurface.secondaryText)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(28)
+                    } else {
+                        ForEach(Array(events.reversed().enumerated()), id: \.offset) { _, event in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(eventTitle(event))
+                                        .font(AdminType.calloutBold)
+                                        .foregroundStyle(AdminSurface.primaryText)
+                                    Spacer()
+                                    Text((event["afterStatus"] as? String ?? "").replacingOccurrences(of: "_", with: " "))
+                                        .font(AdminType.caption2)
+                                        .foregroundStyle(AdminSurface.secondaryText)
+                                }
+                                let detail = eventDetail(event)
+                                if !detail.isEmpty {
+                                    Text(detail)
+                                        .font(AdminType.callout)
+                                        .foregroundStyle(AdminSurface.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(AdminSurface.hairline, lineWidth: 0.8))
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(AdminSurface.background)
+            .navigationTitle(Language.isRTL() ? "سجل الطلب" : "Application History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Language.isRTL() ? "تم" : "Done") { dismiss() }
+                }
+            }
+        }
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+    }
+
+    private func eventTitle(_ event: [String: Any]) -> String {
+        switch event["type"] as? String ?? "" {
+        case "questions_requested": return Language.isRTL() ? "طلب معلومات إضافية" : "Questions requested"
+        case "questions_responded": return Language.isRTL() ? "تم استلام الإجابات" : "Answers received"
+        case "meeting_scheduled": return Language.isRTL() ? "تم تحديد لقاء" : "Meet & greet scheduled"
+        case "home_check_requested": return Language.isRTL() ? "طلب فحص المنزل" : "Home check requested"
+        case "adoption_completed": return Language.isRTL() ? "اكتمل التبني" : "Adoption completed"
+        default:
+            let status = (event["afterStatus"] as? String ?? "").replacingOccurrences(of: "_", with: " ")
+            return status.isEmpty ? (Language.isRTL() ? "تحديث الطلب" : "Application updated") : status.capitalized
+        }
+    }
+
+    private func eventDetail(_ event: [String: Any]) -> String {
+        let meeting = event["meetingDetails"] as? [String: Any] ?? [:]
+        let home = event["homeCheckDetails"] as? [String: Any] ?? [:]
+        return [
+            event["message"] as? String ?? "",
+            meeting["location"] as? String ?? "",
+            meeting["meetingLink"] as? String ?? "",
+            home["instructions"] as? String ?? "",
+            home["location"] as? String ?? ""
+        ]
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
+    }
+}
+
+
+// MARK: - Authorized notification deep-link host
+
+@objc(PPAdoptProApplicationRouteHostController)
+public final class PPAdoptProApplicationRouteHostController: UIViewController {
+    private let applicationID: String
+    private let activityIndicator = UIActivityIndicatorView(style: .large)
+    private let messageLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
+    private var isLoadingApplication = false
+
+    @objc public init(applicationID: String) {
+        self.applicationID = applicationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        super.init(nibName: nil, bundle: nil)
+        self.title = Language.isRTL() ? "طلب التبني" : "Adoption application"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.systemGroupedBackground
+        setupLoadingState()
+        loadAuthorizedApplication()
+    }
+
+    private func setupLoadingState() {
+        activityIndicator.translatesAutoresizingMaskIntoConstraints = false
+        activityIndicator.startAnimating()
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        messageLabel.textAlignment = .center
+        messageLabel.numberOfLines = 0
+        messageLabel.font = UIFont.preferredFont(forTextStyle: .body)
+        messageLabel.textColor = .secondaryLabel
+        messageLabel.text = Language.isRTL() ? "جارٍ تحميل طلب التبني بأمان…" : "Securely loading the adoption application…"
+        retryButton.translatesAutoresizingMaskIntoConstraints = false
+        retryButton.setTitle(Language.isRTL() ? "إعادة المحاولة" : "Try again", for: .normal)
+        retryButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .headline)
+        retryButton.isHidden = true
+        retryButton.addTarget(self, action: #selector(retryLoading), for: .touchUpInside)
+        view.addSubview(activityIndicator)
+        view.addSubview(messageLabel)
+        view.addSubview(retryButton)
+        NSLayoutConstraint.activate([
+            activityIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            activityIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30),
+            messageLabel.topAnchor.constraint(equalTo: activityIndicator.bottomAnchor, constant: 18),
+            messageLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
+            messageLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            retryButton.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 18),
+            retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        ])
+    }
+
+    @objc private func retryLoading() {
+        loadAuthorizedApplication()
+    }
+
+    private func loadAuthorizedApplication() {
+        guard !isLoadingApplication, !applicationID.isEmpty else { return }
+        isLoadingApplication = true
+        retryButton.isHidden = true
+        activityIndicator.startAnimating()
+        messageLabel.text = Language.isRTL() ? "جارٍ تحميل طلب التبني بأمان…" : "Securely loading the adoption application…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let requestingUID = PPProSessionCoordinator.shared().activeUID ?? ""
+            do {
+                guard !requestingUID.isEmpty else { throw NSError(domain: "PPAdoptProApplicationRoute", code: 1) }
+                let response = try await PPAdoptProStore.shared.loadApplicationDetail(id: applicationID)
+                guard PPProSessionCoordinator.shared().activeUID == requestingUID else {
+                    throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)
+                }
+                let application = response["item"] as? [String: Any] ?? [:]
+                let listingData = response["listing"] as? [String: Any] ?? [:]
+                let listingID = (application["listingId"] as? String)
+                    ?? (listingData["id"] as? String)
+                    ?? (listingData["listingId"] as? String)
+                    ?? ""
+                guard !listingID.isEmpty,
+                      let listing = PPAdoptListingModel(dict: listingData, documentID: listingID) else {
+                    throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)
+                }
+                await PPAdoptProStore.shared.refresh()
+                guard PPProSessionCoordinator.shared().activeUID == requestingUID,
+                      PPAdoptProStore.shared.applications.contains(where: { $0.id == applicationID }) else {
+                    throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)
+                }
+                self.isLoadingApplication = false
+                self.activityIndicator.stopAnimating()
+                let screen = PPAdoptProApplicationsView(listing: listing, focusedApplicationID: applicationID)
+                let host = UIHostingController(rootView: screen)
+                host.view.backgroundColor = UIColor.systemGroupedBackground
+                self.addChild(host)
+                host.view.translatesAutoresizingMaskIntoConstraints = false
+                self.view.addSubview(host.view)
+                NSLayoutConstraint.activate([
+                    host.view.topAnchor.constraint(equalTo: self.view.topAnchor),
+                    host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+                    host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+                    host.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+                ])
+                host.didMove(toParent: self)
+            } catch {
+                self.isLoadingApplication = false
+                self.activityIndicator.stopAnimating()
+                self.messageLabel.text = Language.isRTL()
+                    ? "تعذر فتح هذا الطلب. قد تكون صلاحية المراجعة قد تغيرت أو تم تحديث الطلب."
+                    : "This application could not be opened. Your review access may have changed, or the application may have been updated."
+                self.retryButton.isHidden = false
+            }
+        }
+    }
 }

@@ -28,6 +28,7 @@ static NSString *PPNotificationSymbolForKind(PPProNotificationTargetKind kind)
         case PPProNotificationTargetKindDeliveryOrder:   return @"shippingbox.fill";
         case PPProNotificationTargetKindCompanyDelivery: return @"truck.box.fill";
         case PPProNotificationTargetKindChat:            return @"bubble.left.and.bubble.right.fill";
+        case PPProNotificationTargetKindAdoptionApplication: return @"pawprint.fill";
         case PPProNotificationTargetKindUnknown:
         default:                                         return @"bell.badge.fill";
     }
@@ -42,6 +43,7 @@ static UIColor *PPNotificationAccentForKind(PPProNotificationTargetKind kind)
         case PPProNotificationTargetKindDeliveryOrder:   return [UIColor ppQuickActionAnimals];
         case PPProNotificationTargetKindCompanyDelivery: return [UIColor ppInfo];
         case PPProNotificationTargetKindChat:            return [UIColor ppQuickActionServices];
+        case PPProNotificationTargetKindAdoptionApplication: return [UIColor ppQuickActionAnimals];
         case PPProNotificationTargetKindUnknown:
         default:                                         return AppPrimaryClr;
     }

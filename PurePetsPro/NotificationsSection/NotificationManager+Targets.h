@@ -16,6 +16,7 @@ typedef NS_ENUM(NSInteger, PPProNotificationTargetKind) {
     PPProNotificationTargetKindFulfillment,
     PPProNotificationTargetKindDeliveryOrder,
     PPProNotificationTargetKindChat,
+    PPProNotificationTargetKindAdoptionApplication,
     PPProNotificationTargetKindPartnerLifecycle,
 };
 

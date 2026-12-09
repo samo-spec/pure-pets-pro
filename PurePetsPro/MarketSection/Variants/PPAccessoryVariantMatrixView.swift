@@ -2830,6 +2830,8 @@ struct PPProviderVariantStockSheet: View {
     @State private var quantity: Int = 0
     @State private var isSaving: Bool = false
     @State private var errorMessage: String? = nil
+    @State private var pendingCommandID = UUID().uuidString
+    @State private var pendingCommandQuantity: Int? = nil
 
     init(item: PetAccessory, onStockChanged: @escaping () -> Void) {
         self.item = item
@@ -2866,18 +2868,27 @@ struct PPProviderVariantStockSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(Language.get("Save", alter: "حفظ")) {
+                        guard !isSaving else { return }
+                        if pendingCommandQuantity != quantity {
+                            pendingCommandID = UUID().uuidString
+                            pendingCommandQuantity = quantity
+                        }
                         isSaving = true
+                        errorMessage = nil
                         PPProviderMarketplaceManager
                             .shared()
                             .updateMarketStock(
                                 item.accessoryID,
-                                quantity: quantity
+                                quantity: quantity,
+                                expectedRevision: item.revision,
+                                commandID: pendingCommandID
                             ) { ok, msg, err in
                             Task { @MainActor in
                                 isSaving = false
                                 if ok {
                                     item.quantity = quantity
                                     item.noStock = (quantity <= 0)
+                                    item.revision += 1
                                     onStockChanged()
                                     dismiss()
                                 } else {

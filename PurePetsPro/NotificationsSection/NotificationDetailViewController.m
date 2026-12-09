@@ -704,7 +704,63 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
         return card;
     }
 
-    // Case B: Order / Fulfillment Notification
+    // Case B: Adoption application. Only server-projected, owner-authorized summary fields are shown here.
+    if (targetKind == PPProNotificationTargetKindAdoptionApplication) {
+        UIView *card = [self makeElevatedCard];
+        UILabel *header = [[UILabel alloc] init];
+        header.translatesAutoresizingMaskIntoConstraints = NO;
+        header.text = [Language isRTL] ? @"ملخص طلب التبني" : @"Adoption application";
+        header.font = [Styling fontBold:14.5];
+        header.textColor = [UIColor ppQuickActionAnimals];
+        header.textAlignment = Language.alignmentForCurrentLanguage;
+        [card addSubview:header];
+
+        UIStackView *rowsStack = [[UIStackView alloc] init];
+        rowsStack.translatesAutoresizingMaskIntoConstraints = NO;
+        rowsStack.axis = UILayoutConstraintAxisVertical;
+        rowsStack.spacing = 8.0;
+        [card addSubview:rowsStack];
+
+        NSString *petName = PPNotificationDetailFirstStringForKeys(meta, @[@"petName", @"animalName"]);
+        NSString *applicantName = PPNotificationDetailFirstStringForKeys(meta, @[@"applicantName", @"applicantDisplayName"]);
+        NSString *status = PPNotificationDetailFirstStringForKeys(meta, @[@"status"]);
+        if (petName.length > 0) {
+            [rowsStack addArrangedSubview:[self makeMetaRow:([Language isRTL] ? @"الحيوان" : @"Pet") val:petName]];
+        }
+        if (applicantName.length > 0) {
+            [rowsStack addArrangedSubview:[self makeMetaRow:([Language isRTL] ? @"مقدم الطلب" : @"Applicant") val:applicantName]];
+        }
+        if (status.length > 0) {
+            NSString *displayStatus = [[status stringByReplacingOccurrencesOfString:@"_" withString:@" "] capitalizedString];
+            [rowsStack addArrangedSubview:[self makeMetaRow:([Language isRTL] ? @"الحالة" : @"Status") val:displayStatus]];
+        }
+        UILabel *tipLabel = [[UILabel alloc] init];
+        tipLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        tipLabel.font = [Styling fontRegular:12.5];
+        tipLabel.textColor = [UIColor ppTextSecondary];
+        tipLabel.numberOfLines = 0;
+        tipLabel.textAlignment = Language.alignmentForCurrentLanguage;
+        tipLabel.text = [Language isRTL]
+            ? @"افتح مساحة مراجعة التبني للاطلاع على التفاصيل الكاملة وسجل الإجراءات."
+            : @"Open the adoption review workspace for the full application and action history.";
+        [card addSubview:tipLabel];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [header.topAnchor constraintEqualToAnchor:card.topAnchor constant:16.0],
+            [header.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+            [header.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+            [rowsStack.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12.0],
+            [rowsStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+            [rowsStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+            [tipLabel.topAnchor constraintEqualToAnchor:rowsStack.bottomAnchor constant:12.0],
+            [tipLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+            [tipLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+            [tipLabel.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
+        ]];
+        return card;
+    }
+
+    // Case C: Order / Fulfillment Notification
     NSString *orderID = PPNotificationDetailFirstStringForKeys(meta, @[@"orderId", @"orderID", @"parentOrderId", @"parentOrderID"]);
     if (orderID.length > 0 || targetKind == PPProNotificationTargetKindDeliveryOrder || targetKind == PPProNotificationTargetKindFulfillment) {
         UIView *card = [self makeElevatedCard];
@@ -809,6 +865,8 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
     switch (targetKind) {
         case PPProNotificationTargetKindChat:
             return kLang(@"Notification_CTA_OpenChat");
+        case PPProNotificationTargetKindAdoptionApplication:
+            return [Language isRTL] ? @"فتح طلب التبني" : @"Open adoption application";
         case PPProNotificationTargetKindFulfillment:
             return kLang(@"Notification_CTA_OpenFulfillment");
         case PPProNotificationTargetKindDeliveryOrder:
@@ -824,6 +882,8 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
     switch (targetKind) {
         case PPProNotificationTargetKindChat:
             return kLang(@"Notification_CTA_ChatSubtitle");
+        case PPProNotificationTargetKindAdoptionApplication:
+            return [Language isRTL] ? @"مراجعة بيانات المتقدم وإجراءات التبني" : @"Review the applicant and adoption case details";
         case PPProNotificationTargetKindFulfillment:
             return kLang(@"Notification_CTA_OrderSubtitle");
         case PPProNotificationTargetKindDeliveryOrder:

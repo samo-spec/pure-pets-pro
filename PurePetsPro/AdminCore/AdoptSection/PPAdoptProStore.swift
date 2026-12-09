@@ -13,8 +13,22 @@ import UIKit
 import CryptoKit
 import FirebaseAuth
 import FirebaseFirestore
-import FirebaseFunctions
+@preconcurrency import FirebaseFunctions
 import FirebaseStorage
+
+private struct PPAdoptProCallableResponse: @unchecked Sendable {
+    let value: [String: Any]
+}
+
+private final class PPAdoptProCallablePayload: @unchecked Sendable {
+    let value: [String: Any]
+    init(value: [String: Any]) { self.value = value }
+}
+
+private final class PPAdoptProCallableClient: @unchecked Sendable {
+    let functions: Functions
+    init(functions: Functions) { self.functions = functions }
+}
 
 @MainActor
 public final class PPAdoptProStore: ObservableObject {
@@ -74,7 +88,6 @@ public final class PPAdoptProStore: ObservableObject {
         do {
             try await loadMyActivity()
             errorMessage = nil
-            successMessage = nil
         } catch {
             errorMessage = friendlyError(error)
         }
@@ -222,6 +235,9 @@ public final class PPAdoptProStore: ObservableObject {
         guard !application.applicantUid.isEmpty else {
             throw PPAdoptProStoreError.validation(localized("Applicant identity is unavailable.", "بيانات المتقدم غير متاحة."))
         }
+        guard !["completed", "rejected", "withdrawn", "not_selected", "listing_closed"].contains(application.status.lowercased()) else {
+            throw PPAdoptProStoreError.validation(localized("This application is closed for messaging.", "هذا الطلب مغلق ولا يسمح بالمراسلة."))
+        }
         isLoadingChat = true
         defer { isLoadingChat = false }
 
@@ -246,7 +262,7 @@ public final class PPAdoptProStore: ObservableObject {
         }
 
         let thread = ChatThreadModel(dictionary: threadData)
-        thread.ID = threadID
+        thread.id = threadID
         thread.otherUser = UserModel(dict: [
             "ID": application.applicantUid,
             "uid": application.applicantUid,
@@ -476,11 +492,22 @@ public final class PPAdoptProStore: ObservableObject {
         payload: [String: Any],
         timeout: TimeInterval = 45
     ) async throws -> [String: Any] {
-        let functions = try requireFunctions()
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
-            let callable = functions.httpsCallable(name)
+        let client = PPAdoptProCallableClient(functions: try requireFunctions())
+        let request = PPAdoptProCallablePayload(value: payload)
+        let response = try await Self.performCallable(client: client, name: name, request: request, timeout: timeout)
+        return response.value
+    }
+
+    nonisolated private static func performCallable(
+        client: PPAdoptProCallableClient,
+        name: String,
+        request: PPAdoptProCallablePayload,
+        timeout: TimeInterval
+    ) async throws -> PPAdoptProCallableResponse {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PPAdoptProCallableResponse, Error>) in
+            let callable = client.functions.httpsCallable(name)
             callable.timeoutInterval = timeout
-            callable.call(payload) { result, error in
+            callable.call(request.value) { result, error in
                 if let error {
                     continuation.resume(throwing: error)
                     return
@@ -490,7 +517,7 @@ public final class PPAdoptProStore: ObservableObject {
                     continuation.resume(throwing: PPAdoptProStoreError.invalidResponse)
                     return
                 }
-                continuation.resume(returning: response)
+                continuation.resume(returning: PPAdoptProCallableResponse(value: response))
             }
         }
     }

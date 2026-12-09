@@ -20,6 +20,8 @@
 #import "PPUserMessagesViewController.h"
 #import "PPFirebaseCompat.h"
 #import "AppDelegate.h"
+#import "Language.h"
+#import "PurePetsPro-Swift.h"
 
 NSString * const PPPartnerLifecycleRouteNotification = @"PPPartnerLifecycleRouteNotification";
 
@@ -183,13 +185,20 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
         return PPProNotificationTargetKindDeliveryOrder;
     }
 
+    NSString *applicationID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"applicationId", @"applicationID"]);
+    NSString *route = PPProNotificationTargetsTrimmedString(safePayload[@"route"]).lowercaseString;
+    if (applicationID.length > 0 &&
+        ([route isEqualToString:@"adoption/application"] || [route isEqualToString:@"community/adoption/application"])) {
+        return PPProNotificationTargetKindAdoptionApplication;
+    }
+
     NSString *lifecycleEvent = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"lifecycleEvent"]));
-    NSString *route = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"route"]));
+    NSString *normalizedRoute = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"route"]));
     if ([lifecycleEvent hasPrefix:@"partner."] ||
-        [route isEqualToString:@"onboarding"] ||
-        [route isEqualToString:@"restrictions"] ||
-        [route isEqualToString:@"dashboard"] ||
-        [route isEqualToString:@"offboarding"] ||
+        [normalizedRoute isEqualToString:@"onboarding"] ||
+        [normalizedRoute isEqualToString:@"restrictions"] ||
+        [normalizedRoute isEqualToString:@"dashboard"] ||
+        [normalizedRoute isEqualToString:@"offboarding"] ||
         [type isEqualToString:@"provider_account_updated"] ||
         [type isEqualToString:@"partner_lifecycle"]) {
         return PPProNotificationTargetKindPartnerLifecycle;
@@ -214,6 +223,8 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
             return kLang(@"Notification_CTA_OpenDelivery");
         case PPProNotificationTargetKindChat:
             return kLang(@"Notification_CTA_OpenChat");
+        case PPProNotificationTargetKindAdoptionApplication:
+            return [Language isRTL] ? @"فتح طلب التبني" : @"Open adoption application";
         case PPProNotificationTargetKindPartnerLifecycle:
             return kLang(@"Notification_CTA_OpenPartnerAction");
         case PPProNotificationTargetKindUnknown:
@@ -362,6 +373,27 @@ fromNavigationController:(UINavigationController *)navigationController
                     PPProNotificationTargetsComplete(YES, completion);
                 });
             }];
+            return;
+        }
+
+        case PPProNotificationTargetKindAdoptionApplication: {
+            NSString *applicationID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"applicationId", @"applicationID"]);
+            if (applicationID.length == 0) {
+                PPProNotificationTargetsComplete(NO, completion);
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString *activeUID = PPProSessionCoordinator.shared.activeUID ?: @"";
+                if (![activeUID isEqualToString:routeUID]) {
+                    PPProNotificationTargetsComplete(NO, completion);
+                    return;
+                }
+                PPAdoptProApplicationRouteHostController *controller =
+                    [[PPAdoptProApplicationRouteHostController alloc] initWithApplicationID:applicationID];
+                controller.hidesBottomBarWhenPushed = YES;
+                [navigationController pushViewController:controller animated:YES];
+                PPProNotificationTargetsComplete(YES, completion);
+            });
             return;
         }
 

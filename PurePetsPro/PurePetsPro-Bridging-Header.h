@@ -39,3 +39,5 @@
 #import "Main Controllers/PPProviderProfileEditorViewController.h"
 #import "ProviderOnboarding/PPProviderApplicationManager.h"
 #import "ProviderOnboarding/PPBecomeProviderBottomSheetViewController.h"
+#import "ProviderOnboarding/ChatThreadModel.h"
+#import "ProviderOnboarding/PPUserMessagesViewController.h"

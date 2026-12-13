@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedManager;
 
 - (void)fetchInventoryForOwnerID:(NSString *)ownerID
+                         branchID:(nullable NSString *)branchID
                         onChange:(nullable void (^)(NSArray<PPProviderMarketItem *> * _Nullable items, NSError * _Nullable error))onChange;
 
 - (void)createMarketItem:(NSDictionary *)fields

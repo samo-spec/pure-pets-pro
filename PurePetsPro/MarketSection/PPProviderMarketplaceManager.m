@@ -239,25 +239,29 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
           
 
 // Server-authorized paginated operational read; no direct public catalog fallback.
-- (void)fetchInventoryForOwnerID:(NSString *)ownerID onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+- (void)fetchInventoryForOwnerID:(NSString *)ownerID
+                         branchID:(NSString * _Nullable)branchID
+                        onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
     NSString *uid = [ownerID copy];
+    NSString *branch = [branchID copy] ?: @"";
     if (!uid.length || ![session.activeUID isEqualToString:uid] ||
         session.isTransitionInProgress || session.isSuspendedOrLocked) {
         if (onChange) onChange(nil, [NSError errorWithDomain:@"PurePetsPro.Inventory" code:401 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
         return;
     }
-    [self fetchInventoryPageForUID:uid generation:session.sessionGeneration cursor:nil page:0
+    [self fetchInventoryPageForUID:uid branchID:branch generation:session.sessionGeneration cursor:nil page:0
         records:[NSMutableDictionary dictionary] onChange:onChange];
 }
 
-- (void)fetchInventoryPageForUID:(NSString *)uid generation:(NSUInteger)generation cursor:(NSString *)cursor
+- (void)fetchInventoryPageForUID:(NSString *)uid branchID:(NSString *)branchID generation:(NSUInteger)generation cursor:(NSString *)cursor
                             page:(NSUInteger)page records:(NSMutableDictionary<NSString *,PPProviderMarketItem *> *)records
                         onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
     if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
         session.isTransitionInProgress || session.isSuspendedOrLocked) return;
     NSMutableDictionary *payload = [@{@"pageSize":@100} mutableCopy];
+    if (branchID.length) payload[@"branchId"] = branchID;
     if (cursor.length) payload[@"cursor"] = cursor;
     [self callFunctionResult:@"providerListInventoryV1" payload:payload completion:^(NSDictionary *result, NSError *error) {
         if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
@@ -282,7 +286,7 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
         id next = result[@"nextCursor"];
         if ([next isKindOfClass:NSString.class] && [next length]) {
             if ([next isEqual:cursor] || page >= 249) { fail(); return; }
-            [self fetchInventoryPageForUID:uid generation:generation cursor:next page:page+1 records:records onChange:onChange];
+            [self fetchInventoryPageForUID:uid branchID:branchID generation:generation cursor:next page:page+1 records:records onChange:onChange];
             return;
         }
         if (next && next != NSNull.null) { fail(); return; }

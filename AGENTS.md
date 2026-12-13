@@ -40,6 +40,23 @@ When the umbrella brain is available, compare this repository HEAD with the reco
 
 ORION v1.0 ABSOLUTE OMEGA is the default Pro iOS visual, interaction, motion, layout and accessibility design owner. For explicit `Apex UX` / `UXDesign Apex` requests, use the APEX protocol and mandatory opening in the umbrella `docs/agent/ux-protocols/TRIGGER_ROUTING.md`, invoking `$apex` for that task only. For explicit `Orion UX` requests, invoke `$orion`. This invocation-level selection does not change the default route. Preserve existing Objective-C/UIKit service ownership, provider identity, permission checks, Firebase contracts, navigation and project-brain governance. Backend mutations still route to Mission Control V3. Do not substitute a visual mock for native runtime evidence.
 
-## Mandatory iOS build authority — Xcode only
+## Mandatory iOS Build & Test Authority — Xcode GUI + Connected Device Only
 
-For every iOS build, rebuild, clean build, test build, archive, signing/export, install-and-run workflow, use Apple Xcode exclusively (Xcode IDE or its official `xcodebuild` tool). Use Xcode's native project/workspace, scheme, configuration and destination. Never substitute SwiftPM CLI builds, direct `swiftc` compilation, third-party build systems, remote/cloud build services, or other build wrappers. If Xcode is unavailable or fails, stop and report the blocker; do not fall back to another build system. This rule applies to Users, Pro, Admin and all future iOS targets, all agents and delegated tasks. Android builds are unaffected.
+For every iOS/iPadOS build, rebuild, clean build, unit test, UI test, archive, signing/export, install, launch, or runtime-verification workflow, use **Apple Xcode's graphical interface only** and the user's **currently connected physical iPhone or iPad** as the destination.
+
+- Open the app's existing `.xcworkspace` in Xcode; never choose a simulator, generic destination, or another device.
+- Select the currently connected physical device from Xcode's destination selector.
+- Build, run, archive, and execute XCTest/UI tests only through Xcode's menus, toolbar, Test Navigator, and other Xcode GUI controls.
+- **Never use Terminal, shell commands, scripts, or external runners for an iOS build/test or its install/launch.** This explicitly forbids `xcodebuild`, `swiftc`, `swift test`, `xcrun`, `simctl`, `devicectl`, Fastlane, shell wrappers, CI/cloud/remote build services, and alternative IDE/build systems.
+- If the connected device is not visible in Xcode, Xcode's GUI is unavailable, or the build/test fails, stop and report the exact blocker. Never fall back to a simulator, command line, or another device.
+- If a required test cannot run on the connected physical device through Xcode's GUI, mark it **BLOCKED / NOT RUN**; do not execute it elsewhere.
+- Source inspection and code review are allowed, but they must never be reported as a successful build or test.
+
+This rule applies to every local iOS/iPadOS project, all local agents, all delegated agents, and all future iOS targets. It overrides any conflicting build/test example elsewhere in the repository. Android, web, and backend workflows are unaffected.
+
+
+## Xcode Build/Test Concurrency — User-Owned Exclusive Session
+
+Default: agents do not build or test iOS apps. During implementation, review, audit, or delegation, remain source-only. Do not trigger Xcode Build, Test, Run, Archive, install, launch, or compile-triggering previews through GUI, MCP/IDE integrations, plugins, background tasks, scripts, or subagents. Generic requests to fix, audit, review, verify, or reach production-ready do not authorize a native build/test. Finish edits and report "Xcode build/test: NOT RUN — reserved for the user."
+
+Only take the exclusive Xcode GUI slot after the user directly asks in the current turn for an agent-run iOS build/test, all source/delegated work is complete, and the user confirms Xcode is idle and may be taken over. One primary agent only; no parallel/subagent builds or second Xcode session. Never use CLI, simulator, other device, or external runner. Never clean/delete DerivedData or build.db/-wal/-shm to resolve a lock. If a lock appears, stop, do not retry/clean/delete, and return control to the user. See docs/agent/governance/IOS_XCODE_GUI_ONLY.md.

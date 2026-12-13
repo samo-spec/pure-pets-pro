@@ -516,71 +516,142 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var phoneErgonomicFlow: some View {
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(WorkbenchSection.allCases, id: \.self) { section in
-                            Button {
-                                selectedWorkbenchSection = section
-                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                    proxy.scrollTo(section, anchor: .top)
-                                }
-                            } label: {
-                                Label {
-                                    Text(section.title).font(PPFont.medium(14, relativeTo: .subheadline))
-                                } icon: {
-                                    Image(systemName: section.symbol).font(.system(size: 14, weight: .medium))
-                                }
-                                .foregroundStyle(selectedWorkbenchSection == section ? primaryAccent : Color(uiColor: .ppTextPrimary))
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background(selectedWorkbenchSection == section ? primaryAccent.opacity(0.10) : surfaceBackground, in: RoundedRectangle(cornerRadius: 12))
+        VStack(spacing: 0) {
+            workbenchTabRail
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let err = errorMessage {
+                        errorBanner(err)
+                    }
+
+                    selectedWorkbenchContent
+                        .id(selectedWorkbenchSection.rawValue)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .opacity.combined(with: .move(edge: .trailing)),
+                                    removal: .opacity
+                                )
+                        )
+                }
+                .frame(maxWidth: 700)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("marketProductStudio.sectionContent")
+        }
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.18),
+            value: selectedWorkbenchSection
+        )
+    }
+
+    /// A real section switcher, not scroll-to-anchor decoration. The selected
+    /// section owns the visible form, so the highlight and content can never
+    /// drift apart after manual scrolling or keyboard dismissal.
+    private var workbenchTabRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(WorkbenchSection.allCases, id: \.self) { section in
+                    let isSelected = selectedWorkbenchSection == section
+                    Button {
+                        guard !isSelected else { return }
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder),
+                            to: nil,
+                            from: nil,
+                            for: nil
+                        )
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        selectedWorkbenchSection = section
+                    } label: {
+                        Label {
+                            Text(section.title)
+                                .font(PPFont.bold(13, relativeTo: .subheadline))
+                                .lineLimit(1)
+                        } icon: {
+                            Image(systemName: section.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(
+                            isSelected
+                                ? primaryAccent
+                                : Color(uiColor: .ppTextSecondary)
+                        )
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.09))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selectedWorkbenchSection == section ? .isSelected : [])
-                            .accessibilityHint(Text(Language.isRTL() ? "انتقل إلى هذا القسم" : "Jump to this section"))
                         }
+                        .overlay {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(primaryAccent.opacity(0.24), lineWidth: 0.8)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("marketProductStudio.tab.\(section.rawValue)")
+                    .accessibilityLabel(Text(section.title))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityHint(
+                        Text(Language.isRTL() ? "يعرض هذا القسم من بيانات المنتج" : "Shows this product section")
+                    )
                 }
-                .background(cardBackground)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let err = errorMessage { errorBanner(err) }
-                        compactPreview
-                        if previewExpanded { holographicCustomerPreviewCard }
-                        workbenchGroup(.listing) {
-                            visualMediaStudioDeck
-                            bilingualIdentityDeck
-                            descriptionWorkshopDeck
-                        }
-                        workbenchGroup(.commerce) {
-                            financialsEconomicsDeck
-                            inventoryWarehouseDeck
-                        }
-                        workbenchGroup(.category) {
-                            speciesTargetDeck
-                            variantMatrixGatewayCard
-                        }
-                        workbenchGroup(.publish) {
-                            marketplaceVisibilityDeck
-                        }
-                    }
-                    .frame(maxWidth: 700)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .background(cardBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(hairlineColor.opacity(0.55))
+                .frame(height: 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private var selectedWorkbenchContent: some View {
+        switch selectedWorkbenchSection {
+        case .listing:
+            VStack(alignment: .leading, spacing: 16) {
+                compactPreview
+                if previewExpanded {
+                    holographicCustomerPreviewCard
                 }
-                .scrollDismissesKeyboard(.interactively)
+                workbenchGroup(.listing) {
+                    visualMediaStudioDeck
+                    bilingualIdentityDeck
+                    descriptionWorkshopDeck
+                }
+            }
+        case .commerce:
+            workbenchGroup(.commerce) {
+                financialsEconomicsDeck
+                inventoryWarehouseDeck
+            }
+        case .category:
+            workbenchGroup(.category) {
+                speciesTargetDeck
+                variantMatrixGatewayCard
+            }
+        case .publish:
+            workbenchGroup(.publish) {
+                marketplaceVisibilityDeck
             }
         }
     }
 
     private func workbenchGroup<Content: View>(_ section: WorkbenchSection, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Label {
                 Text(section.title).font(PPFont.bold(19, relativeTo: .title3))
             } icon: {
@@ -590,7 +661,6 @@ public struct PPProviderMarketItemStudioScreen: View {
             .accessibilityAddTraits(.isHeader)
             content()
         }
-        .id(section)
     }
 
     private var compactPreview: some View {
@@ -1610,6 +1680,34 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
     }
 
+    // Firestore's KindIconName values are sometimes semantic asset keys
+    // (for example "cat_icon"), not SF Symbols or literal emoji. Resolve them
+    // into native symbols so raw database keys never leak into the interface.
+    @ViewBuilder
+    private func speciesArtwork(for rawValue: String) -> some View {
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty && value.rangeOfCharacter(from: .letters) == nil {
+            // The fallback catalog can provide literal emoji artwork.
+            Text(value)
+                .font(.system(size: 22))
+        } else {
+            Image(systemName: speciesSymbol(for: value))
+                .font(.system(size: 19, weight: .semibold))
+        }
+    }
+
+    private func speciesSymbol(for rawValue: String) -> String {
+        let key = rawValue.lowercased()
+        if key.contains("cat") { return "cat.fill" }
+        if key.contains("dog") || key.contains("puppy") { return "dog.fill" }
+        if key.contains("falcon") || key.contains("bird") || key.contains("parrot") { return "bird.fill" }
+        if key.contains("fish") || key.contains("aquatic") { return "fish.fill" }
+        if key.contains("horse") || key.contains("equine") { return "figure.equestrian.sports" }
+        if key.contains("rabbit") || key.contains("hare") { return "hare.fill" }
+        if key.contains("turtle") || key.contains("reptile") { return "tortoise.fill" }
+        return "pawprint.fill"
+    }
+
     // MARK: - 7. Animal Species & Category Horizon
 
     private var speciesTargetDeck: some View {
@@ -1654,25 +1752,37 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 selectedSubCategoryID = 0
                             }
                         }) {
-                            VStack(spacing: 4) {
-                                Text(item.emoji)
-                                    .font(.system(size: 22))
+                            VStack(spacing: 8) {
+                                speciesArtwork(for: item.emoji)
+                                    .foregroundStyle(isSelected ? primaryAccent : Color(uiColor: .ppTextSecondary))
+                                    .frame(width: 38, height: 38)
+                                    .background(
+                                        isSelected
+                                            ? primaryAccent.opacity(0.12)
+                                            : surfaceBackground,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                                    .accessibilityHidden(true)
+
                                 Text(item.localizedTitle)
-                                    .font(PPFont.medium(13, relativeTo: .caption))
+                                    .font(PPFont.bold(12.5, relativeTo: .caption))
                                     .multilineTextAlignment(.center)
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .foregroundStyle(isSelected ? primaryAccent : Color(UIColor.label))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 86)
+                            .padding(.vertical, 8)
                             .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isSelected ? primaryAccent.opacity(0.12) : Color(UIColor.secondarySystemGroupedBackground))
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .fill(isSelected ? primaryAccent.opacity(0.075) : cardBackground)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(isSelected ? primaryAccent : hairlineColor.opacity(0.40), lineWidth: isSelected ? 1.25 : 0.5)
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? primaryAccent.opacity(0.72) : hairlineColor.opacity(0.48),
+                                        lineWidth: isSelected ? 1.2 : 0.65
+                                    )
                             )
-                            .foregroundStyle(isSelected ? primaryAccent : Color(UIColor.label))
                         }
                         .buttonStyle(PlainButtonStyle())
                         .accessibilityAddTraits(isSelected ? .isSelected : [])

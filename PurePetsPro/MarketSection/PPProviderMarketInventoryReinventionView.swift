@@ -225,6 +225,9 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     @Published public var stockText = ""
     @Published public var confirmArchive = false
     @Published public var archiveIDs: [String] = []
+    @Published public var branchTitle: String = ""
+    @Published public var isReadOnly: Bool = false
+    var selectBranch: (() -> Void)?
     var command: ((String, [String], Int) -> Void)?
     var refresh: (() -> Void)?
     var branches: (() -> Void)?
@@ -233,7 +236,7 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     var offer: ((String) -> Void)?
 
     public init() {}
-    public var ready: Bool { status == "ready" && !busy }
+    public var ready: Bool { status == "ready" && !busy && !isReadOnly }
     public var filteredItems: [PPInventoryItemModel] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = items.filter { item in
@@ -426,10 +429,34 @@ public struct PPProviderMarketInventoryView: View {
                 HStack(spacing: 10) { headerIdentity; Spacer(minLength: 4); headerActions }
                 VStack(alignment: .leading, spacing: 10) { headerIdentity; headerActions }
             }
-            Text(tr("مخزون المنشأة بالكامل · إدارة الفروع منفصلة", "Provider-wide stock · branch management is separate"))
-                .font(PPFont.regular(13, relativeTo: .caption))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                .fixedSize(horizontal: false, vertical: true)
+            if viewModel.branchTitle.isEmpty {
+                Text(tr("مخزون المنشأة بالكامل · إدارة الفروع منفصلة", "Provider-wide stock · branch management is separate"))
+                    .font(PPFont.regular(13, relativeTo: .caption))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Button {
+                    viewModel.selectBranch?()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "building.2").font(.system(size: 12, weight: .semibold))
+                        Text(viewModel.branchTitle)
+                            .font(PPFont.medium(13, relativeTo: .caption))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .padding(.horizontal, 11).padding(.vertical, 7)
+                    .background(Color(uiColor: .ppBackground), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pro.inventory.branch-selector")
+            }
+            if viewModel.isReadOnly {
+                Text(tr("كتالوج بيور بتس الرسمي · عرض فقط", "Official Pure Pets catalog · view only"))
+                    .font(PPFont.regular(11, relativeTo: .caption2))
+                    .foregroundStyle(Color(uiColor: .ppTextTertiary))
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(Color(uiColor: .ppCard))
@@ -686,6 +713,7 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
     @objc public var onEditProductRequested: ((String) -> Void)?
     @objc public var onOfferRequested: ((String) -> Void)?
     @objc public var onBranchesRequested: (() -> Void)?
+    @objc public var onBranchSelectionRequested: (() -> Void)?
     @objc public var onRefreshRequested: (() -> Void)?
     @objc public var onCommandRequested: ((String, [String], Int) -> Void)?
 
@@ -694,6 +722,12 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
     }
     @objc public func resetInventory(_ status: String, message: String) {
         viewModel.reset(status, message: message)
+    }
+    @objc public func updateInventoryBranchTitle(_ title: String) {
+        viewModel.branchTitle = title
+    }
+    @objc public func setInventoryReadOnly(_ readOnly: Bool) {
+        viewModel.isReadOnly = readOnly
     }
     @objc public func finishInventoryCommand(_ success: Bool, message: String) {
         viewModel.finish(success, message)
@@ -704,6 +738,7 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
         viewModel.edit = { [weak self] id in self?.onEditProductRequested?(id) }
         viewModel.offer = { [weak self] id in self?.onOfferRequested?(id) }
         viewModel.branches = { [weak self] in self?.onBranchesRequested?() }
+        viewModel.selectBranch = { [weak self] in self?.onBranchSelectionRequested?() }
         viewModel.refresh = { [weak self] in self?.onRefreshRequested?() }
         viewModel.command = { [weak self] action, ids, qty in self?.onCommandRequested?(action, ids, qty) }
         let root = PPProviderMarketInventoryView(viewModel: viewModel, onDismiss: { [weak self] in

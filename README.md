@@ -317,28 +317,22 @@ static NSString * const PPProThemePreferenceDark   = @"dark";
 
 ## Build
 
-```bash
-cd "Pure Pets Pro"
-pod install
-xcodebuild -workspace 'PurePetsPro.xcworkspace' -scheme 'PurePetsPro' \
-  -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.2' \
-  CODE_SIGNING_ALLOWED=NO build
-```
+Open `PurePetsPro.xcworkspace` in Xcode, select the user's currently connected physical iPhone/iPad in Xcode's destination selector, and use Xcode's graphical Build and Run controls. Run tests only from Xcode's Test Navigator on that same device.
 
-For device build, omit `CODE_SIGNING_ALLOWED=NO` and ensure valid signing certificate.
+Do not use Terminal, `xcodebuild`, other CLI tools, scripts, simulators, generic destinations, CI/cloud runners, or another device. If Xcode cannot see the connected device, stop and report the blocker.
+
+Dependency installation after an approved Podfile change is separate from app build/test verification.
 
 ---
 
 ## Running
 
-1. Open `PurePetsPro.xcworkspace` in Xcode
-2. Select the `PurePetsPro` scheme
-3. Choose a simulator or connected device
-4. Press Run (⌘R)
+1. Open `PurePetsPro.xcworkspace` in Xcode.
+2. Select the `PurePetsPro` scheme.
+3. Choose the user's currently connected physical iPhone/iPad in Xcode's destination selector.
+4. Press Run (⌘R) in Xcode.
 
-### Simulator Note
-
-`arm64` is excluded from simulator builds (YYKit limitation). Simulator targets must use `x86_64` architecture. Use iPhone 15 Pro or earlier simulator models if running on Apple Silicon Mac with Rosetta.
+Simulator builds, simulator testing, and simulator runtime verification are not permitted under the project policy.
 
 ---
 

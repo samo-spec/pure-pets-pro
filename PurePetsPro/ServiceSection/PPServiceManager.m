@@ -105,6 +105,17 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         return;
     }
 
+    NSString *ownerID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *services = [self col];
+    if (ownerID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !services) {
+        if (completion) completion(PPServiceError(401, @"An active provider session is required to publish a service."));
+        return;
+    }
+
+    // Ownership is derived from the active authenticated Pro session, never from
+    // a form/template model supplied by the screen.
+    service.serviceOwnerID = ownerID;
+
     NSString *docID = [[NSUUID UUID] UUIDString];
     service.serviceID = docID;
 
@@ -121,7 +132,7 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
 
     void (^saveBlock)(NSString *) = ^(NSString *logoURL) {
         if (logoURL.length) data[@"imageURL"] = logoURL;
-        [[[self col] documentWithPath:docID] setData:data completion:completion];
+        [[services documentWithPath:docID] setData:data completion:completion];
     };
 
     if (image) {
@@ -137,12 +148,23 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         return;
     }
 
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *services = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !services) {
+        if (completion) completion(PPServiceError(401, @"An active provider session is required to update a service."));
+        return;
+    }
+    if (service.serviceOwnerID.length == 0 || ![service.serviceOwnerID isEqualToString:activeUID]) {
+        if (completion) completion(PPServiceError(403, @"This service is not owned by the active provider account."));
+        return;
+    }
+
     // Only write provider-controlled fields (never overwrites admin/subscription fields)
     NSMutableDictionary *data = [[service providerToDictionary] mutableCopy];
 
     void (^updateBlock)(NSString *) = ^(NSString *logoURL) {
         if (logoURL.length) data[@"imageURL"] = logoURL;
-        [[[self col] documentWithPath:service.serviceID] updateData:data completion:completion];
+        [[services documentWithPath:service.serviceID] updateData:data completion:completion];
     };
 
     if (image) {

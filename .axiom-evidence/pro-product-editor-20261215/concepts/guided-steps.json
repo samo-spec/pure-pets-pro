@@ -1,0 +1,75 @@
+{
+  "id": "guided-steps",
+  "name": "Guided Four-stage Builder",
+  "round": 1,
+  "hypothesis": "A focused stage-by-stage builder reduces cognitive load and increases completion accuracy for first-time providers.",
+  "counterfactual": "Make each stage exclusive; the user sees only the current decision group and a clear next action.",
+  "crossDomainTransfer": "Borrow progressive workflow sequencing from equipment setup checklists; it stops helping when frequent edits require repeated backtracking.",
+  "falsificationTest": "Ask experienced providers to change only a barcode and condition; compare taps and time against a continuous editor.",
+  "mechanism": {
+    "id": "stage-gated-progress",
+    "userBenefit": "Reduces simultaneous decisions and gives explicit completion feedback.",
+    "nativePrimitive": "Four-stage step rail, stage transition, sticky Next/Save.",
+    "integrationSeam": "Reuse existing listing/commerce/category/publish form state and callbacks.",
+    "stateOwner": "One persistent draft shared across stages.",
+    "navigationOwner": "Local stage enum; UIKit host unchanged.",
+    "availability": "Existing SwiftUI state and animation primitives.",
+    "fallback": "Direct stage selection remains available; validation routes to the owning stage.",
+    "validation": "Compare task completion and backtrack counts for new and repeat users."
+  },
+  "structuralSignature": {
+    "taskTopology": "Exclusive stage-by-stage flow.",
+    "primaryAction": "Next in stages 1–3; Save in final stage.",
+    "informationOrder": "Identity, commerce, category, publication.",
+    "stateOwnership": "One persistent draft across stage views.",
+    "progression": "Explicit four-step progress rail.",
+    "errorRecovery": "Stage validation and return-to-field routing.",
+    "previewRole": "Final-stage customer preview.",
+    "deviceAdaptation": "Stage column on phone; stage rail and summary on iPad."
+  },
+  "antiGenericity": "The sequence mirrors the actual lifecycle of a provider listing, not an admin configuration checklist.",
+  "invention": {
+    "hypothesis": "Focus improves completion accuracy.",
+    "counterfactual": "Exclusive stages replace open form.",
+    "crossDomainTransfer": "Equipment setup checklist.",
+    "falsificationTest": "Fast barcode correction and AX5 navigation.",
+    "mechanisms": [
+      {
+        "sourceEvidenceIds": [
+          "user-supplied-product-editor-reference-screenshots-1-through-4",
+          "inspection/sources.json",
+          "inspection/behavior.json",
+          "context/context-validation.json",
+          "context/acceptance-criteria.json"
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        },
+        "id": "stage-gated-progress"
+      }
+    ],
+    "feasibility": {
+      "status": "unverified",
+      "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+      "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+      "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+      "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+      "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+    }
+  },
+  "loss": "Adds navigation taps and hides customer context while editing.",
+  "falsifier": "Reject if simple edits require multiple transitions or the preview context is forgotten.",
+  "path": [
+    "Open stage 1 identity",
+    "Advance to commerce",
+    "Advance to category and variants",
+    "Review publish state",
+    "Save",
+    "Return to stage with invalid field if validation fails"
+  ]
+}

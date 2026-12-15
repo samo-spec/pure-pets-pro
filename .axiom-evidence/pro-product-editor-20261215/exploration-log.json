@@ -1,0 +1,49 @@
+{
+  "schema": "pp.axiom.exploration-log/1",
+  "requestDigest": "8d72c9ab197d7a8efed4d2a4a692136161b015e044c05c45ed0839952150e709",
+  "rounds": [
+    {
+      "round": 1,
+      "conceptIds": [
+        "product-canvas",
+        "guided-steps"
+      ],
+      "marginalValue": "high",
+      "unresolvedQuestions": [
+        "Can a continuous page retain location under AX5?",
+        "Does stage gating help first-time providers enough to justify extra taps?"
+      ],
+      "rationale": "Established the fundamental topology tradeoff: continuous object composition versus exclusive staged completion."
+    },
+    {
+      "round": 2,
+      "conceptIds": [
+        "adaptive-preview",
+        "card-assembly"
+      ],
+      "marginalValue": "high",
+      "unresolvedQuestions": [
+        "Does live preview improve confidence without crowding phone editing?",
+        "Are direct manipulation targets discoverable and accessible?"
+      ],
+      "rationale": "Challenged the first two concepts by moving the user action onto the customer-facing object and by making preview a persistent companion."
+    },
+    {
+      "round": 3,
+      "conceptIds": [
+        "compact-sheet",
+        "progressive-studio"
+      ],
+      "marginalValue": "low",
+      "unresolvedQuestions": [
+        "Same-viewport rendered comparison is still required before an evidence-backed winner can be selected.",
+        "Native runtime is unavailable under the current user-owned Xcode policy."
+      ],
+      "rationale": "Resolved toward an adaptive progressive product object as the strongest source-compatible hypothesis, but visual selection remains provisional because no candidate renders exist."
+    }
+  ],
+  "agentMode": "sequential",
+  "agentIndependenceVerified": false,
+  "rendererAvailable": false,
+  "prototypeSelectionStatus": "BLOCKED_UNVERIFIED — six distinct concepts are documented; no real same-viewport PNG prototypes were available, so no visual winner is certified."
+}

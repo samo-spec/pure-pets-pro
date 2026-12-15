@@ -1,0 +1,134 @@
+{
+  "schema": "pp.axiom.art-direction/1",
+  "target": "Pure Pets Pro iOS — Adaptive Progressive Product Studio",
+  "status": "PROVISIONAL_FOR_PROTOTYPING_ONLY — not a selected or visually validated winner.",
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4",
+    "inspection/behavior.json",
+    "context/context-validation.json",
+    "context/acceptance-criteria.json",
+    "concepts/progressive-studio.json"
+  ],
+  "conceptId": "progressive-studio",
+  "productPrinciple": "The product listing is the object being composed. The screen must feel like a provider preparing a product for customers, not an administrator operating a control panel.",
+  "composition": {
+    "dominantAnchor": "One large product media surface paired immediately with bilingual product identity and New/Used condition.",
+    "readingPath": "Header → compact stage rail → media and identity → condition → description → commerce → taxonomy/variants → visibility → one sticky save action.",
+    "phone": "Single-column, stage-aware form. The four domains remain directly reachable; only the active domain is expanded. The customer preview is a compact disclosure, never a competing hero.",
+    "ipad": "Two-column adaptive studio: approximately 60% editing canvas and 40% live customer preview/summary. Keep the form column readable and constrain its maximum width.",
+    "whitespace": "Use a consistent 8-point rhythm: 8 for inline relationships, 12 for field grouping, 16 for card insets, 24 for section separation and 32 for major composition breaks.",
+    "surfaces": "One calm canvas, one primary product surface, and lightly separated field groups. Avoid repeated floating cards, ornamental borders, heavy shadows, blur, gradients and glass."
+  },
+  "typography": {
+    "family": "Existing Beiruti brand family through PPBrandFont/PPFont; do not introduce another font.",
+    "hierarchy": "Screen title 24–28 pt bold; stage title 20–22 pt bold; field labels 14–15 pt medium; entered values 17 pt; helper text 13–14 pt.",
+    "numeric": "Price, quantity, SKU and barcode use stable LTR entry/alignment with tabular numeric presentation where supported.",
+    "scaling": "Use relative fonts and structural reflow through AX5; never truncate a required field or primary action."
+  },
+  "colorMaterial": {
+    "authority": "Existing Pro PP semantic tokens only: ppBackground, ppElevatedSurface, ppTextPrimary, ppTextSecondary, ppPrimary and existing separator/error roles.",
+    "usage": "Brand color only for primary Save, focused fields, selected stage/condition and confirmation. Neutral surfaces and text do most of the work.",
+    "condition": "New/Used is a semantic choice, not a marketing badge. Use a clear two-option segmented control with text labels and a selected outline/fill.",
+    "stateCues": "Error, disabled and success must use existing semantic colors plus text/icon/VoiceOver cues; never rely on color alone."
+  },
+  "conditionControl": {
+    "placement": "Immediately after product name/identity and before description; visible in the first product stage.",
+    "labels": {
+      "ar": [
+        "جديد",
+        "مستعمل"
+      ],
+      "en": [
+        "New",
+        "Used"
+      ]
+    },
+    "values": {
+      "new": {
+        "condition": 1,
+        "isNew": true
+      },
+      "used": {
+        "condition": 2,
+        "isNew": false
+      }
+    },
+    "default": "New for create; edit value normalized exactly like consumer PetAccessory.",
+    "behavior": "Mutually exclusive, minimum 44 pt target, accessible selected value, animated selection only when Reduce Motion is not enabled.",
+    "separation": "Never place inside stock quantity, visibility or availability controls."
+  },
+  "motion": {
+    "principle": "Motion communicates state change and continuity only.",
+    "conditionSelection": "Short spring/opacity transition around 160–200 ms; selected text and border update together.",
+    "stageChange": "Subtle crossfade or small horizontal transition while preserving scroll/focus; no large page carousel.",
+    "quantity": "Immediate numeric update with a restrained pressed response; do not animate layout height.",
+    "media": "Keep image reordering and upload progress attached to stable item identity; no decorative parallax.",
+    "reduceMotion": "Remove positional movement and use immediate state changes with equivalent focus and feedback."
+  },
+  "interactionStates": {
+    "selected": "High-contrast selected segment, programmatic selected state and readable label.",
+    "unselected": "Neutral surface and clear affordance.",
+    "disabled": "Preserve edit-time visibility restriction and derived stock availability; explain why a control is unavailable.",
+    "focus": "Visible focus/tint using existing PP primary token.",
+    "validation": "Inline field message, invalid field semantics, route to first invalid stage without discarding edits.",
+    "saving": "Disable duplicate submit, show progress in the single primary action, retain entered data.",
+    "success": "Short confirmation and close/return behavior from existing host callback.",
+    "failure": "Keep the form intact, surface actionable message and allow retry."
+  },
+  "emptyLoadingError": {
+    "taxonomyLoading": "Skeleton rows/cards with stable geometry; do not show raw icon identifiers.",
+    "taxonomyEmpty": "Localized explanation and retry; preserve fallback taxonomy already in source.",
+    "mediaEmpty": "One clear add-media target with cover guidance; keep existing five-image maximum.",
+    "mediaFailure": "Per-item retry and cancellation without reordering unrelated images.",
+    "saveFailure": "Inline summary plus focus on first invalid field; preserve draft.",
+    "saveSuccess": "Use existing onSaved callback and current UIKit dismissal path."
+  },
+  "accessibility": {
+    "touchTargets": "Minimum 44×44 pt for all actionable controls.",
+    "screenReader": "Group each stage and field; announce New/Used selected state, upload progress, quantity changes and save results.",
+    "contrast": "Use existing semantic text/surface tokens and verify actual pairings at normal and enlarged text.",
+    "dynamicType": "AX5 reflows controls and columns; preview collapses before the form becomes clipped.",
+    "keyboard": "Preserve focus and caret in PPMarketNumericField; ensure stage navigation and save remain keyboard reachable."
+  },
+  "rtlLtr": {
+    "container": "Use environment layoutDirection from Language.isRTL() and logical leading/trailing.",
+    "mixedScript": "Arabic copy follows RTL while numeric price, SKU, barcode and decimal entry remain LTR.",
+    "ordering": "New/Used labels, segment order and chevrons mirror logically without changing meaning.",
+    "preview": "Customer preview follows the same localized text and condition normalization as consumer model."
+  },
+  "performance": {
+    "state": "One product draft state owner; stage/preview/disclosure are presentation state only.",
+    "identity": "Stable IDs for media, species and variants; avoid index-based identity for asynchronous upload results.",
+    "images": "Use existing image loading/caching and background processing; no main-thread image decode.",
+    "layout": "Avoid repeated GeometryReader measurement, nested scroll views and broad implicit animations.",
+    "rendering": "No continuous animation, blur, heavy compositing or duplicate live product model."
+  },
+  "qa": {
+    "sourceOnly": "Can be reviewed before implementation; no native build, render, or device result is claimed.",
+    "requiredMatrix": [
+      "iPhone RTL normal text",
+      "iPhone RTL AX5",
+      "iPhone LTR normal text",
+      "iPhone LTR AX5",
+      "iPad RTL",
+      "iPad LTR",
+      "light appearance",
+      "dark appearance"
+    ],
+    "scenarios": [
+      "Create new product defaults New",
+      "Edit existing New product",
+      "Edit existing Used product",
+      "Legacy item with missing isNew follows consumer normalization",
+      "Change condition without changing stock or visibility",
+      "Create/update submits matching condition and isNew",
+      "Upload/reorder five images while one is pending",
+      "Invalid Arabic name and invalid price recovery",
+      "Network/save failure and retry",
+      "VoiceOver and keyboard navigation",
+      "Reduce Motion",
+      "Long Arabic and mixed-script SKU/barcode"
+    ],
+    "unresolved": "Same-viewport renders for all six concepts, actual device typography/geometry, VoiceOver, frame pacing and visual review remain unavailable."
+  }
+}

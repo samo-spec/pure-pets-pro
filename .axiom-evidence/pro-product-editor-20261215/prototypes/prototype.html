@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1, maximum-scale=1">
+<title>Pure Pets Pro — Product Editor Concept</title>
+<style>
+@font-face{font-family:Beiruti;src:url("../../../PurePetsPro/Resourses/Beiruti-Regular.ttf") format("truetype");font-weight:400}
+@font-face{font-family:Beiruti;src:url("../../../PurePetsPro/Resourses/Beiruti-Medium.ttf") format("truetype");font-weight:500}
+@font-face{font-family:Beiruti;src:url("../../../PurePetsPro/Resourses/Beiruti-Bold.ttf") format("truetype");font-weight:700}
+:root{--bg:#F8F8F9;--surface:#FFFFFF;--raised:#FFFDFC;--ink:#2A1D21;--muted:#75666B;--line:#EEDDE3;--brand:#CB2654;--brandDark:#A91E46;--brandSoft:#F6E2E8;--warm:#F7F1ED;--green:#2E8B57;--shadow:0 5px 16px rgba(42,29,33,.045)}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:var(--bg);color:var(--ink);font-family:Beiruti,-apple-system,BlinkMacSystemFont,sans-serif}
+body{overflow:hidden}
+button{font:inherit;border:0;cursor:default}
+#app{height:100%;width:100%;display:flex;flex-direction:column}
+.top{height:62px;flex:0 0 62px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;background:var(--surface);border-bottom:1px solid var(--line)}
+.back{width:36px;height:36px;border-radius:12px;background:var(--bg);display:grid;place-items:center;font-size:22px}
+.topcopy{flex:1;text-align:right;margin-right:12px}
+.topcopy strong{display:block;font-size:20px;line-height:1.05}
+.topcopy small{font-size:12px;color:var(--muted)}
+.topmark{font-size:11px;font-weight:700;color:var(--brand);letter-spacing:.2px}
+.progress{height:3px;background:#EFE8EB}
+.progress span{display:block;width:25%;height:3px;background:var(--brand)}
+.scroll{overflow:auto;flex:1;padding:14px 16px 100px;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.stagebar{display:flex;gap:6px;padding:4px;margin-bottom:16px;background:#F0EBED;border-radius:14px}
+.stage{flex:1;text-align:center;padding:8px 3px;border-radius:10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.stage.active{background:var(--surface);color:var(--brand);font-weight:700;box-shadow:0 1px 3px rgba(42,29,33,.07)}
+.stage.done{color:var(--ink)}
+.eyebrow{font-size:12px;color:var(--muted);font-weight:500;margin:0 0 6px}
+.sectiontitle{font-size:19px;font-weight:700;margin:0 0 12px;line-height:1.1}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.hero{height:158px;border-radius:16px;background:var(--warm);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.productbag{width:112px;height:132px;display:block}
+.cover{position:absolute;top:10px;right:10px;background:#fff;border:1px solid var(--line);border-radius:20px;padding:4px 9px;font-size:11px;color:var(--muted)}
+.addphoto{position:absolute;left:10px;bottom:10px;background:#fff;border:1px solid var(--line);width:34px;height:34px;border-radius:11px;display:grid;place-items:center;color:var(--brand);font-size:22px}
+.thumbs{display:flex;gap:7px;margin-top:8px}
+.thumb{height:42px;flex:1;border-radius:9px;background:#F7F1ED;border:1px solid var(--line);display:grid;place-items:center;color:var(--muted);font-size:11px}
+.thumb.selected{border:1.5px solid var(--brand);background:var(--brandSoft)}
+.field{margin-top:12px}
+.label{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);margin-bottom:5px}
+.input{min-height:46px;border:1px solid var(--line);background:#FFFEFE;border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;font-size:16px}
+.input .secondary{font-size:12px;color:var(--muted)}
+.condition{display:flex;gap:7px;padding:4px;border-radius:13px;background:#F5F1F2}
+.choice{flex:1;min-height:42px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--muted);font-size:15px}
+.choice.selected{background:var(--brand);color:#fff;font-weight:700;box-shadow:0 2px 6px rgba(203,38,84,.18)}
+.helper{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.3}
+.inline{display:flex;gap:8px}
+.inline>*{flex:1}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #F2ECEE}
+.row:last-child{border-bottom:0;padding-bottom:0}
+.rowname{font-size:14px;font-weight:500}
+.rowhint{font-size:11px;color:var(--muted);margin-top:2px}
+.value{font-size:15px;font-weight:700;direction:ltr}
+.pill{font-size:11px;border-radius:20px;background:var(--brandSoft);color:var(--brand);padding:4px 8px;font-weight:700}
+.toggle{width:40px;height:24px;border-radius:20px;background:var(--brand);padding:3px;display:flex;justify-content:flex-end}
+.toggle:after{content:"";width:18px;height:18px;border-radius:50%;background:white}
+.stockstatus{font-size:12px;color:var(--green);font-weight:700}
+.species{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.speciesitem{border:1px solid var(--line);border-radius:13px;background:#fff;padding:10px 4px;text-align:center;font-size:12px}
+.speciesitem.active{border-color:var(--brand);background:var(--brandSoft);color:var(--brand);font-weight:700}
+.speciesicon{font-size:23px;display:block;margin-bottom:4px}
+.preview{background:#fff;border:1px solid var(--line);border-radius:16px;padding:10px;display:flex;gap:10px;align-items:center}
+.previewimage{width:62px;height:62px;border-radius:12px;background:var(--warm);display:grid;place-items:center;flex:0 0 62px}
+.previewcopy{min-width:0;flex:1}
+.previewcopy strong{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.previewcopy small{display:block;color:var(--muted);font-size:11px}
+.previewprice{font-size:14px;font-weight:700;direction:ltr}
+.previewmeta{display:flex;gap:6px;margin-top:5px;align-items:center}
+.smalltag{font-size:10px;padding:2px 7px;border-radius:8px;background:var(--brandSoft);color:var(--brand)}
+.smalltag.neutral{background:#F1EDEE;color:var(--muted)}
+.footer{position:relative;flex:0 0 82px;background:rgba(255,255,255,.98);border-top:1px solid var(--line);padding:10px 16px 12px;display:flex;align-items:center;gap:10px}
+.footerinfo{flex:1}
+.footerinfo small{display:block;font-size:11px;color:var(--muted)}
+.footerinfo strong{font-size:16px}
+.primary{background:var(--brand);color:white;min-width:152px;height:50px;border-radius:15px;font-size:16px;font-weight:700;box-shadow:0 3px 8px rgba(203,38,84,.14)}
+.secondarybtn{height:46px;padding:0 13px;border-radius:13px;border:1px solid var(--line);background:white;color:var(--ink);font-size:13px}
+.inlinehead{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.inlinehead small{color:var(--muted);font-size:12px}
+.preview-toggle{font-size:12px;color:var(--brand);font-weight:700}
+.stepintro{display:flex;justify-content:space-between;align-items:center;margin:2px 0 14px}
+.stepintro strong{font-size:21px}
+.stepintro small{color:var(--muted);font-size:12px}
+.progressdots{display:flex;gap:4px}
+.progressdots i{display:block;width:22px;height:4px;border-radius:5px;background:#E9E0E3}
+.progressdots i:first-child{background:var(--brand)}
+/* concept 1: continuous document */
+.canvas .scroll{padding-top:18px}
+.canvas .stagebar{display:none}
+.canvas .sectiontitle{margin-bottom:10px}
+/* concept 2: exclusive guided stage */
+.guided .scroll{padding-top:12px}
+.guided .stagebar{margin-bottom:12px}
+.guided .guidepanel{min-height:500px}
+.guided .preview{margin-top:12px}
+.guided .nextrow{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+/* concept 3: preview companion */
+.previewstudio .previewhero{margin-bottom:12px}
+.previewstudio .stagebar{margin-bottom:12px}
+.previewstudio .preview{box-shadow:none}
+.previewstudio .hero{height:132px}
+/* concept 4: direct card assembly */
+.assembly .scroll{padding-top:12px}
+.assembly .listingcard{padding:12px;border:1px solid var(--line);background:white;border-radius:20px;margin-bottom:12px}
+.assembly .editzone{position:relative;border:1px dashed #D9B9C3;border-radius:13px;padding:10px;margin-top:8px;background:#FFFCFD}
+.assembly .editzone small{display:block;color:var(--brand);font-size:11px;margin-bottom:3px}
+.assembly .editzone strong{font-size:16px}
+.assembly .hero{height:130px}
+.assembly .stagebar{display:none}
+/* concept 5: compact summary */
+.compact .scroll{padding-top:14px}
+.compact .stagebar{display:none}
+.compact .summarygrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.compact .summarytile{background:#fff;border:1px solid var(--line);border-radius:14px;padding:11px}
+.compact .summarytile small{display:block;color:var(--muted);font-size:11px}
+.compact .summarytile strong{display:block;font-size:15px;margin-top:4px}
+.compact .edit-sheet{border:1px solid var(--line);border-radius:18px;background:#fff;padding:14px;margin-top:12px}
+.compact .sheetgrab{width:34px;height:4px;background:#E7DDE1;border-radius:8px;margin:0 auto 10px}
+/* concept 6: progressive product studio */
+.progressive .scroll{padding-top:12px}
+.progressive .stagebar{margin-bottom:12px}
+.progressive .hero{height:145px}
+.progressive .preview{margin-top:10px}
+.progressive .card{padding:13px}
+
+/* Responsive prototype corrections: prevent RTL flex min-content overflow. */
+.stagebar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;min-width:0}
+.stage{min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.15;padding:8px 2px}
+.scroll,.card,.listingcard,.edit-sheet,.preview,.field,.input,.inline,.species,.summarygrid,.summarytile{min-width:0;max-width:100%}
+.input{width:100%;overflow:hidden}
+.input>*{min-width:0}
+.input>span:first-child,.input>b{flex:1;text-align:right;overflow-wrap:anywhere}
+.input[dir=ltr]>span:first-child{text-align:left}
+.inline>*{min-width:0}
+.summarygrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.summarytile{overflow:hidden}
+.topcopy{min-width:0}
+.topcopy strong,.topcopy small{overflow-wrap:anywhere}
+.previewcopy{min-width:0}
+.footerinfo{min-width:0}
+
+.concept-progressive .studio-grid{display:contents}
+.concept-progressive .mainForm,.concept-progressive .sidePreview{display:contents}
+.concept-progressive .collapsed{padding:10px 13px}
+.concept-progressive .collapsed .row{padding:5px 0;border:0}
+@media (min-width: 768px){
+ .concept-progressive .scroll{padding:24px 32px 110px}
+ .concept-progressive .studio-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr);gap:20px;align-items:start}
+ .concept-progressive .mainForm,.concept-progressive .sidePreview{display:block;min-width:0}
+ .concept-progressive .sidePreview{position:sticky;top:16px}
+ .concept-progressive .hero{height:220px}
+ .concept-progressive .preview{padding:14px}
+ .concept-progressive .card{padding:18px}
+ .concept-progressive .sectiontitle{font-size:22px}
+}
+</style>
+</head>
+<body>
+<div id="app" class="progressive">
+ <header class="top">
+  <button class="back">‹</button>
+  <div class="topcopy"><strong>إضافة منتج جديد</strong><small>جهّز منتجك للعرض في المتجر</small></div>
+  <div class="topmark">PURE PETS</div>
+ </header>
+ <div class="progress"><span></span></div>
+ <main class="scroll" id="scroll"></main>
+ <footer class="footer">
+  <div class="footerinfo"><small>سعر البيع</small><strong>48.00 ر.ق</strong></div>
+  <button class="primary">حفظ المنتج <span>←</span></button>
+ </footer>
+</div>
+<script>
+const q=new URLSearchParams(location.search);const concept=q.get("concept")||"progressive";
+const app=document.getElementById("app");app.className="concept-"+concept;
+const bag=`<svg class="productbag" viewBox="0 0 120 140" aria-hidden="true"><path d="M24 18 L96 18 L105 130 L15 130 Z" fill="#FDFCF9" stroke="#D7C9C1" stroke-width="2"/><path d="M24 18 L96 18 L92 36 L28 36 Z" fill="#E9D9CE"/><path d="M42 48 Q60 35 78 48 L84 82 L36 82 Z" fill="#CB2654"/><path d="M47 59 Q60 48 73 59 Q77 70 68 75 L52 75 Q43 70 47 59" fill="#FFF8FA"/><circle cx="54" cy="63" r="2" fill="#2A1D21"/><circle cx="66" cy="63" r="2" fill="#2A1D21"/><path d="M58 68 L62 68 L60 71 Z" fill="#2A1D21"/><path d="M30 92 L90 92" stroke="#EEDDE3" stroke-width="2"/><text x="60" y="105" font-size="9" text-anchor="middle" fill="#2A1D21" font-family="Beiruti">CAT FOOD</text><text x="60" y="116" font-size="7" text-anchor="middle" fill="#75666B" font-family="Beiruti">CHICKEN RECIPE</text></svg>`;
+const stages=`<div class="stagebar"><div class="stage active">المنتج</div><div class="stage">السعر والمخزون</div><div class="stage">التصنيف</div><div class="stage">النشر</div></div>`;
+const media=`<div class="hero"><span class="cover">صورة الغلاف</span>${bag}<button class="addphoto">+</button></div><div class="thumbs"><div class="thumb selected">الغلاف</div><div class="thumb">صورة ٢</div><div class="thumb">+ إضافة</div></div>`;
+const identity=`<div class="field"><div class="label"><span>اسم المنتج بالعربية</span><span>مطلوب</span></div><div class="input"><span>طعام قطط بالدجاج</span><span class="secondary">عربي</span></div></div><div class="field"><div class="label"><span>Product name</span><span>Optional</span></div><div class="input" dir="ltr"><span>Chicken Cat Food</span><span class="secondary">EN</span></div></div>`;
+const condition=`<div class="field"><div class="label"><span>حالة المنتج</span><span>Condition</span></div><div class="condition"><div class="choice selected">✓ جديد <small>New</small></div><div class="choice">مستعمل <small>Used</small></div></div><div class="helper">اختر حالة المنتج كما ستظهر للعملاء.</div></div>`;
+const description=`<div class="field"><div class="label"><span>وصف المنتج</span><span>اختياري</span></div><div class="input" style="min-height:70px;align-items:flex-start">تركيبة متوازنة بالدجاج لدعم صحة قطتك ونشاطها اليومي.</div></div>`;
+const commerce=`<section class="card"><div class="inlinehead"><strong class="sectiontitle">السعر والمخزون</strong><small>Commerce</small></div><div class="inline"><div><div class="label">سعر البيع</div><div class="input"><b class="value">48.00</b><small>ر.ق</small></div></div><div><div class="label">السعر بعد الخصم</div><div class="input"><b class="value">42.00</b><small>ر.ق</small></div></div></div><div class="row"><div><div class="rowname">الكمية المتاحة</div><div class="rowhint">المخزون الحالي</div></div><div class="value">−　24　＋</div></div><div class="row"><div><div class="rowname">SKU</div><div class="rowhint">اختياري</div></div><div class="value">CAT-CH-024</div></div><div class="row"><div><div class="rowname">الباركود</div><div class="rowhint">International barcode</div></div><div class="value">6291000123456</div></div></section>`;
+const category=`<section class="card"><div class="inlinehead"><strong class="sectiontitle">التصنيف</strong><small>Category</small></div><div class="condition"><div class="choice selected">مستلزمات</div><div class="choice">أطعمة</div></div><div class="field"><div class="label">مخصص لـ</div><div class="species"><div class="speciesitem"><span class="speciesicon">🐶</span>الكلاب</div><div class="speciesitem active"><span class="speciesicon">🐱</span>القطط</div><div class="speciesitem"><span class="speciesicon">🦜</span>الطيور</div></div></div></section>`;
+const preview=`<div class="preview"><div class="previewimage">${bag.replace('class="productbag"','style="width:46px;height:54px"')}</div><div class="previewcopy"><strong>طعام قطط بالدجاج</strong><small>Chicken Cat Food</small><div class="previewmeta"><span class="smalltag">جديد</span><span class="smalltag neutral">متوفر</span></div></div><div class="previewprice">48.00</div></div>`;
+const visibility=`<section class="card"><div class="inlinehead"><strong class="sectiontitle">ظهور المنتج</strong><small>Publish</small></div><div class="row"><div><div class="rowname">عرض في متجر Pure Pets</div><div class="rowhint">يمكن للعملاء مشاهدة المنتج</div></div><div class="toggle"></div></div><div class="row"><div><div class="rowname">حالة المخزون</div><div class="rowhint">تُحدد تلقائياً حسب الكمية</div></div><div class="stockstatus">متوفر · 24</div></div></section>`;
+const full=media+identity+condition+description+commerce+category+visibility;
+let content="";
+if(concept==="canvas"){
+ content=`<p class="eyebrow">قائمة المنتج · خطوة واحدة</p><h2 class="sectiontitle">كوّن صفحة منتجك</h2><section class="card">${media}${identity}${condition}${description}</section>${commerce}${category}${visibility}`;
+}else if(concept==="guided"){
+ content=`${stages}<div class="stepintro"><div><strong>١. بيانات المنتج</strong><br><small>الهوية والصور والحالة</small></div><div class="progressdots"><i></i><i></i><i></i><i></i></div></div><section class="card guidepanel">${media}${identity}${condition}${description}<div class="nextrow"><small>الخطوة ١ من ٤</small><button class="secondarybtn">التالي ←</button></div></section>${preview}`;
+}else if(concept==="preview"){
+ content=`${stages}<div class="previewhero"><div class="inlinehead"><strong class="sectiontitle">معاينة العميل</strong><span class="preview-toggle">تحديث مباشر</span></div>${preview}</div><section class="card"><div class="inlinehead"><strong class="sectiontitle">تفاصيل المنتج</strong><small>Identity</small></div>${media}${identity}${condition}${description}</section>${commerce}${category}${visibility}`;
+}else if(concept==="assembly"){
+ content=`<p class="eyebrow">صفحة المنتج كما يراها العميل</p><div class="listingcard"><div class="hero">${bag}<span class="cover">الغلاف</span></div><div class="editzone"><small>اضغط للتعديل · الاسم</small><strong>طعام قطط بالدجاج</strong><div class="rowhint">Chicken Cat Food</div></div><div class="editzone"><small>اضغط للتعديل · الحالة</small><strong>جديد · New</strong></div><div class="editzone"><small>اضغط للتعديل · السعر</small><strong class="value">48.00 ر.ق</strong></div><div class="editzone"><small>الوصف</small><div>تركيبة متوازنة بالدجاج لدعم صحة قطتك.</div></div></div><section class="card"><div class="inlinehead"><strong class="sectiontitle">تفاصيل إضافية</strong><small>تحرير</small></div><div class="row"><div class="rowname">السعر والمخزون</div><span class="value">24 وحدة</span></div><div class="row"><div class="rowname">التصنيف</div><span>القطط</span></div><div class="row"><div class="rowname">الظهور في المتجر</div><span class="stockstatus">مفعل</span></div></section>`;
+}else if(concept==="compact"){
+ content=`<p class="eyebrow">ملخص المنتج</p><h2 class="sectiontitle">طعام قطط بالدجاج</h2><div class="summarygrid"><div class="summarytile"><small>الحالة</small><strong>جديد · New</strong></div><div class="summarytile"><small>السعر</small><strong dir="ltr">48.00 ر.ق</strong></div><div class="summarytile"><small>المخزون</small><strong>24 وحدة</strong></div><div class="summarytile"><small>التصنيف</small><strong>القطط</strong></div></div><div class="edit-sheet"><div class="sheetgrab"></div><div class="inlinehead"><strong class="sectiontitle">هوية المنتج</strong><small>تحرير سريع</small></div>${media}${identity}${condition}${description}</div><section class="card"><div class="row"><div class="rowname">السعر والمخزون</div><span class="preview-toggle">فتح التفاصيل</span></div><div class="row"><div class="rowname">التصنيف والخيارات</div><span class="preview-toggle">فتح التفاصيل</span></div><div class="row"><div class="rowname">الظهور في المتجر</div><span class="stockstatus">مفعل</span></div></section>`;
+}else{
+ content=`${stages}<div class="stepintro"><div><strong>بيانات المنتج</strong><br><small>الصور والهوية وحالة المنتج</small></div><small>الخطوة ١ من ٤</small></div><div class="studio-grid"><div class="mainForm"><section class="card"><div class="inlinehead"><strong class="sectiontitle">صور المنتج</strong><small>حتى ٥ صور</small></div>${media}</section><section class="card"><div class="inlinehead"><strong class="sectiontitle">هوية المنتج</strong><small>معلومات أساسية</small></div>${identity}${condition}<div class="row"><div><div class="rowname">وصف المنتج</div><div class="rowhint">تركيبة متوازنة بالدجاج لدعم صحة قطتك ونشاطها اليومي.</div></div><span class="preview-toggle">إضافة وصف　⌄</span></div></section><section class="card collapsed"><div class="row"><div><div class="rowname">السعر والمخزون</div><div class="rowhint">48.00 ر.ق · 24 وحدة · SKU CAT-CH-024</div></div><span class="preview-toggle">فتح التفاصيل　⌄</span></div></section><section class="card collapsed"><div class="row"><div><div class="rowname">التصنيف والخيارات</div><div class="rowhint">طعام القطط · الخيارات والمتغيرات</div></div><span class="preview-toggle">فتح التفاصيل　⌄</span></div></section></div><aside class="sidePreview"><div class="inlinehead"><strong class="sectiontitle">معاينة العميل</strong><span class="preview-toggle">تحديث مباشر</span></div>${preview}<section class="card collapsed"><div class="row"><div><div class="rowname">الظهور في المتجر</div><div class="rowhint">متاح للعملاء</div></div><div class="toggle"></div></div><div class="row"><div><div class="rowname">حالة المخزون</div><div class="rowhint">تُحسب من الكمية</div></div><span class="stockstatus">متوفر · 24</span></div></section></aside></div>`;
+}
+document.getElementById("scroll").innerHTML=content;
+
+</script>
+</body>
+</html>

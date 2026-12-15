@@ -1,0 +1,76 @@
+{
+  "id": "progressive-studio",
+  "name": "Adaptive Progressive Product Studio",
+  "round": 3,
+  "hypothesis": "A product-first studio with a compact stage rail, progressive detail disclosure, and an adaptive preview keeps the product context visible without turning the screen into a long form or a rigid wizard.",
+  "counterfactual": "Keep the four meaningful business domains, but collapse the stage boundary into one continuous task with direct stage jumps and only reveal secondary controls when relevant.",
+  "crossDomainTransfer": "Borrow the progressive disclosure of a camera's pro mode: essentials are visible at the point of decision; advanced controls appear in context. It stops working if hidden details are required for every product.",
+  "falsificationTest": "On phone, perform a first-time product creation with Arabic AX5 text, then edit only condition and barcode. On iPad, verify preview never becomes the dominant work area. Reject if stage navigation or disclosure hides a required field.",
+  "mechanism": {
+    "id": "adaptive-progressive-product-object",
+    "userBenefit": "Preserves one product mental model while reducing visual noise and supporting both quick edits and complete creation.",
+    "nativePrimitive": "Compact four-stage progress rail, adaptive SwiftUI layout, inline disclosure, persistent safe-area save bar, matched content transition.",
+    "integrationSeam": "Recompose existing PPProviderMarketItemStudioScreen with its current draft state, manager, photo picker, taxonomy loader and variant studio doorway.",
+    "stateOwner": "One PPProviderMarketItemStudioScreen draft; stage, disclosure and preview are presentation state only.",
+    "navigationOwner": "Existing Objective-C UIKit host; stage jumps remain inside the screen.",
+    "availability": "Existing SwiftUI/UIKit primitives and current source-owned models/callables.",
+    "fallback": "No animation with Reduce Motion; collapse preview and use single-column form under AX5; standard accessible section buttons replace gestures.",
+    "validation": "Source contracts, form-state tests, RTL/LTR, AX5, focus/IME, image reordering and eventual physical-device visual/performance review."
+  },
+  "structuralSignature": {
+    "taskTopology": "One product object with four directly reachable business domains.",
+    "primaryAction": "One persistent Save product action; stage rail never competes as a second CTA.",
+    "informationOrder": "Product hero/media, bilingual identity, New/Used, description; commerce; taxonomy/variants; visibility.",
+    "stateOwnership": "One parent draft; presentation state never forks product data.",
+    "progression": "Compact stage rail supports direct jumps; progressive disclosure inside each domain.",
+    "errorRecovery": "Inline validation, first-invalid stage routing, upload retry and save-in-flight protection.",
+    "previewRole": "Live compact customer preview; persistent on iPad, collapsible on phone.",
+    "deviceAdaptation": "Phone single-column with sticky footer; iPad two-column form/preview with shared stage rail."
+  },
+  "antiGenericity": "The product remains the central object. The four domains are not separate admin dashboards; condition is attached to identity, stock to commerce, and visibility to publication.",
+  "invention": {
+    "hypothesis": "A progressive studio balances focus and overview.",
+    "counterfactual": "No isolated wizard pages and no all-fields-at-once dashboard.",
+    "crossDomainTransfer": "Camera pro-mode progressive disclosure.",
+    "falsificationTest": "AX5 Arabic creation plus targeted edit; test stage jumps and disclosure visibility.",
+    "mechanisms": [
+      {
+        "sourceEvidenceIds": [
+          "user-supplied-product-editor-reference-screenshots-1-through-4",
+          "inspection/sources.json",
+          "inspection/behavior.json",
+          "context/context-validation.json",
+          "context/acceptance-criteria.json"
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        },
+        "id": "adaptive-progressive-product-object"
+      }
+    ],
+    "feasibility": {
+      "status": "unverified",
+      "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+      "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+      "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+      "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+      "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+    }
+  },
+  "loss": "More coordination between stage selection, disclosure and adaptive preview; risks a hybrid that inherits both wizard and scroll costs.",
+  "falsifier": "Reject if users cannot tell what is complete, if a required field is hidden, or if stage jumps lose focus/scroll position.",
+  "path": [
+    "Open product-first identity stage",
+    "Add/reorder media and set name",
+    "Choose New or Used and description",
+    "Jump to commerce and edit price/stock/SKU/barcode",
+    "Choose kind, species and variant options",
+    "Review visibility and customer preview",
+    "Save once; route to first invalid field on failure"
+  ]
+}

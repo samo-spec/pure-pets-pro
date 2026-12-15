@@ -1,0 +1,34 @@
+{
+  "schema": "pp.firecore.contract-freeze/1",
+  "owner": "FIRECORE",
+  "canonicalRepository": "Pure Pets Infra",
+  "firebaseProject": "pure-pets-49199",
+  "scope": "Expose existing provider marketplace item condition through the existing Pro inventory read projection. No new command or schema.",
+  "current": [
+    "providerCreateMarketItem already reads condition and isNew and stores both on petAccessories.",
+    "providerUpdateMarketItem already accepts condition and isNew and updates both in the existing audited transaction.",
+    "providerInventoryDTO currently uses explicit field allowlists; condition is absent from INVENTORY_NUMBER_FIELDS and isNew is absent from INVENTORY_BOOL_FIELDS.",
+    "Pro fetchInventoryForOwnerID calls providerListInventoryV1 and PPProviderMarketItem.fromDictionary decodes the DTO."
+  ],
+  "contract": [
+    "Add condition to the existing numeric allowlist and isNew to the existing boolean allowlist in providerInventoryDTO.",
+    "Do not alter providerListInventoryV1 authorization, owner scoping, pagination, branch stock projection, or response version.",
+    "Do not add new Firestore fields beyond the existing condition/isNew fields.",
+    "Do not change create/update transaction, audit, stock movement, permission, App Check or rules behavior.",
+    "The Pro client must send condition and isNew as a consistent pair.",
+    "The Pro model must mirror consumer normalization: Used if condition==2 OR isNew==false; otherwise New."
+  ],
+  "verification": [
+    "Add a focused DTO regression assertion for New and Used values in providerMarketplaceAuthorization.test.js or a dedicated source contract test.",
+    "Run test:provider-marketplace-authorization and relevant variant marketplace tests under the package-declared Node 22 runtime.",
+    "Do not deploy."
+  ],
+  "environment": {
+    "packageManifest": "Pure Pets Infra/functions/package.json",
+    "requiredNode": "22",
+    "observedNode": "26.7.0",
+    "runtimeStatus": "BLOCKED — no Node 22 installation found in inspected standard paths",
+    "existingInfraDirtyPaths": "firestore.rules, chatMessages.js, supportChatLifecycle.js, chatMessages.test.js, inventoryCatalogEditing.rules.test.js, productStorageAndFirestoreLifecycle.test.js, serviceCommands.rules.test.js, supportChatLifecycle.test.js, validateInventoryChange.js, storage.rules",
+    "deploymentAuthorized": false
+  }
+}

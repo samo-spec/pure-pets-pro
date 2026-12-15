@@ -1,0 +1,75 @@
+{
+  "id": "product-canvas",
+  "name": "Single-flow Product Canvas",
+  "round": 1,
+  "hypothesis": "A provider can finish faster when every product decision is visible in one coherent document instead of navigating four isolated stages.",
+  "counterfactual": "Remove the four-stage navigation entirely; let the product read as one continuous, well-ordered listing document.",
+  "crossDomainTransfer": "Borrow the continuous document model from editorial tools: content is composed in reading order and section anchors replace wizard navigation. It stops being useful when the form grows beyond the user's working memory.",
+  "falsificationTest": "On a narrow iPhone with AX5 text and long Arabic/English content, test whether users can find and correct a pricing error without losing their location or save action.",
+  "mechanism": {
+    "id": "continuous-listing-document",
+    "userBenefit": "No hidden stages; the product can be reviewed as one object.",
+    "nativePrimitive": "ScrollView, section anchors, sticky safe-area action bar.",
+    "integrationSeam": "Recompose PPProviderMarketItemStudioScreen while retaining current fields, media picker and manager callbacks.",
+    "stateOwner": "PPProviderMarketItemStudioScreen draft state.",
+    "navigationOwner": "Existing UIKit hosting controller; section anchors are local.",
+    "availability": "Existing SwiftUI/UIKit primitives.",
+    "fallback": "Use standard scroll navigation when sticky geometry conflicts with accessibility text.",
+    "validation": "Measure scroll depth, correction time and first-invalid-field recovery."
+  },
+  "structuralSignature": {
+    "taskTopology": "One continuous vertical product document.",
+    "primaryAction": "Single sticky Save product action.",
+    "informationOrder": "Media, bilingual identity, condition, description, price, stock, taxonomy, variants, visibility.",
+    "stateOwnership": "One screen-owned draft.",
+    "progression": "Section anchors with no stage gates.",
+    "errorRecovery": "Inline field errors and scroll-to-first-invalid.",
+    "previewRole": "Collapsible customer preview within the document.",
+    "deviceAdaptation": "Single column on phone; optional two-column preview rail on iPad."
+  },
+  "antiGenericity": "The page behaves like one assembled product listing, not a generic settings form; every section contributes to the customer-facing object.",
+  "invention": {
+    "hypothesis": "Continuous visibility removes stage switching.",
+    "counterfactual": "No wizard or segmented stage tabs.",
+    "crossDomainTransfer": "Editorial document composition.",
+    "falsificationTest": "AX5 Arabic/English long-form scan and correction test.",
+    "mechanisms": [
+      {
+        "sourceEvidenceIds": [
+          "user-supplied-product-editor-reference-screenshots-1-through-4",
+          "inspection/sources.json",
+          "inspection/behavior.json",
+          "context/context-validation.json",
+          "context/acceptance-criteria.json"
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        },
+        "id": "continuous-listing-document"
+      }
+    ],
+    "feasibility": {
+      "status": "unverified",
+      "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+      "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+      "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+      "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+      "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+    }
+  },
+  "loss": "Long scrolling, weak sense of completion and harder jumps between distant sections.",
+  "falsifier": "Reject if users repeatedly lose section position, or if AX5 requires excessive scrolling to reach the next action.",
+  "path": [
+    "Open product editor",
+    "Compose media and identity",
+    "Set condition and commerce",
+    "Choose taxonomy and variants",
+    "Review visibility and save",
+    "Recover inline validation or upload failure"
+  ]
+}

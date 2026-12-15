@@ -1,0 +1,75 @@
+{
+  "id": "adaptive-preview",
+  "name": "Adaptive Live Preview Studio",
+  "round": 2,
+  "hypothesis": "A live customer-facing preview beside the form helps providers understand the consequences of each edit before saving.",
+  "counterfactual": "Make the customer preview the persistent companion surface rather than a separate preview card.",
+  "crossDomainTransfer": "Borrow the artboard-and-inspector relationship from creative software; it stops helping when the preview becomes larger than the actual work area.",
+  "falsificationTest": "At phone width and AX5, compare editing with a permanently open preview against a collapsed preview; reject if it reduces form visibility or pushes primary action below reach.",
+  "mechanism": {
+    "id": "live-customer-companion",
+    "userBenefit": "Immediate feedback for title, media, condition and price changes.",
+    "nativePrimitive": "Adaptive HStack on iPad; collapsible preview disclosure on phone.",
+    "integrationSeam": "Bind preview to the existing form draft; do not create a second model or write path.",
+    "stateOwner": "Same screen-owned draft feeds both form and preview.",
+    "navigationOwner": "Existing host; preview is not a route.",
+    "availability": "Existing SwiftUI layout and preview model.",
+    "fallback": "Static compact preview summary when space or accessibility text is constrained.",
+    "validation": "Verify preview consistency for New/Used, offer price, image order and empty media."
+  },
+  "structuralSignature": {
+    "taskTopology": "Form plus persistent customer preview companion.",
+    "primaryAction": "Sticky Save product action.",
+    "informationOrder": "Form first, live preview mirrors the customer card.",
+    "stateOwnership": "One draft projected into preview.",
+    "progression": "Four-stage rail plus local form.",
+    "errorRecovery": "Field errors remain in form; preview displays valid draft values only.",
+    "previewRole": "Persistent on iPad, collapsible on phone.",
+    "deviceAdaptation": "Wide split pane on iPad; compact preview disclosure on iPhone."
+  },
+  "antiGenericity": "The preview is a real customer listing representation, including the condition marker, not an abstract analytics panel.",
+  "invention": {
+    "hypothesis": "A persistent preview reduces uncertainty.",
+    "counterfactual": "Preview accompanies rather than follows editing.",
+    "crossDomainTransfer": "Creative artboard/inspector.",
+    "falsificationTest": "Phone AX5 preview-space tradeoff.",
+    "mechanisms": [
+      {
+        "sourceEvidenceIds": [
+          "user-supplied-product-editor-reference-screenshots-1-through-4",
+          "inspection/sources.json",
+          "inspection/behavior.json",
+          "context/context-validation.json",
+          "context/acceptance-criteria.json"
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        },
+        "id": "live-customer-companion"
+      }
+    ],
+    "feasibility": {
+      "status": "unverified",
+      "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+      "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+      "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+      "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+      "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+    }
+  },
+  "loss": "Consumes editing area and risks duplicating or drifting state.",
+  "falsifier": "Reject if preview is stale, steals too much phone space or misrepresents availability/condition.",
+  "path": [
+    "Open editor with preview",
+    "Edit image/title/condition/price",
+    "Observe same-draft preview update",
+    "Review taxonomy and visibility",
+    "Save",
+    "Retry if preview data is incomplete"
+  ]
+}

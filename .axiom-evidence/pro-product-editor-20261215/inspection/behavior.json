@@ -1,0 +1,69 @@
+{
+  "schema": "pp.axiom.behavior-ledger/1",
+  "target": "Pure Pets Pro iOS — PPProviderMarketItemStudioScreen",
+  "existingArchitecture": "SwiftUI studio embedded by Objective-C UIKit hosting controller; PPProviderMarketplaceManager singleton owns callable boundary.",
+  "entryAndExit": "PPProviderMarketItemEditorViewController bridges into PPProviderMarketItemStudioHostingController; dismiss/discard and onSaved callbacks retained.",
+  "currentPhoneFlow": [
+    "Navigation header with completion progress",
+    "Four section tabs: Listing, Commerce, Category, Publish",
+    "Compact customer preview with optional expanded preview",
+    "Persistent bottom save action"
+  ],
+  "existingTabletFlow": "Two-column preview/media/publication rail and product configuration column.",
+  "preservedListing": [
+    "Arabic required name and optional English name",
+    "Arabic/English descriptions with language switch and snippets",
+    "Up to five images; first image is cover; local photo selection and Firebase Storage upload",
+    "Customer preview"
+  ],
+  "preservedCommerce": [
+    "Price and computed promotional price",
+    "Wholesale price",
+    "Discount percent or fixed discount",
+    "Quantity stepper and quick quantity chips",
+    "SKU and barcode"
+  ],
+  "preservedCategory": [
+    "Accessory vs Food product kind",
+    "Live MainKindsCollection species taxonomy with fallback",
+    "Species grid and subcategory selection",
+    "Variant family studio integration"
+  ],
+  "preservedPublish": [
+    "showInAppMarket controls consumer visibility on create; existing edit publication status is managed from product-list actions",
+    "Stock availability is derived from quantity; it is not an independent writable toggle"
+  ],
+  "savePath": [
+    "Validate Arabic name, positive price, wholesale price and discount",
+    "Upload new local images under marketplace_items/{uid}/images",
+    "Create with providerCreateMarketItem or update with providerUpdateMarketItem",
+    "Backend validates provider entitlement, ownership, inputs and writes audit evidence; quantity changes use stock movement/family projection logic"
+  ],
+  "conditionContract": {
+    "canonicalEnum": "AccessConditionsNew = 1; AccessConditionsUsed = 2; AccessConditionsNone = -1",
+    "backendCreate": "providerCreateMarketItem reads condition and isNew; condition defaults to 1, isNew is boolean.",
+    "backendUpdate": "providerUpdateMarketItem accepts condition and isNew independently; caller must keep them consistent.",
+    "consumerModel": "PetAccessory stores condition and isNew; decoder resolves both consistently; conditionTextForAccessory renders Used or New.",
+    "consumerCell": "PPUniversalCellViewModel derives contextual New label from accessory.isNew.",
+    "currentProGap": "PPProviderMarketItem has no condition/isNew properties; its decoder/DTO omits both; PPProviderMarketItemStudioScreen does not seed, render, fingerprint or submit them."
+  },
+  "criticalStateSeparation": [
+    "condition New/Used is merchandising identity",
+    "showInAppMarket is catalog visibility",
+    "quantity/noStock determines stock availability",
+    "archive/publish lifecycle remains backend-controlled"
+  ],
+  "nonGoals": [
+    "Do not change Admin or consumer app source",
+    "Do not change callable schema, rules or backend behavior",
+    "Do not change inventory or variant semantics",
+    "Do not alter unrelated Pro screens"
+  ],
+  "observedRisks": [
+    "Current editor is already sectioned and substantial; rebuild must simplify composition, not duplicate sections",
+    "Pro model loses existing condition fields in inventory read projection",
+    "Some screenshot tile labels display raw SF Symbol identifiers, which must be mapped to real rendered symbols",
+    "Current stock toggle is correctly read-only/derived and must stay so"
+  ],
+  "evidenceBoundary": "Source findings only. No build/runtime/rendering or independent review has been performed."
+}

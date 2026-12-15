@@ -18,7 +18,6 @@ ${PODS_CONFIGURATION_BUILD_DIR}/IQKeyboardManager/IQKeyboardManager.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/PromisesObjC/FBLPromises_Privacy.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/SDWebImage/SDWebImage.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/TOCropViewController/TOCropViewControllerBundle.bundle
-${PODS_ROOT}/XLForm/XLForm/XLForm.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/abseil/xcprivacy.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/gRPC-C++/gRPCCertificates-Cpp.bundle
 ${PODS_CONFIGURATION_BUILD_DIR}/gRPC-C++/grpcpp.bundle

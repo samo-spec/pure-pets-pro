@@ -1,0 +1,49 @@
+{
+  "schema": "pp.axiom.source-snapshot/1",
+  "mission": "Pure Pets Pro iOS product editor rebuild",
+  "repository": {
+    "path": "Pure Pets Pro IOS",
+    "branch": "firecore/phase1-provider-stock-contract-2026-12-08",
+    "head": "417ab3a0403f85105edac2468b36e13dab820f04"
+  },
+  "files": [
+    {
+      "path": "PurePetsPro/MarketSection/PPItemEditorHeroView.swift",
+      "role": "current product editor UI and form state"
+    },
+    {
+      "path": "PurePetsPro/MarketSection/PPProviderMarketItem.h",
+      "role": "Pro marketplace item model contract"
+    },
+    {
+      "path": "PurePetsPro/MarketSection/PPProviderMarketItem.m",
+      "role": "Pro marketplace item decoding and serialization"
+    },
+    {
+      "path": "PurePetsPro/MarketSection/PPProviderMarketplaceManager.h",
+      "role": "Pro callable manager interface"
+    },
+    {
+      "path": "PurePetsPro/MarketSection/PPProviderMarketplaceManager.m",
+      "role": "Pro inventory DTO decoding and create/update callable paths"
+    },
+    {
+      "path": "PurePetsPro/BasicClasses/PetAccessory.h",
+      "role": "shared consumer product condition enum and model contract"
+    },
+    {
+      "path": "../Pure Pets Infra/functions/providerMarketplace.js",
+      "role": "canonical backend provider inventory and mutation contract"
+    },
+    {
+      "path": "../Pure Pets Users IOS/Pure Pets/MainApp/Accessories/AccessFiles/PetAccessory.m",
+      "role": "consumer condition decoding and serialization"
+    },
+    {
+      "path": "../Pure Pets Users IOS/Pure Pets/MainApp/PetsAdsFiles/PetsAdvertiseImagesAndCells/PPUniversalCellViewModel.m",
+      "role": "consumer universal product cell condition presentation"
+    }
+  ],
+  "preExistingWorkingTreeChanges": "Preserve all existing changes. At initial inspection they are concentrated in .DS_Store, Podfile.lock, Pods files and PurePetsPro.xcodeproj/project.pbxproj. Do not reset, clean or overwrite them.",
+  "buildAuthority": "Source-only. User owns Xcode. No native build, test, run, install or launch authorized."
+}

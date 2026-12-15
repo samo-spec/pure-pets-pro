@@ -1,0 +1,60 @@
+{
+  "schema": "pp.axiom.acceptance-criteria/1",
+  "target": "Pure Pets Pro iOS marketplace product editor",
+  "required": [
+    "Rebuild the editor hierarchy for a provider self-service product workflow, not an Admin management dashboard.",
+    "Make the product listing identity and media the dominant visual anchor, with one clear reading path and one primary save action.",
+    "Add an explicit, mutually exclusive New / Used control using the existing condition contract: New=1, Used=2.",
+    "Default a newly created item to New; seed an edited item to the same normalized condition shown by the consumer app.",
+    "Submit both condition and isNew consistently on create and update.",
+    "Return condition and isNew in the Pro inventory DTO; do not add a new collection, callable, Firestore rule, index, or direct client write.",
+    "Preserve all existing listing, media, price, offer, wholesale, quantity, SKU, barcode, category, taxonomy, variant, visibility and save behaviors.",
+    "Keep visibility separate from condition; edit-time visibility remains governed by existing product-list actions.",
+    "Keep availability derived from quantity and read-only.",
+    "Render animal category identifiers as meaningful artwork with a safe fallback, not raw icon-name strings.",
+    "Provide distinct phone and iPad composition while preserving Dynamic Type and the UIKit host.",
+    "Support Arabic RTL, English LTR, mixed-script numeric fields, VoiceOver, 44pt minimum hit areas, and Reduce Motion.",
+    "Provide meaningful loading, empty, error, retry, saving and success states without duplicate submission.",
+    "Preserve keyboard focus, stable view identity and image upload order during edits.",
+    "Run source-level contract checks and the relevant backend tests under Node 22; native Xcode build/runtime remains user-owned unless explicitly authorized."
+  ],
+  "preserved": {
+    "callableNames": [
+      "providerListInventoryV1",
+      "providerCreateMarketItem",
+      "providerUpdateMarketItem"
+    ],
+    "firestoreCollection": "petAccessories",
+    "mediaPath": "marketplace_items/{uid}/images",
+    "taxonomy": "MainKindsCollection",
+    "conditionFields": [
+      "condition",
+      "isNew"
+    ],
+    "inventory": "quantity/noStock and stock movements remain server-authoritative",
+    "publication": "showInAppMarket remains create-time visibility; edit publication remains list-action controlled"
+  },
+  "excluded": [
+    "Admin app changes",
+    "Consumer app changes",
+    "New backend commands or Firestore schema",
+    "Rules/index changes",
+    "Deployment or production data changes",
+    "Variant studio redesign",
+    "Unrelated Pro screens",
+    "Native build/test/preview using CLI, simulator, or another device"
+  ],
+  "qualityReview": [
+    "Visual hierarchy and spacing rhythm",
+    "Typography and brand/material discipline",
+    "Motion and entrance behavior",
+    "Selected, unselected, disabled, focus, validation and pressed states",
+    "Loading, empty, error, retry and success",
+    "Accessibility and Dynamic Type",
+    "RTL/LTR and mixed Arabic/Latin numeric entry",
+    "Performance and view identity",
+    "Reusable cell stability (no unrelated collection/cell changes)",
+    "Final source QA and exact evidence handoff"
+  ],
+  "proofBoundary": "Passing source contracts or backend unit tests does not establish rendered native quality, Xcode compilation, physical-device runtime, or production readiness."
+}

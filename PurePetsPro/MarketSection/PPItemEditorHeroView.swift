@@ -2208,6 +2208,7 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     private func handlePhotoPickerSelection(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        
         Task {
             for item in items {
                 if let data = try? await item.loadTransferable(type: Data.self),
@@ -2219,6 +2220,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                 }
             }
+            
             await MainActor.run {
                 photoPickerItems = []
             }
@@ -2228,6 +2230,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     // MARK: - Variant Studio Presentation
 
     private func openVariantStudio() {
+        
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let rootVC = windowScene.windows.first?.rootViewController else { return }

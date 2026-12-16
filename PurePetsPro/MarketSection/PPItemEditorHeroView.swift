@@ -193,6 +193,7 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // Product Core Attributes
     @State private var nameAr: String = ""
+    @State private var isNewCondition: Bool? = true
     @State private var nameEn: String = ""
     @State private var descAr: String = ""
     @State private var descEn: String = ""
@@ -406,6 +407,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private func seedFormFromItem() {
         if let item = itemToEdit {
             nameAr = item.name
+            isNewCondition = item.hasCondition ? item.isNew : nil
             nameEn = item.nameEn ?? ""
             descAr = item.desc
             descEn = item.descEn ?? ""
@@ -446,6 +448,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             variantCombinationLabel = item.variantOptionLabel
         } else {
             accessKindType = PPProductAccessKind(rawValue: initialAccessKindType) ?? .accessory
+            isNewCondition = true
             showInAppMarket = true
             quantity = 15
         }
@@ -515,38 +518,40 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
     }
 
-    private var phoneErgonomicFlow: some View {
-        VStack(spacing: 0) {
-            workbenchTabRail
+    private var phoneErgonomicFlow: AnyView {
+        AnyView(
+            VStack(spacing: 0) {
+                workbenchTabRail
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let err = errorMessage {
-                        errorBanner(err)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let err = errorMessage {
+                            errorBanner(err)
+                        }
+
+                        selectedWorkbenchContent
+                            .id(selectedWorkbenchSection.rawValue)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity.combined(with: .move(edge: .trailing)),
+                                        removal: .opacity
+                                    )
+                            )
                     }
-
-                    selectedWorkbenchContent
-                        .id(selectedWorkbenchSection.rawValue)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .opacity.combined(with: .move(edge: .trailing)),
-                                    removal: .opacity
-                                )
-                        )
+                    .frame(maxWidth: 700)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 700)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity)
+                .scrollDismissesKeyboard(.interactively)
+                .accessibilityIdentifier("marketProductStudio.sectionContent")
             }
-            .scrollDismissesKeyboard(.interactively)
-            .accessibilityIdentifier("marketProductStudio.sectionContent")
-        }
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: 0.18),
-            value: selectedWorkbenchSection
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.18),
+                value: selectedWorkbenchSection
+            )
         )
     }
 
@@ -618,49 +623,59 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
     }
 
-    @ViewBuilder
-    private var selectedWorkbenchContent: some View {
+    // Keep the active workbench's view graph shallow. The previous generic
+    // ViewBuilder + generic workbenchGroup composed every large editor deck into
+    // one deeply nested concrete type. On device, Swift's runtime recursively
+    // demangled that type during first presentation and overflowed the main
+    // thread stack. AnyView boundaries isolate each deck without changing its UI.
+    private var selectedWorkbenchContent: AnyView {
         switch selectedWorkbenchSection {
         case .listing:
-            VStack(alignment: .leading, spacing: 16) {
-                compactPreview
-                if previewExpanded {
-                    holographicCustomerPreviewCard
+            return AnyView(
+                VStack(alignment: .leading, spacing: 16) {
+                    AnyView(compactPreview)
+                    if previewExpanded {
+                        AnyView(holographicCustomerPreviewCard)
+                    }
+                    workbenchGroup(.listing, content: [
+                        AnyView(visualMediaStudioDeck),
+                        AnyView(bilingualIdentityDeck),
+                        AnyView(descriptionWorkshopDeck)
+                    ])
                 }
-                workbenchGroup(.listing) {
-                    visualMediaStudioDeck
-                    bilingualIdentityDeck
-                    descriptionWorkshopDeck
-                }
-            }
+            )
         case .commerce:
-            workbenchGroup(.commerce) {
-                financialsEconomicsDeck
-                inventoryWarehouseDeck
-            }
+            return workbenchGroup(.commerce, content: [
+                AnyView(financialsEconomicsDeck),
+                AnyView(inventoryWarehouseDeck)
+            ])
         case .category:
-            workbenchGroup(.category) {
-                speciesTargetDeck
-                variantMatrixGatewayCard
-            }
+            return workbenchGroup(.category, content: [
+                AnyView(speciesTargetDeck),
+                AnyView(variantMatrixGatewayCard)
+            ])
         case .publish:
-            workbenchGroup(.publish) {
-                marketplaceVisibilityDeck
-            }
+            return workbenchGroup(.publish, content: [
+                AnyView(marketplaceVisibilityDeck)
+            ])
         }
     }
 
-    private func workbenchGroup<Content: View>(_ section: WorkbenchSection, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label {
-                Text(section.title).font(PPFont.bold(19, relativeTo: .title3))
-            } icon: {
-                Image(systemName: section.symbol).font(.system(size: 16, weight: .semibold))
+    private func workbenchGroup(_ section: WorkbenchSection, content: [AnyView]) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 12) {
+                Label {
+                    Text(section.title).font(PPFont.bold(19, relativeTo: .title3))
+                } icon: {
+                    Image(systemName: section.symbol).font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
+                ForEach(Array(content.enumerated()), id: \.offset) { entry in
+                    entry.element
+                }
             }
-            .foregroundStyle(Color(uiColor: .ppTextPrimary))
-            .accessibilityAddTraits(.isHeader)
-            content()
-        }
+        )
     }
 
     private var compactPreview: some View {
@@ -689,6 +704,9 @@ public struct PPProviderMarketItemStudioScreen: View {
                     Text(priceString.isEmpty ? "—" : "\(String(format: "%.2f", computedFinalPrice)) QAR")
                         .font(PPFont.bold(18, relativeTo: .headline))
                         .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    Text("\(Language.get("Condition", alter: "الحالة")) · \(conditionDisplayTitle)")
+                        .font(PPFont.medium(12, relativeTo: .caption))
+                        .foregroundStyle(primaryAccent)
                     Text(quantity > 0 ? (Language.isRTL() ? "متوفر بالمخزون" : "In stock") : (Language.isRTL() ? "نفد المخزون" : "Out of stock"))
                         .font(PPFont.medium(13, relativeTo: .caption))
                         .foregroundStyle(Color(uiColor: quantity > 0 ? .ppSuccess : .ppError))
@@ -1203,6 +1221,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(nameAr.isEmpty ? hairlineColor : primaryAccent.opacity(0.4), lineWidth: 0.75))
             }
 
+            conditionSelectionDeck
+
             // English Name (Optional)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
@@ -1238,6 +1258,61 @@ public struct PPProviderMarketItemStudioScreen: View {
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
+    }
+
+    private var conditionSelectionDeck: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(Language.get("Condition", alter: "الحالة"))
+                .font(PPFont.bold(12.5, relativeTo: .caption))
+                .foregroundStyle(Color(UIColor.label))
+
+            HStack(spacing: 9) {
+                conditionChoice(isNew: true)
+                conditionChoice(isNew: false)
+            }
+
+            Text(Language.get("MarketItemConditionHint", alter: "اختر جديد أو مستعمل؛ حالة المنتج مستقلة عن كمية المخزون."))
+                .font(PPFont.medium(11, relativeTo: .caption))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func conditionChoice(isNew: Bool) -> some View {
+        let isSelected = isNewCondition == isNew
+        let title = Language.get(isNew ? "New" : "Used", alter: isNew ? "جديد" : "مستعمل")
+
+        return Button {
+            guard isNewCondition != isNew else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                isNewCondition = isNew
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(title)
+                    .font(PPFont.bold(13, relativeTo: .subheadline))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? primaryAccent : Color(uiColor: .ppTextPrimary))
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 48)
+            .background(
+                isSelected ? primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.10) : Color(UIColor.secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(isSelected ? primaryAccent : hairlineColor, lineWidth: isSelected ? 1.2 : 0.75)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("marketProductStudio.condition.\(isNew ? "new" : "used")")
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - 4. Description Workshop Deck
@@ -2055,15 +2130,22 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: - Computed State Helpers
 
+    private var conditionDisplayTitle: String {
+        guard let isNewCondition else {
+            return Language.get("MarketItemConditionChoose", alter: "اختر الحالة")
+        }
+        return Language.get(isNewCondition ? "New" : "Used", alter: isNewCondition ? "جديد" : "مستعمل")
+    }
+
     private var isFormValid: Bool {
         let trimmedName = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
         let price = PPMarketNumericInput.parse(priceString) ?? 0
-        return !trimmedName.isEmpty && price.isFinite && price > 0
+        return !trimmedName.isEmpty && price.isFinite && price > 0 && isNewCondition != nil
     }
 
     private var draftFingerprint: [String] {
         [nameAr, nameEn, descAr, descEn, priceString, wholesalePriceString,
-         String(quantity), sku, barcode, String(hasOffer), discountType.rawValue,
+         String(quantity), sku, barcode, isNewCondition.map { $0 ? "new" : "used" } ?? "unset", String(hasOffer), discountType.rawValue,
          discountPercentString, discountAmountString, String(accessKindType.rawValue),
          String(selectedSpeciesID), selectedSpeciesName, String(selectedSubCategoryID),
          String(showInAppMarket), String(belongsToVariantFamily),
@@ -2156,13 +2238,26 @@ public struct PPProviderMarketItemStudioScreen: View {
             targetItem = PPProviderMarketItem()
             targetItem?.name = nameAr
             targetItem?.nameEn = nameEn
+            if let selectedConditionIsNew = isNewCondition {
+                targetItem?.condition = selectedConditionIsNew ? 1 : 2
+                targetItem?.isNew = selectedConditionIsNew
+            }
             targetItem?.price = PPMarketNumericInput.parse(priceString) ?? 0
             targetItem?.quantity = quantity
         }
 
+        guard let selectedConditionIsNew = isNewCondition else {
+            errorMessage = Language.get("MarketItemConditionRequired", alter: "اختر حالة المنتج قبل الحفظ.")
+            return
+        }
+
         if let item = targetItem {
-            let host = PPAccessoryVariantStudioHostController(marketItem: item)
+            let accessoryDraft = item.asPetAccessory()
+            accessoryDraft.condition = selectedConditionIsNew ? .new : .used
+            accessoryDraft.isNew = selectedConditionIsNew
+            let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
             host.onSaved = { accessory in
+                isNewCondition = accessory.isNew
                 belongsToVariantFamily = true
                 variantFamilyID = accessory.productFamilyId ?? ""
                 variantCombinationLabel = accessory.sku ?? ""
@@ -2196,6 +2291,11 @@ public struct PPProviderMarketItemStudioScreen: View {
             return
         }
 
+        guard let selectedConditionIsNew = isNewCondition else {
+            errorMessage = Language.get("MarketItemConditionRequired", alter: "اختر حالة المنتج قبل الحفظ.")
+            return
+        }
+
         let wholesale = wholesalePriceString.isEmpty ? 0 : (PPMarketNumericInput.parse(wholesalePriceString) ?? .nan)
         let discount = discountType == .percent ? PPMarketNumericInput.parse(discountPercentString) : PPMarketNumericInput.parse(discountAmountString)
         guard wholesale.isFinite, wholesale >= 0,
@@ -2225,6 +2325,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                 let wp = PPMarketNumericInput.parse(wholesalePriceString) ?? 0
 
                 var fields: [String: Any] = [
+                    "condition": selectedConditionIsNew ? 1 : 2,
+                    "isNew": selectedConditionIsNew,
                     "name": trimmedName,
                     "nameEn": nameEn.trimmingCharacters(in: .whitespacesAndNewlines),
                     "desc": descAr,

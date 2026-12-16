@@ -18,16 +18,24 @@
     "validation": "Compare task completion and backtrack counts for new and repeat users."
   },
   "structuralSignature": {
-    "taskTopology": "Exclusive stage-by-stage flow.",
-    "primaryAction": "Next in stages 1–3; Save in final stage.",
-    "informationOrder": "Identity, commerce, category, publication.",
-    "stateOwnership": "One persistent draft across stage views.",
-    "progression": "Explicit four-step progress rail.",
-    "errorRecovery": "Stage validation and return-to-field routing.",
-    "previewRole": "Final-stage customer preview.",
-    "deviceAdaptation": "Stage column on phone; stage rail and summary on iPad."
+    "informationTopology": "Four exclusive steps divide identity, commerce, taxonomy and publication.",
+    "dominantRegion": "The active stage form occupies nearly the full working viewport.",
+    "navigationFocusModel": "A numbered stage rail and Next/Back control own progression.",
+    "disclosureStrategy": "Only the active stage fields are exposed at one time.",
+    "signatureInteraction": "Next advances a validated stage and Save completes the final stage.",
+    "motionModel": "A short horizontal stage transition communicates progression.",
+    "stateRecoveryModel": "Validation routes back to the stage that owns the invalid field.",
+    "adaptationModel": "Phone uses a focused wizard; iPad adds a stage rail and preview summary."
   },
-  "antiGenericity": "The sequence mirrors the actual lifecycle of a provider listing, not an admin configuration checklist.",
+  "antiGenericity": {
+    "rationale": "The sequence mirrors the actual lifecycle of a provider listing, not an admin configuration checklist.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "Focus improves completion accuracy.",
     "counterfactual": "Exclusive stages replace open form.",
@@ -35,22 +43,20 @@
     "falsificationTest": "Fast barcode correction and AX5 navigation.",
     "mechanisms": [
       {
+        "id": "stage-gated-progress",
+        "userBenefit": "Reduces simultaneous decisions and gives explicit completion feedback.",
+        "nativePrimitive": "Four-stage step rail, stage transition, sticky Next/Save.",
+        "integrationSeam": "Reuse existing listing/commerce/category/publish form state and callbacks.",
+        "stateOwner": "One persistent draft shared across stages.",
+        "navigationOwner": "Local stage enum; UIKit host unchanged.",
+        "availability": "Existing SwiftUI state and animation primitives.",
+        "fallback": "Direct stage selection remains available; validation routes to the owning stage.",
+        "validation": "Compare task completion and backtrack counts for new and repeat users.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "stage-gated-progress"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -71,5 +77,8 @@
     "Review publish state",
     "Save",
     "Return to stage with invalid field if validation fails"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

@@ -18,16 +18,24 @@
     "validation": "VoiceOver rotor, keyboard navigation, 200% text and focus return tests."
   },
   "structuralSignature": {
-    "taskTopology": "Customer card is the editing canvas.",
-    "primaryAction": "One persistent Save product action.",
-    "informationOrder": "Image, title, condition, price, availability; deeper attributes in sheets.",
-    "stateOwnership": "Parent draft with sheet bindings.",
-    "progression": "No stages; direct region selection.",
-    "errorRecovery": "Sheet-local validation with focus return.",
-    "previewRole": "Preview and primary editor are the same surface.",
-    "deviceAdaptation": "Large canvas on iPad; scrollable card on phone."
+    "informationTopology": "The customer-facing product card becomes the main editing surface.",
+    "dominantRegion": "One large product card contains image, title, condition and price zones.",
+    "navigationFocusModel": "Users select a visible region to open its focused editor.",
+    "disclosureStrategy": "Complex data entry moves into focused sheets behind card regions.",
+    "signatureInteraction": "Tapping a product card region opens a sheet bound to that field.",
+    "motionModel": "The selected card region transitions into an editing sheet.",
+    "stateRecoveryModel": "Sheet-local errors return focus to the same card region.",
+    "adaptationModel": "Large direct-manipulation canvas on iPad and scrollable card on phone."
   },
-  "antiGenericity": "The interface is the listing object, not a dashboard; every edit is anchored to a concrete customer-visible outcome.",
+  "antiGenericity": {
+    "rationale": "The interface is the listing object, not a dashboard; every edit is anchored to a concrete customer-visible outcome.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "Direct manipulation lowers translation effort.",
     "counterfactual": "Preview is the editor.",
@@ -35,22 +43,20 @@
     "falsificationTest": "Non-visual discoverability and complex field test.",
     "mechanisms": [
       {
+        "id": "direct-card-editing",
+        "userBenefit": "Fields are spatially tied to their customer-facing result.",
+        "nativePrimitive": "Accessible buttons around preview regions opening focused sheets.",
+        "integrationSeam": "Each sheet binds to existing draft fields; no alternate save path.",
+        "stateOwner": "Single parent draft.",
+        "navigationOwner": "Local sheet presentation only.",
+        "availability": "SwiftUI sheet and accessibility action primitives.",
+        "fallback": "Provide an explicit accessible field list and Edit buttons.",
+        "validation": "VoiceOver rotor, keyboard navigation, 200% text and focus return tests.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "direct-card-editing"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -71,5 +77,8 @@
     "Return focus to card region",
     "Save",
     "Recover validation inside sheet"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

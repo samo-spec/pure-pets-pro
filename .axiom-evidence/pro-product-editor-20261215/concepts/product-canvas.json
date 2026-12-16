@@ -18,16 +18,24 @@
     "validation": "Measure scroll depth, correction time and first-invalid-field recovery."
   },
   "structuralSignature": {
-    "taskTopology": "One continuous vertical product document.",
-    "primaryAction": "Single sticky Save product action.",
-    "informationOrder": "Media, bilingual identity, condition, description, price, stock, taxonomy, variants, visibility.",
-    "stateOwnership": "One screen-owned draft.",
-    "progression": "Section anchors with no stage gates.",
-    "errorRecovery": "Inline field errors and scroll-to-first-invalid.",
-    "previewRole": "Collapsible customer preview within the document.",
-    "deviceAdaptation": "Single column on phone; optional two-column preview rail on iPad."
+    "informationTopology": "A continuous vertical listing document with every business domain in one reading order.",
+    "dominantRegion": "The product media hero and bilingual identity lead the document.",
+    "navigationFocusModel": "Section anchors replace a wizard; the user scrolls to any product domain.",
+    "disclosureStrategy": "All fields remain open and visible as one long form.",
+    "signatureInteraction": "A single sticky Save action anchors the whole product document.",
+    "motionModel": "Mostly static continuous scroll with minimal selection feedback.",
+    "stateRecoveryModel": "Inline field errors and scroll-to-first-invalid preserve the draft.",
+    "adaptationModel": "One column on phone with optional preview rail on iPad."
   },
-  "antiGenericity": "The page behaves like one assembled product listing, not a generic settings form; every section contributes to the customer-facing object.",
+  "antiGenericity": {
+    "rationale": "The page behaves like one assembled product listing, not a generic settings form; every section contributes to the customer-facing object.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "Continuous visibility removes stage switching.",
     "counterfactual": "No wizard or segmented stage tabs.",
@@ -35,22 +43,20 @@
     "falsificationTest": "AX5 Arabic/English long-form scan and correction test.",
     "mechanisms": [
       {
+        "id": "continuous-listing-document",
+        "userBenefit": "No hidden stages; the product can be reviewed as one object.",
+        "nativePrimitive": "ScrollView, section anchors, sticky safe-area action bar.",
+        "integrationSeam": "Recompose PPProviderMarketItemStudioScreen while retaining current fields, media picker and manager callbacks.",
+        "stateOwner": "PPProviderMarketItemStudioScreen draft state.",
+        "navigationOwner": "Existing UIKit hosting controller; section anchors are local.",
+        "availability": "Existing SwiftUI/UIKit primitives.",
+        "fallback": "Use standard scroll navigation when sticky geometry conflicts with accessibility text.",
+        "validation": "Measure scroll depth, correction time and first-invalid-field recovery.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "continuous-listing-document"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -71,5 +77,8 @@
     "Choose taxonomy and variants",
     "Review visibility and save",
     "Recover inline validation or upload failure"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

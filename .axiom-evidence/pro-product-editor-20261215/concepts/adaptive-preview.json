@@ -18,16 +18,24 @@
     "validation": "Verify preview consistency for New/Used, offer price, image order and empty media."
   },
   "structuralSignature": {
-    "taskTopology": "Form plus persistent customer preview companion.",
-    "primaryAction": "Sticky Save product action.",
-    "informationOrder": "Form first, live preview mirrors the customer card.",
-    "stateOwnership": "One draft projected into preview.",
-    "progression": "Four-stage rail plus local form.",
-    "errorRecovery": "Field errors remain in form; preview displays valid draft values only.",
-    "previewRole": "Persistent on iPad, collapsible on phone.",
-    "deviceAdaptation": "Wide split pane on iPad; compact preview disclosure on iPhone."
+    "informationTopology": "A product editor and a customer preview coexist as two related surfaces.",
+    "dominantRegion": "The customer preview card is persistent above or beside the form.",
+    "navigationFocusModel": "The editor remains the primary task and preview is a companion.",
+    "disclosureStrategy": "Preview is persistent on iPad and collapsible on phone.",
+    "signatureInteraction": "Every field edit immediately updates the customer preview.",
+    "motionModel": "Preview content crossfades as product values change.",
+    "stateRecoveryModel": "Field errors remain in the form while preview shows valid draft values.",
+    "adaptationModel": "Split pane on iPad; preview disclosure plus form on phone."
   },
-  "antiGenericity": "The preview is a real customer listing representation, including the condition marker, not an abstract analytics panel.",
+  "antiGenericity": {
+    "rationale": "The preview is a real customer listing representation, including the condition marker, not an abstract analytics panel.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "A persistent preview reduces uncertainty.",
     "counterfactual": "Preview accompanies rather than follows editing.",
@@ -35,22 +43,20 @@
     "falsificationTest": "Phone AX5 preview-space tradeoff.",
     "mechanisms": [
       {
+        "id": "live-customer-companion",
+        "userBenefit": "Immediate feedback for title, media, condition and price changes.",
+        "nativePrimitive": "Adaptive HStack on iPad; collapsible preview disclosure on phone.",
+        "integrationSeam": "Bind preview to the existing form draft; do not create a second model or write path.",
+        "stateOwner": "Same screen-owned draft feeds both form and preview.",
+        "navigationOwner": "Existing host; preview is not a route.",
+        "availability": "Existing SwiftUI layout and preview model.",
+        "fallback": "Static compact preview summary when space or accessibility text is constrained.",
+        "validation": "Verify preview consistency for New/Used, offer price, image order and empty media.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "live-customer-companion"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -71,5 +77,8 @@
     "Review taxonomy and visibility",
     "Save",
     "Retry if preview data is incomplete"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

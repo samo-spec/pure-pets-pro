@@ -18,16 +18,24 @@
     "validation": "Source contracts, form-state tests, RTL/LTR, AX5, focus/IME, image reordering and eventual physical-device visual/performance review."
   },
   "structuralSignature": {
-    "taskTopology": "One product object with four directly reachable business domains.",
-    "primaryAction": "One persistent Save product action; stage rail never competes as a second CTA.",
-    "informationOrder": "Product hero/media, bilingual identity, New/Used, description; commerce; taxonomy/variants; visibility.",
-    "stateOwnership": "One parent draft; presentation state never forks product data.",
-    "progression": "Compact stage rail supports direct jumps; progressive disclosure inside each domain.",
-    "errorRecovery": "Inline validation, first-invalid stage routing, upload retry and save-in-flight protection.",
-    "previewRole": "Live compact customer preview; persistent on iPad, collapsible on phone.",
-    "deviceAdaptation": "Phone single-column with sticky footer; iPad two-column form/preview with shared stage rail."
+    "informationTopology": "One product object contains four directly reachable domains without exclusive wizard gates.",
+    "dominantRegion": "Product media, bilingual identity and condition form the first visual anchor.",
+    "navigationFocusModel": "A compact stage rail jumps directly to each business domain.",
+    "disclosureStrategy": "Identity stays open while commerce, taxonomy and visibility begin as concise summaries.",
+    "signatureInteraction": "New/Used sits directly beneath product identity and is saved with its matching isNew value.",
+    "motionModel": "Small condition feedback and subtle stage crossfade preserve continuity.",
+    "stateRecoveryModel": "Inline errors route to the first invalid domain without losing other edits.",
+    "adaptationModel": "Single-column phone editor and iPad two-column editor with live preview rail."
   },
-  "antiGenericity": "The product remains the central object. The four domains are not separate admin dashboards; condition is attached to identity, stock to commerce, and visibility to publication.",
+  "antiGenericity": {
+    "rationale": "The product remains the central object. The four domains are not separate admin dashboards; condition is attached to identity, stock to commerce, and visibility to publication.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "A progressive studio balances focus and overview.",
     "counterfactual": "No isolated wizard pages and no all-fields-at-once dashboard.",
@@ -35,22 +43,20 @@
     "falsificationTest": "AX5 Arabic creation plus targeted edit; test stage jumps and disclosure visibility.",
     "mechanisms": [
       {
+        "id": "adaptive-progressive-product-object",
+        "userBenefit": "Preserves one product mental model while reducing visual noise and supporting both quick edits and complete creation.",
+        "nativePrimitive": "Compact four-stage progress rail, adaptive SwiftUI layout, inline disclosure, persistent safe-area save bar, matched content transition.",
+        "integrationSeam": "Recompose existing PPProviderMarketItemStudioScreen with its current draft state, manager, photo picker, taxonomy loader and variant studio doorway.",
+        "stateOwner": "One PPProviderMarketItemStudioScreen draft; stage, disclosure and preview are presentation state only.",
+        "navigationOwner": "Existing Objective-C UIKit host; stage jumps remain inside the screen.",
+        "availability": "Existing SwiftUI/UIKit primitives and current source-owned models/callables.",
+        "fallback": "No animation with Reduce Motion; collapse preview and use single-column form under AX5; standard accessible section buttons replace gestures.",
+        "validation": "Source contracts, form-state tests, RTL/LTR, AX5, focus/IME, image reordering and eventual physical-device visual/performance review.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "adaptive-progressive-product-object"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -72,5 +78,8 @@
     "Choose kind, species and variant options",
     "Review visibility and customer preview",
     "Save once; route to first invalid field on failure"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

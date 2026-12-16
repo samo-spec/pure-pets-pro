@@ -1,0 +1,1 @@
+PASS: actual PetAccessory.h imports .new/.used as AccessConditions

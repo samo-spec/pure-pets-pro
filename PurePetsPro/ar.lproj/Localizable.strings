@@ -130,6 +130,9 @@
 "Condition" = "الحالة";
 "New" = "جديد";
 "Used" = "مستعمل";
+"MarketItemConditionHint" = "اختر جديد أو مستعمل؛ حالة المنتج مستقلة عن كمية المخزون.";
+"MarketItemConditionChoose" = "اختر جديد أو مستعمل";
+"MarketItemConditionRequired" = "اختر حالة المنتج قبل الحفظ.";
 "MainStore" = "المتجر الرئيسي";
 "MyStore" = "متجري";
 "DiscountPercent" = "نسبة الخصم %";

@@ -4,7 +4,7 @@
   "userScope": {
     "product": "Pure Pets Pro iOS",
     "audience": "A provider/merchant managing their own marketplace products",
-    "notAdmin": "This is not the Admin inventory management surface. Do not introduce staff-only controls, branch-wide administration, bulk moderation, or admin catalog management.",
+    "notAdmin": "Not the Admin inventory management surface. No staff-only controls, branch-wide administration, bulk moderation, or admin catalog management.",
     "platform": "UIKit host with embedded SwiftUI editor; preserve Objective-C bridge and existing Pro navigation."
   },
   "screenshotAnalysis": [
@@ -12,52 +12,50 @@
       "file": "IMG_8142.webp",
       "fileId": "file_0000000034548210b6442881d1042a62",
       "observations": [
-        "Top title and progress line",
-        "Four stage tabs: product, sales, classification, publishing",
-        "Customer preview card with product image, title, price and stock label",
-        "Product media gallery with first image marked as cover",
-        "Arabic/English product identity fields"
+        "Four business areas: product, sales, classification and publishing.",
+        "Customer preview card with image, title, price and stock label.",
+        "Media gallery with first image marked as cover.",
+        "Arabic and English product identity fields."
       ]
     },
     {
       "file": "IMG_8140.webp",
       "fileId": "file_00000000f020821086c27e2e3f536d5d",
       "observations": [
-        "Product kind segmented choice: accessories vs food",
-        "Species selector grid",
-        "Species icon names such as cat_icon and falcon_icon are visibly rendered as text rather than artwork",
-        "Variant/options studio entry card"
+        "Accessory vs food product kind choice.",
+        "Species selector grid.",
+        "Identifiers such as cat_icon and falcon_icon appear as raw text instead of meaningful artwork.",
+        "Variant/options studio entry."
       ]
     },
     {
       "file": "IMG_8143.webp",
       "fileId": "file_00000000c4ac82109849119001c6a4fb",
       "observations": [
-        "Inventory quantity stepper with plus/minus",
-        "Quick quantity additions +5, +10, +25, +50, +100",
-        "SKU and international barcode fields",
-        "Classification section and species selection grid",
-        "Persistent bottom save action"
+        "Quantity stepper and quick quantity increments.",
+        "SKU and international barcode fields.",
+        "Classification and species selection.",
+        "Persistent bottom save action."
       ]
     },
     {
       "file": "IMG_8144.webp",
       "fileId": "file_00000000bd8481f481a5d362fd807425",
       "observations": [
-        "Consumer catalog visibility toggle",
-        "Stock availability is explicitly derived from quantity and disabled",
-        "Persistent save/update action",
-        "Long vertical composition and large card repetition"
+        "Consumer catalog visibility control.",
+        "Stock availability is derived from quantity and disabled.",
+        "Persistent save/update action.",
+        "Long vertical composition with repeated large cards."
       ]
     }
   ],
   "existingSourceFacts": [
     "PPProviderMarketItemStudioScreen is the SwiftUI editor in PPItemEditorHeroView.swift, hosted by PPProviderMarketItemStudioHostingController.",
-    "The current phone layout is a four-section switcher: listing, commerce, category, publish. The iPad layout uses separate preview/media/publication and configuration columns.",
-    "The existing screen owns Arabic and English names/descriptions, media upload (maximum five images), pricing/discounts, wholesale price, quantity, SKU, barcode, accessory/food type, live MainKindsCollection species taxonomy, variant-family entry, and catalog visibility.",
-    "Create and update already use providerCreateMarketItem and providerUpdateMarketItem. Editing visibility remains disabled and is controlled by product-list publish/archive actions.",
-    "Stock availability is derived from quantity and must remain read-only in this editor.",
-    "The product editor is already SwiftUI inside a UIKit host; keep the bridge and existing manager singleton."
+    "Phone layout currently switches among listing, commerce, category and publish. iPad uses preview/media/publication and configuration columns.",
+    "Existing fields and workflows include bilingual names/descriptions, five-image media upload, pricing/discounts, wholesale price, quantity, SKU, barcode, accessory/food kind, live MainKindsCollection species taxonomy, variants and catalog visibility.",
+    "Create and update use providerCreateMarketItem and providerUpdateMarketItem. Edit-time visibility remains controlled by product-list actions.",
+    "Stock availability is derived from quantity and must remain read-only.",
+    "The current editor is SwiftUI inside UIKit; preserve the bridge and manager singleton."
   ],
   "conditionContract": {
     "enumSource": "PetAccessory.h",
@@ -66,33 +64,39 @@
       "used": 2,
       "none": -1
     },
-    "existingBackend": "providerCreateMarketItem accepts condition and isNew and persists both. providerUpdateMarketItem accepts condition and isNew and updates both.",
-    "existingConsumer": "PetAccessory.m normalizes condition/isNew as Used when condition == 2 OR isNew == false; otherwise New.",
-    "currentGap": "Pro PPProviderMarketItem model does not expose condition/isNew. providerInventoryDTO omits both fields, and the editor does not seed, show, fingerprint, or submit them.",
-    "compatibility": "Pro must decode and display the same normalized state as the consumer model, including legacy records with missing or contradictory fields. New create defaults to New and submits condition=1 plus isNew=true."
+    "existingBackend": "providerCreateMarketItem and providerUpdateMarketItem already accept and persist condition and isNew.",
+    "existingConsumer": "PetAccessory.m normalizes Used when condition==2 OR isNew==false; otherwise New.",
+    "currentGap": "Pro PPProviderMarketItem lacks condition/isNew; providerInventoryDTO omits both; editor does not seed, display, fingerprint or submit them.",
+    "compatibility": "Pro must mirror consumer normalization for existing/legacy records. New create defaults New and submits condition=1 plus isNew=true."
   },
   "designRisks": [
-    "Do not confuse product condition with publication visibility or stock availability.",
-    "Do not let product condition alter quantity, noStock, inventory movement, or variant-family state.",
-    "Do not expose raw KindIconName strings as text; map known catalog icon identifiers to actual SF Symbols or a safe fallback.",
-    "Avoid dashboard-like Pro UI. Keep the product image and listing identity as the visual anchor.",
-    "Preserve existing media upload ordering and first-image cover semantics.",
-    "Preserve RTL/LTR, Dynamic Type, VoiceOver, keyboard focus and existing localization."
+    "Condition must never be conflated with publication visibility or stock availability.",
+    "Do not let condition alter quantity, noStock, inventory movement or variant-family state.",
+    "Resolve catalog icon identifiers to actual symbols or a safe fallback.",
+    "Avoid dashboard-like Pro UI; product image and listing identity remain the visual anchor.",
+    "Preserve upload order and first-image cover semantics.",
+    "Preserve RTL/LTR, Dynamic Type, VoiceOver, keyboard focus and localization."
   ],
   "authorityAndEnvironment": {
     "proHead": "417ab3a0403f85105edac2468b36e13dab820f04",
     "infraHead": "bb7ffcced7bb0a21325569a71a8ce9bcaf0549f7",
     "umbrellaHead": "7f739725c64981c95912fbcdd195874cd9f3568d",
-    "preExistingDirtyWork": "Pro Pods/project configuration and Infra Firestore/storage/chat-related files are already dirty. Preserve them; no reset, clean, checkout, or overwrite.",
+    "preExistingDirtyWork": "Pro Pods/project configuration and Infra Firestore/storage/chat-related files were already dirty. Preserve all unrelated changes.",
     "firebaseProject": "pure-pets-49199",
-    "xcode": "User-owned GUI only; native build/test/preview not authorized in this turn.",
+    "xcode": "User-owned GUI only; no native build/test/preview authorized.",
     "backendNodeRequirement": "Pure Pets Infra/functions/package.json requires Node 22.",
-    "observedNode": "Node v26.7.0, npm 11.19.0; no Node 22 installation found in the inspected standard paths. Do not run backend tests or switch/install runtimes silently."
+    "observedNode": "Node v26.7.0, npm 11.19.0; no Node 22 installation found in inspected standard paths."
+  },
+  "renderer": {
+    "available": true,
+    "method": "Headless Google Chrome via Playwright on the authorized Mac.",
+    "scope": "Static HTML concept prototypes only, rendered at identical 390×844 viewport for visual comparison.",
+    "notEquivalentTo": "Native SwiftUI rendering, Xcode preview, physical-device runtime, VoiceOver, motion or performance proof."
   },
   "workflowBlockers": [
-    "AXIOM OMEGA requires same-viewport rendered prototypes for serious candidates; no authorized native renderer/build is available. Do not fabricate screenshot evidence.",
-    "FIRECORE package runtime preflight is blocked by Node 26.7.0 versus required Node 22. Backend source can be inspected, but do not execute Node tests until the correct runtime is available.",
-    "The mapped Firecore bootstrap_lap.py has no inventory/provider-marketplace checkpoint; its fallback selected unrelated order checkpoints and reported missing paths. Do not treat that result as an inventory preflight pass."
+    "Native renderer/build/runtime remains unavailable under the user-owned Xcode policy. HTML prototypes support composition comparison only, not native fidelity proof.",
+    "FIRECORE package runtime preflight is blocked by Node 26.7.0 versus required Node 22. Do not run backend tests or switch/install runtimes silently.",
+    "Mapped Firecore bootstrap_lap.py has no inventory/provider-marketplace checkpoint; its fallback selected unrelated order checkpoints. Do not treat it as an inventory preflight pass."
   ],
-  "evidenceBoundary": "Source, screenshot, schema and environment inspection only. No source implementation, build, test, Firebase mutation, deployment, or device runtime verification has occurred."
+  "evidenceBoundary": "Source, screenshot, contract and static HTML prototype inspection only. No app source implementation, Xcode build, native test, Firebase mutation, deployment or device runtime verification."
 }

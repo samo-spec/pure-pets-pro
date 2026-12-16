@@ -1,0 +1,1 @@
+PASS: Swift imports AccessConditionsNew/Used as AccessConditions.new/.used

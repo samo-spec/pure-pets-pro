@@ -129,6 +129,9 @@
 "Condition" = "Condition";
 "New" = "New";
 "Used" = "Used";
+"MarketItemConditionHint" = "Choose New or Used. Product condition is independent of stock quantity.";
+"MarketItemConditionChoose" = "Choose New or Used";
+"MarketItemConditionRequired" = "Choose the product condition before saving.";
 "MainStore" = "Main Store";
 "MyStore" = "My Store";
 "DiscountPercent" = "Discount %";

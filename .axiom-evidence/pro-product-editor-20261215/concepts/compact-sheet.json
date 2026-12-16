@@ -18,16 +18,24 @@
     "validation": "Measure modal transitions, focus restoration and save error routing."
   },
   "structuralSignature": {
-    "taskTopology": "Compact attribute summary with focused edit sheets.",
-    "primaryAction": "Persistent Save product action.",
-    "informationOrder": "Identity/condition summary, media, commerce, category, visibility.",
-    "stateOwnership": "Parent draft owns all edits.",
-    "progression": "No explicit stages; group-level sheets.",
-    "errorRecovery": "Sheet-level errors return to exact summary row.",
-    "previewRole": "Compact card preview at top.",
-    "deviceAdaptation": "Centered sheet on iPad; full-screen sheet on phone."
+    "informationTopology": "A compact product summary lists attribute groups and opens focused editors.",
+    "dominantRegion": "A concise attribute summary sits above the currently selected edit sheet.",
+    "navigationFocusModel": "The user selects a summary row to edit one group at a time.",
+    "disclosureStrategy": "Most detailed fields remain hidden inside modal attribute sheets.",
+    "signatureInteraction": "A summary row opens a focused native editor sheet.",
+    "motionModel": "Sheet presentation and dismissal provide the primary movement.",
+    "stateRecoveryModel": "A failed field returns to its owning summary row and sheet.",
+    "adaptationModel": "Centered inspector sheet on iPad and full-screen sheet on phone."
   },
-  "antiGenericity": "A provider-facing attribute inspector that summarizes the listing itself, rather than a generic settings menu.",
+  "antiGenericity": {
+    "rationale": "A provider-facing attribute inspector that summarizes the listing itself, rather than a generic settings menu.",
+    "productSpecificSignals": [
+      "The product condition is an existing semantic field pair, not a marketing decoration.",
+      "The media gallery preserves the existing five-image limit and first-image cover rule.",
+      "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+      "The taxonomy and variant path continues to use the existing live species catalogue."
+    ]
+  },
   "invention": {
     "hypothesis": "Focused sheets speed repeat edits.",
     "counterfactual": "Edit groups in modal sheets.",
@@ -35,22 +43,20 @@
     "falsificationTest": "Multi-field edit with focus restoration.",
     "mechanisms": [
       {
+        "id": "attribute-summary-sheets",
+        "userBenefit": "Fast targeted edits with a compact overview of all product attributes.",
+        "nativePrimitive": "Summary rows, NavigationStack or sheet-based focused editors.",
+        "integrationSeam": "All sheet values bind to the same existing draft state.",
+        "stateOwner": "Parent editor draft.",
+        "navigationOwner": "Local sheet stack; UIKit host remains root.",
+        "availability": "Existing SwiftUI forms and sheets.",
+        "fallback": "Inline disclosure for accessibility text sizes and complex fields.",
+        "validation": "Measure modal transitions, focus restoration and save error routing.",
         "sourceEvidenceIds": [
-          "user-supplied-product-editor-reference-screenshots-1-through-4",
-          "inspection/sources.json",
-          "inspection/behavior.json",
-          "context/context-validation.json",
-          "context/acceptance-criteria.json"
+          "user-supplied-product-editor-reference-screenshots-1-through-4"
         ],
-        "feasibility": {
-          "status": "unverified",
-          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
-          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
-          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
-          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
-          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
-        },
-        "id": "attribute-summary-sheets"
+        "requiresNewBackend": false,
+        "incompatibleWith": []
       }
     ],
     "feasibility": {
@@ -71,5 +77,8 @@
     "Return to summary",
     "Review all groups",
     "Save or return to failing group"
+  ],
+  "sourceEvidenceIds": [
+    "user-supplied-product-editor-reference-screenshots-1-through-4"
   ]
 }

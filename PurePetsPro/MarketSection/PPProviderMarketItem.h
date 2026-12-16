@@ -17,6 +17,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger quantity;
 @property (nonatomic, assign) BOOL noStock;
 @property (nonatomic, assign) NSInteger accessKindType;
+@property (nonatomic, assign) NSInteger condition;
+@property (nonatomic, assign) BOOL isNew;
+@property (nonatomic, assign) BOOL hasCondition;
 @property (nonatomic, assign) NSInteger petMainCategoryID;
 @property (nonatomic, assign) NSInteger petSubCategoryID;
 @property (nonatomic, copy, nullable) NSString *petMainCategoryName;

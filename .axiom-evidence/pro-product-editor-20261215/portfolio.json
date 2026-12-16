@@ -1,0 +1,1411 @@
+{
+  "request": {
+    "target": "Pure Pets Pro iOS product editor",
+    "platform": "ios",
+    "domain": "Pet marketplace product creation and catalog management",
+    "purpose": "Rebuild the Pro app product editor from the supplied Arabic RTL screenshots",
+    "primaryOutcome": "Enable Pro users to create and edit products accurately with clear identity, classification, variants, inventory and publishing",
+    "mode": "redesign",
+    "kind": "redesign",
+    "profile": "OMEGA",
+    "risk": "high",
+    "uncertainty": "high",
+    "budgetMinutes": 180,
+    "constraints": [
+      "Target only Pure Pets Pro iOS; never Admin or Users app",
+      "Preserve existing product, media, pricing, inventory, variant, barcode, SKU and publishing behavior",
+      "Add an explicit New / Used condition control with a source-backed persistence contract",
+      "Keep product condition independent from publication visibility and stock availability",
+      "Preserve Arabic RTL and English LTR localization",
+      "Do not invent backend fields or change server contracts without evidence",
+      "Do not alter unrelated screens or repositories"
+    ],
+    "preservedContracts": [
+      "Existing product create and edit workflows",
+      "Existing media upload, cover-image and gallery ordering behavior",
+      "Existing product pricing and currency behavior",
+      "Existing inventory quantity and availability semantics",
+      "Existing animal category and product type taxonomy",
+      "Existing SKU and international barcode behavior",
+      "Existing store visibility and publication routing",
+      "Existing customer product preview route"
+    ],
+    "sourceEvidenceIds": [
+      "user-supplied-product-editor-reference-screenshots-1-through-4"
+    ],
+    "capabilities": {
+      "modelReasoning": true,
+      "imageInspection": true,
+      "renderer": true,
+      "nativeBuild": false,
+      "deviceRuntime": false
+    }
+  },
+  "concepts": [
+    {
+      "id": "adaptive-preview",
+      "name": "Adaptive Live Preview Studio",
+      "round": 2,
+      "hypothesis": "A live customer-facing preview beside the form helps providers understand the consequences of each edit before saving.",
+      "counterfactual": "Make the customer preview the persistent companion surface rather than a separate preview card.",
+      "crossDomainTransfer": "Borrow the artboard-and-inspector relationship from creative software; it stops helping when the preview becomes larger than the actual work area.",
+      "falsificationTest": "At phone width and AX5, compare editing with a permanently open preview against a collapsed preview; reject if it reduces form visibility or pushes primary action below reach.",
+      "mechanism": {
+        "id": "live-customer-companion",
+        "userBenefit": "Immediate feedback for title, media, condition and price changes.",
+        "nativePrimitive": "Adaptive HStack on iPad; collapsible preview disclosure on phone.",
+        "integrationSeam": "Bind preview to the existing form draft; do not create a second model or write path.",
+        "stateOwner": "Same screen-owned draft feeds both form and preview.",
+        "navigationOwner": "Existing host; preview is not a route.",
+        "availability": "Existing SwiftUI layout and preview model.",
+        "fallback": "Static compact preview summary when space or accessibility text is constrained.",
+        "validation": "Verify preview consistency for New/Used, offer price, image order and empty media."
+      },
+      "structuralSignature": {
+        "informationTopology": "A product editor and a customer preview coexist as two related surfaces.",
+        "dominantRegion": "The customer preview card is persistent above or beside the form.",
+        "navigationFocusModel": "The editor remains the primary task and preview is a companion.",
+        "disclosureStrategy": "Preview is persistent on iPad and collapsible on phone.",
+        "signatureInteraction": "Every field edit immediately updates the customer preview.",
+        "motionModel": "Preview content crossfades as product values change.",
+        "stateRecoveryModel": "Field errors remain in the form while preview shows valid draft values.",
+        "adaptationModel": "Split pane on iPad; preview disclosure plus form on phone."
+      },
+      "antiGenericity": {
+        "rationale": "The preview is a real customer listing representation, including the condition marker, not an abstract analytics panel.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "A persistent preview reduces uncertainty.",
+        "counterfactual": "Preview accompanies rather than follows editing.",
+        "crossDomainTransfer": "Creative artboard/inspector.",
+        "falsificationTest": "Phone AX5 preview-space tradeoff.",
+        "mechanisms": [
+          {
+            "id": "live-customer-companion",
+            "userBenefit": "Immediate feedback for title, media, condition and price changes.",
+            "nativePrimitive": "Adaptive HStack on iPad; collapsible preview disclosure on phone.",
+            "integrationSeam": "Bind preview to the existing form draft; do not create a second model or write path.",
+            "stateOwner": "Same screen-owned draft feeds both form and preview.",
+            "navigationOwner": "Existing host; preview is not a route.",
+            "availability": "Existing SwiftUI layout and preview model.",
+            "fallback": "Static compact preview summary when space or accessibility text is constrained.",
+            "validation": "Verify preview consistency for New/Used, offer price, image order and empty media.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "Consumes editing area and risks duplicating or drifting state.",
+      "falsifier": "Reject if preview is stale, steals too much phone space or misrepresents availability/condition.",
+      "path": [
+        "Open editor with preview",
+        "Edit image/title/condition/price",
+        "Observe same-draft preview update",
+        "Review taxonomy and visibility",
+        "Save",
+        "Retry if preview data is incomplete"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    },
+    {
+      "id": "card-assembly",
+      "name": "Direct Product Card Assembly",
+      "round": 2,
+      "hypothesis": "Providers understand a product faster when they edit the visible customer card itself rather than translating fields from a form.",
+      "counterfactual": "Remove conventional field sections; make image, title, condition and price regions direct editing targets.",
+      "crossDomainTransfer": "Borrow direct manipulation from design canvases; it stops working for long descriptions, barcode entry and complex category taxonomies.",
+      "falsificationTest": "Test VoiceOver-only and keyboard-only users; reject if editable regions are not discoverable without visual spatial hints.",
+      "mechanism": {
+        "id": "direct-card-editing",
+        "userBenefit": "Fields are spatially tied to their customer-facing result.",
+        "nativePrimitive": "Accessible buttons around preview regions opening focused sheets.",
+        "integrationSeam": "Each sheet binds to existing draft fields; no alternate save path.",
+        "stateOwner": "Single parent draft.",
+        "navigationOwner": "Local sheet presentation only.",
+        "availability": "SwiftUI sheet and accessibility action primitives.",
+        "fallback": "Provide an explicit accessible field list and Edit buttons.",
+        "validation": "VoiceOver rotor, keyboard navigation, 200% text and focus return tests."
+      },
+      "structuralSignature": {
+        "informationTopology": "The customer-facing product card becomes the main editing surface.",
+        "dominantRegion": "One large product card contains image, title, condition and price zones.",
+        "navigationFocusModel": "Users select a visible region to open its focused editor.",
+        "disclosureStrategy": "Complex data entry moves into focused sheets behind card regions.",
+        "signatureInteraction": "Tapping a product card region opens a sheet bound to that field.",
+        "motionModel": "The selected card region transitions into an editing sheet.",
+        "stateRecoveryModel": "Sheet-local errors return focus to the same card region.",
+        "adaptationModel": "Large direct-manipulation canvas on iPad and scrollable card on phone."
+      },
+      "antiGenericity": {
+        "rationale": "The interface is the listing object, not a dashboard; every edit is anchored to a concrete customer-visible outcome.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "Direct manipulation lowers translation effort.",
+        "counterfactual": "Preview is the editor.",
+        "crossDomainTransfer": "Design canvas direct manipulation.",
+        "falsificationTest": "Non-visual discoverability and complex field test.",
+        "mechanisms": [
+          {
+            "id": "direct-card-editing",
+            "userBenefit": "Fields are spatially tied to their customer-facing result.",
+            "nativePrimitive": "Accessible buttons around preview regions opening focused sheets.",
+            "integrationSeam": "Each sheet binds to existing draft fields; no alternate save path.",
+            "stateOwner": "Single parent draft.",
+            "navigationOwner": "Local sheet presentation only.",
+            "availability": "SwiftUI sheet and accessibility action primitives.",
+            "fallback": "Provide an explicit accessible field list and Edit buttons.",
+            "validation": "VoiceOver rotor, keyboard navigation, 200% text and focus return tests.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "Hidden controls, modal churn and poor support for dense data entry.",
+      "falsifier": "Reject if any primary field needs an undiscoverable tap target or users cannot quickly edit barcode/description.",
+      "path": [
+        "Open listing card",
+        "Choose a visible region to edit",
+        "Edit in focused sheet",
+        "Return focus to card region",
+        "Save",
+        "Recover validation inside sheet"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    },
+    {
+      "id": "compact-sheet",
+      "name": "Compact Product Sheet",
+      "round": 3,
+      "hypothesis": "A concise product sheet with field summaries and focused edit sheets lets experienced providers make quick edits without scanning a long form.",
+      "counterfactual": "Show each data group as a compact summary row and open a focused native sheet only for the chosen group.",
+      "crossDomainTransfer": "Borrow the inspector sheet from professional editing tools; it stops working when users need to compare many fields at once.",
+      "falsificationTest": "Change product name, condition, price and quantity in one session; reject if context switching or modal dismissals exceed current stage navigation.",
+      "mechanism": {
+        "id": "attribute-summary-sheets",
+        "userBenefit": "Fast targeted edits with a compact overview of all product attributes.",
+        "nativePrimitive": "Summary rows, NavigationStack or sheet-based focused editors.",
+        "integrationSeam": "All sheet values bind to the same existing draft state.",
+        "stateOwner": "Parent editor draft.",
+        "navigationOwner": "Local sheet stack; UIKit host remains root.",
+        "availability": "Existing SwiftUI forms and sheets.",
+        "fallback": "Inline disclosure for accessibility text sizes and complex fields.",
+        "validation": "Measure modal transitions, focus restoration and save error routing."
+      },
+      "structuralSignature": {
+        "informationTopology": "A compact product summary lists attribute groups and opens focused editors.",
+        "dominantRegion": "A concise attribute summary sits above the currently selected edit sheet.",
+        "navigationFocusModel": "The user selects a summary row to edit one group at a time.",
+        "disclosureStrategy": "Most detailed fields remain hidden inside modal attribute sheets.",
+        "signatureInteraction": "A summary row opens a focused native editor sheet.",
+        "motionModel": "Sheet presentation and dismissal provide the primary movement.",
+        "stateRecoveryModel": "A failed field returns to its owning summary row and sheet.",
+        "adaptationModel": "Centered inspector sheet on iPad and full-screen sheet on phone."
+      },
+      "antiGenericity": {
+        "rationale": "A provider-facing attribute inspector that summarizes the listing itself, rather than a generic settings menu.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "Focused sheets speed repeat edits.",
+        "counterfactual": "Edit groups in modal sheets.",
+        "crossDomainTransfer": "Professional inspector panel.",
+        "falsificationTest": "Multi-field edit with focus restoration.",
+        "mechanisms": [
+          {
+            "id": "attribute-summary-sheets",
+            "userBenefit": "Fast targeted edits with a compact overview of all product attributes.",
+            "nativePrimitive": "Summary rows, NavigationStack or sheet-based focused editors.",
+            "integrationSeam": "All sheet values bind to the same existing draft state.",
+            "stateOwner": "Parent editor draft.",
+            "navigationOwner": "Local sheet stack; UIKit host remains root.",
+            "availability": "Existing SwiftUI forms and sheets.",
+            "fallback": "Inline disclosure for accessibility text sizes and complex fields.",
+            "validation": "Measure modal transitions, focus restoration and save error routing.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "Repeated context switching and more complex save/error focus management.",
+      "falsifier": "Reject if editing three or more fields requires excessive sheet transitions or users lose the product context.",
+      "path": [
+        "Open product summary",
+        "Choose identity/condition or commerce row",
+        "Edit focused sheet",
+        "Return to summary",
+        "Review all groups",
+        "Save or return to failing group"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    },
+    {
+      "id": "guided-steps",
+      "name": "Guided Four-stage Builder",
+      "round": 1,
+      "hypothesis": "A focused stage-by-stage builder reduces cognitive load and increases completion accuracy for first-time providers.",
+      "counterfactual": "Make each stage exclusive; the user sees only the current decision group and a clear next action.",
+      "crossDomainTransfer": "Borrow progressive workflow sequencing from equipment setup checklists; it stops helping when frequent edits require repeated backtracking.",
+      "falsificationTest": "Ask experienced providers to change only a barcode and condition; compare taps and time against a continuous editor.",
+      "mechanism": {
+        "id": "stage-gated-progress",
+        "userBenefit": "Reduces simultaneous decisions and gives explicit completion feedback.",
+        "nativePrimitive": "Four-stage step rail, stage transition, sticky Next/Save.",
+        "integrationSeam": "Reuse existing listing/commerce/category/publish form state and callbacks.",
+        "stateOwner": "One persistent draft shared across stages.",
+        "navigationOwner": "Local stage enum; UIKit host unchanged.",
+        "availability": "Existing SwiftUI state and animation primitives.",
+        "fallback": "Direct stage selection remains available; validation routes to the owning stage.",
+        "validation": "Compare task completion and backtrack counts for new and repeat users."
+      },
+      "structuralSignature": {
+        "informationTopology": "Four exclusive steps divide identity, commerce, taxonomy and publication.",
+        "dominantRegion": "The active stage form occupies nearly the full working viewport.",
+        "navigationFocusModel": "A numbered stage rail and Next/Back control own progression.",
+        "disclosureStrategy": "Only the active stage fields are exposed at one time.",
+        "signatureInteraction": "Next advances a validated stage and Save completes the final stage.",
+        "motionModel": "A short horizontal stage transition communicates progression.",
+        "stateRecoveryModel": "Validation routes back to the stage that owns the invalid field.",
+        "adaptationModel": "Phone uses a focused wizard; iPad adds a stage rail and preview summary."
+      },
+      "antiGenericity": {
+        "rationale": "The sequence mirrors the actual lifecycle of a provider listing, not an admin configuration checklist.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "Focus improves completion accuracy.",
+        "counterfactual": "Exclusive stages replace open form.",
+        "crossDomainTransfer": "Equipment setup checklist.",
+        "falsificationTest": "Fast barcode correction and AX5 navigation.",
+        "mechanisms": [
+          {
+            "id": "stage-gated-progress",
+            "userBenefit": "Reduces simultaneous decisions and gives explicit completion feedback.",
+            "nativePrimitive": "Four-stage step rail, stage transition, sticky Next/Save.",
+            "integrationSeam": "Reuse existing listing/commerce/category/publish form state and callbacks.",
+            "stateOwner": "One persistent draft shared across stages.",
+            "navigationOwner": "Local stage enum; UIKit host unchanged.",
+            "availability": "Existing SwiftUI state and animation primitives.",
+            "fallback": "Direct stage selection remains available; validation routes to the owning stage.",
+            "validation": "Compare task completion and backtrack counts for new and repeat users.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "Adds navigation taps and hides customer context while editing.",
+      "falsifier": "Reject if simple edits require multiple transitions or the preview context is forgotten.",
+      "path": [
+        "Open stage 1 identity",
+        "Advance to commerce",
+        "Advance to category and variants",
+        "Review publish state",
+        "Save",
+        "Return to stage with invalid field if validation fails"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    },
+    {
+      "id": "product-canvas",
+      "name": "Single-flow Product Canvas",
+      "round": 1,
+      "hypothesis": "A provider can finish faster when every product decision is visible in one coherent document instead of navigating four isolated stages.",
+      "counterfactual": "Remove the four-stage navigation entirely; let the product read as one continuous, well-ordered listing document.",
+      "crossDomainTransfer": "Borrow the continuous document model from editorial tools: content is composed in reading order and section anchors replace wizard navigation. It stops being useful when the form grows beyond the user's working memory.",
+      "falsificationTest": "On a narrow iPhone with AX5 text and long Arabic/English content, test whether users can find and correct a pricing error without losing their location or save action.",
+      "mechanism": {
+        "id": "continuous-listing-document",
+        "userBenefit": "No hidden stages; the product can be reviewed as one object.",
+        "nativePrimitive": "ScrollView, section anchors, sticky safe-area action bar.",
+        "integrationSeam": "Recompose PPProviderMarketItemStudioScreen while retaining current fields, media picker and manager callbacks.",
+        "stateOwner": "PPProviderMarketItemStudioScreen draft state.",
+        "navigationOwner": "Existing UIKit hosting controller; section anchors are local.",
+        "availability": "Existing SwiftUI/UIKit primitives.",
+        "fallback": "Use standard scroll navigation when sticky geometry conflicts with accessibility text.",
+        "validation": "Measure scroll depth, correction time and first-invalid-field recovery."
+      },
+      "structuralSignature": {
+        "informationTopology": "A continuous vertical listing document with every business domain in one reading order.",
+        "dominantRegion": "The product media hero and bilingual identity lead the document.",
+        "navigationFocusModel": "Section anchors replace a wizard; the user scrolls to any product domain.",
+        "disclosureStrategy": "All fields remain open and visible as one long form.",
+        "signatureInteraction": "A single sticky Save action anchors the whole product document.",
+        "motionModel": "Mostly static continuous scroll with minimal selection feedback.",
+        "stateRecoveryModel": "Inline field errors and scroll-to-first-invalid preserve the draft.",
+        "adaptationModel": "One column on phone with optional preview rail on iPad."
+      },
+      "antiGenericity": {
+        "rationale": "The page behaves like one assembled product listing, not a generic settings form; every section contributes to the customer-facing object.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "Continuous visibility removes stage switching.",
+        "counterfactual": "No wizard or segmented stage tabs.",
+        "crossDomainTransfer": "Editorial document composition.",
+        "falsificationTest": "AX5 Arabic/English long-form scan and correction test.",
+        "mechanisms": [
+          {
+            "id": "continuous-listing-document",
+            "userBenefit": "No hidden stages; the product can be reviewed as one object.",
+            "nativePrimitive": "ScrollView, section anchors, sticky safe-area action bar.",
+            "integrationSeam": "Recompose PPProviderMarketItemStudioScreen while retaining current fields, media picker and manager callbacks.",
+            "stateOwner": "PPProviderMarketItemStudioScreen draft state.",
+            "navigationOwner": "Existing UIKit hosting controller; section anchors are local.",
+            "availability": "Existing SwiftUI/UIKit primitives.",
+            "fallback": "Use standard scroll navigation when sticky geometry conflicts with accessibility text.",
+            "validation": "Measure scroll depth, correction time and first-invalid-field recovery.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "Long scrolling, weak sense of completion and harder jumps between distant sections.",
+      "falsifier": "Reject if users repeatedly lose section position, or if AX5 requires excessive scrolling to reach the next action.",
+      "path": [
+        "Open product editor",
+        "Compose media and identity",
+        "Set condition and commerce",
+        "Choose taxonomy and variants",
+        "Review visibility and save",
+        "Recover inline validation or upload failure"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    },
+    {
+      "id": "progressive-studio",
+      "name": "Adaptive Progressive Product Studio",
+      "round": 3,
+      "hypothesis": "A product-first studio with a compact stage rail, progressive detail disclosure, and an adaptive preview keeps the product context visible without turning the screen into a long form or a rigid wizard.",
+      "counterfactual": "Keep the four meaningful business domains, but collapse the stage boundary into one continuous task with direct stage jumps and only reveal secondary controls when relevant.",
+      "crossDomainTransfer": "Borrow the progressive disclosure of a camera's pro mode: essentials are visible at the point of decision; advanced controls appear in context. It stops working if hidden details are required for every product.",
+      "falsificationTest": "On phone, perform a first-time product creation with Arabic AX5 text, then edit only condition and barcode. On iPad, verify preview never becomes the dominant work area. Reject if stage navigation or disclosure hides a required field.",
+      "mechanism": {
+        "id": "adaptive-progressive-product-object",
+        "userBenefit": "Preserves one product mental model while reducing visual noise and supporting both quick edits and complete creation.",
+        "nativePrimitive": "Compact four-stage progress rail, adaptive SwiftUI layout, inline disclosure, persistent safe-area save bar, matched content transition.",
+        "integrationSeam": "Recompose existing PPProviderMarketItemStudioScreen with its current draft state, manager, photo picker, taxonomy loader and variant studio doorway.",
+        "stateOwner": "One PPProviderMarketItemStudioScreen draft; stage, disclosure and preview are presentation state only.",
+        "navigationOwner": "Existing Objective-C UIKit host; stage jumps remain inside the screen.",
+        "availability": "Existing SwiftUI/UIKit primitives and current source-owned models/callables.",
+        "fallback": "No animation with Reduce Motion; collapse preview and use single-column form under AX5; standard accessible section buttons replace gestures.",
+        "validation": "Source contracts, form-state tests, RTL/LTR, AX5, focus/IME, image reordering and eventual physical-device visual/performance review."
+      },
+      "structuralSignature": {
+        "informationTopology": "One product object contains four directly reachable domains without exclusive wizard gates.",
+        "dominantRegion": "Product media, bilingual identity and condition form the first visual anchor.",
+        "navigationFocusModel": "A compact stage rail jumps directly to each business domain.",
+        "disclosureStrategy": "Identity stays open while commerce, taxonomy and visibility begin as concise summaries.",
+        "signatureInteraction": "New/Used sits directly beneath product identity and is saved with its matching isNew value.",
+        "motionModel": "Small condition feedback and subtle stage crossfade preserve continuity.",
+        "stateRecoveryModel": "Inline errors route to the first invalid domain without losing other edits.",
+        "adaptationModel": "Single-column phone editor and iPad two-column editor with live preview rail."
+      },
+      "antiGenericity": {
+        "rationale": "The product remains the central object. The four domains are not separate admin dashboards; condition is attached to identity, stock to commerce, and visibility to publication.",
+        "productSpecificSignals": [
+          "The product condition is an existing semantic field pair, not a marketing decoration.",
+          "The media gallery preserves the existing five-image limit and first-image cover rule.",
+          "The provider-owned listing keeps pricing, stock and visibility as separate product responsibilities.",
+          "The taxonomy and variant path continues to use the existing live species catalogue."
+        ]
+      },
+      "invention": {
+        "hypothesis": "A progressive studio balances focus and overview.",
+        "counterfactual": "No isolated wizard pages and no all-fields-at-once dashboard.",
+        "crossDomainTransfer": "Camera pro-mode progressive disclosure.",
+        "falsificationTest": "AX5 Arabic creation plus targeted edit; test stage jumps and disclosure visibility.",
+        "mechanisms": [
+          {
+            "id": "adaptive-progressive-product-object",
+            "userBenefit": "Preserves one product mental model while reducing visual noise and supporting both quick edits and complete creation.",
+            "nativePrimitive": "Compact four-stage progress rail, adaptive SwiftUI layout, inline disclosure, persistent safe-area save bar, matched content transition.",
+            "integrationSeam": "Recompose existing PPProviderMarketItemStudioScreen with its current draft state, manager, photo picker, taxonomy loader and variant studio doorway.",
+            "stateOwner": "One PPProviderMarketItemStudioScreen draft; stage, disclosure and preview are presentation state only.",
+            "navigationOwner": "Existing Objective-C UIKit host; stage jumps remain inside the screen.",
+            "availability": "Existing SwiftUI/UIKit primitives and current source-owned models/callables.",
+            "fallback": "No animation with Reduce Motion; collapse preview and use single-column form under AX5; standard accessible section buttons replace gestures.",
+            "validation": "Source contracts, form-state tests, RTL/LTR, AX5, focus/IME, image reordering and eventual physical-device visual/performance review.",
+            "sourceEvidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "requiresNewBackend": false,
+            "incompatibleWith": []
+          }
+        ],
+        "feasibility": {
+          "status": "unverified",
+          "deploymentCompatibility": "Uses existing Pro SwiftUI/UIKit host, current callables and existing Firestore fields; native runtime not yet verified.",
+          "performance": "Reasoned feasible if one stable form state owner is retained and image work remains off the main thread; device measurement unavailable.",
+          "stateAndConcurrency": "Keep form state in PPProviderMarketItemStudioScreen and preserve current upload task identity, save-in-flight guard and backend revision/stock semantics.",
+          "accessibilityAndRtl": "Must support VoiceOver, Dynamic Type, RTL/LTR and mixed-script entry; no runtime evidence yet.",
+          "rollback": "Restore the previous SwiftUI view body and model/DTO mapping; no Firestore schema migration is required."
+        }
+      },
+      "loss": "More coordination between stage selection, disclosure and adaptive preview; risks a hybrid that inherits both wizard and scroll costs.",
+      "falsifier": "Reject if users cannot tell what is complete, if a required field is hidden, or if stage jumps lose focus/scroll position.",
+      "path": [
+        "Open product-first identity stage",
+        "Add/reorder media and set name",
+        "Choose New or Used and description",
+        "Jump to commerce and edit price/stock/SKU/barcode",
+        "Choose kind, species and variant options",
+        "Review visibility and customer preview",
+        "Save once; route to first invalid field on failure"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ]
+    }
+  ],
+  "selection": {
+    "creativeAuthorId": "sequential-host-creative-pass",
+    "assessmentReviewerId": "sequential-host-comparative-review-pass",
+    "implementationOwnerId": "sequential-host-native-studio-pass",
+    "criteriaFrozenBeforeConcepts": true,
+    "assessments": [
+      {
+        "conceptId": "adaptive-preview",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      },
+      {
+        "conceptId": "card-assembly",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      },
+      {
+        "conceptId": "compact-sheet",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      },
+      {
+        "conceptId": "guided-steps",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      },
+      {
+        "conceptId": "product-canvas",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "fail",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      },
+      {
+        "conceptId": "progressive-studio",
+        "dimensions": {
+          "taskClarity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The first visible decision is clear for a provider creating a marketplace product."
+          },
+          "productDnaFit": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The composition represents the actual Pure Pets product listing workflow."
+          },
+          "informationArchitecture": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The order of product data groups is coherent and easy to scan."
+          },
+          "visualHierarchy": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The dominant product content and primary action have clear visual priority."
+          },
+          "typographyCraft": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The Beiruti type hierarchy remains readable at the captured viewport."
+          },
+          "colorMaterialIconography": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The PP semantic palette is restrained and consistent in the rendered concept."
+          },
+          "nativeAppleBehavior": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native UIKit and SwiftUI interaction behavior is not proven by a static HTML render."
+          },
+          "interactionDelight": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Interactive feedback cannot be verified from the static concept screenshot."
+          },
+          "accessibilityRtlResilience": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Arabic RTL is visible, but VoiceOver, AX5 and English LTR are not yet verified."
+          },
+          "reachableStateCompleteness": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Loading, validation, cancellation, retry and success states need native implementation evidence."
+          },
+          "motionMeaning": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Static captures cannot prove meaningful motion or interruption behavior."
+          },
+          "animationCraft": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Animation timing and Reduce Motion equivalence are not observable in a still image."
+          },
+          "performanceFeasibility": {
+            "status": "unverified",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "Native frame pacing and memory behavior have not been measured."
+          },
+          "migrationSafety": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The direction can reuse the existing Pro host, draft state and callable integration seams."
+          },
+          "antiGenericity": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The design is anchored to a product listing rather than a generic admin dashboard."
+          },
+          "longTermProductLeverage": {
+            "status": "pass",
+            "evidenceIds": [
+              "user-supplied-product-editor-reference-screenshots-1-through-4"
+            ],
+            "observation": "The product object can support repeat edits and future catalog attributes without duplicating state."
+          }
+        }
+      }
+    ],
+    "selectedConceptId": "progressive-studio",
+    "rejectedConcepts": [
+      {
+        "conceptId": "adaptive-preview",
+        "rationale": "The preview consumes phone space and duplicates media and identity already present in the editor."
+      },
+      {
+        "conceptId": "card-assembly",
+        "rationale": "Direct edit zones are visually interesting but rely on spatial discovery and weaken accessible field discoverability."
+      },
+      {
+        "conceptId": "compact-sheet",
+        "rationale": "The summary and edit-sheet pattern is too dense and increases context switching for a multi-field product task."
+      },
+      {
+        "conceptId": "guided-steps",
+        "rationale": "The wizard is clear for first-time setup but hides future domains and adds navigation for targeted edits."
+      },
+      {
+        "conceptId": "product-canvas",
+        "rationale": "The continuous document preserves context but becomes a long scan and offers no direct stage overview for frequent provider edits."
+      }
+    ],
+    "rationale": "The progressive studio best balances product-first hierarchy, direct access to the four existing business domains, visible New/Used condition, progressive secondary details and one save action. Its selection remains provisional because native behavior, accessibility, motion and performance are unverified."
+  },
+  "explorationLog": [
+    {
+      "round": 1,
+      "conceptIds": [
+        "product-canvas",
+        "guided-steps"
+      ],
+      "marginalValue": "high",
+      "unresolvedQuestions": [
+        "Continuous-scroll location under large text.",
+        "Whether a strict wizard improves first-time completion enough to justify edit backtracking."
+      ],
+      "rationale": "Compared a continuous product document against exclusive staged completion."
+    },
+    {
+      "round": 2,
+      "conceptIds": [
+        "adaptive-preview",
+        "card-assembly"
+      ],
+      "marginalValue": "high",
+      "unresolvedQuestions": [
+        "Preview space versus phone editing area.",
+        "Discoverability of direct card-edit affordances for assistive technology."
+      ],
+      "rationale": "Moved preview and editing to test two different action locations."
+    },
+    {
+      "round": 3,
+      "conceptIds": [
+        "compact-sheet",
+        "progressive-studio"
+      ],
+      "marginalValue": "low",
+      "unresolvedQuestions": [
+        "Native SwiftUI rendering and physical-device review remain open.",
+        "English LTR, AX5, VoiceOver, motion and performance remain unverified."
+      ],
+      "rationale": "Static comparison favored the progressive product object; no independent or native certification is claimed."
+    }
+  ],
+  "invention": {
+    "request": {
+      "target": "Pure Pets Pro iOS product editor",
+      "platform": "ios",
+      "domain": "Pet marketplace product creation and catalog management",
+      "purpose": "Rebuild the Pro app product editor from the supplied Arabic RTL screenshots",
+      "primaryOutcome": "Enable Pro users to create and edit products accurately with clear identity, classification, variants, inventory and publishing",
+      "mode": "redesign",
+      "kind": "redesign",
+      "profile": "OMEGA",
+      "risk": "high",
+      "uncertainty": "high",
+      "budgetMinutes": 180,
+      "constraints": [
+        "Target only Pure Pets Pro iOS; never Admin or Users app",
+        "Preserve existing product, media, pricing, inventory, variant, barcode, SKU and publishing behavior",
+        "Add an explicit New / Used condition control with a source-backed persistence contract",
+        "Keep product condition independent from publication visibility and stock availability",
+        "Preserve Arabic RTL and English LTR localization",
+        "Do not invent backend fields or change server contracts without evidence",
+        "Do not alter unrelated screens or repositories"
+      ],
+      "preservedContracts": [
+        "Existing product create and edit workflows",
+        "Existing media upload, cover-image and gallery ordering behavior",
+        "Existing product pricing and currency behavior",
+        "Existing inventory quantity and availability semantics",
+        "Existing animal category and product type taxonomy",
+        "Existing SKU and international barcode behavior",
+        "Existing store visibility and publication routing",
+        "Existing customer product preview route"
+      ],
+      "sourceEvidenceIds": [
+        "user-supplied-product-editor-reference-screenshots-1-through-4"
+      ],
+      "capabilities": {
+        "modelReasoning": true,
+        "imageInspection": true,
+        "renderer": true,
+        "nativeBuild": false,
+        "deviceRuntime": false
+      }
+    },
+    "explorationLog": [
+      {
+        "round": 1,
+        "conceptIds": [
+          "product-canvas",
+          "guided-steps"
+        ],
+        "marginalValue": "high",
+        "unresolvedQuestions": [
+          "Continuous-scroll location under large text.",
+          "Whether a strict wizard improves first-time completion enough to justify edit backtracking."
+        ],
+        "rationale": "Compared a continuous product document against exclusive staged completion."
+      },
+      {
+        "round": 2,
+        "conceptIds": [
+          "adaptive-preview",
+          "card-assembly"
+        ],
+        "marginalValue": "high",
+        "unresolvedQuestions": [
+          "Preview space versus phone editing area.",
+          "Discoverability of direct card-edit affordances for assistive technology."
+        ],
+        "rationale": "Moved preview and editing to test two different action locations."
+      },
+      {
+        "round": 3,
+        "conceptIds": [
+          "compact-sheet",
+          "progressive-studio"
+        ],
+        "marginalValue": "low",
+        "unresolvedQuestions": [
+          "Native SwiftUI rendering and physical-device review remain open.",
+          "English LTR, AX5, VoiceOver, motion and performance remain unverified."
+        ],
+        "rationale": "Static comparison favored the progressive product object; no independent or native certification is claimed."
+      }
+    ]
+  }
+}

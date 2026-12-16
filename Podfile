@@ -19,6 +19,7 @@ target 'PurePetsPro' do
   pod 'Firebase/Messaging'
 
   # ===== UI & Media =====
+  pod 'XLForm', '4.3.0'
   pod 'SDWebImage'
   pod 'lottie-ios', '~> 2.5.3'
  

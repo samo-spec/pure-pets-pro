@@ -1,0 +1,46 @@
+PRODUCTION READBACK DIAGNOSIS — 2026-12-16
+Callable: providerListInventoryV1
+Project: pure-pets-49199
+Region: us-central1
+Deployed function hash: c6001b950d3e6d7aab0a5b099afeed9358c1dfdd
+Deployed source generation: 1797190246778561
+
+Actual deployed source (providerMarketplace.js):
+const INVENTORY_TEXT_FIELDS = ["name","nameEn","desc","descEn","ownerID","ownerType","petMainCategoryName",
+  "sku","barcode","productFamilyId","colorFamilyId","variantCombinationKey","variantAxis"];
+const INVENTORY_NUMBER_FIELDS = ["price","finalPrice","quantity","accessKindType","petMainCategoryID","petSubCategoryID",
+  "costPrice","wholesalePrice","discountPercent","discountAmount","variantSchemaVersion","variantSortOrder","revision"];
+const INVENTORY_BOOL_FIELDS = ["noStock","hasOffer","showInAppMarket","isArchived","isVariant","isDefaultVariant"];
+function providerInventoryDTO(id, data) {
+  const result = { itemID: id };
+  for (const key of INVENTORY_TEXT_FIELDS) if (typeof data[key] === "string") result[key] = data[key];
+  for (const key of INVENTORY_NUMBER_FIELDS) if (typeof data[key] === "number" && Number.isFinite(data[key])) result[key] = data[key];
+  for (const key of INVENTORY_BOOL_FIELDS) if (typeof data[key] === "boolean") result[key] = data[key];
+  result.imageURLsArray = safeArr(data.imageURLsArray).filter(v => typeof v === "string" && v.startsWith("https://"));
+
+Current local source (providerMarketplace.js):
+const INVENTORY_TEXT_FIELDS = ["name","nameEn","desc","descEn","ownerID","ownerType","petMainCategoryName",
+  "sku","barcode","productFamilyId","colorFamilyId","variantCombinationKey","variantAxis"];
+const INVENTORY_NUMBER_FIELDS = ["price","finalPrice","quantity","accessKindType","petMainCategoryID","petSubCategoryID",
+  "costPrice","wholesalePrice","discountPercent","discountAmount","condition","variantSchemaVersion","variantSortOrder","revision"];
+const INVENTORY_BOOL_FIELDS = ["noStock","hasOffer","showInAppMarket","isArchived","isVariant","isDefaultVariant","isNew"];
+function providerInventoryDTO(id, data) {
+  const result = { itemID: id };
+  for (const key of INVENTORY_TEXT_FIELDS) if (typeof data[key] === "string") result[key] = data[key];
+  for (const key of INVENTORY_NUMBER_FIELDS) if (typeof data[key] === "number" && Number.isFinite(data[key])) result[key] = data[key];
+  for (const key of INVENTORY_BOOL_FIELDS) if (typeof data[key] === "boolean") result[key] = data[key];
+  result.imageURLsArray = safeArr(data.imageURLsArray).filter(v => typeof v === "string" && v.startsWith("https://"));
+
+Deployed write path evidence:
+640:  const condition = safeInt(payload.condition, 1) || 1;
+642:  const isNew = safeBool(payload.isNew);
+677:    condition,
+682:    isNew,
+776:  if (fields.has("condition")) update.condition = safeInt(payload.condition, before.condition) || 1;
+780:  if (fields.has("isNew")) update.isNew = safeBool(payload.isNew);
+
+Local regression test: node --test tests/providerInventoryIsolation.test.js
+Result: 4 passed, 0 failed under Node v26.7.0.
+Note: package.json declares Node 22; no Node 22 runtime was found on the host, so the runtime-specific Node 22 validation remains pending.
+
+No deployment performed. Production update requires explicit user approval.

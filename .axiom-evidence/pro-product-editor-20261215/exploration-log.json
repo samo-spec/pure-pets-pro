@@ -1,6 +1,6 @@
 {
   "schema": "pp.axiom.exploration-log/1",
-  "requestDigest": "8d72c9ab197d7a8efed4d2a4a692136161b015e044c05c45ed0839952150e709",
+  "requestDigest": "fb033f9f276758baae17c538affa021a571bb4e9decaae0d09d0e07fec59563d",
   "rounds": [
     {
       "round": 1,
@@ -10,10 +10,10 @@
       ],
       "marginalValue": "high",
       "unresolvedQuestions": [
-        "Can a continuous page retain location under AX5?",
-        "Does stage gating help first-time providers enough to justify extra taps?"
+        "Does a continuous document retain location under large text?",
+        "Does stage gating help new providers enough to justify backtracking?"
       ],
-      "rationale": "Established the fundamental topology tradeoff: continuous object composition versus exclusive staged completion."
+      "rationale": "Contrasted continuous composition with exclusive staged completion."
     },
     {
       "round": 2,
@@ -26,7 +26,7 @@
         "Does live preview improve confidence without crowding phone editing?",
         "Are direct manipulation targets discoverable and accessible?"
       ],
-      "rationale": "Challenged the first two concepts by moving the user action onto the customer-facing object and by making preview a persistent companion."
+      "rationale": "Moved the editing action onto the customer-facing object and tested persistent preview."
     },
     {
       "round": 3,
@@ -36,14 +36,20 @@
       ],
       "marginalValue": "low",
       "unresolvedQuestions": [
-        "Same-viewport rendered comparison is still required before an evidence-backed winner can be selected.",
-        "Native runtime is unavailable under the current user-owned Xcode policy."
+        "Native render and independent review are still required before certification.",
+        "English LTR, AX5 and VoiceOver need native verification."
       ],
-      "rationale": "Resolved toward an adaptive progressive product object as the strongest source-compatible hypothesis, but visual selection remains provisional because no candidate renders exist."
+      "rationale": "Static same-viewport comparison favors the progressive product object; no independent or native proof is claimed."
     }
   ],
   "agentMode": "sequential",
   "agentIndependenceVerified": false,
-  "rendererAvailable": false,
-  "prototypeSelectionStatus": "BLOCKED_UNVERIFIED — six distinct concepts are documented; no real same-viewport PNG prototypes were available, so no visual winner is certified."
+  "rendererAvailable": true,
+  "rendererMethod": "Headless Chrome + Playwright static HTML prototypes",
+  "prototypeViewport": {
+    "width": 390,
+    "height": 844
+  },
+  "prototypeState": "new product; first/product stage; New selected; same bilingual title, media, price, quantity, category and visibility across six concepts",
+  "prototypeSelectionStatus": "PROVISIONAL — six real static renders reviewed; native fidelity and independent review remain unverified."
 }

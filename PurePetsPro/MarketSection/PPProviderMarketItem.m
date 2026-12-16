@@ -13,7 +13,23 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     return urls.copy;
 }
 
+static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger condition, BOOL isNew) {
+    // Match Consumer PetAccessory normalization: Used wins if either field says Used.
+    BOOL normalizedIsNew = condition != AccessConditionsUsed && isNew;
+    item.condition = normalizedIsNew ? AccessConditionsNew : AccessConditionsUsed;
+    item.isNew = normalizedIsNew;
+}
+
 @implementation PPProviderMarketItem
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.hasCondition = YES;
+        PPApplyMarketItemCondition(self, AccessConditionsNew, YES);
+    }
+    return self;
+}
 
 + (instancetype)fromDictionary:(NSDictionary *)dict itemID:(NSString *)itemID {
     PPProviderMarketItem *item = [[PPProviderMarketItem alloc] init];
@@ -27,6 +43,16 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     item.finalPrice = PPSafeNumber(dict[@"finalPrice"]).doubleValue;
     item.quantity = PPSafeNumber(dict[@"quantity"]).integerValue;
     item.noStock = [dict[@"noStock"] boolValue];
+    item.hasCondition = dict[@"condition"] != nil || dict[@"isNew"] != nil;
+    if (item.hasCondition) {
+        PPApplyMarketItemCondition(item,
+                                   PPSafeNumber(dict[@"condition"]).integerValue,
+                                   PPSafeNumber(dict[@"isNew"]).boolValue);
+    } else {
+        // The live owner DTO may not yet include these fields; do not guess the product state.
+        item.condition = AccessConditionsNone;
+        item.isNew = NO;
+    }
     item.accessKindType = PPSafeNumber(dict[@"accessKindType"]).integerValue;
     item.petMainCategoryID = PPSafeNumber(dict[@"petMainCategoryID"]).integerValue;
     item.petSubCategoryID = PPSafeNumber(dict[@"petSubCategoryID"]).integerValue;
@@ -94,6 +120,9 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     dict[@"finalPrice"] = @(self.finalPrice > 0 ? self.finalPrice : self.price);
     dict[@"quantity"] = @(self.quantity);
     dict[@"noStock"] = @(self.noStock || self.quantity <= 0);
+    BOOL normalizedIsNew = self.condition != AccessConditionsUsed && self.isNew;
+    dict[@"condition"] = @(normalizedIsNew ? AccessConditionsNew : AccessConditionsUsed);
+    dict[@"isNew"] = @(normalizedIsNew);
     dict[@"accessKindType"] = @(self.accessKindType);
     dict[@"petMainCategoryID"] = @(self.petMainCategoryID);
     dict[@"petSubCategoryID"] = @(self.petSubCategoryID);
@@ -263,6 +292,9 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     acc.price = @(self.price);
     acc.quantity = self.quantity;
     acc.noStock = self.noStock || self.quantity <= 0;
+    BOOL normalizedIsNew = self.condition != AccessConditionsUsed && self.isNew;
+    acc.condition = normalizedIsNew ? AccessConditionsNew : AccessConditionsUsed;
+    acc.isNew = normalizedIsNew;
     acc.accessKindType = (AccessKindType)self.accessKindType;
     acc.petMainCategoryID = self.petMainCategoryID;
     acc.petSubCategoryID = self.petSubCategoryID;
@@ -309,6 +341,8 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     item.finalPrice = accessory.finalPrice.doubleValue;
     item.quantity = accessory.quantity;
     item.noStock = accessory.noStock;
+    item.hasCondition = YES;
+    PPApplyMarketItemCondition(item, accessory.condition, accessory.isNew);
     item.accessKindType = accessory.accessKindType;
     item.petMainCategoryID = accessory.petMainCategoryID;
     item.petSubCategoryID = accessory.petSubCategoryID;

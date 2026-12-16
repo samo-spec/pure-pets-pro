@@ -1,0 +1,161 @@
+{
+  "schema": "pp.axiom.prototype-index/1",
+  "requestDigest": "fb033f9f276758baae17c538affa021a571bb4e9decaae0d09d0e07fec59563d",
+  "renderer": {
+    "name": "Google Chrome headless via Playwright",
+    "version": "local installed",
+    "type": "static-html-concept-renderer",
+    "native": false
+  },
+  "comparison": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "scale": 1,
+    "state": "new product; first/product stage; New selected; same bilingual product title, media, description, price, quantity, category and visibility",
+    "locale": "ar-EG",
+    "layoutDirection": "rtl",
+    "colorScheme": "light",
+    "allCandidatesRenderedFromSameHtmlRevision": "prototypes/prototype.html",
+    "sourceSha256": "9ce65435bfa055fbe568b4a2ec807acc48eea9670c426f25b0b14f101f5f0327"
+  },
+  "candidates": [
+    {
+      "id": "product-canvas",
+      "candidateId": "product-canvas",
+      "file": "prototypes/canvas.png",
+      "sha256": "be13693631133cd8ff053e898d68f737859c0524bdc7361e43bb7ca4af972194",
+      "bytes": 47243,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Single continuous product document; no stage rail; media, bilingual identity and New/Used visible."
+    },
+    {
+      "id": "guided-steps",
+      "candidateId": "guided-steps",
+      "file": "prototypes/guided.png",
+      "sha256": "c4e3c17a726dbeb3dfd1ca2f62bd1ebc0283d42798dfb4f3d77d39f4d0a3c75e",
+      "bytes": 48237,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Exclusive first wizard stage with four-step rail, progress cue, identity and condition."
+    },
+    {
+      "id": "adaptive-preview",
+      "candidateId": "adaptive-preview",
+      "file": "prototypes/preview.png",
+      "sha256": "8d62c38b9af11f2c5911068b0df99fc27ee33c4715f028a6c3b6e49eb0adc51b",
+      "bytes": 48043,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Live customer preview appears before a duplicated editor media/identity form."
+    },
+    {
+      "id": "card-assembly",
+      "candidateId": "card-assembly",
+      "file": "prototypes/assembly.png",
+      "sha256": "5360b23d1951ca57daba3e18094569dee63ad95757d211289d7d79ff1c762ffc",
+      "bytes": 39022,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Customer card is the editing surface with direct tap zones and secondary detail summary."
+    },
+    {
+      "id": "compact-sheet",
+      "candidateId": "compact-sheet",
+      "file": "prototypes/compact.png",
+      "sha256": "81492f00c43b0e1c8d0ea4684e4232f1d487f69b1ab6b022f1031d248905d247",
+      "bytes": 48090,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Compact summary tiles and focused identity sheet; dense and context-switch heavy."
+    },
+    {
+      "id": "progressive-studio",
+      "candidateId": "progressive-studio",
+      "file": "prototypes/progressive.png",
+      "sha256": "91f1ef16c5627fd7d0916db9ff20376356bbccf9cec6163ad41ab8875a116a5c",
+      "bytes": 51759,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Product-first identity stage with direct stage rail, progressive secondary sections, prominent New/Used and one sticky Save action."
+    }
+  ],
+  "adaptationEvidence": [
+    {
+      "id": "progressive-studio-ipad",
+      "candidateId": "progressive-studio",
+      "file": "prototypes/progressive-ipad.png",
+      "sha256": "4092915b823749ff9e2a08fb36448f55e786ef4d0f020e643192115dfaee2edc",
+      "bytes": 57449,
+      "viewport": {
+        "width": 1024,
+        "height": 768
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "light",
+      "notes": "Two-column adaptive composition: editing form on the right, customer preview and visibility summary on the left."
+    },
+    {
+      "id": "progressive-studio-dark",
+      "candidateId": "progressive-studio",
+      "file": "prototypes/progressive-dark.png",
+      "sha256": "6c282377abf06efb9658f0da64e1b7059be4b121f64b9b61b3dd6597055d966d",
+      "bytes": 51386,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "new-product-first-stage",
+      "locale": "ar-EG",
+      "layoutDirection": "rtl",
+      "colorScheme": "dark",
+      "notes": "Dark appearance using the same semantic PP palette mapping; static visual review only."
+    }
+  ],
+  "limitations": [
+    "These are static HTML concept prototypes, not SwiftUI renders.",
+    "No gesture, VoiceOver, IME, Reduce Motion or performance behavior is proven.",
+    "No English LTR or AX5 candidate capture exists yet.",
+    "The selected direction remains provisional until native rendering and independent review."
+  ]
+}

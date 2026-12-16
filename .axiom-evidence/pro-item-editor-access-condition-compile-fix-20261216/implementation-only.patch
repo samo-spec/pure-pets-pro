@@ -1,0 +1,11 @@
+--- a/PurePetsPro/MarketSection/PPItemEditorHeroView.swift
++++ b/PurePetsPro/MarketSection/PPItemEditorHeroView.swift
+@@ -2241,7 +2241,7 @@
+ 
+         if let item = targetItem {
+             let accessoryDraft = item.asPetAccessory()
+-            accessoryDraft.condition = selectedConditionIsNew ? 1 : 2
++            accessoryDraft.condition = selectedConditionIsNew ? .new : .used
+             accessoryDraft.isNew = selectedConditionIsNew
+             let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
+             host.onSaved = { accessory in

@@ -1496,6 +1496,7 @@ PODS:
   - ShowTime (2.5.3)
   - SSZipArchive (2.4.3)
   - TOCropViewController (3.1.1)
+  - XLForm (4.3.0)
   - YesWeScan (2.2.2)
   - YYKit (1.0.9):
     - YYKit/no-arc (= 1.0.9)
@@ -1520,6 +1521,7 @@ DEPENDENCIES:
   - ShowTime
   - SSZipArchive
   - TOCropViewController
+  - XLForm (= 4.3.0)
   - YesWeScan
   - YYKit
 
@@ -1569,6 +1571,7 @@ SPEC REPOS:
     - ShowTime
     - SSZipArchive
     - TOCropViewController
+    - XLForm
     - YesWeScan
     - YYKit
 
@@ -1617,9 +1620,10 @@ SPEC CHECKSUMS:
   ShowTime: 06cc9dc79886274b21041fe19b79c9eff59b9714
   SSZipArchive: fe6a26b2a54d5a0890f2567b5cc6de5caa600aef
   TOCropViewController: 9002a9b12d8104d7478cdc306d80f0efea7fe2c5
+  XLForm: a439f9512078ed538e8335c8b06d3f3286bbfd37
   YesWeScan: ad8be3cc6499d162b9be8a14dfe5080aca6305d1
   YYKit: 7cda43304a8dc3696c449041e2cb3107b4e236e7
 
-PODFILE CHECKSUM: 056bb951cb344097fc43e42de1cabd76299212d6
+PODFILE CHECKSUM: a2e625313fe35c0c741189deff4a37d8be19dcb1
 
 COCOAPODS: 1.16.2

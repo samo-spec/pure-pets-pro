@@ -1,0 +1,219 @@
+{
+  "schema": "pp.axiom.comparative-review/1",
+  "requestDigest": "fb033f9f276758baae17c538affa021a571bb4e9decaae0d09d0e07fec59563d",
+  "method": "Sequential host-model visual comparison of actual Chrome/Playwright static PNGs; not blind independent review.",
+  "reviewerMode": "sequential",
+  "independentReviewerAvailable": false,
+  "frozenComparison": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "scale": 1,
+    "state": "new product; first/product stage; New selected",
+    "locale": "ar-EG",
+    "layoutDirection": "rtl",
+    "colorScheme": "light",
+    "content": "Same bilingual product name, media, description, New condition, price, quantity, taxonomy and catalog visibility."
+  },
+  "captures": [
+    {
+      "id": "product-canvas",
+      "file": "prototypes/canvas.png"
+    },
+    {
+      "id": "guided-steps",
+      "file": "prototypes/guided.png"
+    },
+    {
+      "id": "adaptive-preview",
+      "file": "prototypes/preview.png"
+    },
+    {
+      "id": "card-assembly",
+      "file": "prototypes/assembly.png"
+    },
+    {
+      "id": "compact-sheet",
+      "file": "prototypes/compact.png"
+    },
+    {
+      "id": "progressive-studio",
+      "file": "prototypes/progressive.png"
+    }
+  ],
+  "pairwiseComparisons": [
+    {
+      "a": "product-canvas",
+      "b": "guided-steps",
+      "winner": "guided-steps",
+      "rationale": "The stage rail clarifies the four real business domains, although it hides later fields."
+    },
+    {
+      "a": "product-canvas",
+      "b": "adaptive-preview",
+      "winner": "product-canvas",
+      "rationale": "The preview concept duplicates media and identity on a narrow phone viewport."
+    },
+    {
+      "a": "product-canvas",
+      "b": "card-assembly",
+      "winner": "product-canvas",
+      "rationale": "The continuous form exposes editable fields more clearly than spatially hidden card zones."
+    },
+    {
+      "a": "product-canvas",
+      "b": "compact-sheet",
+      "winner": "product-canvas",
+      "rationale": "The continuous form is easier to scan than a dense summary and repeated edit sheets."
+    },
+    {
+      "a": "product-canvas",
+      "b": "progressive-studio",
+      "winner": "progressive-studio",
+      "rationale": "The stage rail and progressive summaries preserve orientation without forcing exclusive steps."
+    },
+    {
+      "a": "guided-steps",
+      "b": "adaptive-preview",
+      "winner": "guided-steps",
+      "rationale": "The wizard keeps the active form dominant; the preview consumes scarce phone space."
+    },
+    {
+      "a": "guided-steps",
+      "b": "card-assembly",
+      "winner": "guided-steps",
+      "rationale": "The wizard exposes field labels and edit targets more explicitly than the card canvas."
+    },
+    {
+      "a": "guided-steps",
+      "b": "compact-sheet",
+      "winner": "guided-steps",
+      "rationale": "The wizard is clearer than the dense attribute summary for the same first-stage content."
+    },
+    {
+      "a": "guided-steps",
+      "b": "progressive-studio",
+      "winner": "progressive-studio",
+      "rationale": "Direct stage jumps and progressive summaries preserve more context than an exclusive wizard."
+    },
+    {
+      "a": "adaptive-preview",
+      "b": "card-assembly",
+      "winner": "adaptive-preview",
+      "rationale": "The preview remains an explicit companion; card editing depends on spatial discovery."
+    },
+    {
+      "a": "adaptive-preview",
+      "b": "compact-sheet",
+      "winner": "adaptive-preview",
+      "rationale": "The preview communicates customer outcome more clearly than compact summary tiles."
+    },
+    {
+      "a": "adaptive-preview",
+      "b": "progressive-studio",
+      "winner": "progressive-studio",
+      "rationale": "The progressive studio avoids duplicating media and identity while retaining an adaptive preview on iPad."
+    },
+    {
+      "a": "card-assembly",
+      "b": "compact-sheet",
+      "winner": "compact-sheet",
+      "rationale": "Summary rows are more explicit than invisible tap zones, despite their density."
+    },
+    {
+      "a": "card-assembly",
+      "b": "progressive-studio",
+      "winner": "progressive-studio",
+      "rationale": "The stage rail and visible form controls are more discoverable and accessible than direct card editing."
+    },
+    {
+      "a": "compact-sheet",
+      "b": "progressive-studio",
+      "winner": "progressive-studio",
+      "rationale": "The progressive studio has a clearer reading path, visible condition control and fewer context switches."
+    }
+  ],
+  "provisionalSelection": {
+    "conceptId": "progressive-studio",
+    "rationale": "Best balance of product-first composition, direct navigation among the four existing business domains, prominent New/Used condition beside identity, progressive summaries for secondary fields, one sticky Save action, and an adaptive iPad preview rail.",
+    "observedStrengths": [
+      "Product image remains the dominant anchor.",
+      "New/Used is visible in the first phone viewport and separate from stock and publication.",
+      "Stage rail provides direct access without hiding the whole form behind a wizard.",
+      "Commerce, taxonomy and visibility can remain progressive summaries until needed.",
+      "iPad preview has its own side rail without duplicating the phone editing surface.",
+      "Existing Pro draft state, callable manager and UIKit host remain the integration seam."
+    ],
+    "observedCosts": [
+      "Stage rail and collapsed groups add presentation state that must remain separate from product draft state.",
+      "The iPad condition control is below the initial fold and must remain reachable without focus loss.",
+      "Static prototype cannot validate actual SwiftUI geometry, keyboard, VoiceOver or motion."
+    ],
+    "confidence": "PROVISIONAL — medium confidence in information architecture; low confidence in native execution and accessibility until real app rendering."
+  },
+  "rejected": [
+    {
+      "conceptId": "product-canvas",
+      "reason": "Readable but becomes a long document with weaker stage orientation for repeat provider edits."
+    },
+    {
+      "conceptId": "guided-steps",
+      "reason": "Clear for first-time setup but hides future fields and makes simple edits require stage navigation."
+    },
+    {
+      "conceptId": "adaptive-preview",
+      "reason": "Duplicates the customer preview and product media, reducing phone editing area."
+    },
+    {
+      "conceptId": "card-assembly",
+      "reason": "Direct card editing hides affordances and makes non-visual field discovery weaker."
+    },
+    {
+      "conceptId": "compact-sheet",
+      "reason": "Dense summary and repeated sheets increase context switching and weaken the reading path."
+    }
+  ],
+  "hardGates": {
+    "usefulness": {
+      "status": "pass",
+      "observation": "The product identity and condition are the first meaningful decisions."
+    },
+    "productSpecificity": {
+      "status": "pass",
+      "observation": "The layout maps to the existing provider listing lifecycle and existing Pro fields."
+    },
+    "discoverability": {
+      "status": "pass",
+      "observation": "Stage labels, explicit field labels, New/Used segments and Save are visible."
+    },
+    "accessibilityAndRtl": {
+      "status": "unverified",
+      "observation": "Arabic RTL static layout only; English LTR, AX5 and assistive technology remain untested."
+    },
+    "implementationFeasibility": {
+      "status": "unverified",
+      "observation": "Existing integration seams are known, but native source and build are not yet validated."
+    },
+    "preservedContracts": {
+      "status": "unverified",
+      "observation": "No implementation has yet demonstrated all existing actions and save semantics."
+    },
+    "recovery": {
+      "status": "unverified",
+      "observation": "Error, upload retry, save retry and cancellation are specified but not implemented."
+    },
+    "meaningfulMotion": {
+      "status": "unverified",
+      "observation": "Motion is specified but no native interactive transition was rendered or tested."
+    }
+  },
+  "unresolved": [
+    "No independent specialist context was available; this is a sequential model review.",
+    "No native SwiftUI capture or physical-device review.",
+    "No English LTR or AX5 rendered prototype.",
+    "No VoiceOver, keyboard/IME, Reduce Motion, interruption or performance tests.",
+    "Backend Node 22 package tests remain blocked by Node 26.7.0 environment."
+  ],
+  "decision": "Continue with progressive-studio as the provisional design specification only. Do not mark the AXO OMEGA portfolio converged or implementation-authorized while the source-backed creative quality and supreme packets, native behavior, accessibility, and performance remain unresolved."
+}

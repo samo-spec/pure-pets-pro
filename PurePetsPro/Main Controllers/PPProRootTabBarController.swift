@@ -11,7 +11,7 @@ private enum PPProDockArt: Int, CaseIterable {
 
     var symbol: String {
         switch self {
-        case .pulse: return "waveform.path.ecg"
+        case .pulse: return "pawprint"
         case .menu: return "square.grid.2x2"
         case .inbox: return "bell"
         case .more: return "ellipsis.circle"
@@ -20,7 +20,7 @@ private enum PPProDockArt: Int, CaseIterable {
 
     var selectedSymbol: String {
         switch self {
-        case .pulse: return "waveform.path.ecg"
+        case .pulse: return "pawprint.fill"
         case .menu: return "square.grid.2x2.fill"
         case .inbox: return "bell.fill"
         case .more: return "ellipsis.circle.fill"
@@ -49,12 +49,16 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     private var tabTransition: PPProTabTransitionAnimator?
     @nonobjc private var customDock: PPProCustomDockView?
     @nonobjc private var lastDockSelectedIndex: Int?
+    @nonobjc private var dockTransitionOverlay: PPProCustomDockView?
+    @nonobjc private var dockTransitionToken: UInt64 = 0
+    @nonobjc private weak var dockTransitionOwner: UIViewController?
 
     // MARK: Lifecycle
 
     public override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
+        view.backgroundColor = .ppBackground
         configureAppearance()
         buildTabs()
         installCustomDock()
@@ -81,17 +85,23 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 
     public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         finishTabTransition()
+        cancelCustomDockTransitionOverlay()
         super.viewWillTransition(to: size, with: coordinator)
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if dockTransitionOverlay != nil {
+            tabBar.alpha = 0
+        }
         guard !tabBar.isHidden else { return }
 
         // Do not fight UIKit's hide animation for a pushed destination that
         // explicitly owns a hidden bottom bar.
         if !selectedDestinationHidesDock {
-            enforceBottomDockSafeArea()
+            if dockTransitionOverlay == nil {
+                enforceBottomDockSafeArea()
+            }
         }
         guard let customDock else { return }
         tabBar.bringSubviewToFront(customDock)
@@ -130,6 +140,206 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 
     @objc private func finishTabTransition() {
         tabTransition?.finishImmediately()
+    }
+
+    // MARK: Custom Dock Push/Pop Fade & Slide
+
+    private func expectedBottomDockFrame() -> CGRect {
+        let safeBottom = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
+        let minimumDockContentHeight = customDock?.preferredContentHeight(forWidth: view.bounds.width) ?? 68
+        let targetHeight = minimumDockContentHeight + max(10, safeBottom)
+        return CGRect(
+            x: 0,
+            y: view.bounds.height - targetHeight,
+            width: view.bounds.width,
+            height: targetHeight
+        )
+    }
+
+    private func makeTransitionDockOverlay(frame: CGRect) -> PPProCustomDockView {
+        let overlay = PPProCustomDockView(frame: frame)
+        overlay.backgroundColor = .ppSurface
+        overlay.isUserInteractionEnabled = false
+        overlay.accessibilityElementsHidden = true
+        if let controllers = viewControllers, controllers.count >= 4 {
+            let titles = controllers.prefix(4).map { $0.tabBarItem.title ?? "" }
+            let symbols = PPProDockArt.allCases.map { $0.symbol }
+            let selectedSymbols = PPProDockArt.allCases.map { $0.selectedSymbol }
+            overlay.configure(
+                titles: titles,
+                symbols: symbols,
+                selectedSymbols: selectedSymbols,
+                isRTL: Language.isRTL()
+            )
+            overlay.setSelectedIndex(selectedIndex, animated: false)
+            for (index, controller) in controllers.prefix(4).enumerated() {
+                overlay.setBadgeValue(controller.tabBarItem.badgeValue, for: index)
+            }
+        }
+        return overlay
+    }
+
+    private func cancelCustomDockTransitionOverlay() {
+        guard dockTransitionOverlay != nil || dockTransitionOwner != nil || tabBar.alpha < 1 else { return }
+        dockTransitionToken &+= 1
+        dockTransitionOverlay?.layer.removeAllAnimations()
+        dockTransitionOverlay?.removeFromSuperview()
+        dockTransitionOverlay = nil
+        dockTransitionOwner = nil
+        tabBar.alpha = 1
+        view.setNeedsLayout()
+    }
+
+    @objc(animateCustomDockHiddenForPushOfController:animated:alongsideTransitionCoordinator:)
+    public func animateCustomDockHidden(
+        forPushOf controller: UIViewController,
+        animated: Bool,
+        alongsideTransitionCoordinator coordinator: UIViewControllerTransitionCoordinator?
+    ) {
+        guard controller.hidesBottomBarWhenPushed,
+              let nav = controller.navigationController,
+              selectedViewController === nav else { return }
+
+        let priorControllers: [UIViewController]
+        if let index = nav.viewControllers.firstIndex(where: { $0 === controller }) {
+            priorControllers = Array(nav.viewControllers.prefix(upTo: index))
+        } else {
+            priorControllers = nav.viewControllers
+        }
+        guard !priorControllers.isEmpty,
+              !priorControllers.contains(where: { $0.hidesBottomBarWhenPushed }),
+              !tabBar.isHidden else { return }
+
+        guard animated else {
+            cancelCustomDockTransitionOverlay()
+            return
+        }
+
+        runCustomDockSlideTransition(hiding: true, owner: controller, coordinator: coordinator)
+    }
+
+    @objc(animateCustomDockVisibleForPopOfController:animated:alongsideTransitionCoordinator:)
+    public func animateCustomDockVisible(
+        forPopOf controller: UIViewController,
+        animated: Bool,
+        alongsideTransitionCoordinator coordinator: UIViewControllerTransitionCoordinator?
+    ) {
+        guard controller.hidesBottomBarWhenPushed,
+              let nav = controller.navigationController ?? (selectedViewController as? UINavigationController),
+              selectedViewController === nav else { return }
+
+        let remainingControllers = nav.viewControllers.filter { $0 !== controller }
+        guard !remainingControllers.isEmpty,
+              !remainingControllers.contains(where: { $0.hidesBottomBarWhenPushed }) else { return }
+
+        guard animated else {
+            cancelCustomDockTransitionOverlay()
+            return
+        }
+
+        runCustomDockSlideTransition(hiding: false, owner: controller, coordinator: coordinator)
+    }
+
+    @objc(finishCustomDockTransitionForController:)
+    public func finishCustomDockTransition(for controller: UIViewController) {
+        guard dockTransitionOwner === controller,
+              controller.transitionCoordinator == nil else { return }
+        cancelCustomDockTransitionOverlay()
+    }
+
+    private func runCustomDockSlideTransition(
+        hiding: Bool,
+        owner: UIViewController,
+        coordinator: UIViewControllerTransitionCoordinator?
+    ) {
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+
+        dockTransitionToken &+= 1
+        let token = dockTransitionToken
+        dockTransitionOverlay?.layer.removeAllAnimations()
+        dockTransitionOverlay?.removeFromSuperview()
+        dockTransitionOverlay = nil
+        dockTransitionOwner = owner
+
+        let dockFrame = expectedBottomDockFrame()
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let slideDistance: CGFloat = reduceMotion ? 0 : (dockFrame.height + 8)
+        let hiddenTransform = CGAffineTransform(translationX: 0, y: slideDistance)
+
+        let overlay = makeTransitionDockOverlay(frame: dockFrame)
+        dockTransitionOverlay = overlay
+
+        UIView.performWithoutAnimation {
+            self.view.addSubview(overlay)
+            overlay.setNeedsLayout()
+            overlay.layoutIfNeeded()
+            overlay.alpha = hiding ? 1 : 0
+            overlay.transform = hiding ? .identity : hiddenTransform
+            self.tabBar.alpha = 0
+        }
+
+        let applyTargetState: @MainActor () -> Void = {
+            UIView.performWithoutAnimation {
+                self.tabBar.alpha = 0
+            }
+            overlay.alpha = hiding ? 0 : 1
+            overlay.transform = hiding ? hiddenTransform : .identity
+        }
+
+        let finalize: @MainActor (Bool) -> Void = { [weak self] cancelled in
+            guard let self, self.dockTransitionToken == token else { return }
+            let endedVisible = hiding ? cancelled : !cancelled
+
+            if endedVisible {
+                UIView.performWithoutAnimation {
+                    if self.dockTransitionOverlay === overlay {
+                        self.dockTransitionOverlay = nil
+                    }
+                    self.dockTransitionOwner = nil
+                    if !self.tabBar.isHidden && !self.selectedDestinationHidesDock {
+                        self.enforceBottomDockSafeArea()
+                        self.tabBar.layoutIfNeeded()
+                        self.customDock?.layoutIfNeeded()
+                    }
+                    self.tabBar.alpha = 1
+                    overlay.removeFromSuperview()
+                }
+            } else {
+                UIView.performWithoutAnimation {
+                    overlay.removeFromSuperview()
+                    if self.dockTransitionOverlay === overlay {
+                        self.dockTransitionOverlay = nil
+                    }
+                    self.dockTransitionOwner = nil
+                    self.tabBar.alpha = 0
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.dockTransitionToken == token else { return }
+                    self.tabBar.alpha = 1
+                }
+            }
+        }
+
+        if let coordinator {
+            coordinator.animate(
+                alongsideTransition: { _ in
+                    applyTargetState()
+                },
+                completion: { context in
+                    finalize(context.isCancelled)
+                }
+            )
+        } else {
+            UIView.animate(
+                withDuration: reduceMotion ? 0.16 : 0.28,
+                delay: 0,
+                options: [.beginFromCurrentState, .curveEaseInOut],
+                animations: applyTargetState,
+                completion: { finished in
+                    finalize(!finished)
+                }
+            )
+        }
     }
 
     // MARK: Appearance
@@ -252,6 +462,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         dashboardVC = dashVCInstance
 
         let dashNav = UINavigationController(rootViewController: dashboardVC)
+        dashNav.view.backgroundColor = .ppBackground
         // Apply nav appearance if the category exists
         if dashNav.responds(to: Selector(("pp_applyPurePetsNavAppearance"))) {
             dashNav.perform(Selector(("pp_applyPurePetsNavAppearance")))
@@ -285,6 +496,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         menuHost.navigationItem.largeTitleDisplayMode = .never
         menuHost.dashboardProvider = { [weak self] in self?.dashboardVC }
         let menuNav = UINavigationController(rootViewController: menuHost)
+        menuNav.view.backgroundColor = .ppBackground
         menuHost.makeChild = { [weak self, weak menuNav] surface in
             surface.makeMenuMapViewController { route in
                 self?.pushRoute(route, in: menuNav)
@@ -303,6 +515,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         let notifClass: UIViewController.Type? = NSClassFromString("NotificationsListViewController") as? UIViewController.Type
         let notifVC = notifClass?.init() ?? UIViewController()
         let notifNavInstance = UINavigationController(rootViewController: notifVC)
+        notifNavInstance.view.backgroundColor = .ppBackground
         if notifNavInstance.responds(to: Selector(("pp_applyPurePetsNavAppearance"))) {
             notifNavInstance.perform(Selector(("pp_applyPurePetsNavAppearance")))
         }
@@ -325,6 +538,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         moreHost.navigationItem.largeTitleDisplayMode = .never
         moreHost.dashboardProvider = { [weak self] in self?.dashboardVC }
         let moreNavInstance = UINavigationController(rootViewController: moreHost)
+        moreNavInstance.view.backgroundColor = .ppBackground
         moreHost.makeChild = { [weak self, weak moreNavInstance] surface in
             surface.makeMoreViewController(
                 onRoute: { route in
@@ -364,6 +578,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 
     @objc private func handleLanguageChange() {
         finishTabTransition()
+        cancelCustomDockTransitionOverlay()
         // Rebuild titles and semantic
         view.semanticContentAttribute = Language.isRTL() ? .forceRightToLeft : .forceLeftToRight
         tabBar.semanticContentAttribute = Language.isRTL() ? .forceRightToLeft : .forceLeftToRight
@@ -600,6 +815,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     public func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         // Programmatic route selection and custom dock taps both converge here
         // or through viewDidLayoutSubviews; UIKit remains the state owner.
+        cancelCustomDockTransitionOverlay()
         syncDockSelection(animated: !UIAccessibility.isReduceMotionEnabled)
     }
 }

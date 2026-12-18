@@ -1,4 +1,5 @@
 #import "PPFulfillmentManager.h"
+#import "PPStaffAuth.h"
 #import "PPFulfillmentModel.h"
 #import "PPFirebaseCompat.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -164,25 +165,17 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     NSDictionary *restrictions = PPSafeDict(self.account[@"restrictions"]);
     NSString *status = PPSafeString(self.account[@"status"]);
     NSString *accountStatus = PPSafeString(self.account[@"accountStatus"]);
-    BOOL active = [PPSafeString(self.account[@"accountType"]) isEqualToString:@"user"] &&
-        [@[@"active", @"approved"] containsObject:status] &&
+    NSString *kind = PPSafeString(self.account[@"accountType"]);
+    BOOL staffSeller = [kind isEqualToString:@"staff"] && ![self.uid isEqualToString:PPFulfillmentOfficialOwnerUID];
+    BOOL active = ([kind isEqualToString:@"user"] || staffSeller) &&
+        [@[@"active", @"approved"] containsObject:status.length ? status : accountStatus] &&
         (accountStatus.length == 0 || [@[@"active", @"approved"] containsObject:accountStatus]) &&
         ![restrictions[@"purchaseBlocked"] isEqual:@YES] && ![restrictions[@"withdrawalBlocked"] isEqual:@YES] &&
         ![self.account[@"isBlocked"] isEqual:@YES] && ![self.account[@"blocked"] isEqual:@YES];
     for (NSString *flag in @[@"banned", @"deactivated", @"isDeleted", @"deleted", @"isSuspended", @"suspended", @"isDisabled", @"disabled"]) {
         if ([self.account[flag] isEqual:@YES]) active = NO;
     }
-    // The official account is a staff identity, so it never passes the partner
-    // account gate above. It owns every platform fulfillment. Other staff,
-    // including delivery drivers and fleet staff, use their delivery workspace
-    // and never inherit this platform-owner lane through an account type or
-    // dashboard flag.
-    UserModel *activeUser = UsrMgr.currentUser ?: AppMgr.currentUser;
-    BOOL officialLane = [self.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-        [activeUser.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-        [PPSafeString(self.account[@"email"]).lowercaseString isEqualToString:@"admin@pure-pets.net"] ||
-        [PPSafeString(self.account[@"UserEmail"]).lowercaseString isEqualToString:@"admin@pure-pets.net"] ||
-        [activeUser.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
+    BOOL officialLane = [PPFulfillmentManager canObserveOfficialOrdersForUID:self.uid];
     if (!active && !officialLane) { [self fail:nil]; return; }
     // Drop previously authorized rows while fresh authority queries settle.
     if (self.handler) self.handler(@[], nil, YES);
@@ -212,21 +205,30 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
             queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit];
         listen(@"official-platform", platform);
     }
-    for (FIRDocumentSnapshot *profile in ((active || officialLane) ? self.profiles : @[])) {
+    for (FIRDocumentSnapshot *profile in (active ? self.profiles : @[])) {
         NSDictionary *data = profile.data;
         NSString *type = PPSafeString(data[@"providerType"]);
         NSDictionary *plan = PPSafeDict(data[@"planSnapshot"]);
         if (![PPSafeString(data[@"userId"]) isEqualToString:self.uid] ||
             ![PPSafeString(data[@"status"]) isEqualToString:@"active"] ||
             PPFulfillmentTrimmedString(data[@"planId"]).length == 0 ||
-            (plan[@"providerType"] && ![plan[@"providerType"] isEqual:type]) || (!officialLane && ![self allowsProviderType:type])) continue;
-        FIRQuery *query = [[[[[[[self.db collectionWithPath:kColFulfillmentOrders]
+            (plan[@"providerType"] && ![plan[@"providerType"] isEqual:type]) || ![self allowsProviderType:type]) continue;
+        NSString *canonical = [NSString stringWithFormat:@"%@_%@", self.uid, type];
+        if (staffSeller && (![@[@"marketplace", @"pharmacy"] containsObject:type] ||
+                            ![profile.documentID isEqualToString:canonical])) continue;
+        FIRQuery *base = [[[[self.db collectionWithPath:kColFulfillmentOrders]
             queryWhereField:@"ownerID" isEqualTo:self.uid]
             queryWhereField:@"ownerType" isEqualTo:@"partner"]
-            queryWhereField:@"providerType" isEqualTo:type]
-            queryWhereField:@"providerProfileID" isEqualTo:profile.documentID]
-            queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit];
-        listen(profile.documentID, query);
+            queryWhereField:@"providerType" isEqualTo:type];
+        listen(profile.documentID, [[[base queryWhereField:@"providerProfileID" isEqualTo:profile.documentID]
+            queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit]);
+        // Pre-binding orders stored an explicit null. Rules resolve only
+        // the canonical profile for this exact owner and type.
+        if ([profile.documentID isEqualToString:canonical]) {
+            listen([@"legacy:" stringByAppendingString:profile.documentID],
+                   [[[base queryWhereField:@"providerProfileID" isEqualTo:NSNull.null]
+                       queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit]);
+        }
     }
     if (self.children.count == 0 && self.handler) self.handler(@[], nil, self.authorityFromCache);
 }
@@ -536,10 +538,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                                      completion:(void (^)(BOOL success, NSString *message, NSError *error))completion {
     NSString *requestUID = PPFulfillmentTrimmedString([PPProSessionCoordinator.shared activeUID]);
     NSString *resolvedNote = PPFulfillmentTrimmedString(note);
-    UserModel *user = UsrMgr.currentUser ?: AppMgr.currentUser;
-    BOOL isOfficialPlatformOwner = [requestUID isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                                   [user.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                                   [user.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
+    BOOL isOfficialPlatformOwner = [PPFulfillmentManager canObserveOfficialOrdersForUID:requestUID];
     if (!isOfficialPlatformOwner) {
         NSError *error = PPFulfillmentManagerError(403, kLang(@"DeliveryStateChangedReload"));
         if (completion) completion(NO, error.localizedDescription, error);
@@ -615,17 +614,22 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     }];
 }
 
-+ (BOOL)isOfficialPlatformFulfillment:(PPFulfillmentModel *)fulfillment forUID:(NSString *)uid {
-    if (![PPFulfillmentTrimmedString(fulfillment.ownerType).lowercaseString isEqualToString:@"platform"]) {
-        return NO;
-    }
-    NSString *accountUID = PPFulfillmentTrimmedString(uid);
-    if ([accountUID isEqualToString:PPFulfillmentOfficialOwnerUID]) {
-        return YES;
-    }
++ (BOOL)canObserveOfficialOrdersForUID:(NSString *)uid {
+    if (!uid.length || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return NO;
+    if ([uid isEqualToString:PPFulfillmentOfficialOwnerUID]) return YES;
+    PPStaffDoc *staff = [PPStaffAuth shared].cachedCurrentStaff;
+    if ([staff.uid isEqualToString:uid] && staff.isActive && [staff hasPermission:kStaffPermPaymentsManage]) return YES;
     UserModel *user = UsrMgr.currentUser ?: AppMgr.currentUser;
-    return [user.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-           [user.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
+    // UI hint only. Firestore authorizes each read and Infra checks the
+    // payments.manage grant and scope again on every staff transition.
+    return [user.uid isEqualToString:uid] && [user.accountType isEqualToString:@"staff"] &&
+           (user.isOwner || user.isAdmin || user.isSuperAdmin || [user hasPermissionNamed:@"payments.manage"]);
+}
+
++ (BOOL)isOfficialPlatformFulfillment:(PPFulfillmentModel *)fulfillment forUID:(NSString *)uid {
+    return [fulfillment.ownerType isEqualToString:@"platform"] &&
+           [fulfillment.ownerID isEqualToString:PPFulfillmentOfficialOwnerUID] &&
+           [self canObserveOfficialOrdersForUID:uid];
 }
 
 - (void)pp_performTransitionWithCallable:(NSString *)callableName

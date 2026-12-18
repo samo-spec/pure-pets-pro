@@ -3273,7 +3273,7 @@ private struct PPProCommandCenterView: View {
     }
 
     private var pulseDockButton: some View {
-        dockButton(title: localized("PulseCommand_Dock_Pulse"), symbol: "waveform.path.ecg", active: true) {
+        dockButton(title: localized("PulseCommand_Dock_Pulse"), symbol: "pawprint.fill", active: true) {
             withAnimation(reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.86)) {
                 store.selectedCapabilityID = "all"
             }
@@ -5806,7 +5806,7 @@ enum PPProDockTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .pulse: return "waveform.path.ecg"
+        case .pulse: return "pawprint.fill"
         case .menuMap: return "square.grid.2x2.fill"
         case .work: return "bolt.fill"
         case .notifications: return "bell.fill"

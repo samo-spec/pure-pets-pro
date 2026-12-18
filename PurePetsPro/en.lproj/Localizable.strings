@@ -4709,6 +4709,25 @@
 "ProFulfillment_ManifestUnavailable" = "Unavailable";
 "ProFulfillment_ManifestQuantity" = "Quantity";
 "ProFulfillment_ManifestUnitPrice" = "Unit price";
+"ProFulfillment_ManifestLineTotal" = "Line total";
+"ProFulfillment_ItemCountSingle" = "1 item";
+"ProFulfillment_TotalUnitsCount" = "%@ units";
+"ProFulfillment_ItemsShowAll" = "Show all items (%ld)";
+"ProFulfillment_ItemsShowLess" = "Show fewer items";
+"ProFulfillment_ItemLotFormat" = "Lot %@";
+"ProFulfillment_ItemTrackedUnit" = "Tracked unit";
+"ProFulfillment_SummaryAndContext" = "Order amounts & context";
+"ProFulfillment_CopyOrderIDHint" = "Tap to copy the order ID";
+"ProFulfillment_CopiedOrderID" = "Order ID copied";
+"ProFulfillment_SlideAccept" = "Slide to accept";
+"ProFulfillment_SlideStartPreparing" = "Slide to start preparing";
+"ProFulfillment_SlideMarkReady" = "Slide to mark ready";
+"ProFulfillment_SlideRequestDelivery" = "Slide to request delivery";
+"ProFulfillment_SlideConfirmHandover" = "Slide to confirm handover";
+"ProFulfillment_SlideActionFormat" = "Slide to %@";
+"ProFulfillment_SlideRelease" = "Release to confirm";
+"ProFulfillment_SlideConfirming" = "Confirming…";
+"ProFulfillment_SlideA11yHint" = "Slide or double-tap to confirm this order step.";
 
 /* Partner subscription terms — Infra contract version 1. */
 "PartnerSub_UnmanagedHint" = "Subscription term not set";

@@ -4738,6 +4738,25 @@
 "ProFulfillment_ManifestUnavailable" = "غير متاح";
 "ProFulfillment_ManifestQuantity" = "الكمية";
 "ProFulfillment_ManifestUnitPrice" = "سعر الوحدة";
+"ProFulfillment_ManifestLineTotal" = "الإجمالي";
+"ProFulfillment_ItemCountSingle" = "عنصر واحد";
+"ProFulfillment_TotalUnitsCount" = "%@ قطعة";
+"ProFulfillment_ItemsShowAll" = "عرض كل العناصر (%ld)";
+"ProFulfillment_ItemsShowLess" = "إظهار عناصر أقل";
+"ProFulfillment_ItemLotFormat" = "دفعة %@";
+"ProFulfillment_ItemTrackedUnit" = "تتبع فردي";
+"ProFulfillment_SummaryAndContext" = "مبالغ الطلب وسياقه";
+"ProFulfillment_CopyOrderIDHint" = "انقر لنسخ رقم الطلب";
+"ProFulfillment_CopiedOrderID" = "تم نسخ رقم الطلب";
+"ProFulfillment_SlideAccept" = "اسحب للقبول";
+"ProFulfillment_SlideStartPreparing" = "اسحب لبدء التحضير";
+"ProFulfillment_SlideMarkReady" = "اسحب لتأكيد الجاهزية";
+"ProFulfillment_SlideRequestDelivery" = "اسحب لطلب التوصيل";
+"ProFulfillment_SlideConfirmHandover" = "اسحب لتأكيد التسليم";
+"ProFulfillment_SlideActionFormat" = "اسحب: %@";
+"ProFulfillment_SlideRelease" = "أفلت للتأكيد";
+"ProFulfillment_SlideConfirming" = "جارٍ التأكيد…";
+"ProFulfillment_SlideA11yHint" = "اسحب أو انقر مرتين لتأكيد هذه الخطوة للطلب.";
 
 /* Partner subscription terms — Infra contract version 1. */
 "PartnerSub_UnmanagedHint" = "لم تُحدّد مدة الاشتراك";

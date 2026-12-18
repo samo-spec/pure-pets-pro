@@ -10,14 +10,14 @@ assert.match(s, /private final class PPProCustomDockView: UIView/);
 assert.match(s, /private final class PPProDockItemControl: UIControl/);
 
 for (const [lane, symbol] of [
-  ['pulse', 'waveform.path.ecg'],
+  ['pulse', 'pawprint'],
   ['menu', 'square.grid.2x2'],
   ['inbox', 'bell'],
   ['more', 'ellipsis.circle'],
 ]) {
   assert.ok(s.includes('case .' + lane + ': return "' + symbol + '"'));
 }
-for (const symbol of ['square.grid.2x2.fill', 'bell.fill', 'ellipsis.circle.fill']) {
+for (const symbol of ['pawprint.fill', 'square.grid.2x2.fill', 'bell.fill', 'ellipsis.circle.fill']) {
   assert.ok(s.includes('return "' + symbol + '"'));
 }
 
@@ -70,7 +70,7 @@ for (const source of [
   'selectionPlate.layer.borderWidth = highContrast ? 1.5 : 0',
   'Styling.fontBold(13)',
   'Styling.fontMedium(13)',
-  'UIFontMetrics(forTextStyle: .caption)',
+  'UIFontMetrics(forTextStyle: .caption1)',
   'iconPlate.widthAnchor.constraint(equalToConstant: 25)',
   'iconView.widthAnchor.constraint(equalToConstant: 20)',
   'contentStack.spacing = 3',
@@ -102,5 +102,26 @@ for (const source of [
 
 assert.doesNotMatch(s, /shadowShell|layer\.shadowOpacity = 0\.16|surfaceWidth = min\(620/);
 assert.doesNotMatch(s, /UIGraphicsImageRenderer/);
+
+// Fulfillment Detail coordinated fade + slide bottom dock hide/show contract.
+for (const source of [
+  'animateCustomDockHiddenForPushOfController:animated:alongsideTransitionCoordinator:',
+  'animateCustomDockVisibleForPopOfController:animated:alongsideTransitionCoordinator:',
+  'finishCustomDockTransitionForController:',
+  'CGAffineTransform(translationX: 0, y: slideDistance)',
+  'coordinator.animate(',
+  'context.isCancelled'
+]) assert.ok(s.includes(source), 'Missing custom dock fade+slide contract: ' + source);
+
+const detailPath = path.resolve(__dirname, '../PurePetsPro/FulfillmentSection/PPFulfillmentDetailViewController.m');
+const detailSource = fs.readFileSync(detailPath, 'utf8');
+for (const source of [
+  'self.hidesBottomBarWhenPushed = YES;',
+  'animateCustomDockHiddenForPushOfController:self',
+  'animateCustomDockVisibleForPopOfController:self',
+  'finishCustomDockTransitionForController:self',
+  'self.isMovingToParentViewController',
+  'self.isMovingFromParentViewController'
+]) assert.ok(detailSource.includes(source), 'Missing Fulfillment Detail dock hook: ' + source);
 
 console.log('PASS Admin V6 visual-pattern parity contract, Pro navigation, badges, safe areas, RTL, accessibility and motion (source only)');

@@ -6,6 +6,7 @@
 @property (nonatomic, strong) UILabel *referenceLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UILabel *itemsLabel;
+@property (nonatomic, strong) UIView *nextStepSeparator;
 @property (nonatomic, strong) UILabel *nextLabel;
 @property (nonatomic, strong) UILabel *moneyLabel;
 @property (nonatomic, strong) UILabel *dateLabel;
@@ -14,7 +15,7 @@
 @implementation PPFulfillmentCell
 
 + (NSString *)reuseIdentifier { return @"PPFulfillmentCell"; }
-+ (CGFloat)preferredHeight { return 180.0; } // Estimate only; rows grow with content.
++ (CGFloat)preferredHeight { return 192.0; } // Estimate only; rows grow with content.
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
@@ -40,14 +41,27 @@
         _referenceLabel = [self labelWithFont:[Styling fontBold:21] color:[UIColor ppTextPrimary]];
         _statusLabel = [self labelWithFont:[Styling fontBold:15] color:[UIColor ppTextSecondary]];
         _itemsLabel = [self labelWithFont:[Styling fontRegular:15] color:[UIColor ppTextSecondary]];
+        _nextStepSeparator = [[UIView alloc] init];
+        _nextStepSeparator.backgroundColor = [UIColor ppSeparator];
+        _nextStepSeparator.isAccessibilityElement = NO;
+        _nextStepSeparator.accessibilityElementsHidden = YES;
+        _nextStepSeparator.translatesAutoresizingMaskIntoConstraints = NO;
         _nextLabel = [self labelWithFont:[Styling fontBold:17] color:[UIColor ppPrimary]];
         _moneyLabel = [self labelWithFont:[Styling fontMedium:14] color:[UIColor ppTextPrimary]];
         _dateLabel = [self labelWithFont:[Styling fontRegular:13] color:[UIColor ppTextSecondary]];
-        for (UILabel *label in @[_referenceLabel, _statusLabel, _itemsLabel, _nextLabel, _moneyLabel, _dateLabel]) {
+        for (UILabel *label in @[_referenceLabel, _statusLabel, _itemsLabel]) {
             label.isAccessibilityElement = NO;
             [content addArrangedSubview:label];
         }
-        [content setCustomSpacing:14.0 afterView:_itemsLabel];
+        [content addArrangedSubview:_nextStepSeparator];
+        for (UILabel *label in @[_nextLabel, _moneyLabel, _dateLabel]) {
+            label.isAccessibilityElement = NO;
+            [content addArrangedSubview:label];
+        }
+        [content setCustomSpacing:12.0 afterView:_itemsLabel];
+        [content setCustomSpacing:12.0 afterView:_nextStepSeparator];
+        NSLayoutConstraint *separatorHeight = [_nextStepSeparator.heightAnchor constraintEqualToConstant:1.0];
+        separatorHeight.priority = 999.0;
         [NSLayoutConstraint activateConstraints:@[
             [_surface.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [_surface.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
@@ -57,6 +71,7 @@
             [content.trailingAnchor constraintEqualToAnchor:_surface.trailingAnchor constant:-18],
             [content.topAnchor constraintEqualToAnchor:_surface.topAnchor constant:18],
             [content.bottomAnchor constraintEqualToAnchor:_surface.bottomAnchor constant:-18],
+            separatorHeight,
         ]];
         [self updateBorder];
     }
@@ -91,6 +106,9 @@
         ? [NSString stringWithFormat:kLang(@"ProFulfillment_NextAction"), model.nextActionForStatus]
         : model.waitingDescription;
     self.nextLabel.textColor = model.requiresProviderAction ? [UIColor ppPrimary] : [UIColor ppTextSecondary];
+    BOOL hasNextStep = self.nextLabel.text.length > 0;
+    self.nextLabel.hidden = !hasNextStep;
+    self.nextStepSeparator.hidden = !hasNextStep;
     NSNumberFormatter *money = [[NSNumberFormatter alloc] init];
     money.locale = [NSLocale localeWithLocaleIdentifier:[Language isRTL] ? @"ar_QA" : @"en_QA"];
     money.numberStyle = NSNumberFormatterCurrencyStyle;
@@ -114,6 +132,8 @@
     [super prepareForReuse];
     self.accessibilityLabel = nil;
     self.accessibilityIdentifier = nil;
+    self.nextLabel.hidden = NO;
+    self.nextStepSeparator.hidden = NO;
     self.surface.backgroundColor = [UIColor ppSurface];
 }
 

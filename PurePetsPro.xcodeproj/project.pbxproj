@@ -44,6 +44,9 @@
 		F20B38662E61FF1F007465EE /* SplashViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F20B38632E61FE8F007465EE /* SplashViewController.m */; };
 		F20B38922E60DEC2007465EE /* PPProPriorityNotificationCard.m in Sources */ = {isa = PBXBuildFile; fileRef = F20B38912E60DEB7007465EE /* PPProPriorityNotificationCard.m */; };
 		F20B38952E60DEC2007465EE /* PPProPriorityFulfillmentCard.m in Sources */ = {isa = PBXBuildFile; fileRef = F20B38942E60DEB7007465EE /* PPProPriorityFulfillmentCard.m */; };
+		F20B38972E60DEC2007465EE /* PPProSlideActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20B38962E60DEAD007465EE /* PPProSlideActionButton.swift */; };
+		B91E000430C8000100B91E04 /* PPMenuHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = B91E000230C8000100B91E02 /* PPMenuHelper.m */; };
+		B91E000530C8000100B91E05 /* PPMenuHelperSwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91E000330C8000100B91E03 /* PPMenuHelperSwiftUI.swift */; };
 		F21799B42E6D63F100AB5017 /* PPNavigationController.m in Sources */ = {isa = PBXBuildFile; fileRef = F21799B32E6D63F100AB5017 /* PPNavigationController.m */; };
 		F21799B72E6D85B300AB5017 /* PPCellWithButtons.m in Sources */ = {isa = PBXBuildFile; fileRef = F21799B62E6D859A00AB5017 /* PPCellWithButtons.m */; };
 		F22482452E57C8980018025A /* AdminCell.m in Sources */ = {isa = PBXBuildFile; fileRef = F22482442E57C8890018025A /* AdminCell.m */; };
@@ -397,6 +400,10 @@
 		F20B38912E60DEB7007465EE /* PPProPriorityNotificationCard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPProPriorityNotificationCard.m; sourceTree = "<group>"; };
 		F20B38932E60DEAD007465EE /* PPProPriorityFulfillmentCard.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPProPriorityFulfillmentCard.h; sourceTree = "<group>"; };
 		F20B38942E60DEB7007465EE /* PPProPriorityFulfillmentCard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPProPriorityFulfillmentCard.m; sourceTree = "<group>"; };
+		F20B38962E60DEAD007465EE /* PPProSlideActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProSlideActionButton.swift; sourceTree = "<group>"; };
+		B91E000130C8000100B91E01 /* PPMenuHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPMenuHelper.h; sourceTree = "<group>"; };
+		B91E000230C8000100B91E02 /* PPMenuHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPMenuHelper.m; sourceTree = "<group>"; };
+		B91E000330C8000100B91E03 /* PPMenuHelperSwiftUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMenuHelperSwiftUI.swift; sourceTree = "<group>"; };
 		F21799B22E6D639300AB5017 /* PPNavigationController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPNavigationController.h; sourceTree = "<group>"; };
 		F21799B32E6D63F100AB5017 /* PPNavigationController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPNavigationController.m; sourceTree = "<group>"; };
 		F21799B52E6D855700AB5017 /* PPCellWithButtons.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPCellWithButtons.h; sourceTree = "<group>"; };
@@ -1662,6 +1669,7 @@
 				F20B38912E60DEB7007465EE /* PPProPriorityNotificationCard.m */,
 				F20B38932E60DEAD007465EE /* PPProPriorityFulfillmentCard.h */,
 				F20B38942E60DEB7007465EE /* PPProPriorityFulfillmentCard.m */,
+				F20B38962E60DEAD007465EE /* PPProSlideActionButton.swift */,
 				F2B198452E6049F50023ABAF /* PPSubtitleSwitchCell.h */,
 				F2B198462E6049FE0023ABAF /* PPSubtitleSwitchCell.m */,
 				F266CCB22E6002EB00AB5935 /* PPTextFieldCell.h */,
@@ -1684,6 +1692,9 @@
 				F2A91B162FA94D7E00A6D2C0 /* PPProviderCompaniesBottomSearchBar.m */,
 				F2D543002E5AD21E004F6B9F /* PPButtonHelper.h */,
 				F2D543012E5AD22A004F6B9F /* PPButtonHelper.m */,
+				B91E000130C8000100B91E01 /* PPMenuHelper.h */,
+				B91E000230C8000100B91E02 /* PPMenuHelper.m */,
+				B91E000330C8000100B91E03 /* PPMenuHelperSwiftUI.swift */,
 				F2D542FA2E5ABB58004F6B9F /* PPOptionCell.h */,
 				F2D542FB2E5ABB5D004F6B9F /* PPOptionCell.m */,
 				F2D542F72E5AABC2004F6B9F /* PPSelectOptionViewController.h */,
@@ -2096,6 +2107,7 @@
 				F20B38612E60DEC2007465EE /* PPQuickActionsView.m in Sources */,
 				F20B38922E60DEC2007465EE /* PPProPriorityNotificationCard.m in Sources */,
 				F20B38952E60DEC2007465EE /* PPProPriorityFulfillmentCard.m in Sources */,
+				F20B38972E60DEC2007465EE /* PPProSlideActionButton.swift in Sources */,
 				F28AE1352E569026007279F5 /* AdminLoginViewController.m in Sources */,
 				F3A101012F9A0C1000C0D001 /* PPProLoginSurfaceController.swift in Sources */,
 				F28AE1512E56AFEE007279F5 /* AdminDashboardViewController.m in Sources */,
@@ -2285,6 +2297,8 @@
 				F266EA352E5B2C220072C2C2 /* NotificationModel.m in Sources */,
 				F266009D2FF15A4D005B4BD4 /* StateModel.m in Sources */,
 				F2D543022E5AD22A004F6B9F /* PPButtonHelper.m in Sources */,
+				B91E000430C8000100B91E04 /* PPMenuHelper.m in Sources */,
+				B91E000530C8000100B91E05 /* PPMenuHelperSwiftUI.swift in Sources */,
 				F2A3463A2E580F3200C6713D /* RoleOptionsViewController.m in Sources */,
 				F28AE14B2E56A0B1007279F5 /* UserModel.m in Sources */,
 				F2D542E92E5A44A0004F6B9F /* PPFunc.m in Sources */,

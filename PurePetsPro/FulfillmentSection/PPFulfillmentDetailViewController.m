@@ -5,6 +5,9 @@
 #import "PPFulfillmentManager.h"
 #import "PPFulfillmentPickupStoreViewController.h"
 #import "PPFirebaseCompat.h"
+#import "UIImageView+WebCache.h"
+#import "PPToast.h"
+#import "PurePetsPro-Swift.h"
 #import <math.h>
 #import <CoreFoundation/CoreFoundation.h>
 
@@ -282,7 +285,12 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, strong) PPFulfillmentJourneyView *journeyView;
 @property (nonatomic, copy) NSString *lastPresentedJourneyStatus;
 @property (nonatomic, assign) BOOL phasesExpanded;
+@property (nonatomic, assign) BOOL itemsExpanded;
 @property (nonatomic, assign) BOOL mayDisplayDossier;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *catalogItemMetaCache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *catalogItemFetchingIDs;
+@property (nonatomic, strong) PPProSlideActionDockView *slideActionDock;
+@property (nonatomic, strong) CAGradientLayer *actionBarFadeLayer;
 @property (nonatomic, copy) NSArray<NSDictionary *> *currentEvents;
 @property (nonatomic, assign) BOOL eventsLoaded;
 @property (nonatomic, assign) BOOL eventsFromCache;
@@ -301,6 +309,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, assign) BOOL reviewRequiresNote;
 @property (nonatomic, strong) FIRAuthStateDidChangeListenerHandle authListener;
 @property (nonatomic, strong) FIRAuth *authListenerOwner;
+@property (nonatomic, weak) PPProRootTabBarController *pp_rootTabBarController;
 - (void)observeFulfillment;
 - (void)refreshActionBarFromLiveFulfillment;
 - (void)removeActionBar;
@@ -316,6 +325,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 - (instancetype)initWithModel:(PPFulfillmentModel *)model {
     if (self = [super init]) {
         _model = model;
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }
@@ -325,6 +335,8 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     self.view.backgroundColor = [UIColor ppBackground];
     self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     self.currentEvents = @[];
+    self.catalogItemMetaCache = [NSMutableDictionary dictionary];
+    self.catalogItemFetchingIDs = [NSMutableSet set];
     self.mayDisplayDossier = [self isOwnedModel:self.model uid:[PPProSessionCoordinator.shared activeUID] ?: @""];
     self.liveMessage = kLang(@"ProFulfillment_CheckingOrder");
     [self buildScrollView];
@@ -348,6 +360,8 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
             self.hasLiveFulfillmentState = NO;
             self.mayDisplayDossier = NO;
             self.operationMessage = nil;
+            [self.catalogItemMetaCache removeAllObjects];
+            [self.catalogItemFetchingIDs removeAllObjects];
             [self clearPendingIntent];
             [self.fulfillmentListener remove];
             [self.eventsListener remove];
@@ -365,9 +379,30 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     }
 }
 
+- (PPProRootTabBarController *)pp_resolveRootTabBarController {
+    if ([self.tabBarController isKindOfClass:[PPProRootTabBarController class]]) {
+        return (PPProRootTabBarController *)self.tabBarController;
+    }
+    if ([self.navigationController.tabBarController isKindOfClass:[PPProRootTabBarController class]]) {
+        return (PPProRootTabBarController *)self.navigationController.tabBarController;
+    }
+    UIViewController *root = self.view.window.rootViewController;
+    if ([root isKindOfClass:[PPProRootTabBarController class]]) {
+        return (PPProRootTabBarController *)root;
+    }
+    return self.pp_rootTabBarController;
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto button:nil title:kLang(@"Fulfillment_DetailTitle") showBack:YES];
+    if (self.isMovingToParentViewController) {
+        PPProRootTabBarController *rootTabBar = [self pp_resolveRootTabBarController];
+        self.pp_rootTabBarController = rootTabBar;
+        [rootTabBar animateCustomDockHiddenForPushOfController:self
+                                                      animated:animated
+                                alongsideTransitionCoordinator:self.transitionCoordinator];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -375,13 +410,32 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     [self animateJourneyIfNeeded];
 }
 
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (self.isMovingFromParentViewController) {
+        PPProRootTabBarController *rootTabBar = [self pp_resolveRootTabBarController];
+        [rootTabBar animateCustomDockVisibleForPopOfController:self
+                                                      animated:animated
+                                alongsideTransitionCoordinator:self.transitionCoordinator];
+    }
+}
+
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     [self.journeyView stopAnimations];
+    if (!self.navigationController) {
+        [self.pp_rootTabBarController finishCustomDockTransitionForController:self];
+    }
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    if (self.actionBarFadeLayer && self.actionBar) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.actionBarFadeLayer.frame = self.actionBar.bounds;
+        [CATransaction commit];
+    }
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -400,9 +454,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     }
     if (!self.mayDisplayDossier) { [self refreshActionBarFromLiveFulfillment]; return; }
     [self buildHeroSection];
-    [self buildMoneySection];
-    [self buildMetaSection];
-    [self buildItemsSection];
+    [self buildUnifiedFinancialAndContextSection];
     [self buildEventsSection];
     [self renderEvents:self.currentEvents ?: @[]];
     [self refreshActionBarFromLiveFulfillment];
@@ -448,29 +500,69 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     UIView *surface = [self sectionSurface];
     UIStackView *content = [self verticalStackWithSpacing:16];
     [surface addSubview:content];
+
+    BOOL accessibleSize = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+
+    // 1. Top Order Identity & Live Status Header
+    UIStackView *headerRow = [[UIStackView alloc] init];
+    headerRow.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    headerRow.spacing = 10;
+    headerRow.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    headerRow.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+
+    UIStackView *titleStack = [self verticalStackWithSpacing:3];
     UILabel *reference = [self labelWithFont:[Styling fontBold:20] color:[UIColor ppTextPrimary] lines:0];
     reference.text = [self primaryOrderTitle];
     reference.accessibilityTraits = UIAccessibilityTraitHeader;
-    [content addArrangedSubview:reference];
-    UIStackView *statusLine = [[UIStackView alloc] init];
-    statusLine.axis = UILayoutConstraintAxisHorizontal;
-    statusLine.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    [titleStack addArrangedSubview:reference];
+
+    NSString *manifestSummary = [self manifestSummarySubtitle];
+    if (manifestSummary.length > 0) {
+        UILabel *summaryLabel = [self labelWithFont:[Styling fontMedium:13] color:[UIColor ppTextSecondary] lines:0];
+        summaryLabel.text = manifestSummary;
+        [titleStack addArrangedSubview:summaryLabel];
+    }
+    [headerRow addArrangedSubview:titleStack];
+
     UIStackView *statusCapsule = [[UIStackView alloc] init];
+    statusCapsule.axis = UILayoutConstraintAxisHorizontal;
+    statusCapsule.alignment = UIStackViewAlignmentCenter;
+    statusCapsule.spacing = 6;
     statusCapsule.layoutMargins = UIEdgeInsetsMake(7, 12, 7, 12);
     statusCapsule.layoutMarginsRelativeArrangement = YES;
-    statusCapsule.backgroundColor = [self.model.statusColor colorWithAlphaComponent:0.10];
+    statusCapsule.backgroundColor = [self.model.statusColor colorWithAlphaComponent:0.12];
     statusCapsule.layer.cornerRadius = 12;
+    statusCapsule.layer.cornerCurve = kCACornerCurveContinuous;
+    statusCapsule.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     [statusCapsule setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UILabel *status = [self labelWithFont:[Styling fontBold:15] color:[UIColor ppTextPrimary] lines:0];
+    [statusCapsule setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIView *statusDot = [[UIView alloc] init];
+    statusDot.backgroundColor = self.model.statusColor;
+    statusDot.layer.cornerRadius = 4;
+    statusDot.translatesAutoresizingMaskIntoConstraints = NO;
+    [statusDot.widthAnchor constraintEqualToConstant:8].active = YES;
+    [statusDot.heightAnchor constraintEqualToConstant:8].active = YES;
+    statusDot.isAccessibilityElement = NO;
+    [statusCapsule addArrangedSubview:statusDot];
+
+    UILabel *status = [self labelWithFont:[Styling fontBold:14] color:[UIColor ppTextPrimary] lines:0];
     status.text = self.model.statusDisplayName;
     status.accessibilityIdentifier = @"fulfillment.exactStatus";
+    [status setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [statusCapsule addArrangedSubview:status];
-    [statusLine addArrangedSubview:statusCapsule];
-    [statusLine addArrangedSubview:[[UIView alloc] init]];
-    [content addArrangedSubview:statusLine];
+    [headerRow addArrangedSubview:statusCapsule];
+    [content addArrangedSubview:headerRow];
+
+    // 2. Merged & Redesigned Order Items Manifest inside First Section
+    [content addArrangedSubview:[self hairlineDivider]];
+    [content addArrangedSubview:[self buildEmbeddedItemsManifest]];
+
+    // 3. Fulfillment Journey Rail inside First Section
+    [content addArrangedSubview:[self hairlineDivider]];
     NSInteger current = self.model.lifecycleStageIndex;
     if (current == NSNotFound) {
-        UILabel *exception = [self labelWithFont:[Styling fontMedium:16] color:[UIColor ppTextSecondary] lines:0];
+        UILabel *exception = [self labelWithFont:[Styling fontMedium:15] color:[UIColor ppTextSecondary] lines:0];
         exception.text = kLang(self.model.isTerminal ? @"ProFulfillment_JourneyExceptionHint" : @"ProFulfillment_UnknownState");
         [content addArrangedSubview:exception];
     } else {
@@ -488,6 +580,114 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     }
     [self pinContent:content toSurface:surface];
     [self.stack addArrangedSubview:surface];
+}
+
+- (UIView *)buildEmbeddedItemsManifest {
+    UIStackView *manifest = [self verticalStackWithSpacing:14];
+    UIStackView *heading = [[UIStackView alloc] init];
+    heading.axis = UILayoutConstraintAxisHorizontal;
+    heading.alignment = UIStackViewAlignmentCenter;
+    heading.spacing = 10;
+    heading.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+
+    UILabel *title = [self sectionTitle:kLang(@"ProFulfillment_ManifestTitle")];
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
+    [heading addArrangedSubview:title];
+
+    UIStackView *countPill = [[UIStackView alloc] init];
+    countPill.layoutMargins = UIEdgeInsetsMake(4, 10, 4, 10);
+    countPill.layoutMarginsRelativeArrangement = YES;
+    countPill.backgroundColor = [UIColor ppSecondarySurface];
+    countPill.layer.cornerRadius = 10;
+    countPill.layer.cornerCurve = kCACornerCurveContinuous;
+    [countPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *count = [self labelWithFont:[Styling fontBold:13] color:[UIColor ppTextSecondary] lines:0];
+    count.text = [[self manifestNumberFormatter] stringFromNumber:@(self.model.items.count)];
+    count.accessibilityLabel = [NSString localizedStringWithFormat:kLang(@"ProFulfillment_ManifestCount"), (long)self.model.items.count];
+    [countPill addArrangedSubview:count];
+    [heading addArrangedSubview:countPill];
+    [manifest addArrangedSubview:heading];
+
+    if (self.model.items.count == 0) {
+        UIView *emptyBox = [[UIView alloc] init];
+        emptyBox.backgroundColor = [UIColor ppSecondarySurface];
+        emptyBox.layer.cornerRadius = 14;
+        emptyBox.layer.cornerCurve = kCACornerCurveContinuous;
+        UIStackView *emptyRow = [[UIStackView alloc] init];
+        emptyRow.axis = UILayoutConstraintAxisHorizontal;
+        emptyRow.alignment = UIStackViewAlignmentCenter;
+        emptyRow.spacing = 10;
+        emptyRow.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+        emptyRow.translatesAutoresizingMaskIntoConstraints = NO;
+        UIImageView *emptyIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bag.badge.minus"]];
+        emptyIcon.tintColor = [UIColor ppTextSecondary];
+        emptyIcon.contentMode = UIViewContentModeScaleAspectFit;
+        [emptyIcon.widthAnchor constraintEqualToConstant:20].active = YES;
+        [emptyIcon.heightAnchor constraintEqualToConstant:20].active = YES;
+        emptyIcon.isAccessibilityElement = NO;
+        UILabel *empty = [self labelWithFont:[Styling fontRegular:14] color:[UIColor ppTextSecondary] lines:0];
+        empty.text = kLang(@"Fulfillment_NoItems");
+        [emptyRow addArrangedSubview:emptyIcon];
+        [emptyRow addArrangedSubview:empty];
+        [emptyBox addSubview:emptyRow];
+        [NSLayoutConstraint activateConstraints:@[
+            [emptyRow.leadingAnchor constraintEqualToAnchor:emptyBox.leadingAnchor constant:12],
+            [emptyRow.trailingAnchor constraintEqualToAnchor:emptyBox.trailingAnchor constant:-12],
+            [emptyRow.topAnchor constraintEqualToAnchor:emptyBox.topAnchor constant:12],
+            [emptyRow.bottomAnchor constraintEqualToAnchor:emptyBox.bottomAnchor constant:-12],
+        ]];
+        [manifest addArrangedSubview:emptyBox];
+    } else {
+        NSInteger maxCollapsed = 3;
+        NSInteger visibleCount = (self.itemsExpanded || (NSInteger)self.model.items.count <= maxCollapsed)
+            ? (NSInteger)self.model.items.count
+            : maxCollapsed;
+        for (NSInteger i = 0; i < visibleCount; i++) {
+            if (i > 0) {
+                [manifest addArrangedSubview:[self hairlineDivider]];
+            }
+            [manifest addArrangedSubview:[self itemRow:PPSafeDict(self.model.items[i]) index:i]];
+        }
+        if ((NSInteger)self.model.items.count > maxCollapsed) {
+            NSString *toggleTitle = self.itemsExpanded
+                ? kLang(@"ProFulfillment_ItemsShowLess")
+                : [NSString localizedStringWithFormat:kLang(@"ProFulfillment_ItemsShowAll"), (long)self.model.items.count];
+            UIButton *toggleButton = [self recoveryButton:toggleTitle selector:@selector(toggleItemsExpanded:)];
+            toggleButton.titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[Styling fontBold:14]];
+            [toggleButton setTitleColor:[UIColor ppPrimary] forState:UIControlStateNormal];
+            toggleButton.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.08];
+            toggleButton.accessibilityIdentifier = @"fulfillment.itemsDisclosure";
+            [manifest addArrangedSubview:toggleButton];
+        }
+    }
+    return manifest;
+}
+
+- (void)toggleItemsExpanded:(UIButton *)sender {
+    self.itemsExpanded = !self.itemsExpanded;
+    [self renderDossier];
+}
+
+- (NSString *)manifestSummarySubtitle {
+    NSInteger lineCount = (NSInteger)self.model.items.count;
+    if (lineCount <= 0) return @"";
+    double totalUnits = 0;
+    BOOL hasAllQuantities = YES;
+    for (id raw in self.model.items) {
+        NSDictionary *item = PPSafeDict(raw);
+        NSNumber *q = [self manifestNumber:item[@"quantity"]];
+        if (q.doubleValue <= 0) q = [self manifestNumber:item[@"qty"]];
+        if (q.doubleValue > 0) totalUnits += q.doubleValue;
+        else hasAllQuantities = NO;
+    }
+    NSString *linesText = (lineCount == 1)
+        ? kLang(@"ProFulfillment_ItemCountSingle")
+        : [NSString localizedStringWithFormat:kLang(@"ProFulfillment_ItemCount"), (long)lineCount];
+    if (hasAllQuantities && totalUnits > 0 && fabs(totalUnits - (double)lineCount) > 0.001) {
+        NSString *unitsText = [NSString localizedStringWithFormat:kLang(@"ProFulfillment_TotalUnitsCount"), [[self manifestNumberFormatter] stringFromNumber:@(totalUnits)]];
+        return [NSString stringWithFormat:@"%@ · %@", linesText, unitsText];
+    }
+    return linesText;
 }
 
 - (void)togglePhases:(UIButton *)sender {
@@ -510,80 +710,272 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 - (void)stopJourneyMotion:(NSNotification *)notification { [self.journeyView stopAnimations]; }
 - (void)resumeJourneyMotion:(NSNotification *)notification { [self animateJourneyIfNeeded]; }
 
-- (void)buildMoneySection {
+- (void)buildUnifiedFinancialAndContextSection {
     UIView *surface = [self sectionSurface];
     UIStackView *content = [self verticalStackWithSpacing:14];
     [surface addSubview:content];
-    [content addArrangedSubview:[self sectionTitle:kLang(@"ProFulfillment_OrderMoney")]];
-    if (self.model.hasMoneyProjection) {
-        [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_ProviderNet") value:[self moneyString:self.model.providerNet]]];
-        [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_Subtotal") value:[self moneyString:self.model.subtotal]]];
-        [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_PlatformCommission") value:[self moneyString:self.model.platformCommission]]];
+
+    BOOL accessibleSize = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+
+    // Header Row: Unified Amounts & Context Title + Currency Pill
+    UIStackView *heading = [[UIStackView alloc] init];
+    heading.axis = UILayoutConstraintAxisHorizontal;
+    heading.alignment = UIStackViewAlignmentCenter;
+    heading.spacing = 10;
+    heading.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    UILabel *sectionHeading = [self sectionTitle:kLang(@"ProFulfillment_SummaryAndContext")];
+    sectionHeading.accessibilityTraits = UIAccessibilityTraitHeader;
+    [heading addArrangedSubview:sectionHeading];
+    if (self.model.currency.length > 0) {
+        UIStackView *currencyPill = [[UIStackView alloc] init];
+        currencyPill.layoutMargins = UIEdgeInsetsMake(4, 10, 4, 10);
+        currencyPill.layoutMarginsRelativeArrangement = YES;
+        currencyPill.backgroundColor = [UIColor ppSecondarySurface];
+        currencyPill.layer.cornerRadius = 10;
+        currencyPill.layer.cornerCurve = kCACornerCurveContinuous;
+        [currencyPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        UILabel *curLabel = [self labelWithFont:[Styling fontBold:12] color:[UIColor ppTextSecondary] lines:1];
+        curLabel.text = self.model.currency;
+        curLabel.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        [currencyPill addArrangedSubview:curLabel];
+        [heading addArrangedSubview:currencyPill];
     }
-    // The order-level charge is independent of the provider payout projection.
-    // Show it even when provider money is unavailable; never add it to net.
-    NSString *deliveryFeeText = self.model.recordedOrderDeliveryFee
-        ? [self moneyString:self.model.recordedOrderDeliveryFee.doubleValue]
-        : kLang(@"ProFulfillment_RecordedFeeUnavailable");
-    [content addArrangedSubview:[self detailRowWithTitle:kLang(@"ProFulfillment_OrderDeliveryFee") value:deliveryFeeText]];
-    UILabel *caption = [self labelWithFont:[Styling fontRegular:13] color:[UIColor ppTextSecondary] lines:0];
+    [content addArrangedSubview:heading];
+
+    // Part A: Financial Breakdown
+    if (self.model.hasMoneyProjection) {
+        // Provider Net Spotlight Tile
+        UIView *netTile = [[UIView alloc] init];
+        netTile.backgroundColor = [UIColor ppSecondarySurface];
+        netTile.layer.cornerRadius = 16;
+        netTile.layer.cornerCurve = kCACornerCurveContinuous;
+        netTile.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+        netTile.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
+
+        UIStackView *netRow = [[UIStackView alloc] init];
+        netRow.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        netRow.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+        netRow.spacing = 8;
+        netRow.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+        netRow.translatesAutoresizingMaskIntoConstraints = NO;
+
+        UILabel *netTitle = [self labelWithFont:[Styling fontBold:14] color:[UIColor ppTextSecondary] lines:0];
+        netTitle.text = kLang(@"Fulfillment_ProviderNet");
+        [netRow addArrangedSubview:netTitle];
+
+        UILabel *netValue = [self labelWithFont:[Styling fontBold:22] color:[UIColor ppPrimary] lines:0];
+        netValue.text = [self moneyString:self.model.providerNet];
+        netValue.textAlignment = accessibleSize ? Language.alignmentForCurrentLanguage : (Language.isRTL ? NSTextAlignmentLeft : NSTextAlignmentRight);
+        [netValue setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [netValue setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [netRow addArrangedSubview:netValue];
+
+        [netTile addSubview:netRow];
+        [NSLayoutConstraint activateConstraints:@[
+            [netRow.leadingAnchor constraintEqualToAnchor:netTile.leadingAnchor constant:14],
+            [netRow.trailingAnchor constraintEqualToAnchor:netTile.trailingAnchor constant:-14],
+            [netRow.topAnchor constraintEqualToAnchor:netTile.topAnchor constant:12],
+            [netRow.bottomAnchor constraintEqualToAnchor:netTile.bottomAnchor constant:-12],
+        ]];
+        [content addArrangedSubview:netTile];
+
+        UIStackView *ledger = [self verticalStackWithSpacing:10];
+        [ledger addArrangedSubview:[self financialLedgerRowWithTitle:kLang(@"Fulfillment_Subtotal") value:[self moneyString:self.model.subtotal] muted:NO]];
+        [ledger addArrangedSubview:[self financialLedgerRowWithTitle:kLang(@"Fulfillment_PlatformCommission") value:[self moneyString:self.model.platformCommission] muted:NO]];
+        // The order-level charge is independent of the provider payout projection.
+        // Show it even when provider money is unavailable; never add it to net.
+        NSString *deliveryFeeText = self.model.recordedOrderDeliveryFee
+            ? [self moneyString:self.model.recordedOrderDeliveryFee.doubleValue]
+            : kLang(@"ProFulfillment_RecordedFeeUnavailable");
+        [ledger addArrangedSubview:[self financialLedgerRowWithTitle:kLang(@"ProFulfillment_OrderDeliveryFee") value:deliveryFeeText muted:YES]];
+        [content addArrangedSubview:ledger];
+    } else {
+        NSString *deliveryFeeText = self.model.recordedOrderDeliveryFee
+            ? [self moneyString:self.model.recordedOrderDeliveryFee.doubleValue]
+            : kLang(@"ProFulfillment_RecordedFeeUnavailable");
+        [content addArrangedSubview:[self financialLedgerRowWithTitle:kLang(@"ProFulfillment_OrderDeliveryFee") value:deliveryFeeText muted:YES]];
+    }
+
+    UILabel *caption = [self labelWithFont:[Styling fontRegular:12.5] color:[UIColor ppTextSecondary] lines:0];
     caption.text = kLang(self.model.hasMoneyProjection ? @"ProFulfillment_OrderMoneyCaption" : @"ProFulfillment_MoneyUnavailable");
     [content addArrangedSubview:caption];
+
+    // Divider into Order Context Zone inside the SAME unified card
+    [content addArrangedSubview:[self hairlineDivider]];
+
+    // Part B: Order Context
+    UILabel *contextSubhead = [self labelWithFont:[Styling fontBold:14] color:[UIColor ppTextSecondary] lines:0];
+    contextSubhead.text = kLang(@"Fulfillment_OrderContext");
+    contextSubhead.accessibilityTraits = UIAccessibilityTraitHeader;
+    [content addArrangedSubview:contextSubhead];
+
+    // Interactive Order ID Copy Row
+    [content addArrangedSubview:[self copyableOrderIDRow]];
+
+    // Compact 2-Column Metadata Grid (collapses to 1-col at AX1–AX5)
+    UIView *customerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_CustomerID") value:[self shortID:self.model.parentUserId length:12] forceLTR:YES];
+    if (self.model.ownerID.length > 0) {
+        UIView *ownerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_OwnerID") value:[self shortID:self.model.ownerID length:12] forceLTR:YES];
+        [content addArrangedSubview:[self adaptiveMetaPairRowLeading:customerCell trailing:ownerCell]];
+    } else {
+        [content addArrangedSubview:customerCell];
+    }
+
+    UIView *createdCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_CreatedAt") value:[self mediumDateString:self.model.createdAt] forceLTR:NO];
+    UIView *updatedCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_UpdatedAt") value:[self mediumDateString:self.model.updatedAt] forceLTR:NO];
+    [content addArrangedSubview:[self adaptiveMetaPairRowLeading:createdCell trailing:updatedCell]];
+
+    if (self.model.adminOverrideReason.length > 0) {
+        UIView *overrideBox = [[UIView alloc] init];
+        overrideBox.backgroundColor = [[UIColor ppWarning] colorWithAlphaComponent:0.10];
+        overrideBox.layer.cornerRadius = 12;
+        overrideBox.layer.cornerCurve = kCACornerCurveContinuous;
+        overrideBox.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+        overrideBox.layer.borderColor = [[UIColor ppWarning] colorWithAlphaComponent:0.35].CGColor;
+        UIStackView *overrideStack = [self verticalStackWithSpacing:4];
+        UILabel *oTitle = [self labelWithFont:[Styling fontBold:13] color:[UIColor ppWarning] lines:0];
+        oTitle.text = kLang(@"Fulfillment_AdminOverride");
+        UILabel *oValue = [self labelWithFont:[Styling fontMedium:14] color:[UIColor ppTextPrimary] lines:0];
+        oValue.text = self.model.adminOverrideReason;
+        [overrideStack addArrangedSubview:oTitle];
+        [overrideStack addArrangedSubview:oValue];
+        [overrideBox addSubview:overrideStack];
+        [NSLayoutConstraint activateConstraints:@[
+            [overrideStack.leadingAnchor constraintEqualToAnchor:overrideBox.leadingAnchor constant:12],
+            [overrideStack.trailingAnchor constraintEqualToAnchor:overrideBox.trailingAnchor constant:-12],
+            [overrideStack.topAnchor constraintEqualToAnchor:overrideBox.topAnchor constant:10],
+            [overrideStack.bottomAnchor constraintEqualToAnchor:overrideBox.bottomAnchor constant:-10],
+        ]];
+        [content addArrangedSubview:overrideBox];
+    }
+
     [self pinContent:content toSurface:surface];
     [self.stack addArrangedSubview:surface];
 }
 
-- (void)buildMetaSection {
-    UIView *section = [self sectionSurface];
-    UIStackView *content = [self verticalStackWithSpacing:12];
-    [section addSubview:content];
+- (UIView *)financialLedgerRowWithTitle:(NSString *)title value:(NSString *)value muted:(BOOL)muted {
+    BOOL accessibleSize = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UIStackView *row = [[UIStackView alloc] init];
+    row.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    row.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentFirstBaseline;
+    row.spacing = accessibleSize ? 2 : 12;
+    row.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
-    [content addArrangedSubview:[self sectionTitle:kLang(@"Fulfillment_OrderContext")]];
-    [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_OrderID") value:self.model.parentOrderId]];
-    [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_CustomerID") value:[self shortID:self.model.parentUserId length:12]]];
-    if (self.model.ownerID.length > 0) {
-        [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_OwnerID") value:[self shortID:self.model.ownerID length:12]]];
-    }
-    [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_CreatedAt") value:[self mediumDateString:self.model.createdAt]]];
-    [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_UpdatedAt") value:[self mediumDateString:self.model.updatedAt]]];
-    if (self.model.adminOverrideReason.length > 0) {
-        [content addArrangedSubview:[self detailRowWithTitle:kLang(@"Fulfillment_AdminOverride") value:self.model.adminOverrideReason]];
-    }
+    UILabel *titleLabel = [self labelWithFont:[Styling fontMedium:14] color:[UIColor ppTextSecondary] lines:0];
+    titleLabel.text = title;
+    [row addArrangedSubview:titleLabel];
 
-    [self pinContent:content toSurface:section];
-    [self.stack addArrangedSubview:section];
+    UILabel *valueLabel = [self labelWithFont:(muted ? [Styling fontMedium:15] : [Styling fontBold:16])
+                                        color:(muted ? [UIColor ppTextSecondary] : [UIColor ppTextPrimary])
+                                        lines:0];
+    valueLabel.text = value.length ? value : @"—";
+    valueLabel.textAlignment = accessibleSize ? Language.alignmentForCurrentLanguage : (Language.isRTL ? NSTextAlignmentLeft : NSTextAlignmentRight);
+    [valueLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [valueLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [row addArrangedSubview:valueLabel];
+    return row;
 }
 
-- (void)buildItemsSection {
-    UIView *section = [self sectionSurface];
-    UIStackView *content = [self verticalStackWithSpacing:18];
-    [section addSubview:content];
-    UIStackView *heading = [[UIStackView alloc] init];
-    heading.axis = UILayoutConstraintAxisHorizontal;
-    heading.alignment = UIStackViewAlignmentFirstBaseline;
-    heading.spacing = 12;
-    heading.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    UILabel *title = [self sectionTitle:kLang(@"ProFulfillment_ManifestTitle")];
-    title.accessibilityTraits = UIAccessibilityTraitHeader;
-    [heading addArrangedSubview:title];
-    UILabel *count = [self labelWithFont:[Styling fontBold:17] color:[UIColor ppTextSecondary] lines:0];
-    count.text = [[self manifestNumberFormatter] stringFromNumber:@(self.model.items.count)];
-    count.accessibilityLabel = [NSString localizedStringWithFormat:kLang(@"ProFulfillment_ManifestCount"), (long)self.model.items.count];
-    [count setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [heading addArrangedSubview:count];
-    [content addArrangedSubview:heading];
-    if (self.model.items.count == 0) {
-        UILabel *empty = [self labelWithFont:[Styling fontRegular:15] color:[UIColor ppTextSecondary] lines:0];
-        empty.text = kLang(@"Fulfillment_NoItems");
-        [content addArrangedSubview:empty];
-    } else {
-        for (NSInteger i = 0; i < self.model.items.count; i++) {
-            if (i > 0) { UIView *divider = [[UIView alloc] init]; divider.backgroundColor = [UIColor ppSurfaceBorder]; [divider.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES; [content addArrangedSubview:divider]; }
-            [content addArrangedSubview:[self itemRow:PPSafeDict(self.model.items[i]) index:i]];
-        }
+- (UIView *)copyableOrderIDRow {
+    UIControl *container = [[UIControl alloc] init];
+    container.backgroundColor = [UIColor ppBackground];
+    container.layer.cornerRadius = 12;
+    container.layer.cornerCurve = kCACornerCurveContinuous;
+    container.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    container.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
+    container.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    [container addTarget:self action:@selector(copyParentOrderID:) forControlEvents:UIControlEventTouchUpInside];
+    container.isAccessibilityElement = YES;
+    container.accessibilityTraits = UIAccessibilityTraitButton;
+    container.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", kLang(@"Fulfillment_OrderID"), self.model.parentOrderId ?: @"—"];
+    container.accessibilityHint = kLang(@"ProFulfillment_CopyOrderIDHint");
+
+    UIStackView *row = [[UIStackView alloc] init];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 10;
+    row.userInteractionEnabled = NO;
+    row.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *textStack = [self verticalStackWithSpacing:2];
+    UILabel *titleLabel = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
+    titleLabel.text = kLang(@"Fulfillment_OrderID");
+    UILabel *valueLabel = [self labelWithFont:[Styling fontBold:14.5] color:[UIColor ppTextPrimary] lines:0];
+    valueLabel.text = self.model.parentOrderId.length ? self.model.parentOrderId : @"—";
+    valueLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [textStack addArrangedSubview:titleLabel];
+    [textStack addArrangedSubview:valueLabel];
+    [row addArrangedSubview:textStack];
+
+    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+    UIImageView *copyIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"doc.on.doc" withConfiguration:symCfg]];
+    copyIcon.tintColor = [UIColor ppPrimary];
+    copyIcon.contentMode = UIViewContentModeScaleAspectFit;
+    [copyIcon.widthAnchor constraintEqualToConstant:18].active = YES;
+    [copyIcon.heightAnchor constraintEqualToConstant:18].active = YES;
+    [copyIcon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [row addArrangedSubview:copyIcon];
+
+    [container addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [container.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [row.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:12],
+        [row.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-12],
+        [row.topAnchor constraintEqualToAnchor:container.topAnchor constant:9],
+        [row.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-9],
+    ]];
+    return container;
+}
+
+- (void)copyParentOrderID:(id)sender {
+    if (!self.model.parentOrderId.length) return;
+    UIPasteboard.generalPasteboard.string = self.model.parentOrderId;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    [PPToast toast:kLang(@"ProFulfillment_CopiedOrderID")];
+}
+
+- (UIView *)compactMetaCellWithTitle:(NSString *)title value:(NSString *)value forceLTR:(BOOL)forceLTR {
+    UIView *tile = [[UIView alloc] init];
+    tile.backgroundColor = [UIColor ppBackground];
+    tile.layer.cornerRadius = 12;
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    UIStackView *stack = [self verticalStackWithSpacing:3];
+    UILabel *titleLabel = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
+    titleLabel.text = title;
+    UILabel *valueLabel = [self labelWithFont:[Styling fontBold:14] color:[UIColor ppTextPrimary] lines:0];
+    valueLabel.text = value.length ? value : @"—";
+    if (forceLTR) {
+        valueLabel.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
     }
-    [self pinContent:content toSurface:section];
-    [self.stack addArrangedSubview:section];
+    [stack addArrangedSubview:titleLabel];
+    [stack addArrangedSubview:valueLabel];
+    [tile addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:11],
+        [stack.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-11],
+        [stack.topAnchor constraintEqualToAnchor:tile.topAnchor constant:9],
+        [stack.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-9],
+    ]];
+    return tile;
+}
+
+- (UIView *)adaptiveMetaPairRowLeading:(UIView *)leading trailing:(UIView *)trailing {
+    BOOL accessibleSize = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[leading, trailing]];
+    pair.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    pair.distribution = accessibleSize ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+    pair.spacing = 10;
+    pair.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    return pair;
+}
+
+- (UIView *)hairlineDivider {
+    UIView *divider = [[UIView alloc] init];
+    divider.backgroundColor = [UIColor ppSurfaceBorder];
+    divider.translatesAutoresizingMaskIntoConstraints = NO;
+    [divider.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES;
+    return divider;
 }
 
 - (void)buildEventsSection {
@@ -613,7 +1005,139 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     [self.stack addArrangedSubview:section];
 }
 
+- (BOOL)isPositiveForwardAction:(NSString *)action {
+    return action.length > 0 && ![action isEqualToString:@"cancel_request"] && ![action isEqualToString:@"reject"];
+}
+
+- (NSString *)slidePromptForAction:(NSString *)action {
+    static NSDictionary *map = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        map = @{
+            @"accept":           @"ProFulfillment_SlideAccept",
+            @"start_preparing":  @"ProFulfillment_SlideStartPreparing",
+            @"mark_ready":       @"ProFulfillment_SlideMarkReady",
+            @"request_delivery": @"ProFulfillment_SlideRequestDelivery",
+            @"confirm_handover": @"ProFulfillment_SlideConfirmHandover",
+        };
+    });
+    NSString *key = map[action];
+    if (key.length > 0) {
+        NSString *localized = kLang(key);
+        if (localized.length > 0 && ![localized isEqualToString:key]) {
+            return localized;
+        }
+    }
+    NSString *actionName = [self displayNameForAction:action];
+    return [NSString stringWithFormat:kLang(@"ProFulfillment_SlideActionFormat"), actionName];
+}
+
 - (void)buildActionBar {
+    NSArray<NSString *> *actions = self.hasLiveFulfillmentState ? self.model.availableActions : @[];
+    NSString *firstAction = actions.firstObject;
+    BOOL liveHasPositive = [self isPositiveForwardAction:firstAction];
+    BOOL liveHasSecondary = actions.count > (liveHasPositive ? 1 : 0);
+    BOOL pendingPositiveSubmitting = self.pendingAction.length > 0 && self.submitting && [self isPositiveForwardAction:self.pendingAction];
+    BOOL useFloatingSlideDock = (!self.pendingAction.length && self.hasLiveFulfillmentState && liveHasPositive) || pendingPositiveSubmitting;
+
+    self.slideActionDock = nil;
+    self.actionBarFadeLayer = nil;
+
+    if (useFloatingSlideDock) {
+        self.actionBar = [[UIView alloc] init];
+        self.actionBar.backgroundColor = UIColor.clearColor;
+        self.actionBar.clipsToBounds = NO;
+        self.actionBar.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:self.actionBar];
+
+        CAGradientLayer *fade = [CAGradientLayer layer];
+        UIColor *bg = [[UIColor ppBackground] resolvedColorWithTraitCollection:self.traitCollection];
+        fade.colors = @[
+            (id)[bg colorWithAlphaComponent:0.0].CGColor,
+            (id)[bg colorWithAlphaComponent:0.94].CGColor,
+            (id)bg.CGColor
+        ];
+        fade.locations = @[@0.0, @0.32, @1.0];
+        fade.startPoint = CGPointMake(0.5, 0.0);
+        fade.endPoint = CGPointMake(0.5, 1.0);
+        [self.actionBar.layer insertSublayer:fade atIndex:0];
+        self.actionBarFadeLayer = fade;
+
+        UIStackView *content = [self verticalStackWithSpacing:8];
+        [self.actionBar addSubview:content];
+
+        NSString *stateText = self.submitting
+            ? kLang(@"ProFulfillment_VerifyingAction")
+            : (self.operationMessage.length ? self.operationMessage : self.liveMessage);
+        if (stateText.length > 0) {
+            UIStackView *statusLine = [[UIStackView alloc] init];
+            statusLine.axis = UILayoutConstraintAxisHorizontal;
+            statusLine.alignment = UIStackViewAlignmentCenter;
+            statusLine.spacing = 6;
+            statusLine.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+
+            if (!self.submitting && self.hasLiveFulfillmentState && !self.operationMessage.length) {
+                UIImageSymbolConfiguration *dotCfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold];
+                UIImageView *checkIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:dotCfg]];
+                checkIcon.tintColor = [UIColor ppSuccess];
+                checkIcon.contentMode = UIViewContentModeScaleAspectFit;
+                [checkIcon.widthAnchor constraintEqualToConstant:14].active = YES;
+                [checkIcon.heightAnchor constraintEqualToConstant:14].active = YES;
+                checkIcon.isAccessibilityElement = NO;
+                [statusLine addArrangedSubview:checkIcon];
+            }
+
+            UILabel *state = [self labelWithFont:[Styling fontMedium:12.5] color:[UIColor ppTextSecondary] lines:0];
+            state.text = stateText;
+            state.accessibilityIdentifier = @"fulfillment.commandState";
+            [statusLine addArrangedSubview:state];
+            [content addArrangedSubview:statusLine];
+        }
+
+        NSString *activeAction = pendingPositiveSubmitting ? self.pendingAction : firstAction;
+        PPProSlideActionDockView *dock = [[PPProSlideActionDockView alloc] init];
+        __weak typeof(self) weakSelf = self;
+        [dock configureWithActionID:activeAction
+                              title:[self slidePromptForAction:activeAction]
+                       releaseTitle:kLang(@"ProFulfillment_SlideRelease")
+                      progressTitle:kLang(@"ProFulfillment_SlideConfirming")
+                          tintColor:[UIColor ppPrimary]
+                             isBusy:self.submitting
+                          isEnabled:self.hasLiveFulfillmentState && !self.submitting
+                   showsMoreOptions:(!pendingPositiveSubmitting && liveHasSecondary)
+                   moreOptionsTitle:kLang(@"ProFulfillment_OtherActions")
+                    onSlideComplete:^BOOL{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return NO;
+            [strongSelf confirmAction:activeAction];
+            return NO;
+        }
+                      onMoreOptions:^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf showOtherActions:nil];
+        }];
+        self.slideActionDock = dock;
+        [content addArrangedSubview:dock];
+
+        [self.scrollBottomConstraint setActive:NO];
+        self.scrollBottomConstraint = [self.scrollView.bottomAnchor constraintEqualToAnchor:self.actionBar.topAnchor];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.actionBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [self.actionBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [self.actionBar.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+            [self.actionBar.heightAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.heightAnchor multiplier:0.45],
+            [content.leadingAnchor constraintEqualToAnchor:self.actionBar.leadingAnchor constant:16],
+            [content.trailingAnchor constraintEqualToAnchor:self.actionBar.trailingAnchor constant:-16],
+            [content.topAnchor constraintEqualToAnchor:self.actionBar.topAnchor constant:10],
+            [content.bottomAnchor constraintEqualToAnchor:self.actionBar.bottomAnchor constant:-10],
+            self.scrollBottomConstraint,
+        ]];
+        [self.view setNeedsLayout];
+        return;
+    }
+
+    // Recovery, secondary-only (e.g. cancel_request without positive next step), terminal, or offline states
     self.actionBar = [self sectionSurface];
     self.actionBar.layer.cornerRadius = 0;
     [self.view addSubview:self.actionBar];
@@ -641,11 +1165,9 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
             }
         }
     } else if (self.hasLiveFulfillmentState) {
-        NSArray<NSString *> *actions = self.model.availableActions;
-        NSString *first = actions.firstObject;
-        BOOL positive = first.length && ![first isEqualToString:@"cancel_request"] && ![first isEqualToString:@"reject"];
-        if (positive) [content addArrangedSubview:[self buttonForAction:first]];
-        if (actions.count > (positive ? 1 : 0)) [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_OtherActions") selector:@selector(showOtherActions:)]];
+        if (liveHasSecondary) {
+            [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_OtherActions") selector:@selector(showOtherActions:)]];
+        }
     } else {
         [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_Refresh") selector:@selector(refreshOrder:)]];
     }
@@ -729,6 +1251,8 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     [self.scrollBottomConstraint setActive:NO];
     [self.actionBar removeFromSuperview];
     self.actionBar = nil;
+    self.slideActionDock = nil;
+    self.actionBarFadeLayer = nil;
 }
 
 #pragma mark - Component Helpers
@@ -810,111 +1334,527 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     return [scanner scanDouble:&number] && scanner.isAtEnd && isfinite(number) ? @(number) : nil;
 }
 
+- (NSString *)manifestItemIdentifier:(NSDictionary *)item {
+    for (NSString *key in @[@"productId", @"itemID", @"itemId", @"id", @"accessoryId", @"accessoryID"]) {
+        NSString *val = PPSafeString(item[key]);
+        if (val.length > 0 && [val rangeOfString:@"/"].location == NSNotFound) {
+            return val;
+        }
+    }
+    return @"";
+}
+
+- (NSString *)manifestDisplayNameForItem:(NSDictionary *)item index:(NSInteger)index {
+    if (!Language.isRTL) {
+        NSString *nameEn = PPSafeString(item[@"nameEn"]);
+        if (nameEn.length > 0) return nameEn;
+    }
+    NSString *name = PPSafeString(item[@"name"]);
+    if (name.length > 0) return name;
+    NSString *nameEn = PPSafeString(item[@"nameEn"]);
+    if (nameEn.length > 0) return nameEn;
+    NSString *ordinal = [[self manifestNumberFormatter] stringFromNumber:@(index + 1)] ?: @"";
+    return [NSString stringWithFormat:@"%@ %@", kLang(@"Fulfillment_Item"), ordinal];
+}
+
+- (nullable NSString *)normalizedHTTPURLStringFromCandidate:(id)candidate {
+    NSString *raw = nil;
+    if ([candidate isKindOfClass:NSString.class]) {
+        raw = (NSString *)candidate;
+    } else if ([candidate isKindOfClass:NSURL.class]) {
+        raw = ((NSURL *)candidate).absoluteString;
+    }
+    if (!raw.length) return nil;
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return nil;
+    NSURL *url = [NSURL URLWithString:trimmed];
+    if (!url) {
+        NSString *encoded = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLFragmentAllowedCharacterSet];
+        url = encoded ? [NSURL URLWithString:encoded] : nil;
+    }
+    NSString *scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]) {
+        return url.absoluteString;
+    }
+    return nil;
+}
+
+- (nullable NSString *)extractImageURLFromDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:NSDictionary.class] || dict.count == 0) return nil;
+    NSArray<NSString *> *directKeys = @[
+        @"imageURL", @"imageUrl", @"image_url",
+        @"primaryImageURL", @"primaryImageUrl",
+        @"productImageURL", @"productImageUrl",
+        @"thumbnailURL", @"thumbnailUrl",
+        @"photoURL", @"photoUrl", @"coverImageURL", @"image"
+    ];
+    for (NSString *key in directKeys) {
+        NSString *url = [self normalizedHTTPURLStringFromCandidate:dict[key]];
+        if (url.length > 0) return url;
+    }
+    NSArray<NSString *> *arrayKeys = @[@"imageURLsArray", @"imageURLs", @"imagesURLs", @"imageItems", @"images"];
+    NSArray<NSString *> *nestedKeys = @[@"url", @"imageURL", @"imageUrl", @"src", @"downloadURL", @"image"];
+    for (NSString *key in arrayKeys) {
+        id candidate = dict[key];
+        if ([candidate isKindOfClass:NSArray.class]) {
+            for (id entry in (NSArray *)candidate) {
+                NSString *direct = [self normalizedHTTPURLStringFromCandidate:entry];
+                if (direct.length > 0) return direct;
+                if ([entry isKindOfClass:NSDictionary.class]) {
+                    for (NSString *nestedKey in nestedKeys) {
+                        NSString *nested = [self normalizedHTTPURLStringFromCandidate:entry[nestedKey]];
+                        if (nested.length > 0) return nested;
+                    }
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+- (nullable NSString *)manifestImageURLForItem:(NSDictionary *)item {
+    NSString *direct = [self extractImageURLFromDictionary:item];
+    if (direct.length > 0) return direct;
+    NSString *itemID = [self manifestItemIdentifier:item];
+    if (itemID.length > 0) {
+        NSDictionary *cached = self.catalogItemMetaCache[itemID];
+        if (cached) {
+            return [self extractImageURLFromDictionary:cached];
+        }
+    }
+    return nil;
+}
+
+- (void)prefetchCatalogMetaIfNeededForItem:(NSDictionary *)item {
+    NSString *itemID = [self manifestItemIdentifier:item];
+    if (!itemID.length || self.catalogItemMetaCache[itemID] != nil || [self.catalogItemFetchingIDs containsObject:itemID]) return;
+
+    // Only fetch catalog fallback when snapshot lacks image or picking identifiers.
+    BOOL needsImage = [self extractImageURLFromDictionary:item].length == 0;
+    BOOL needsSKU = PPSafeString(item[@"sku"]).length == 0;
+    if (!needsImage && !needsSKU) return;
+
+    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
+    NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (!db || !uid.length) return;
+
+    [self.catalogItemFetchingIDs addObject:itemID];
+    NSUInteger generation = self.fulfillmentListenerGeneration;
+    __weak typeof(self) weakSelf = self;
+    [[[db collectionWithPath:@"petAccessories"] documentWithPath:itemID] getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            [self.catalogItemFetchingIDs removeObject:itemID];
+            if (!self.mayDisplayDossier || generation != self.fulfillmentListenerGeneration || ![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid]) return;
+            if (error || !snapshot.exists || ![snapshot.data isKindOfClass:NSDictionary.class]) {
+                self.catalogItemMetaCache[itemID] = @{};
+                return;
+            }
+            NSDictionary *data = snapshot.data;
+            NSMutableDictionary *meta = [NSMutableDictionary dictionary];
+            NSString *url = [self extractImageURLFromDictionary:data];
+            if (url.length) meta[@"imageURL"] = url;
+            NSString *sku = PPSafeString(data[@"sku"]);
+            if (sku.length) meta[@"sku"] = sku;
+            NSString *barcode = PPSafeString(data[@"barcode"]);
+            if (barcode.length) meta[@"barcode"] = barcode;
+            NSString *category = PPSafeString(data[@"category"]);
+            if (category.length) meta[@"category"] = category;
+            self.catalogItemMetaCache[itemID] = meta.copy;
+            if (meta.count > 0) {
+                [self renderDossier];
+            }
+        });
+    }];
+}
+
+- (nullable UIColor *)colorFromHexString:(NSString *)hexString {
+    NSString *clean = [[hexString ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (clean.length != 6) return nil;
+    unsigned int rgb = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:clean];
+    if (![scanner scanHexInt:&rgb] || !scanner.isAtEnd) return nil;
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
 - (NSString *)manifestVariantForItem:(NSDictionary *)item {
-    NSString *variantDesc = PPSafeString(item[@"variantDescription"]);
-    if (variantDesc.length == 0) {
-        variantDesc = PPSafeString(item[@"variantTitle"]);
+    // 1. Canonical Infra v2 array selectedOptionsSnapshot: [{ valueName: { ar, en } | string, valueId }]
+    if ([item[@"selectedOptionsSnapshot"] isKindOfClass:NSArray.class]) {
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (id entry in (NSArray *)item[@"selectedOptionsSnapshot"]) {
+            if (![entry isKindOfClass:NSDictionary.class]) continue;
+            NSDictionary *dict = (NSDictionary *)entry;
+            id valueName = dict[@"valueName"];
+            NSString *resolved = @"";
+            if ([valueName isKindOfClass:NSDictionary.class]) {
+                NSString *primary = PPSafeString(valueName[Language.isRTL ? @"ar" : @"en"]);
+                NSString *secondary = PPSafeString(valueName[Language.isRTL ? @"en" : @"ar"]);
+                resolved = primary.length ? primary : secondary;
+            } else if ([valueName isKindOfClass:NSString.class]) {
+                resolved = PPSafeString(valueName);
+            }
+            if (!resolved.length) resolved = PPSafeString(dict[@"valueId"]);
+            if (resolved.length) [parts addObject:resolved];
+        }
+        if (parts.count > 0) return [parts componentsJoinedByString:@" · "];
     }
-    if (variantDesc.length == 0) {
-        variantDesc = PPSafeString(item[@"variantOptionLabel"]);
+
+    // 2. Direct variant label fields
+    for (NSString *key in @[@"variantOptionName", @"variantDescription", @"variantTitle", @"variantOptionLabel", @"variantName"]) {
+        NSString *val = PPSafeString(item[key]);
+        if (val.length > 0) return val;
     }
-    if (variantDesc.length == 0 && [item[@"selectedOptionsSnapshot"] isKindOfClass:[NSDictionary class]]) {
+
+    // 3. Legacy dictionary selectedOptionsSnapshot
+    if ([item[@"selectedOptionsSnapshot"] isKindOfClass:NSDictionary.class]) {
         NSDictionary *snap = item[@"selectedOptionsSnapshot"];
         NSMutableArray *parts = [NSMutableArray array];
         for (id key in snap) {
             id val = snap[key];
-            if ([val isKindOfClass:[NSString class]] && [val length] > 0) {
+            if ([val isKindOfClass:NSString.class] && [val length] > 0) {
                 [parts addObject:val];
-            } else if ([val isKindOfClass:[NSDictionary class]]) {
+            } else if ([val isKindOfClass:NSDictionary.class]) {
                 NSString *nameAr = PPSafeString(val[@"nameAr"]);
                 NSString *nameEn = PPSafeString(val[@"nameEn"]);
                 NSString *str = Language.isRTL ? (nameAr.length ? nameAr : nameEn) : (nameEn.length ? nameEn : nameAr);
                 if (str.length > 0) [parts addObject:str];
             }
         }
-        if (parts.count > 0) {
-            variantDesc = [parts componentsJoinedByString:@" • "];
-        }
-    }
-    if (variantDesc.length == 0 && [item[@"variantColor"] isKindOfClass:[NSDictionary class]]) {
-        NSDictionary *vc = item[@"variantColor"];
-        NSString *cName = PPSafeString(Language.isRTL ? vc[@"nameAr"] : vc[@"nameEn"]);
-        if (cName.length > 0) variantDesc = cName;
+        if (parts.count > 0) return [parts componentsJoinedByString:@" · "];
     }
 
-    return variantDesc ?: @"";
+    // 4. Color / size / weight fallbacks
+    NSArray<NSString *> *colorKeys = Language.isRTL ? @[@"variantColorName", @"variantColorNameEn"] : @[@"variantColorNameEn", @"variantColorName"];
+    for (NSString *key in colorKeys) {
+        NSString *cName = PPSafeString(item[key]);
+        if (cName.length > 0) return cName;
+    }
+    if ([item[@"variantColor"] isKindOfClass:NSDictionary.class]) {
+        NSDictionary *vc = item[@"variantColor"];
+        NSString *cName = PPSafeString(Language.isRTL ? vc[@"nameAr"] : vc[@"nameEn"]);
+        if (cName.length > 0) return cName;
+    }
+    NSMutableArray<NSString *> *extras = [NSMutableArray array];
+    NSString *size = PPSafeString(item[@"size"]);
+    if (size.length) [extras addObject:size];
+    NSString *weight = PPSafeString(item[@"weightText"]);
+    if (weight.length) [extras addObject:weight];
+    return extras.count ? [extras componentsJoinedByString:@" · "] : @"";
+}
+
+- (UIView *)metadataChipWithText:(NSString *)text
+                          symbol:(nullable NSString *)symbol
+                       swatchHex:(nullable NSString *)swatchHex
+                        forceLTR:(BOOL)forceLTR
+                          tinted:(BOOL)tinted {
+    UIStackView *chip = [[UIStackView alloc] init];
+    chip.axis = UILayoutConstraintAxisHorizontal;
+    chip.alignment = UIStackViewAlignmentCenter;
+    chip.spacing = 5;
+    chip.layoutMargins = UIEdgeInsetsMake(4, 8, 4, 8);
+    chip.layoutMarginsRelativeArrangement = YES;
+    chip.backgroundColor = tinted ? [[UIColor ppPrimary] colorWithAlphaComponent:0.08] : [UIColor ppSecondarySurface];
+    chip.layer.cornerRadius = 8;
+    chip.layer.cornerCurve = kCACornerCurveContinuous;
+    chip.semanticContentAttribute = forceLTR ? UISemanticContentAttributeForceLeftToRight : [Language semanticAttributeForCurrentLanguage];
+    [chip setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIColor *swatch = [self colorFromHexString:swatchHex];
+    if (swatch) {
+        UIView *dot = [[UIView alloc] init];
+        dot.backgroundColor = swatch;
+        dot.layer.cornerRadius = 4;
+        dot.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+        dot.layer.borderColor = [[UIColor ppTextPrimary] colorWithAlphaComponent:0.18].CGColor;
+        dot.translatesAutoresizingMaskIntoConstraints = NO;
+        [dot.widthAnchor constraintEqualToConstant:8].active = YES;
+        [dot.heightAnchor constraintEqualToConstant:8].active = YES;
+        [chip addArrangedSubview:dot];
+    } else if (symbol.length > 0) {
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:10.5 weight:UIImageSymbolWeightSemibold];
+        UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:cfg]];
+        iv.tintColor = tinted ? [UIColor ppPrimary] : [UIColor ppTextSecondary];
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        [iv.widthAnchor constraintEqualToConstant:12].active = YES;
+        [iv.heightAnchor constraintEqualToConstant:12].active = YES;
+        [chip addArrangedSubview:iv];
+    }
+
+    UILabel *label = [self labelWithFont:[Styling fontMedium:12] color:(tinted ? [UIColor ppPrimary] : [UIColor ppTextSecondary]) lines:0];
+    label.text = text;
+    if (forceLTR) label.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    [chip addArrangedSubview:label];
+    return chip;
 }
 
 - (UIView *)itemRow:(NSDictionary *)item index:(NSInteger)index {
-    UIStackView *row = [self verticalStackWithSpacing:14];
+    UIStackView *row = [self verticalStackWithSpacing:12];
     BOOL accessibleSize = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    NSString *itemID = [self manifestItemIdentifier:item];
+    NSDictionary *cachedMeta = itemID.length ? self.catalogItemMetaCache[itemID] : nil;
+
+    // Trigger guarded catalog fallback only if snapshot is missing image/SKU
+    [self prefetchCatalogMetaIfNeededForItem:item];
+
+    // 1. Identity Band: Product Thumbnail + Name + Useful Operational Metadata Chips
     UIStackView *identity = [[UIStackView alloc] init];
     identity.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     identity.spacing = 12;
     identity.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentTop;
     identity.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    UIStackView *ordinalTile = [[UIStackView alloc] init];
-    ordinalTile.layoutMargins = UIEdgeInsetsMake(10, 12, 10, 12);
-    ordinalTile.layoutMarginsRelativeArrangement = YES;
-    ordinalTile.backgroundColor = [UIColor ppSecondarySurface];
-    ordinalTile.layer.cornerRadius = 14;
-    ordinalTile.accessibilityElementsHidden = YES;
-    [ordinalTile.widthAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [ordinalTile.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [ordinalTile setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UILabel *ordinal = [self labelWithFont:[Styling fontBold:17] color:[UIColor ppPrimary] lines:0];
-    ordinal.text = [[self manifestNumberFormatter] stringFromNumber:@(index + 1)];
-    ordinal.textAlignment = NSTextAlignmentCenter;
-    [ordinalTile addArrangedSubview:ordinal];
-    [identity addArrangedSubview:ordinalTile];
+
+    // Product Image Thumbnail (66×66 continuous squircle with crisp fallback icon)
+    UIView *thumbContainer = [[UIView alloc] init];
+    thumbContainer.backgroundColor = [UIColor ppSecondarySurface];
+    thumbContainer.layer.cornerRadius = 16;
+    thumbContainer.layer.cornerCurve = kCACornerCurveContinuous;
+    thumbContainer.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    thumbContainer.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
+    thumbContainer.clipsToBounds = YES;
+    thumbContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    thumbContainer.accessibilityElementsHidden = YES;
+    [NSLayoutConstraint activateConstraints:@[
+        [thumbContainer.widthAnchor constraintEqualToConstant:66],
+        [thumbContainer.heightAnchor constraintEqualToConstant:66],
+    ]];
+
+    UIImageSymbolConfiguration *placeholderCfg = [UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium];
+    UIImageView *placeholderIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill" withConfiguration:placeholderCfg]];
+    placeholderIcon.tintColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.55];
+    placeholderIcon.contentMode = UIViewContentModeScaleAspectFit;
+    placeholderIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [thumbContainer addSubview:placeholderIcon];
+
+    UIImageView *productImageView = [[UIImageView alloc] init];
+    productImageView.contentMode = UIViewContentModeScaleAspectFill;
+    productImageView.clipsToBounds = YES;
+    productImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    [thumbContainer addSubview:productImageView];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [placeholderIcon.centerXAnchor constraintEqualToAnchor:thumbContainer.centerXAnchor],
+        [placeholderIcon.centerYAnchor constraintEqualToAnchor:thumbContainer.centerYAnchor],
+        [placeholderIcon.widthAnchor constraintEqualToConstant:28],
+        [placeholderIcon.heightAnchor constraintEqualToConstant:28],
+        [productImageView.leadingAnchor constraintEqualToAnchor:thumbContainer.leadingAnchor],
+        [productImageView.trailingAnchor constraintEqualToAnchor:thumbContainer.trailingAnchor],
+        [productImageView.topAnchor constraintEqualToAnchor:thumbContainer.topAnchor],
+        [productImageView.bottomAnchor constraintEqualToAnchor:thumbContainer.bottomAnchor],
+    ]];
+
+    NSString *imageURLString = [self manifestImageURLForItem:item];
+    if (imageURLString.length > 0) {
+        NSURL *imageURL = [NSURL URLWithString:imageURLString];
+        if (imageURL) {
+            __weak UIImageView *weakPlaceholder = placeholderIcon;
+            [productImageView sd_setImageWithURL:imageURL
+                                placeholderImage:nil
+                                         options:SDWebImageRetryFailed | SDWebImageScaleDownLargeImages
+                                       completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable url) {
+                weakPlaceholder.hidden = (image != nil);
+            }];
+        }
+    }
+    [identity addArrangedSubview:thumbContainer];
+
+    // Name + Operational Metadata Column
     UIStackView *words = [self verticalStackWithSpacing:6];
-    NSString *nameText = PPSafeString(item[@"name"]);
-    if (!nameText.length) nameText = [NSString stringWithFormat:@"%@ %@", kLang(@"Fulfillment_Item"), ordinal.text];
-    UILabel *name = [self labelWithFont:[Styling fontBold:18] color:[UIColor ppTextPrimary] lines:0];
+    [words setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    NSString *nameText = [self manifestDisplayNameForItem:item index:index];
+    UILabel *name = [self labelWithFont:[Styling fontBold:16.5] color:[UIColor ppTextPrimary] lines:0];
     name.text = nameText;
     [words addArrangedSubview:name];
+
+    // Collect useful operational metadata chips (only real non-empty fields!)
+    NSMutableArray<UIView *> *chips = [NSMutableArray array];
+    NSMutableArray<NSString *> *a11yMetaParts = [NSMutableArray array];
+
     NSString *variant = [self manifestVariantForItem:item];
-    if (variant.length) { UILabel *label = [self labelWithFont:[Styling fontRegular:14] color:[UIColor ppTextSecondary] lines:0]; label.text = variant; [words addArrangedSubview:label]; }
+    NSString *swatchHex = PPSafeString(item[@"variantColorHex"]);
+    if (variant.length > 0) {
+        [chips addObject:[self metadataChipWithText:variant symbol:@"swatchpalette" swatchHex:swatchHex forceLTR:NO tinted:YES]];
+        [a11yMetaParts addObject:variant];
+    }
+
+    NSString *packName = PPSafeString(Language.isRTL ? item[@"quantityGroupNameAr"] : item[@"quantityGroupNameEn"]);
+    if (!packName.length) packName = PPSafeString(item[@"quantityGroupName"]);
+    NSNumber *unitsPerGroup = [self manifestNumber:item[@"unitsPerGroup"]];
+    if (packName.length > 0 && ![PPSafeString(item[@"quantityGroupId"]) isEqualToString:@"single"]) {
+        NSString *packLabel = (unitsPerGroup.integerValue > 1)
+            ? [NSString stringWithFormat:@"%@ (×%@)", packName, [[self manifestNumberFormatter] stringFromNumber:unitsPerGroup]]
+            : packName;
+        [chips addObject:[self metadataChipWithText:packLabel symbol:@"shippingbox" swatchHex:nil forceLTR:NO tinted:NO]];
+        [a11yMetaParts addObject:packLabel];
+    }
+
+    NSString *sku = PPSafeString(item[@"sku"]);
+    if (!sku.length) sku = PPSafeString(cachedMeta[@"sku"]);
+    if (sku.length > 0) {
+        NSString *skuText = [NSString stringWithFormat:@"SKU %@", sku];
+        [chips addObject:[self metadataChipWithText:skuText symbol:@"tag" swatchHex:nil forceLTR:YES tinted:NO]];
+        [a11yMetaParts addObject:skuText];
+    }
+
+    NSString *barcode = PPSafeString(item[@"barcode"]);
+    if (!barcode.length) barcode = PPSafeString(cachedMeta[@"barcode"]);
+    if (barcode.length > 0) {
+        [chips addObject:[self metadataChipWithText:barcode symbol:@"barcode" swatchHex:nil forceLTR:YES tinted:NO]];
+        [a11yMetaParts addObject:barcode];
+    }
+
+    NSString *lotNumber = PPSafeString(item[@"lotNumber"]);
+    if (lotNumber.length > 0) {
+        NSString *lotText = [NSString stringWithFormat:kLang(@"ProFulfillment_ItemLotFormat"), lotNumber];
+        [chips addObject:[self metadataChipWithText:lotText symbol:@"number" swatchHex:nil forceLTR:NO tinted:NO]];
+        [a11yMetaParts addObject:lotText];
+    }
+
+    NSString *category = PPSafeString(item[@"category"]);
+    if (!category.length) category = PPSafeString(cachedMeta[@"category"]);
+    if (category.length > 0 && chips.count < 3) {
+        [chips addObject:[self metadataChipWithText:category symbol:@"square.grid.2x2" swatchHex:nil forceLTR:NO tinted:NO]];
+        [a11yMetaParts addObject:category];
+    }
+
+    NSString *invMode = PPSafeString(item[@"inventoryMode"]).lowercaseString;
+    if ([invMode isEqualToString:@"individual_tracked"] && chips.count < 4) {
+        NSString *modeText = kLang(@"ProFulfillment_ItemTrackedUnit");
+        [chips addObject:[self metadataChipWithText:modeText symbol:@"pawprint.fill" swatchHex:nil forceLTR:NO tinted:YES]];
+        [a11yMetaParts addObject:modeText];
+    }
+
+    if (chips.count > 0) {
+        UIStackView *chipsContainer = [self verticalStackWithSpacing:6];
+        if (accessibleSize) {
+            for (UIView *chip in chips) {
+                UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[chip, [[UIView alloc] init]]];
+                line.axis = UILayoutConstraintAxisHorizontal;
+                line.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+                [chipsContainer addArrangedSubview:line];
+            }
+        } else {
+            for (NSUInteger idx = 0; idx < chips.count; idx += 2) {
+                UIStackView *chipRow = [[UIStackView alloc] init];
+                chipRow.axis = UILayoutConstraintAxisHorizontal;
+                chipRow.spacing = 6;
+                chipRow.alignment = UIStackViewAlignmentCenter;
+                chipRow.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+                [chipRow addArrangedSubview:chips[idx]];
+                if (idx + 1 < chips.count) {
+                    [chipRow addArrangedSubview:chips[idx + 1]];
+                }
+                [chipRow addArrangedSubview:[[UIView alloc] init]];
+                [chipsContainer addArrangedSubview:chipRow];
+            }
+        }
+        [words addArrangedSubview:chipsContainer];
+    }
+
     [identity addArrangedSubview:words];
     if (accessibleSize) [words.widthAnchor constraintEqualToAnchor:row.widthAnchor].active = YES;
     [row addArrangedSubview:identity];
 
+    // 2. Pick Quantity & Pricing Strip
     NSNumber *quantity = [self manifestNumber:item[@"quantity"]];
     if (quantity.doubleValue <= 0) quantity = [self manifestNumber:item[@"qty"]];
     if (quantity.doubleValue <= 0) quantity = nil;
-    NSString *quantityText = quantity ? [[self manifestNumberFormatter] stringFromNumber:quantity] : kLang(@"ProFulfillment_ManifestUnavailable");
-    NSNumber *price = [self manifestNumber:item[@"price"]];
-    NSString *priceText = price && price.doubleValue >= 0 && self.model.currency.length ? [self moneyString:price.doubleValue] : kLang(@"ProFulfillment_ManifestUnavailable");
+    NSString *quantityNumText = quantity ? [[self manifestNumberFormatter] stringFromNumber:quantity] : kLang(@"ProFulfillment_ManifestUnavailable");
+
+    NSNumber *unitPrice = [self manifestNumber:item[@"price"]];
+    if (!unitPrice) unitPrice = [self manifestNumber:item[@"unitPrice"]];
+    BOOL hasValidPrice = unitPrice != nil && unitPrice.doubleValue >= 0 && self.model.currency.length > 0;
+    NSString *unitPriceText = hasValidPrice ? [self moneyString:unitPrice.doubleValue] : kLang(@"ProFulfillment_ManifestUnavailable");
+
+    NSNumber *storedLineTotal = [self manifestNumber:item[@"lineTotal"]];
+    NSNumber *effectiveLineTotal = storedLineTotal;
+    if (!effectiveLineTotal && hasValidPrice && quantity) {
+        effectiveLineTotal = @(unitPrice.doubleValue * quantity.doubleValue);
+    }
+    BOOL showSeparateLineTotal = hasValidPrice && quantity && fabs(quantity.doubleValue - 1.0) > 0.001 && effectiveLineTotal != nil;
+    NSString *primaryPriceTitle = showSeparateLineTotal ? kLang(@"ProFulfillment_ManifestLineTotal") : kLang(@"ProFulfillment_ManifestUnitPrice");
+    NSString *primaryPriceValue = showSeparateLineTotal ? [self moneyString:effectiveLineTotal.doubleValue] : unitPriceText;
+
+    UIView *metricsStrip = [[UIView alloc] init];
+    metricsStrip.backgroundColor = [UIColor ppBackground];
+    metricsStrip.layer.cornerRadius = 12;
+    metricsStrip.layer.cornerCurve = kCACornerCurveContinuous;
+
     UIStackView *metrics = [[UIStackView alloc] init];
     metrics.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    metrics.spacing = 16;
+    metrics.spacing = 10;
     metrics.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
     metrics.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    UIStackView *quantityMetric = [self verticalStackWithSpacing:3];
-    quantityMetric.layoutMargins = UIEdgeInsetsMake(8, 12, 8, 12);
-    quantityMetric.layoutMarginsRelativeArrangement = YES;
-    quantityMetric.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.07];
-    quantityMetric.layer.cornerRadius = 12;
-    [quantityMetric setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UILabel *quantityTitle = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
-    quantityTitle.text = kLang(@"ProFulfillment_ManifestQuantity");
-    UILabel *quantityValue = [self labelWithFont:[Styling fontBold:18] color:[UIColor ppTextPrimary] lines:0];
-    quantityValue.text = quantityText;
-    [quantityMetric addArrangedSubview:quantityTitle]; [quantityMetric addArrangedSubview:quantityValue];
-    [metrics addArrangedSubview:quantityMetric];
-    if (!accessibleSize) [metrics addArrangedSubview:[[UIView alloc] init]];
-    UIStackView *priceMetric = [self verticalStackWithSpacing:3];
-    UILabel *priceTitle = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
-    priceTitle.text = kLang(@"ProFulfillment_ManifestUnitPrice");
-    UILabel *priceValue = [self labelWithFont:[Styling fontBold:20] color:[UIColor ppTextPrimary] lines:0];
-    priceValue.text = priceText;
-    [priceMetric addArrangedSubview:priceTitle]; [priceMetric addArrangedSubview:priceValue];
+    metrics.translatesAutoresizingMaskIntoConstraints = NO;
+
+    // Prominent Quantity Capsule
+    UIStackView *qtyBadge = [[UIStackView alloc] init];
+    qtyBadge.axis = UILayoutConstraintAxisHorizontal;
+    qtyBadge.alignment = UIStackViewAlignmentCenter;
+    qtyBadge.spacing = 6;
+    qtyBadge.layoutMargins = UIEdgeInsetsMake(6, 10, 6, 10);
+    qtyBadge.layoutMarginsRelativeArrangement = YES;
+    qtyBadge.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.10];
+    qtyBadge.layer.cornerRadius = 9;
+    qtyBadge.layer.cornerCurve = kCACornerCurveContinuous;
+    qtyBadge.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    [qtyBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *qtyTitle = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
+    qtyTitle.text = kLang(@"ProFulfillment_ManifestQuantity");
+    UILabel *qtyVal = [self labelWithFont:[Styling fontBold:15] color:[UIColor ppPrimary] lines:0];
+    qtyVal.text = quantity ? [NSString stringWithFormat:@"×%@", quantityNumText] : quantityNumText;
+    [qtyBadge addArrangedSubview:qtyTitle];
+    [qtyBadge addArrangedSubview:qtyVal];
+    [metrics addArrangedSubview:qtyBadge];
+
+    if (showSeparateLineTotal) {
+        UILabel *unitSub = [self labelWithFont:[Styling fontRegular:12.5] color:[UIColor ppTextSecondary] lines:0];
+        unitSub.text = [NSString stringWithFormat:@"%@: %@", kLang(@"ProFulfillment_ManifestUnitPrice"), unitPriceText];
+        [metrics addArrangedSubview:unitSub];
+    }
+
+    if (!accessibleSize) {
+        UIView *spacer = [[UIView alloc] init];
+        [spacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        [metrics addArrangedSubview:spacer];
+    }
+
+    UIStackView *priceMetric = [self verticalStackWithSpacing:1];
+    [priceMetric setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [priceMetric setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *priceTitle = [self labelWithFont:[Styling fontMedium:11.5] color:[UIColor ppTextSecondary] lines:0];
+    priceTitle.text = primaryPriceTitle;
+    priceTitle.textAlignment = accessibleSize ? Language.alignmentForCurrentLanguage : (Language.isRTL ? NSTextAlignmentLeft : NSTextAlignmentRight);
+    UILabel *priceValue = [self labelWithFont:[Styling fontBold:17] color:[UIColor ppTextPrimary] lines:0];
+    priceValue.text = primaryPriceValue;
+    priceValue.textAlignment = priceTitle.textAlignment;
+    [priceMetric addArrangedSubview:priceTitle];
+    [priceMetric addArrangedSubview:priceValue];
     [metrics addArrangedSubview:priceMetric];
-    if (accessibleSize) [priceMetric.widthAnchor constraintEqualToAnchor:row.widthAnchor].active = YES;
-    [row addArrangedSubview:metrics];
+
+    [metricsStrip addSubview:metrics];
+    [NSLayoutConstraint activateConstraints:@[
+        [metrics.leadingAnchor constraintEqualToAnchor:metricsStrip.leadingAnchor constant:10],
+        [metrics.trailingAnchor constraintEqualToAnchor:metricsStrip.trailingAnchor constant:-10],
+        [metrics.topAnchor constraintEqualToAnchor:metricsStrip.topAnchor constant:8],
+        [metrics.bottomAnchor constraintEqualToAnchor:metricsStrip.bottomAnchor constant:-8],
+    ]];
+    [row addArrangedSubview:metricsStrip];
+
+    // Accessibility Summary
+    NSMutableArray<NSString *> *a11yAll = [NSMutableArray arrayWithObject:nameText];
+    [a11yAll addObjectsFromArray:a11yMetaParts];
+    [a11yAll addObject:[NSString stringWithFormat:@"%@: %@", qtyTitle.text, quantityNumText]];
+    if (showSeparateLineTotal) {
+        [a11yAll addObject:[NSString stringWithFormat:@"%@: %@", kLang(@"ProFulfillment_ManifestUnitPrice"), unitPriceText]];
+    }
+    [a11yAll addObject:[NSString stringWithFormat:@"%@: %@", primaryPriceTitle, primaryPriceValue]];
     row.isAccessibilityElement = YES;
     row.accessibilityTraits = UIAccessibilityTraitStaticText;
-    row.accessibilityLabel = [@[nameText, variant, [NSString stringWithFormat:@"%@: %@", quantityTitle.text, quantityText], [NSString stringWithFormat:@"%@: %@", priceTitle.text, priceText]] componentsJoinedByString:@". "];
+    row.accessibilityLabel = [a11yAll componentsJoinedByString:@". "];
     row.accessibilityIdentifier = [NSString stringWithFormat:@"fulfillment.manifest.%ld", (long)index];
     return row;
 }

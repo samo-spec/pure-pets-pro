@@ -6,6 +6,8 @@
 //
 
 #import "AppDelegate.h"
+#import "PPFulfillmentManager.h"
+#import "PPStaffAuth.h"
 #import "PPDeliveryCompanyService.h"
 #import "SceneDelegate.h"
 #import "PPFirebaseCompat.h"
@@ -15,6 +17,7 @@
 #import "SDImageCache.h"
 #import "SDImageCacheConfig.h"
 #import <sys/utsname.h>
+#import <CommonCrypto/CommonDigest.h>
 @import FirebaseMessaging;
 @import GoogleSignIn;
 // AppDelegate.m
@@ -24,11 +27,24 @@
 #import "FirebaseInstallations/FIRInstallations.h"
 static NSString * const kPPProNotificationV2AppID = @"pro_ios";
 static NSString * const kPPProNotificationV2BindingDefaultsKey = @"PPNotificationV2ProBindingV1";
+static NSTimeInterval const kPPProNotificationLeaseRefreshLeadMillis = 24.0 * 60.0 * 60.0 * 1000.0;
+static NSTimeInterval const kPPProNotificationBindingRecheckSeconds = 300.0;
 
 static NSString *PPAdminRouteTrimmedString(id value)
 {
     if (![value isKindOfClass:NSString.class]) return @"";
     return [(NSString *)value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+static NSString *PPProFCMTokenHash(NSString *token)
+{
+    NSData *bytes = [token dataUsingEncoding:NSUTF8StringEncoding];
+    if (!bytes.length) return @"";
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+    NSMutableString *hash = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hash appendFormat:@"%02x", digest[i]];
+    return hash;
 }
 
 static BOOL PPAdminIsCompanyDeliveryPayload(NSDictionary *payload)
@@ -275,6 +291,7 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
 @property (nonatomic, copy) NSString *apnsTokenHexString;
 @property (nonatomic, assign) BOOL notificationV2RegistrationInFlight;
 @property (nonatomic, assign) BOOL notificationV2RegistrationNeedsForegroundRetry;
+@property (nonatomic, assign) NSTimeInterval notificationV2LastRenewalAt;
 @property (nonatomic, copy) NSString *notificationV2PendingReason;
 @property (nonatomic, assign) BOOL notificationV2LogoutBarrierActive;
 @property (nonatomic, assign) NSUInteger notificationV2LifecycleEpoch;
@@ -285,6 +302,7 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
 @property (nonatomic, copy) NSString *notificationV2RotationPendingReason;
 
 - (void)pp_finishNotificationV2RegistrationCycle;
+- (void)pp_resolveNotificationRegistrationFCMTokenWithCompletion:(void (^)(NSString * _Nullable token))completion;
 - (void)pp_releaseNotificationV2LogoutBarrierWaiters;
 - (BOOL)pp_hasCurrentNotificationV2BindingForUID:(NSString *)uid;
 - (void)pp_handleApplicationDidBecomeActive:(NSNotification *)notification;
@@ -379,6 +397,23 @@ extern BOOL PP_TouchDotsEnabled;
     }];
 }
 
+
+// Registration must resolve the Firebase token after the current APNs token
+// has been forwarded. A previously cached FCM token is not proof of a live
+// Apple transport or a current server lease.
+- (void)pp_resolveNotificationRegistrationFCMTokenWithCompletion:(void (^)(NSString * _Nullable token))completion {
+    if (self.apnsTokenHexString.length == 0) {
+        if (completion) completion(nil);
+        return;
+    }
+    [[FIRMessaging messaging] tokenWithCompletion:^(NSString * _Nullable token, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *safeToken = error ? @"" : PPAdminRouteTrimmedString(token);
+            if (safeToken.length > 0) [self pp_storeFCMToken:safeToken];
+            if (completion) completion(safeToken.length > 0 ? safeToken : nil);
+        });
+    }];
+}
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 #if DEBUG
@@ -518,6 +553,8 @@ extern BOOL PP_TouchDotsEnabled;
 
 // This method is called if APNs registration fails
 - (void)application:(UIApplication *)application didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+    self.apnsTokenHexString = nil;
+    self.notificationV2RegistrationNeedsForegroundRetry = YES;
     DLog(@"[FIRMessaging] Failed to register for remote notifications: %@", error);
 }
 
@@ -733,10 +770,16 @@ extern BOOL PP_TouchDotsEnabled;
     NSString *environment = PPAdminRouteTrimmedString(binding[@"environment"]);
     NSString *bindingGeneration = PPAdminRouteTrimmedString(binding[@"bindingGeneration"]);
     NSString *fcmTokenHash = PPAdminRouteTrimmedString(binding[@"fcmTokenHash"]);
+    NSNumber *lease = [binding[@"leaseExpiresAtMillis"] isKindOfClass:NSNumber.class]
+        ? binding[@"leaseExpiresAtMillis"] : nil;
+    NSTimeInterval refreshAt = NSDate.date.timeIntervalSince1970 * 1000.0 + kPPProNotificationLeaseRefreshLeadMillis;
     return [bindingUID isEqualToString:safeUID] &&
         [appId isEqualToString:kPPProNotificationV2AppID] &&
         [environment isEqualToString:PPAdminNotificationEnvironment()] &&
-        installationId.length > 0 && bindingGeneration.length > 0 && fcmTokenHash.length > 0;
+        self.apnsTokenHexString.length > 0 && installationId.length > 0 &&
+        bindingGeneration.length > 0 && fcmTokenHash.length > 0 &&
+        [fcmTokenHash isEqualToString:PPProFCMTokenHash(self.fcmToken)] &&
+        lease.doubleValue > refreshAt;
 }
 
 - (void)pp_handleApplicationDidBecomeActive:(NSNotification *)notification
@@ -762,8 +805,15 @@ extern BOOL PP_TouchDotsEnabled;
         return;
     }
 
+    if (self.apnsTokenHexString.length == 0) {
+        self.notificationV2RegistrationNeedsForegroundRetry = YES;
+        [UIApplication.sharedApplication registerForRemoteNotifications];
+        return;
+    }
+    NSTimeInterval sinceRenewal = NSDate.date.timeIntervalSince1970 - self.notificationV2LastRenewalAt;
     if (!self.notificationV2RegistrationNeedsForegroundRetry &&
-        [self pp_hasCurrentNotificationV2BindingForUID:uid]) {
+        [self pp_hasCurrentNotificationV2BindingForUID:uid] &&
+        sinceRenewal >= 0 && sinceRenewal < kPPProNotificationBindingRecheckSeconds) {
         return;
     }
 
@@ -1075,11 +1125,14 @@ extern BOOL PP_TouchDotsEnabled;
               kPPProNotificationV2AppID);
         return;
     }
+    self.notificationV2RegistrationNeedsForegroundRetry = YES;
+    // The APNs callback or the next foreground retries once transport is ready.
+    if (self.apnsTokenHexString.length == 0) return;
     NSUInteger registrationEpoch = self.notificationV2LifecycleEpoch;
     self.notificationV2RegistrationInFlight = YES;
 
     __weak typeof(self) weakSelf = self;
-    [self pp_resolveCurrentFCMTokenWithCompletion:^(NSString * _Nullable token) {
+    [self pp_resolveNotificationRegistrationFCMTokenWithCompletion:^(NSString * _Nullable token) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
 
@@ -1143,11 +1196,26 @@ extern BOOL PP_TouchDotsEnabled;
                             [strongSelf pp_finishNotificationV2RegistrationCycle];
                             return;
                         }
-                        if (allowed && !PPProUserDocIsStaffAccount(userDoc)) {
+                        NSDictionary *features = [userDoc[@"features"] isKindOfClass:NSDictionary.class] ? userDoc[@"features"] : @{};
+                        BOOL staffAccount = PPProUserDocIsStaffAccount(userDoc);
+                        BOOL officialUID = [uid isEqualToString:PPFulfillmentOfficialOwnerUID];
+                        PPStaffDoc *staff = [PPStaffAuth shared].cachedCurrentStaff;
+                        BOOL officialOrders = staffAccount && (officialUID ||
+                            ([staff.uid isEqualToString:uid] && staff.isActive &&
+                             [staff hasPermission:kStaffPermPaymentsManage] &&
+                             [staff hasPermission:kStaffPermNotificationsView]) ||
+                            [PPFulfillmentManager canObserveOfficialOrdersForUID:uid]);
+                        BOOL sellerOnly = staffAccount && !officialUID && ([features[@"production"] isEqual:@YES] ||
+                            [features[@"canAccessProviderMarketplace"] isEqual:@YES] ||
+                            [features[@"pharmacy"] isEqual:@YES] || [features[@"canPharmacy"] isEqual:@YES]);
+                        // A seller with a staff login receives only its own seller
+                        // alerts. The official account uses the staff actor.
+                        if (sellerOnly) officialOrders = NO;
+                        if (officialOrders || (allowed && (!staffAccount || sellerOnly))) {
                             [strongSelf pp_sendNotificationV2RegistrationForUID:uid
                                                                       token:safeToken
                                                              installationId:safeInstallationId
-                                                                hostedStaff:NO applicantOnly:NO
+                                                                hostedStaff:officialOrders applicantOnly:NO sellerOnly:sellerOnly officialOrders:officialOrders
                                                          deliveryCompanyIDs:@[]
                                                                      reason:safeReason
                                                                       epoch:registrationEpoch];
@@ -1172,7 +1240,7 @@ extern BOOL PP_TouchDotsEnabled;
                                 }
                             }
                             [self pp_sendNotificationV2RegistrationForUID:uid token:safeToken installationId:safeInstallationId
-                                hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0) deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
+                                hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0) sellerOnly:NO officialOrders:NO deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
                                 reason:safeReason epoch:registrationEpoch];
                         }];
                     });
@@ -1187,6 +1255,8 @@ extern BOOL PP_TouchDotsEnabled;
                                  installationId:(NSString *)safeInstallationId
                                     hostedStaff:(BOOL)hostedStaff
                                   applicantOnly:(BOOL)applicantOnly
+                                     sellerOnly:(BOOL)sellerOnly
+                                 officialOrders:(BOOL)officialOrders
                              deliveryCompanyIDs:(NSArray<NSString *> *)deliveryCompanyIDs
                                          reason:(NSString *)safeReason
                                           epoch:(NSUInteger)registrationEpoch {
@@ -1198,17 +1268,26 @@ extern BOOL PP_TouchDotsEnabled;
     NSString *osVersion = PPAdminRouteTrimmedString(UIDevice.currentDevice.systemVersion);
     NSString *deviceModel = PPAdminCurrentDeviceModel();
     NSString *apnsTokenHex = PPAdminRouteTrimmedString(self.apnsTokenHexString);
+    if (apnsTokenHex.length == 0 || ![safeToken isEqualToString:self.fcmToken] ||
+        ![self pp_notificationV2RegistrationIsCurrentForUID:uid epoch:registrationEpoch]) {
+        self.notificationV2RegistrationNeedsForegroundRetry = YES;
+        [self pp_finishNotificationV2RegistrationCycle];
+        return;
+    }
     // Hosted staff registrations carry no provider scope, no
     // providerIds and the staff capability alone (Infra contract).
-    NSArray<NSString *> *notificationScopes = applicantOnly ? @[@"applicant.access", @"provider.onboarding"] : hostedStaff
+    NSArray<NSString *> *notificationScopes = officialOrders ? @[@"staff.orders"] : sellerOnly ? @[@"provider.orders"] : applicantOnly ? @[@"applicant.access", @"provider.onboarding"] : hostedStaff
         ? @[@"staff.delivery"]
         : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding"]
             : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements", @"provider.onboarding", @"provider.community"]);
     NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
+    // Functions checks capabilities using strict JavaScript Boolean equality.
+    // Objective-C logical expressions can box as numeric 0/1; emit CFBoolean
+    // literals explicitly so Firebase serializes true/false rather than numbers.
     NSDictionary *capabilities = @{
         @"customer": @NO,
-        @"provider": @(!applicantOnly && !hostedStaff),
-        @"staff": @(!applicantOnly && hostedStaff)
+        @"provider": (!applicantOnly && !hostedStaff) ? @YES : @NO,
+        @"staff": (!applicantOnly && hostedStaff) ? @YES : @NO
     };
 
     NSMutableDictionary *payload = [@{
@@ -1229,6 +1308,7 @@ extern BOOL PP_TouchDotsEnabled;
         @"deviceModel": deviceModel
     } mutableCopy];
 
+    if (officialOrders) payload[@"officialFulfillmentOnly"] = @YES;
     if (apnsTokenHex.length > 0) {
         // Backend contract: this legacy key carries raw APNs hex;
         // notificationsV2 hashes it in Infra before persistence.
@@ -1281,33 +1361,48 @@ extern BOOL PP_TouchDotsEnabled;
             }
 
             BOOL ok = [response[@"ok"] respondsToSelector:@selector(boolValue)] ? [response[@"ok"] boolValue] : NO;
-            NSArray *scopes = [response[@"scopes"] isKindOfClass:NSArray.class] ? response[@"scopes"] : notificationScopes;
+            NSArray *scopes = [response[@"scopes"] isKindOfClass:NSArray.class] ? response[@"scopes"] : @[];
             BOOL storedCurrentBinding = NO;
             if (ok) {
                 NSString *bindingGeneration = PPAdminRouteTrimmedString(response[@"bindingGeneration"]);
                 NSString *fcmTokenHash = PPAdminRouteTrimmedString(response[@"fcmTokenHash"]);
                 NSString *environment = PPAdminRouteTrimmedString(response[@"environment"]);
-                if (environment.length == 0) environment = PPAdminNotificationEnvironment();
-                if (bindingGeneration.length > 0 && fcmTokenHash.length > 0) {
+                NSNumber *lease = [response[@"leaseExpiresAtMillis"] isKindOfClass:NSNumber.class]
+                    ? response[@"leaseExpiresAtMillis"] : nil;
+                NSString *expectedHash = PPProFCMTokenHash(safeToken);
+                BOOL matchesRequest = [PPAdminRouteTrimmedString(response[@"uid"]) isEqualToString:uid] &&
+                    [PPAdminRouteTrimmedString(response[@"installationId"]) isEqualToString:safeInstallationId] &&
+                    [PPAdminRouteTrimmedString(response[@"appId"]) isEqualToString:kPPProNotificationV2AppID] &&
+                    [environment isEqualToString:PPAdminNotificationEnvironment()] &&
+                    [fcmTokenHash isEqualToString:expectedHash] && expectedHash.length > 0 &&
+                    [expectedHash isEqualToString:PPProFCMTokenHash(strongSelf.fcmToken)] &&
+                    [[NSSet setWithArray:scopes] isEqualToSet:[NSSet setWithArray:notificationScopes]] &&
+                    [response[@"isActive"] respondsToSelector:@selector(boolValue)] && [response[@"isActive"] boolValue] &&
+                    lease.doubleValue > NSDate.date.timeIntervalSince1970 * 1000.0 &&
+                    strongSelf.apnsTokenHexString.length > 0 &&
+                    [strongSelf.apnsTokenHexString isEqualToString:apnsTokenHex];
+                if (matchesRequest && bindingGeneration.length > 0) {
                     NSDictionary *binding = @{
                         @"uid": uid,
                         @"installationId": safeInstallationId,
                         @"appId": kPPProNotificationV2AppID,
                         @"environment": environment,
                         @"bindingGeneration": bindingGeneration,
-                        @"fcmTokenHash": fcmTokenHash
+                        @"fcmTokenHash": fcmTokenHash,
+                        @"leaseExpiresAtMillis": lease
                     };
                     [NSUserDefaults.standardUserDefaults setObject:binding forKey:kPPProNotificationV2BindingDefaultsKey];
+                    strongSelf.notificationV2LastRenewalAt = NSDate.date.timeIntervalSince1970;
                     storedCurrentBinding = YES;
                 }
             }
             strongSelf.notificationV2RegistrationNeedsForegroundRetry = !ok || !storedCurrentBinding;
             DLog(@"[PPNotificationsV2] registration finish | reason=%@ ok=%@ appId=%@ scopes=%lu isActive=%@",
                   safeReason.length > 0 ? safeReason : @"unknown",
-                  ok ? @"yes" : @"no",
+                  storedCurrentBinding ? @"yes" : @"no",
                   PPAdminRouteTrimmedString(response[@"appId"]).length > 0 ? PPAdminRouteTrimmedString(response[@"appId"]) : @"pro_ios",
                   (unsigned long)scopes.count,
-                  [response[@"isActive"] respondsToSelector:@selector(boolValue)] && [response[@"isActive"] boolValue] ? @"yes" : @"no");
+                  storedCurrentBinding ? @"yes" : @"no");
             [strongSelf pp_finishNotificationV2RegistrationCycle];
         });
     }];

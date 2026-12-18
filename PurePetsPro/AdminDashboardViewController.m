@@ -833,12 +833,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 - (BOOL)pp_canManageFulfillment {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
-    // A delivery staff role may receive or self-accept delivery tasks but it
-    // never becomes the platform fulfillment owner. Staff operations stay in
-    // Admin/Console; Pro exposes the platform lane only to its exact official
-    // owner, then exposes provider-owned fulfillment through provider gates.
-    BOOL isOfficialPlatformOwner = [user.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                                   [user.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
+    BOOL isOfficialPlatformOwner = [PPFulfillmentManager canObserveOfficialOrdersForUID:user.uid];
     if (isOfficialPlatformOwner) return YES;
     return [self pp_canManageServices] || [self pp_canManageMarketplace] || [self pp_canManagePharmacy];
 }
@@ -1750,13 +1745,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 
 - (BOOL)pp_shouldObserveProviderFulfillmentForUser:(UserModel *)user {
     if (!user) return NO;
-    BOOL isStaffOrOfficial = [user.accountType isEqualToString:@"staff"] ||
-                             [user.accountType isEqualToString:@"official"] ||
-                             [user.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                             [user.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
-    if (isStaffOrOfficial) return YES;
-    return [user.accountType isEqualToString:@"user"] &&
-           ([self pp_canManageServices] || [self pp_canManageMarketplace] || [self pp_canManagePharmacy]);
+    return [self pp_canManageFulfillment];
 }
 
 - (PPProCommandDataSource)pp_requiredCommandDataSourcesForUser:(UserModel *)user {

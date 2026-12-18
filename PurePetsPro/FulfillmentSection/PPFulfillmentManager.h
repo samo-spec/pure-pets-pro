@@ -13,6 +13,7 @@ FOUNDATION_EXPORT NSString * const PPFulfillmentOfficialOwnerUID;
 
 /// YES when `uid` is the official account and the fulfillment is a platform
 /// fulfillment it owns.
++ (BOOL)canObserveOfficialOrdersForUID:(NSString *)uid;
 + (BOOL)isOfficialPlatformFulfillment:(PPFulfillmentModel *)fulfillment forUID:(NSString *)uid;
 
 - (id<FIRListenerRegistration>)observeFulfillmentsForOwnerID:(NSString *)ownerID

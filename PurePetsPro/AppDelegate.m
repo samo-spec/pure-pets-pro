@@ -1202,7 +1202,7 @@ extern BOOL PP_TouchDotsEnabled;
     // providerIds and the staff capability alone (Infra contract).
     NSArray<NSString *> *notificationScopes = applicantOnly ? @[@"applicant.access", @"provider.onboarding"] : hostedStaff
         ? @[@"staff.delivery"]
-        : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding", @"provider.community"]
+        : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding"]
             : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements", @"provider.onboarding", @"provider.community"]);
     NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
     NSDictionary *capabilities = @{

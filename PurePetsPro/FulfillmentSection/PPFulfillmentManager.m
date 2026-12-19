@@ -279,7 +279,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
         NSError *err = [NSError errorWithDomain:@"PPFulfillmentManager"
                                            code:401
                                        userInfo:@{NSLocalizedDescriptionKey: @"No active authenticated session"}];
-        if (self.handler) self.handler(@[], NO, err);
+        if (self.handler) self.handler(@[], err, NO);
         return;
     }
     self.authHandle = [auth addAuthStateDidChangeListener:^(FIRAuth *auth, FIRUser *user) {

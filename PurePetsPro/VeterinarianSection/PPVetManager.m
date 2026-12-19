@@ -386,7 +386,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     acc.noStock = self.stockQuantity <= 0;
     acc.accessKindType = AccessTypePetMedicine;
     acc.ownerID = self.userId ?: (self.vetId ?: @"");
-    acc.ownerType = @"partner";
+    acc.ownerType = [acc.ownerID isEqualToString:@"PUIDPOFFICILAL20262214"] ? @"official" : @"partner";
     acc.showInAppMarket = self.isPublished && !self.isDisabled;
     acc.active = self.isPublished && !self.isDisabled;
     acc.createdAt = self.createdAt;
@@ -436,6 +436,27 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     return item.variantOptionLabel;
 }
 
+@end
+
+@interface PPVetCompositeListenerRegistration : NSObject <FIRListenerRegistration>
+@property (nonatomic, copy) NSArray *registrations;
++ (instancetype)registrationWithRegistrations:(NSArray *)registrations;
+@end
+
+@implementation PPVetCompositeListenerRegistration
++ (instancetype)registrationWithRegistrations:(NSArray *)registrations {
+    PPVetCompositeListenerRegistration *reg = [[self alloc] init];
+    reg.registrations = registrations ?: @[];
+    return reg;
+}
+- (void)remove {
+    for (id item in self.registrations) {
+        if ([item conformsToProtocol:@protocol(FIRListenerRegistration)]) {
+            [(id<FIRListenerRegistration>)item remove];
+        }
+    }
+    self.registrations = @[];
+}
 @end
 
 @interface PPVetManager ()
@@ -490,69 +511,140 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     return arr;
 }
 
-#pragma mark - READ
+#pragma mark - READ (Strictly Owner-Scoped)
+
+- (NSArray<PPVetModel *> *)_mergedOwnedVetsFromCanonical:(NSArray<FIRDocumentSnapshot *> *)canonicalDocs
+                                                  legacy:(NSArray<FIRDocumentSnapshot *> *)legacyDocs
+                                                 ownerID:(NSString *)ownerID {
+    NSMutableDictionary<NSString *, PPVetModel *> *byID = [NSMutableDictionary dictionary];
+    for (FIRDocumentSnapshot *doc in legacyDocs ?: @[]) {
+        PPVetModel *vet = [self _mapDoc:doc];
+        if ([vet.userID isEqualToString:ownerID]) {
+            byID[doc.documentID] = vet;
+        }
+    }
+    for (FIRDocumentSnapshot *doc in canonicalDocs ?: @[]) {
+        PPVetModel *vet = [self _mapDoc:doc];
+        if ([vet.userID isEqualToString:ownerID]) {
+            byID[doc.documentID] = vet;
+        }
+    }
+    return [byID.allValues sortedArrayUsingComparator:^NSComparisonResult(PPVetModel *a, PPVetModel *b) {
+        return [(b.createdAt ?: NSDate.distantPast) compare:(a.createdAt ?: NSDate.distantPast)];
+    }];
+}
 
 - (void)fetchAllVetsWithCompletion:(PPVetArrayBlock)completion {
-    [[self col] getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
-        if (!completion) return;
-        if (error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(nil, error);
-            });
-            return;
-        }
-        NSArray<FIRDocumentSnapshot *> *docs = snap.documents ?: @[];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSArray<PPVetModel *> *vets = [self _mapDocs:docs];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(vets, nil);
-            });
-        });
-    }];
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
+        if (completion) completion(@[], nil);
+        return;
+    }
+    [self fetchVetsForUserID:activeUID completion:completion];
 }
 
 - (id<FIRListenerRegistration>)observeAllVets:(PPVetArrayBlock)onChange {
-    return [[self col] addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
-        if (!onChange) return;
-        if (error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                onChange(nil, error);
-            });
-            return;
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    return [self observeVetsForOwnerID:activeUID onChange:onChange];
+}
+
+- (id<FIRListenerRegistration>)observeVetsForOwnerID:(NSString *)ownerID onChange:(PPVetArrayBlock)onChange {
+    NSString *safeOwnerID = [ownerID copy] ?: @"";
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    FIRCollectionReference *col = [self col];
+    if (safeOwnerID.length == 0 || ![session.activeUID isEqualToString:safeOwnerID] ||
+        session.isTransitionInProgress || session.isSuspendedOrLocked || !col) {
+        if (onChange) {
+            dispatch_async(dispatch_get_main_queue(), ^{ onChange(@[], nil); });
         }
-        NSArray<FIRDocumentSnapshot *> *docs = snap.documents ?: @[];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSArray<PPVetModel *> *vets = [self _mapDocs:docs];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                onChange(vets, nil);
-            });
+        return nil;
+    }
+
+    NSUInteger generation = session.sessionGeneration;
+    __block NSArray<FIRDocumentSnapshot *> *canonicalDocs = @[];
+    __block NSArray<FIRDocumentSnapshot *> *legacyDocs = @[];
+    __block BOOL canonicalReady = NO;
+    __block BOOL legacyReady = NO;
+
+    void (^emitMerged)(void) = ^{
+        if (!onChange || !canonicalReady || !legacyReady) return;
+        if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:safeOwnerID]) return;
+        NSArray<PPVetModel *> *merged = [self _mergedOwnedVetsFromCanonical:canonicalDocs legacy:legacyDocs ownerID:safeOwnerID];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            onChange(merged, nil);
         });
-    }];
+    };
+
+    id<FIRListenerRegistration> canonicalReg = [[col queryWhereField:@"userID" isEqualTo:safeOwnerID]
+        addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+            if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:safeOwnerID]) return;
+            if (error) {
+                if (onChange) dispatch_async(dispatch_get_main_queue(), ^{ onChange(nil, error); });
+                return;
+            }
+            canonicalDocs = snap.documents ?: @[];
+            canonicalReady = YES;
+            emitMerged();
+        }];
+
+    id<FIRListenerRegistration> legacyReg = [[col queryWhereField:@"userId" isEqualTo:safeOwnerID]
+        addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+            if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:safeOwnerID]) return;
+            if (error) {
+                if (onChange) dispatch_async(dispatch_get_main_queue(), ^{ onChange(nil, error); });
+                return;
+            }
+            legacyDocs = snap.documents ?: @[];
+            legacyReady = YES;
+            emitMerged();
+        }];
+
+    // Composite registration so removing cancels both owner-scoped listeners cleanly.
+    return [PPVetCompositeListenerRegistration registrationWithRegistrations:@[
+        canonicalReg ?: NSNull.null,
+        legacyReg ?: NSNull.null
+    ]];
 }
 
 - (void)fetchVetsForUserID:(NSString *)userID completion:(PPVetArrayBlock)completion {
-    NSString *safeUserID = userID ?: @"";
-    if (safeUserID.length == 0) {
+    NSString *safeUserID = [userID copy] ?: @"";
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    FIRCollectionReference *col = [self col];
+    if (safeUserID.length == 0 || ![session.activeUID isEqualToString:safeUserID] ||
+        session.isTransitionInProgress || session.isSuspendedOrLocked || !col) {
         if (completion) completion(@[], nil);
         return;
     }
 
-    [[[self col] queryWhereField:@"userId" isEqualTo:safeUserID]
+    dispatch_group_t group = dispatch_group_create();
+    __block NSArray<FIRDocumentSnapshot *> *canonicalDocs = @[];
+    __block NSArray<FIRDocumentSnapshot *> *legacyDocs = @[];
+    __block NSError *firstError = nil;
+
+    dispatch_group_enter(group);
+    [[col queryWhereField:@"userID" isEqualTo:safeUserID]
      getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
-        if (error) {
-            if (completion) completion(nil, error);
-            return;
-        }
-        if (snap.documents.count > 0) {
-            if (completion) completion([self _mapDocs:snap.documents], nil);
-            return;
-        }
-        [[[self col] queryWhereField:@"userID" isEqualTo:safeUserID]
-         getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable legacySnap, NSError * _Nullable legacyError) {
-            if (!completion) return;
-            completion(legacyError ? nil : [self _mapDocs:legacySnap.documents], legacyError);
-        }];
+        if (error && !firstError) firstError = error;
+        canonicalDocs = snap.documents ?: @[];
+        dispatch_group_leave(group);
     }];
+
+    dispatch_group_enter(group);
+    [[col queryWhereField:@"userId" isEqualTo:safeUserID]
+     getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+        if (error && !firstError) firstError = error;
+        legacyDocs = snap.documents ?: @[];
+        dispatch_group_leave(group);
+    }];
+
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        if (!completion) return;
+        if (firstError) {
+            completion(nil, firstError);
+            return;
+        }
+        completion([self _mergedOwnedVetsFromCanonical:canonicalDocs legacy:legacyDocs ownerID:safeUserID], nil);
+    });
 }
 
 - (void)fetchVetByID:(NSString *)vetID completion:(void (^)(PPVetModel * _Nullable, NSError * _Nullable))completion {
@@ -560,15 +652,25 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(nil, PPVetError(400, @"Vet ID is required."));
         return;
     }
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
+        if (completion) completion(nil, PPVetError(401, @"An active provider session is required."));
+        return;
+    }
     [[[self col] documentWithPath:vetID] getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
         if (!completion) return;
         if (error) { completion(nil, error); return; }
         if (!snap.exists) { completion(nil, PPVetError(404, @"Vet not found.")); return; }
-        completion([self _mapDoc:snap], nil);
+        PPVetModel *vet = [self _mapDoc:snap];
+        if (![vet.userID isEqualToString:activeUID]) {
+            completion(nil, PPVetError(403, @"This veterinarian profile is not owned by the active account."));
+            return;
+        }
+        completion(vet, nil);
     }];
 }
 
-#pragma mark - WRITE
+#pragma mark - WRITE (Strictly Owner-Scoped)
 
 - (void)addVet:(PPVetModel *)vet image:(UIImage *)image completion:(PPVetVoidBlock)completion {
     if (!vet) {
@@ -576,8 +678,17 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         return;
     }
 
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *col = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !col) {
+        if (completion) completion(PPVetError(401, @"An active provider session is required."));
+        return;
+    }
+
     NSString *docID = [[NSUUID UUID] UUIDString];
     vet.vetID = docID;
+    // Always bind ownership strictly to the authenticated Pro session UID.
+    vet.userID = activeUID;
 
     if (!vet.createdAt) {
         vet.createdAt = [NSDate date];
@@ -594,13 +705,9 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         vet.canPostServices = YES;
     }
 
-    if (vet.userID.length == 0) {
-        vet.userID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    }
-
     void (^saveBlock)(NSString *) = ^(NSString *logoURL) {
         vet.logoURL = logoURL.length ? logoURL : vet.logoURL;
-        [[[self col] documentWithPath:docID] setData:[vet toDictionary] completion:completion];
+        [[col documentWithPath:docID] setData:[vet toDictionary] completion:completion];
     };
 
     if (image) {
@@ -616,6 +723,17 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         return;
     }
 
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *col = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !col) {
+        if (completion) completion(PPVetError(401, @"An active provider session is required."));
+        return;
+    }
+    if (vet.userID.length == 0 || ![vet.userID isEqualToString:activeUID]) {
+        if (completion) completion(PPVetError(403, @"This veterinarian profile is not owned by the active account."));
+        return;
+    }
+
     vet.updatedAt = [NSDate date];
     vet.readyToContact = vet.readyToContact || vet.phone.length > 0 || vet.whatsapp.length > 0;
     if (vet.verificationStatus.length == 0) {
@@ -624,7 +742,15 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 
     void (^updateBlock)(NSString *) = ^(NSString *logoURL) {
         vet.logoURL = logoURL.length ? logoURL : vet.logoURL;
-        [[[self col] documentWithPath:vet.vetID] setData:[vet toDictionary] merge:YES completion:completion];
+        NSMutableDictionary *payload = [[vet toDictionary] mutableCopy];
+        // Never allow non-staff partner updates to mutate locked subscription/verification fields.
+        if (![activeUID isEqualToString:@"PUIDPOFFICILAL20262214"]) {
+            [payload removeObjectsForKeys:@[
+                @"subscriptionTier", @"subscriptionActive", @"subscriptionStartDate", @"subscriptionEndDate",
+                @"verificationStatus", @"isDisabled", @"canEditProfile", @"canPostServices", @"canPostMedicines"
+            ]];
+        }
+        [[col documentWithPath:vet.vetID] setData:payload merge:YES completion:completion];
     };
 
     if (image) {
@@ -639,22 +765,46 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(PPVetError(400, @"Vet ID is required for deletion."));
         return;
     }
-    [[[self col] documentWithPath:vet.vetID] deleteDocumentWithCompletion:completion];
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *col = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !col) {
+        if (completion) completion(PPVetError(401, @"An active provider session is required."));
+        return;
+    }
+    if (vet.userID.length == 0 || ![vet.userID isEqualToString:activeUID]) {
+        if (completion) completion(PPVetError(403, @"This veterinarian profile is not owned by the active account."));
+        return;
+    }
+    [[col documentWithPath:vet.vetID] deleteDocumentWithCompletion:completion];
 }
 
-#pragma mark - Admin Toggles
+#pragma mark - Admin Toggles (Owner-Verified)
 
 - (void)setDisabled:(BOOL)disabled forVetID:(NSString *)vetID completion:(PPVetVoidBlock)completion {
     if (vetID.length == 0) {
         if (completion) completion(PPVetError(400, @"Vet ID is missing."));
         return;
     }
-    [[[self col] documentWithPath:vetID]
-     updateData:@{
-        @"isDisabled": @(disabled),
-        @"updatedAt": [FIRTimestamp timestamp]
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *col = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !col) {
+        if (completion) completion(PPVetError(401, @"An active provider session is required."));
+        return;
     }
-     completion:completion];
+    FIRDocumentReference *docRef = [col documentWithPath:vetID];
+    [docRef getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
+        if (error) { if (completion) completion(error); return; }
+        if (!snap.exists) { if (completion) completion(PPVetError(404, @"Vet not found.")); return; }
+        PPVetModel *existing = [self _mapDoc:snap];
+        if (![existing.userID isEqualToString:activeUID]) {
+            if (completion) completion(PPVetError(403, @"This veterinarian profile is not owned by the active account."));
+            return;
+        }
+        [docRef updateData:@{
+            @"isDisabled": @(disabled),
+            @"updatedAt": [FIRTimestamp timestamp]
+        } completion:completion];
+    }];
 }
 
 - (void)updateSubscriptionForVetID:(NSString *)vetID
@@ -667,20 +817,30 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(PPVetError(400, @"Vet ID is missing."));
         return;
     }
-    NSMutableDictionary *data = [@{
-        @"subscriptionTier":   @(tier),
-        @"subscriptionActive": @(active),
-        @"updatedAt":          [FIRTimestamp timestamp]
-    } mutableCopy];
-
-    if (startDate) {
-        data[@"subscriptionStartDate"] = startDate;
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *col = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !col) {
+        if (completion) completion(PPVetError(401, @"An active provider session is required."));
+        return;
     }
-    if (endDate) {
-        data[@"subscriptionEndDate"] = endDate;
-    }
-
-    [[[self col] documentWithPath:vetID] updateData:data completion:completion];
+    FIRDocumentReference *docRef = [col documentWithPath:vetID];
+    [docRef getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
+        if (error) { if (completion) completion(error); return; }
+        if (!snap.exists) { if (completion) completion(PPVetError(404, @"Vet not found.")); return; }
+        PPVetModel *existing = [self _mapDoc:snap];
+        if (![existing.userID isEqualToString:activeUID]) {
+            if (completion) completion(PPVetError(403, @"This veterinarian profile is not owned by the active account."));
+            return;
+        }
+        NSMutableDictionary *data = [@{
+            @"subscriptionTier":   @(tier),
+            @"subscriptionActive": @(active),
+            @"updatedAt":          [FIRTimestamp timestamp]
+        } mutableCopy];
+        if (startDate) data[@"subscriptionStartDate"] = startDate;
+        if (endDate) data[@"subscriptionEndDate"] = endDate;
+        [docRef updateData:data completion:completion];
+    }];
 }
 
 #pragma mark - Image Upload
@@ -753,60 +913,59 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 
 - (void)fetchMedicinesForVetID:(NSString *)vetID completion:(void (^)(NSArray<PPVetMedicineModel *> * _Nullable, NSError * _Nullable))completion {
     NSString *safeVetID = vetID ?: @"";
-    if (safeVetID.length == 0) {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (safeVetID.length == 0 || activeUID.length == 0) {
         if (completion) completion(@[], nil);
         return;
     }
-    [[[self medicineCol] queryWhereField:@"accessKindType" isEqualTo:@(PPVetMedicineAccessKindType)]
-     getDocumentsWithCompletion:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+    [self fetchMedicinesForUserID:activeUID branchID:nil completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
         if (!completion) return;
-        if (error) {
-            completion(nil, error);
-            return;
-        }
-        NSMutableArray<PPVetMedicineModel *> *items = [NSMutableArray array];
-        for (FIRDocumentSnapshot *doc in snap.documents) {
-            NSDictionary *data = doc.data ?: @{};
-            if (!PPVetManagerIsMedicineDocument(data)) {
-                continue;
+        if (error) { completion(nil, error); return; }
+        NSMutableArray<PPVetMedicineModel *> *filtered = [NSMutableArray array];
+        for (PPVetMedicineModel *med in medicines ?: @[]) {
+            if ([med.vetId isEqualToString:safeVetID]) {
+                [filtered addObject:med];
             }
-            NSString *docVetID = PPVetManagerSafeString(data[@"vetId"]);
-            if (![docVetID isEqualToString:safeVetID]) {
-                continue;
-            }
-            [items addObject:[PPVetMedicineModel fromDictionary:doc.data ?: @{} withID:doc.documentID]];
         }
-        completion(items.copy, nil);
+        completion(filtered.copy, nil);
     }];
 }
 
 - (void)fetchMedicinesForUserID:(NSString *)userID completion:(void (^)(NSArray<PPVetMedicineModel *> * _Nullable, NSError * _Nullable))completion {
+    [self fetchMedicinesForUserID:userID branchID:nil completion:completion];
+}
+
+- (void)fetchMedicinesForUserID:(NSString *)userID
+                       branchID:(NSString * _Nullable)branchID
+                     completion:(void (^)(NSArray<PPVetMedicineModel *> * _Nullable, NSError * _Nullable))completion {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
-    NSString *uid = [userID copy];
+    NSString *uid = [userID copy] ?: @"";
     NSUInteger generation = session.sessionGeneration;
     if (!uid.length || ![session.activeUID isEqualToString:uid] || session.isTransitionInProgress || session.isSuspendedOrLocked) {
         if (completion) completion(nil, PPVetError(401, @"Provider session unavailable."));
         return;
     }
-    [[[self medicineCol] queryWhereField:@"ownerID" isEqualTo:uid]
-     getDocumentsWithSource:FIRFirestoreSourceServer completion:^(FIRQuerySnapshot *snap, NSError *error) {
+    // Route strictly through server-authorized `providerListInventoryV1` with kindFilter="pharmacy"
+    // so both partners and Official Pure Pets (branch-scoped via branchInventory) get authoritative data.
+    [[PPProviderMarketplaceManager sharedManager] fetchRawInventoryForOwnerID:uid
+                                                                     branchID:branchID
+                                                                   kindFilter:@"pharmacy"
+                                                                   completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable rawItems, NSError * _Nullable error) {
         if (!completion) return;
         if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] || session.isTransitionInProgress || session.isSuspendedOrLocked) {
             completion(nil, PPVetError(401, @"Provider session changed."));
             return;
         }
-        if (error) { completion(nil,error); return; }
-        NSMutableArray *items = [NSMutableArray array];
-        for (FIRDocumentSnapshot *doc in snap.documents) {
-            NSDictionary *data = doc.data ?: @{};
-            if (![data[@"ownerID"] isEqual:uid] || ![data[@"accessKindType"] isEqual:@4]) continue;
-            NSString *source = PPVetManagerSafeString(data[@"source"]);
-            BOOL legacy = !source.length && [data[@"providerType"] isEqual:@"pharmacy"] && [data[@"listingType"] isEqual:@"medicine"];
-            if (![source isEqualToString:@"provider_marketplace"] && !legacy) continue;
+        if (error) { completion(nil, error); return; }
+        NSMutableArray<PPVetMedicineModel *> *items = [NSMutableArray arrayWithCapacity:rawItems.count];
+        for (NSDictionary *data in rawItems ?: @[]) {
+            NSString *itemID = PPVetManagerSafeString(data[@"itemID"]);
+            if (!itemID.length || ![PPVetManagerSafeString(data[@"ownerID"]) isEqualToString:uid]) continue;
+            if ([data[@"accessKindType"] integerValue] != PPVetMedicineAccessKindType) continue;
             if ([data[@"isBlocked"] isEqual:@YES] || [data[@"isDeleted"] isEqual:@YES]) continue;
-            [items addObject:[PPVetMedicineModel fromDictionary:data withID:doc.documentID]];
+            [items addObject:[PPVetMedicineModel fromDictionary:data withID:itemID]];
         }
-        completion(items.copy,nil);
+        completion(items.copy, nil);
     }];
 }
 
@@ -925,11 +1084,10 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 #pragma mark - Count
 
 - (id<FIRListenerRegistration>)listenVetCount:(PPVetCountBlock)block {
-    return [[self col] addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    return [self observeVetsForOwnerID:activeUID onChange:^(NSArray<PPVetModel *> * _Nullable vets, NSError * _Nullable error) {
         if (!block) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            block(error ? 0 : (NSInteger)snap.documents.count);
-        });
+        block(error ? 0 : (NSInteger)vets.count);
     }];
 }
 

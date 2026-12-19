@@ -554,7 +554,7 @@ static NSString *PPUserNormalizedPartnerType(id _Nullable value) {
     self.canDelivery = PPUserBoolValue(safeDict[@"canDelivery"]);
     if (featuresDict.count > 0) {
         if (!self.canOfferServices) {
-            self.canOfferServices = PPUserBoolForKeyVariants(featuresDict, @[@"service_provider", @"canOfferServices"]);
+            self.canOfferServices = PPUserBoolForKeyVariants(featuresDict, @[@"service_provider", @"serviceProvider", @"canOfferServices"]);
         }
         if (!self.canDelivery) {
             self.canDelivery = PPUserBoolForKeyVariants(featuresDict, @[@"delivery", @"canDelivery"]);
@@ -564,11 +564,13 @@ static NSString *PPUserNormalizedPartnerType(id _Nullable value) {
     self.canDeliveryFeature = self.canDelivery;
     self.canDeliveryCompanyFeature = PPUserBoolValue(safeDict[@"canDeliveryCompany"]) ||
                                      PPUserBoolValue(featuresDict[@"canDeliveryCompany"]);
-    self.canVetFeature = PPUserBoolForKeyVariants(featuresDict, @[@"vet", @"canVet"]);
+    self.canVetFeature = PPUserBoolValue(safeDict[@"canVet"]) ||
+                         PPUserBoolForKeyVariants(featuresDict, @[@"vet", @"veterinarians", @"canVet"]);
     self.canPharmacyFeature =
         PPUserBoolValue(safeDict[@"canPharmacy"]) ||
         PPUserBoolForKeyVariants(featuresDict, @[@"pharmacy", @"canPharmacy"]);
     self.canAccessProviderMarketplaceFeature =
+        PPUserBoolValue(safeDict[@"canAccessProviderMarketplace"]) ||
         [featuresDict[@"production"] isEqual:@YES] ||
         [featuresDict[@"canAccessProviderMarketplace"] isEqual:@YES];
 
@@ -992,7 +994,7 @@ static NSString *PPUserNormalizedPartnerType(id _Nullable value) {
 - (BOOL)canPostAds     { return [self hasPermissionNamed:kPermPostAds]; }
 - (BOOL)canSellNew     { return [self hasPermissionNamed:kPermSellNew]; }
 - (BOOL)canSellUsed    { return [self hasPermissionNamed:kPermSellUsed]; }
-- (BOOL)canAdoption    { return [self hasPermissionNamed:kPermAdoption]; }
+- (BOOL)canAdoption    { return [self hasPermissionNamed:kPermAdoption] || [self hasPermissionNamed:@"canPostAdoption"]; }
 - (BOOL)canManageStore { return [self hasPermissionNamed:kPermManageStore]; }
 - (BOOL)canModeration  { return [self hasPermissionNamed:kPermModeration]; }
 - (BOOL)isAdminAll     { return [self hasPermissionNamed:kPermAdminAll]; }

@@ -348,7 +348,16 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     }
     [[NSUserDefaults standardUserDefaults] setObject:profile.companyID forKey:self.defaultsKey];
     self.verifiedProfile = profile;
-    self.discoveredProfiles = @[profile];
+    BOOL containsProfile = NO;
+    for (PPDeliveryCompanyProfile *existing in self.discoveredProfiles ?: @[]) {
+        if ([existing.companyID isEqualToString:profile.companyID]) {
+            containsProfile = YES;
+            break;
+        }
+    }
+    if (!containsProfile) {
+        self.discoveredProfiles = @[profile];
+    }
     self.verifiedUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
 }

@@ -682,23 +682,7 @@ typedef NS_ENUM(NSInteger, PPAdoptPetsFilter) {
 }
 
 - (NSArray<UIKeyCommand *> *)keyCommands {
-    UIKeyCommand *addCmd = [UIKeyCommand commandWithTitle:kLang(@"AdoptPro_AddListing")
-                                                    image:nil
-                                                   action:@selector(addTapped)
-                                                    input:@"n"
-                                            modifierFlags:UIKeyModifierCommand
-                                             propertyList:nil];
-    addCmd.discoverabilityTitle = kLang(@"AdoptPro_AddListing");
-
-    UIKeyCommand *refreshCmd = [UIKeyCommand commandWithTitle:kLang(@"Refresh")
-                                                        image:nil
-                                                       action:@selector(startListening)
-                                                        input:@"r"
-                                                modifierFlags:UIKeyModifierCommand
-                                                 propertyList:nil];
-    refreshCmd.discoverabilityTitle = kLang(@"Refresh");
-
-    return @[addCmd, refreshCmd];
+    return @[];
 }
 
 @end

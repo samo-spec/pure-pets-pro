@@ -103,14 +103,19 @@
     return UsrMgr.currentUser;
 }
 
+- (BOOL)pp_ownsDisplayedVet {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    return activeUID.length > 0 && [self.vet.userID isEqualToString:activeUID];
+}
+
 - (BOOL)pp_canEditProfile {
     UserModel *user = [self pp_currentUser];
-    return user.canVetFeature && user.canEditVetInfoPermission;
+    return [self pp_ownsDisplayedVet] && user.canVetFeature && user.canEditVetInfoPermission;
 }
 
 - (BOOL)pp_canManageWorkspace {
     UserModel *user = [self pp_currentUser];
-    return user.canVetFeature && user.canManageVetPermission;
+    return [self pp_ownsDisplayedVet] && user.canVetFeature && user.canManageVetPermission;
 }
 
 - (instancetype)initWithVet:(PPVetModel *)vet {

@@ -1452,6 +1452,13 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
                 return;
             }
             NSDictionary *data = snapshot.data;
+            NSString *docOwnerID = PPSafeString(data[@"ownerID"]);
+            if (!docOwnerID.length) docOwnerID = PPSafeString(data[@"ownerId"]);
+            NSString *expectedOwnerID = PPSafeString(self.model.ownerID);
+            if (expectedOwnerID.length > 0 && docOwnerID.length > 0 && ![docOwnerID isEqualToString:expectedOwnerID]) {
+                self.catalogItemMetaCache[itemID] = @{};
+                return;
+            }
             NSMutableDictionary *meta = [NSMutableDictionary dictionary];
             NSString *url = [self extractImageURLFromDictionary:data];
             if (url.length) meta[@"imageURL"] = url;

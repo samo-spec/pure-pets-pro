@@ -11,6 +11,7 @@
 #import "PPPharmacyMedicinesViewController.h"
 #import "PPPharmacyMedicineEditorViewController.h"
 #import "PPVetManager.h"
+#import "../MarketSection/PPProviderMarketplaceManager.h"
 #import "../MarketSection/PPProviderMarketFamilyCardCell.h"
 #import "PPProviderMarketItem.h"
 #import "PPFirebaseCompat.h"
@@ -643,6 +644,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     self.animalTagsStack.alignment = UIStackViewAlignmentCenter;
     [animalsCard addSubview:self.animalTagsStack];
     
+    BOOL isOfficialReadOnly = [[PPProSessionCoordinator.shared activeUID] isEqualToString:@"PUIDPOFFICILAL20262214"];
+
     // Bottom Action Buttons
     UIButton *variantStudioBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     variantStudioBtn.translatesAutoresizingMaskIntoConstraints = NO;
@@ -656,6 +659,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     variantStudioBtn.layer.borderColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.35].CGColor;
     PPApplyContinuousCorners(variantStudioBtn, PPCornerMedium);
     [variantStudioBtn addTarget:self action:@selector(openVariantStudio) forControlEvents:UIControlEventTouchUpInside];
+    variantStudioBtn.hidden = isOfficialReadOnly;
+    variantStudioBtn.userInteractionEnabled = !isOfficialReadOnly;
     [contentView addSubview:variantStudioBtn];
 
     UIButton *editBtn = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -667,6 +672,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     PPApplyContinuousCorners(editBtn, PPCornerMedium);
     PPApplyButtonShadow(editBtn);
     [editBtn addTarget:self action:@selector(openFullEditor) forControlEvents:UIControlEventTouchUpInside];
+    editBtn.hidden = isOfficialReadOnly;
+    editBtn.userInteractionEnabled = !isOfficialReadOnly;
     [contentView addSubview:editBtn];
     
     UIButton *deleteBtn = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -679,6 +686,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     deleteBtn.layer.borderColor = [[UIColor ppError] colorWithAlphaComponent:0.25].CGColor;
     PPApplyContinuousCorners(deleteBtn, PPCornerMedium);
     [deleteBtn addTarget:self action:@selector(confirmDelete) forControlEvents:UIControlEventTouchUpInside];
+    deleteBtn.hidden = isOfficialReadOnly;
+    deleteBtn.userInteractionEnabled = !isOfficialReadOnly;
     [contentView addSubview:deleteBtn];
     
     [NSLayoutConstraint activateConstraints:@[
@@ -864,6 +873,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)openQuickStock {
+    if ([[PPProSessionCoordinator.shared activeUID] isEqualToString:@"PUIDPOFFICILAL20262214"]) return;
     [PPFunc pp_playTapEffect];
     __weak typeof(self) weakSelf = self;
     PPPharmacyQuickStockSheet *sheet = [[PPPharmacyQuickStockSheet alloc] initWithMedicine:self.medicine onUpdated:^{
@@ -876,6 +886,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)openFullEditor {
+    if ([[PPProSessionCoordinator.shared activeUID] isEqualToString:@"PUIDPOFFICILAL20262214"]) return;
     [PPFunc pp_playTapEffect];
     __weak typeof(self) weakSelf = self;
     PPPharmacyMedicineEditorViewController *editor = [[PPPharmacyMedicineEditorViewController alloc] initWithMedicine:self.medicine completion:^(PPVetMedicineModel *editedMedicine, UIImage * _Nullable image) {
@@ -902,6 +913,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)confirmDelete {
+    if ([[PPProSessionCoordinator.shared activeUID] isEqualToString:@"PUIDPOFFICILAL20262214"]) return;
     [PPFunc pp_playTapEffect];
     if (self.medicine.productFamilyId.length > 0) {
         __weak typeof(self) ws = self;
@@ -934,6 +946,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)openVariantStudio {
+    if ([[PPProSessionCoordinator.shared activeUID] isEqualToString:@"PUIDPOFFICILAL20262214"]) return;
     [PPFunc pp_playTapEffect];
     PetAccessory *acc = [self.medicine asPetAccessory];
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:acc];
@@ -1350,7 +1363,10 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 
 // State Views
 @property (nonatomic, strong) UIView *emptyStateView;
+@property (nonatomic, strong) UIButton *emptyAddFirstButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, copy) NSArray<PPMarketplaceBranch *> *officialBranches;
+@property (nonatomic, copy, nullable) NSString *selectedOfficialBranchID;
 @end
 
 @implementation PPPharmacyMedicinesViewController
@@ -1451,27 +1467,49 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     }
 }
 
+- (BOOL)pp_isOfficialReadOnlyCatalog {
+    return [[self pp_currentPartnerUID] isEqualToString:@"PUIDPOFFICILAL20262214"];
+}
+
 - (void)setupNavigation {
+    BOOL isOfficial = [self pp_isOfficialReadOnlyCatalog];
     [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto
                       button:nil
                        title:kLang(@"Pharmacy_Section_Title")
                     showBack:YES];
     
-    // Add Button in Top Bar (Red Circle 44x44)
-    UIButton *addBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    addBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    addBtn.backgroundColor = [UIColor ppPrimary];
-    [addBtn setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];
-    addBtn.tintColor = UIColor.whiteColor;
-    PPApplyContinuousCorners(addBtn, 13.0);
-    PPApplyButtonShadow(addBtn);
-    [addBtn addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [addBtn.widthAnchor constraintEqualToConstant:44.0],
-        [addBtn.heightAnchor constraintEqualToConstant:44.0]
-    ]];
-    [self pp_navBarAddActionButton:addBtn key:@"pharma_add"];
+    if (isOfficial) {
+        UIButton *branchBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        branchBtn.translatesAutoresizingMaskIntoConstraints = NO;
+        branchBtn.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.12];
+        branchBtn.layer.borderWidth = 1.0;
+        branchBtn.layer.borderColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.28].CGColor;
+        [branchBtn setImage:[UIImage systemImageNamed:@"building.2.fill"] forState:UIControlStateNormal];
+        branchBtn.tintColor = [UIColor ppPrimary];
+        PPApplyContinuousCorners(branchBtn, 13.0);
+        [branchBtn addTarget:self action:@selector(presentOfficialBranchPicker) forControlEvents:UIControlEventTouchUpInside];
+        [NSLayoutConstraint activateConstraints:@[
+            [branchBtn.widthAnchor constraintEqualToConstant:44.0],
+            [branchBtn.heightAnchor constraintEqualToConstant:44.0]
+        ]];
+        [self pp_navBarAddActionButton:branchBtn key:@"pharma_branch"];
+    } else {
+        // Add Button in Top Bar (Red Circle 44x44)
+        UIButton *addBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        addBtn.translatesAutoresizingMaskIntoConstraints = NO;
+        addBtn.backgroundColor = [UIColor ppPrimary];
+        [addBtn setImage:[UIImage systemImageNamed:@"plus"] forState:UIControlStateNormal];
+        addBtn.tintColor = UIColor.whiteColor;
+        PPApplyContinuousCorners(addBtn, 13.0);
+        PPApplyButtonShadow(addBtn);
+        [addBtn addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
+        
+        [NSLayoutConstraint activateConstraints:@[
+            [addBtn.widthAnchor constraintEqualToConstant:44.0],
+            [addBtn.heightAnchor constraintEqualToConstant:44.0]
+        ]];
+        [self pp_navBarAddActionButton:addBtn key:@"pharma_add"];
+    }
     
     // Refresh Button in Top Bar
     UIButton *refreshBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1773,6 +1811,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     PPApplyContinuousCorners(addFirstBtn, PPCornerMedium);
     PPApplyButtonShadow(addFirstBtn);
     [addFirstBtn addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
+    addFirstBtn.hidden = [self pp_isOfficialReadOnlyCatalog];
+    self.emptyAddFirstButton = addFirstBtn;
     [_emptyStateView addSubview:addFirstBtn];
     
     [NSLayoutConstraint activateConstraints:@[
@@ -1832,13 +1872,65 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
     self.allMedicines = @[];
     [self applyFilter];
     self.totalCountLabel.text = self.valuationLabel.text = self.availableCountLabel.text = self.lowStockCountLabel.text = @"—";
+    self.emptyAddFirstButton.hidden = [self pp_isOfficialReadOnlyCatalog];
     if (uid.length == 0) return;
 
     self.emptyStateView.hidden = YES;
     [self.spinner startAnimating];
-    
+
+    BOOL isOfficial = [self pp_isOfficialReadOnlyCatalog];
+    if (isOfficial) {
+        __weak typeof(self) weakSelf = self;
+        [[PPProviderMarketplaceManager sharedManager] listMarketplaceBranchesWithCompletion:^(NSArray<PPMarketplaceBranch *> * _Nullable branches, NSError * _Nullable branchError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self || self.inventoryRequestGeneration != requestGeneration ||
+                    sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
+                    ![[self pp_currentPartnerUID] isEqualToString:uid]) return;
+                if (branchError || branches.count == 0) {
+                    [self.tableView.refreshControl endRefreshing];
+                    [self.spinner stopAnimating];
+                    [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:branchError.localizedDescription ?: kLang(@"Market_LoadError")];
+                    return;
+                }
+                self.officialBranches = branches;
+                PPMarketplaceBranch *selected = nil;
+                for (PPMarketplaceBranch *b in branches) {
+                    if (b.active && [b.branchID isEqualToString:self.selectedOfficialBranchID]) { selected = b; break; }
+                }
+                if (!selected) {
+                    for (PPMarketplaceBranch *b in branches) {
+                        if (b.active && b.defaultBranch) { selected = b; break; }
+                    }
+                }
+                if (!selected) {
+                    for (PPMarketplaceBranch *b in branches) {
+                        if (b.active) { selected = b; break; }
+                    }
+                }
+                if (!selected.branchID.length) {
+                    [self.tableView.refreshControl endRefreshing];
+                    [self.spinner stopAnimating];
+                    return;
+                }
+                self.selectedOfficialBranchID = selected.branchID;
+                [self pp_fetchMedicinesForUID:uid branchID:selected.branchID requestGeneration:requestGeneration sessionGeneration:sessionGeneration];
+            });
+        }];
+        return;
+    }
+
+    self.officialBranches = @[];
+    self.selectedOfficialBranchID = nil;
+    [self pp_fetchMedicinesForUID:uid branchID:nil requestGeneration:requestGeneration sessionGeneration:sessionGeneration];
+}
+
+- (void)pp_fetchMedicinesForUID:(NSString *)uid
+                       branchID:(NSString * _Nullable)branchID
+              requestGeneration:(NSUInteger)requestGeneration
+              sessionGeneration:(NSUInteger)sessionGeneration {
     __weak typeof(self) weakSelf = self;
-    [[PPVetManager sharedManager] fetchMedicinesForUserID:uid completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
+    [[PPVetManager sharedManager] fetchMedicinesForUserID:uid branchID:branchID completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || self.inventoryRequestGeneration != requestGeneration ||
@@ -1861,6 +1953,29 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
             [self applyFilter];
         });
     }];
+}
+
+- (void)presentOfficialBranchPicker {
+    if (![self pp_isOfficialReadOnlyCatalog] || self.officialBranches.count == 0) return;
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:[Language isRTL] ? @"اختر الفرع" : @"Select branch"
+                                                                    message:[Language isRTL] ? @"يتم عرض أدوية ورصيد الفرع الرسمي المحدد فقط (للقراءة فقط)." : @"Official pharmacy items and stock are scoped to the selected branch (read-only)."
+                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    for (PPMarketplaceBranch *branch in self.officialBranches) {
+        if (!branch.active) continue;
+        NSString *title = branch.displayName ?: branch.branchID ?: @"";
+        if ([branch.branchID isEqualToString:self.selectedOfficialBranchID]) {
+            title = [NSString stringWithFormat:@"✓ %@", title];
+        }
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            if (!branch.branchID.length || [branch.branchID isEqualToString:self.selectedOfficialBranchID]) return;
+            self.selectedOfficialBranchID = branch.branchID;
+            [self pp_reloadMedicines];
+        }]];
+    }
+    [picker addAction:[UIAlertAction actionWithTitle:kLang(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    picker.popoverPresentationController.sourceView = self.view;
+    picker.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), 72, 1, 1);
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)updateCockpitMetrics {
@@ -2117,6 +2232,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)quickAdjustStockForMedicine:(PPVetMedicineModel *)medicine delta:(NSInteger)delta {
+    if ([self pp_isOfficialReadOnlyCatalog]) return;
     [PPFunc pp_playTapEffect];
     NSInteger oldStock = medicine.stockQuantity;
     BOOL oldAvailable = medicine.isAvailable;
@@ -2157,6 +2273,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 #pragma mark - Navigation & Actions
 
 - (void)addMedicineTapped {
+    if ([self pp_isOfficialReadOnlyCatalog]) return;
     [PPFunc pp_playTapEffect];
     __weak typeof(self) weakSelf = self;
     PPPharmacyMedicineEditorViewController *editor = [[PPPharmacyMedicineEditorViewController alloc] initWithMedicine:nil completion:^(PPVetMedicineModel *newMedicine, UIImage * _Nullable image) {
@@ -2191,6 +2308,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)openQuickStockForMedicine:(PPVetMedicineModel *)medicine {
+    if ([self pp_isOfficialReadOnlyCatalog]) return;
     [PPFunc pp_playTapEffect];
     __weak typeof(self) weakSelf = self;
     PPPharmacyQuickStockSheet *sheet = [[PPPharmacyQuickStockSheet alloc] initWithMedicine:medicine onUpdated:^{
@@ -2202,6 +2320,7 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 }
 
 - (void)toggleVisibilityForMedicine:(PPVetMedicineModel *)medicine {
+    if ([self pp_isOfficialReadOnlyCatalog]) return;
     [PPFunc pp_playTapEffect];
     
     // Toggle state optimistically

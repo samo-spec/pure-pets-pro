@@ -671,6 +671,7 @@ static NSError *PPDeliveryCompanyContextError(void) {
 
 @interface PPDeliveryService ()
 @property (nonatomic, copy, readwrite, nullable) NSString *currentCompanyID;
+@property (nonatomic, assign) BOOL usingOfficialCommandCenter;
 - (void)executeCanonicalAllowedAction:(PPDeliveryAllowedAction *)allowedAction
                            requestID:(NSString *)requestID
                            commandID:(NSString *)commandID
@@ -695,6 +696,12 @@ static NSError *PPDeliveryCompanyContextError(void) {
 - (instancetype)init {
     if ((self = [super init])) {
         _currentCompanyID = nil;
+        _usingOfficialCommandCenter = NO;
+        __weak typeof(self) weakSelf = self;
+        [PPProSessionCoordinator.shared registerSessionTeardownHandler:^(__unused NSString *reason) {
+            weakSelf.currentCompanyID = nil;
+            weakSelf.usingOfficialCommandCenter = NO;
+        } forKey:@"PPDeliveryService"];
     }
     return self;
 }
@@ -802,6 +809,7 @@ static NSError *PPDeliveryCompanyContextError(void) {
         }
         if (!error && [result isKindOfClass:NSDictionary.class] &&
             [result[@"jobs"] isKindOfClass:NSArray.class]) {
+            weakSelf.usingOfficialCommandCenter = YES;
             if (completion) completion([[PPDeliveryCommandCenterSnapshot alloc] initWithDictionary:result], nil);
             return;
         }
@@ -817,6 +825,7 @@ static NSError *PPDeliveryCompanyContextError(void) {
 }
 
 - (void)fetchPartnerCommandCenterSnapshotWithCompletion:(void(^)(PPDeliveryCommandCenterSnapshot *, NSError *))completion {
+    self.usingOfficialCommandCenter = NO;
     PPDeliveryCompanyService *compService = [PPDeliveryCompanyService shared];
     PPDeliveryCompanyProfile *profile = compService.verifiedProfile;
     NSString *companyID = [self effectiveCompanyID];
@@ -892,14 +901,25 @@ static NSError *PPDeliveryCompanyContextError(void) {
             NSMutableArray<NSString *> *perms = [NSMutableArray array];
             if (profile.hasServerWorkspaceProjection) {
                 if ([profile serverAllowsCapability:@"viewAllDeliveries"]) [perms addObject:@"delivery.view"];
+                if ([profile serverAllowsCapability:@"viewMembers"] ||
+                    [profile serverAllowsCapability:@"viewAllDeliveries"] ||
+                    [profile serverAllowsCapability:@"manageMembers"] ||
+                    profile.canViewMembers) {
+                    [perms addObject:@"delivery.driver.view"];
+                }
+                if ([profile serverAllowsCapability:@"manageMembers"] || profile.canManageMembers) {
+                    [perms addObject:@"delivery.driver.manage"];
+                }
                 if ([profile serverAllowsCapability:@"manageDriverAcceptance"]) [perms addObject:@"delivery.driver.manage_acceptance"];
                 if ([profile serverAllowsCapability:@"assignDrivers"]) [perms addObject:@"delivery.assign"];
                 if ([profile serverAllowsCapability:@"completeDeliveries"]) [perms addObject:@"delivery.complete"];
                 if ([profile serverAllowsCapability:@"cancelRequests"]) [perms addObject:@"delivery.cancel"];
             } else if (profile.canDispatch) {
-                [perms addObjectsFromArray:@[@"delivery.view", @"delivery.assign", @"delivery.complete", @"delivery.cancel"]];
+                [perms addObjectsFromArray:@[@"delivery.view", @"delivery.driver.view", @"delivery.assign", @"delivery.complete", @"delivery.cancel"]];
+                if (profile.canManageMembers) [perms addObject:@"delivery.driver.manage"];
             } else if (profile.isViewer) {
                 [perms addObject:@"delivery.view"];
+                if (profile.canViewMembers) [perms addObject:@"delivery.driver.view"];
             }
             NSDictionary *payload = @{
                 @"carrier": carrierDict,
@@ -1120,6 +1140,17 @@ static NSError *PPDeliveryCompanyContextError(void) {
         return;
     }
 
+    // Official fleet staff command center actions MUST execute through canonical
+    // executeDeliveryCommand so expectedRevision, expectedState, and commandId are enforced.
+    PPDeliveryCompanyProfile *activeProfile = [PPDeliveryCompanyService shared].verifiedProfile;
+    BOOL useOfficialCommandCenter = self.usingOfficialCommandCenter ||
+        [activeProfile.workspaceKinds containsObject:PPDeliveryWorkspaceKindOfficialFleetStaff];
+    if (useOfficialCommandCenter && allowedAction.expectedState.length > 0) {
+        [self executeCanonicalAllowedAction:allowedAction requestID:safeRequestID commandID:safeCommandID
+                                 driverUID:driverUID handoverConfirmed:handoverConfirmed reason:reason completion:completion];
+        return;
+    }
+
     // Delegate directly to partner-authorized actions
     if ([act isEqualToString:@"ASSIGN"] || [act isEqualToString:@"REASSIGN"]) {
         NSString *targetDriver = [driverUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -1280,22 +1311,41 @@ static NSError *PPDeliveryCompanyContextError(void) {
                  completion:(void(^)(NSError *))completion {
     NSString *safeAction = [[action stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] uppercaseString];
     NSString *safeDriverUID = [driverUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (safeDriverUID.length == 0) {
+    NSString *companyID = [self effectiveCompanyID];
+    if (safeDriverUID.length == 0 || companyID.length == 0) {
         if (completion) completion(PPDeliveryInvalidResponseError());
         return;
     }
 
-    // Partner driver availability toggle
-    if ([safeAction isEqualToString:@"PAUSE"] || [safeAction isEqualToString:@"SUSPEND"]) {
-        [[PPDeliveryCompanyService shared] disableMemberUID:safeDriverUID companyID:[self effectiveCompanyID] completion:^(NSDictionary * _Nullable res, NSError * _Nullable err) {
-            if (completion) completion(err);
-        }];
+    PPDeliveryCompanyProfile *profile = [PPDeliveryCompanyService shared].verifiedProfile;
+    BOOL isOfficialFleet = self.usingOfficialCommandCenter ||
+        [profile.workspaceKinds containsObject:PPDeliveryWorkspaceKindOfficialFleetStaff];
+
+    if (!isOfficialFleet) {
+        // Partner delivery companies manage member status via company membership callables.
+        // Never map PAUSE to permanent member disablement.
+        if ([safeAction isEqualToString:@"SUSPEND"] || [safeAction isEqualToString:@"DISABLE"]) {
+            [[PPDeliveryCompanyService shared] disableMemberUID:safeDriverUID companyID:companyID completion:^(NSDictionary * _Nullable res, NSError * _Nullable err) {
+                if (completion) completion(err);
+            }];
+            return;
+        }
+        if (completion) {
+            NSError *unsupported = [NSError errorWithDomain:PPDeliveryServiceErrorDomain
+                                                       code:FIRFunctionsErrorCodeFailedPrecondition
+                                                   userInfo:@{
+                                                       NSLocalizedDescriptionKey: kLang(@"DeliveryCompany_Error_Generic"),
+                                                       @"details": @{@"domainCode": @"DRIVER_ACTION_UNSUPPORTED_FOR_PARTNER"}
+                                                   }];
+            completion(unsupported);
+        }
         return;
     }
 
-    // Canonical callable attempt
+    // Official fleet staff driver operational state command (strictly scoped to official carrier).
     [self callFunction:@"updateDeliveryDriverOperationalState"
                 params:@{
+                    @"companyId": companyID,
                     @"action": safeAction,
                     @"driverUid": safeDriverUID,
                     @"expectedRevision": @(expectedRevision),

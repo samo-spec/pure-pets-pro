@@ -64,6 +64,7 @@ public enum PPServiceCategoryKind: String, CaseIterable, Identifiable, Equatable
 
 public struct PPServiceItemDisplayModel: Identifiable, Equatable {
     public let id: String
+    public var serviceOwnerID: String
     public var title: String
     public var descriptionText: String
     public var price: Double
@@ -81,6 +82,7 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
 
     public init(
         id: String = UUID().uuidString,
+        serviceOwnerID: String = "",
         title: String,
         descriptionText: String = "",
         price: Double,
@@ -97,6 +99,7 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
         audienceText: String = "جميع الأليفة"
     ) {
         self.id = id
+        self.serviceOwnerID = serviceOwnerID
         self.title = title
         self.descriptionText = descriptionText
         self.price = price
@@ -221,6 +224,7 @@ public final class PPServiceCockpitStore: ObservableObject {
 
             return PPServiceItemDisplayModel(
                 id: s.serviceID,
+                serviceOwnerID: s.serviceOwnerID,
                 title: s.title,
                 descriptionText: s.descriptionText,
                 price: s.price,
@@ -1971,6 +1975,7 @@ public final class PPProviderServicesHostingController: UIViewController {
             onEditService: { [weak self] item in
                 let model = PPServiceModel()
                 model.serviceID = item.id
+                model.serviceOwnerID = item.serviceOwnerID
                 model.title = item.title
                 model.descriptionText = item.descriptionText
                 model.price = item.price
@@ -1986,6 +1991,7 @@ public final class PPProviderServicesHostingController: UIViewController {
             onServiceDetail: { [weak self] item in
                 let model = PPServiceModel()
                 model.serviceID = item.id
+                model.serviceOwnerID = item.serviceOwnerID
                 model.title = item.title
                 model.descriptionText = item.descriptionText
                 model.price = item.price

@@ -16,7 +16,9 @@ class Pharmacy(unittest.TestCase):
   self.assertNotIn("All Animals",v)
  def test_owner_query(self):
   part=m.split("- (void)fetchMedicinesForUserID:",1)[1].split("- (void)addMedicine:",1)[0]
-  self.assertIn('queryWhereField:@"ownerID"',part)
+  self.assertIn('fetchRawInventoryForOwnerID:uid',part)
+  self.assertIn('kindFilter:@"pharmacy"',part)
+  self.assertIn('isEqualToString:uid',part)
   self.assertNotIn('|| [userId isEqualToString:safeUserID]',part)
  def test_date_and_matrix(self):
   self.assertIn("model.expiryDate = hasExpiryDate ? expiryDate : nil",s)

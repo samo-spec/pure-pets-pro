@@ -58,6 +58,10 @@ import FirebaseFunctions
     // MARK: - Authorization surface
 
     @objc public var canManageVariants: Bool {
+        let activeUID = PPProSessionCoordinator.shared().activeUID ?? ""
+        if activeUID.isEmpty || activeUID == "PUIDPOFFICILAL20262214" {
+            return false
+        }
         guard let user = UserManager.shared().currentUser else { return false }
         if user.isBlocked { return false }
         let partnerStatus = user.partnerApplicationStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -67,15 +71,34 @@ import FirebaseFunctions
         return user.canAccessProviderMarketplaceFeature || user.canPharmacyFeature
     }
 
+    private func requireActiveUID() throws -> String {
+        guard let uid = PPProSessionCoordinator.shared().activeUID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !uid.isEmpty,
+              !PPProSessionCoordinator.shared().isTransitionInProgress,
+              !PPProSessionCoordinator.shared().isSuspendedOrLocked else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
+        return uid
+    }
+
+    private func validateOwnerMatches(_ rawOwnerID: Any?, activeUID: String) -> Bool {
+        let owner = (rawOwnerID as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !owner.isEmpty && owner == activeUID
+    }
+
     // MARK: - Read
 
     public func loadFamily(familyId: String, minimumRevision: Int = 0) async throws -> PPAccessoryVariantFamily {
         let trimmed = familyId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PPAccessoryVariantServiceError.invalidFamilyIdentifier }
+        let activeUID = try requireActiveUID()
 
         let db = try activeDB()
         let snapshot = try await db.collection("ProductFamilies").document(trimmed).getDocument(source: .server)
         guard snapshot.exists, let data = snapshot.data() else {
+            throw PPAccessoryVariantServiceError.familyNotFound
+        }
+        guard validateOwnerMatches(data["ownerID"], activeUID: activeUID) else {
             throw PPAccessoryVariantServiceError.familyNotFound
         }
 
@@ -85,7 +108,10 @@ import FirebaseFunctions
             .filter { !$0.isEmpty } ?? []
 
         let products = try await loadProducts(ids: productIds)
-        let missing = productIds.filter { products[$0] == nil || products[$0]?.isDeleted == true }
+        let missing = productIds.filter {
+            guard let item = products[$0] else { return true }
+            return item.isDeleted || item.ownerID != activeUID
+        }
         guard missing.isEmpty else {
             throw Self.unavailableProducts(missing)
         }
@@ -124,6 +150,7 @@ import FirebaseFunctions
 
     private func loadProducts(ids: [String]) async throws -> [String: PetAccessory] {
         guard !ids.isEmpty else { return [:] }
+        let activeUID = try requireActiveUID()
         let db = try activeDB()
         var result: [String: PetAccessory] = [:]
         for chunk in stride(from: 0, to: ids.count, by: 30).map({ Array(ids[$0..<min($0 + 30, ids.count)]) }) {
@@ -131,8 +158,10 @@ import FirebaseFunctions
                 .whereField(FieldPath.documentID(), in: chunk)
                 .getDocuments(source: .server)
             for document in snapshot.documents {
+                let data = document.data()
+                guard validateOwnerMatches(data["ownerID"], activeUID: activeUID) else { continue }
                 result[document.documentID] = PetAccessory(
-                    dictionary: document.data(),
+                    dictionary: data,
                     documentID: document.documentID
                 )
             }
@@ -143,9 +172,11 @@ import FirebaseFunctions
     public func loadProduct(productId: String) async throws -> PetAccessory {
         let trimmed = productId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PPAccessoryVariantServiceError.invalidFamilyIdentifier }
+        let activeUID = try requireActiveUID()
         let db = try activeDB()
         let snapshot = try await db.collection("petAccessories").document(trimmed).getDocument(source: .server)
-        guard snapshot.exists, let data = snapshot.data() else {
+        guard snapshot.exists, let data = snapshot.data(),
+              validateOwnerMatches(data["ownerID"], activeUID: activeUID) else {
             throw Self.unavailableProducts([trimmed])
         }
         let product = PetAccessory(dictionary: data, documentID: trimmed)

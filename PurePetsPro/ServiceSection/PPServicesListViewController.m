@@ -1040,8 +1040,8 @@
 }
 
 - (void)startObservingServices {
-    NSString *ownerID = [UserManager shared].currentUser.uid;
-    if (ownerID.length == 0) {
+    NSString *ownerID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (ownerID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
         [self.refreshControl endRefreshing];
         return;
     }

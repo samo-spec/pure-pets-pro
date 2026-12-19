@@ -194,11 +194,19 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
 
     NSString *lifecycleEvent = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"lifecycleEvent"]));
     NSString *normalizedRoute = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"route"]));
-    if ([lifecycleEvent hasPrefix:@"partner."] ||
+    NSString *eventType = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"eventType", @"notificationType"]));
+    NSString *scope = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"scope"]));
+    if ([lifecycleEvent hasPrefix:@"partner_"] ||
+        [lifecycleEvent hasPrefix:@"partner."] ||
         [normalizedRoute isEqualToString:@"onboarding"] ||
+        [normalizedRoute isEqualToString:@"pro_access_request"] ||
         [normalizedRoute isEqualToString:@"restrictions"] ||
         [normalizedRoute isEqualToString:@"dashboard"] ||
         [normalizedRoute isEqualToString:@"offboarding"] ||
+        [eventType isEqualToString:@"applicant_access_updated"] ||
+        [eventType isEqualToString:@"provider_application_updated"] ||
+        [scope isEqualToString:@"applicant_access"] ||
+        [scope isEqualToString:@"provider_onboarding"] ||
         [type isEqualToString:@"provider_account_updated"] ||
         [type isEqualToString:@"partner_lifecycle"]) {
         return PPProNotificationTargetKindPartnerLifecycle;

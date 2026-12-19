@@ -1915,13 +1915,43 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 }
 
 - (void)loadMembers {
-    
     self.tableView.hidden = YES;
     self.stateView.hidden = NO;
     self.stateTitle.hidden = self.stateSubtitle.hidden = self.retryButton.hidden = YES;
     [self.spinner startAnimating];
 
     __weak typeof(self) weakSelf = self;
+    if (!self.profile || self.profile.companyID.length == 0) {
+        [PPDeliveryCompanyService.shared refreshConfiguredProfileWithCompletion:^(PPDeliveryCompanyProfile * _Nullable profile, NSError * _Nullable error) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            if (profile.companyID.length > 0 && profile.canViewMembers) {
+                self.profile = profile;
+                BOOL canManage = self.profile.canManageMembers;
+                self.inviteButton.hidden = !canManage;
+                self.inviteButtonHeightConstraint.constant = canManage ? 48.0 : 0.0;
+                [self loadMembers];
+                return;
+            }
+            [self.refreshControl endRefreshing];
+            [self.spinner stopAnimating];
+            self.stateTitle.hidden = self.stateSubtitle.hidden = self.retryButton.hidden = NO;
+            self.stateTitle.text = kLang(@"DeliveryCompany_Error_Title");
+            self.stateSubtitle.text = error.localizedDescription ?: kLang(@"DeliveryCompany_Error_Generic");
+        }];
+        return;
+    }
+
+    if (!self.profile.canViewMembers) {
+        [self.refreshControl endRefreshing];
+        [self.spinner stopAnimating];
+        self.stateTitle.hidden = self.stateSubtitle.hidden = NO;
+        self.retryButton.hidden = YES;
+        self.stateTitle.text = kLang(@"DeliveryCompany_Error_Title");
+        self.stateSubtitle.text = kLang(@"DeliveryCompany_Error_Generic");
+        return;
+    }
+
     [PPDeliveryCompanyService.shared listMembersForCompanyID:self.profile.companyID completion:^(NSArray<PPDeliveryCompanyMember *> * _Nullable members, NSError * _Nullable error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;

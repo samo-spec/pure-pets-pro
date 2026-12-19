@@ -360,6 +360,10 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var isLoadingDossier = false
     @Published private(set) var isLoadingMembers = false
+    @Published private(set) var authorizedFleetProfiles: [PPDeliveryCompanyProfile] = []
+    @Published private(set) var isLoadingFleetProfiles = false
+    @Published private(set) var fleetDiscoveryErrorKey: String?
+    @Published private(set) var requiresFleetSelection = false
     @Published private(set) var isExecuting = false
     @Published private(set) var incident: DeliveryIncident?
     @Published private(set) var dossierIncident: DeliveryIncident?
@@ -371,7 +375,36 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     @Published var selectedTab: DeliveryAdminTab = .newRequests
     @Published var selectedRequestID: String?
     private var dossierLoadGeneration = UUID()
+    private var workspaceLoadGeneration = UUID()
+    private var fleetDiscoveryGeneration = UUID()
+    private var authorizedFleetProfilesUID = ""
     private var lastDriverChange: (change: DeliveryDriverChange, commandID: String)?
+
+    private var activeFleetCompanyID: String {
+        if let currentID = PPDeliveryService.shared().currentCompanyID, !currentID.isEmpty {
+            return currentID
+        }
+        if let verifiedID = PPDeliveryCompanyService.shared().verifiedProfile?.companyID, !verifiedID.isEmpty {
+            return verifiedID
+        }
+        return PPDeliveryCompanyService.shared().configuredCompanyID
+    }
+
+    // Workspace kinds are resolved by getMyDeliveryCompanies contractVersion 2.
+    // Never infer picker eligibility from the member's display role.
+    private func hasAuthorizedWorkspace(_ profile: PPDeliveryCompanyProfile) -> Bool {
+        let kinds = Set(profile.workspaceKinds)
+        let hasDispatchWorkspace = kinds.contains("OFFICIAL_FLEET_STAFF") || kinds.contains("PARTNER_DISPATCH")
+        let hasDriverWorkspace = kinds.contains("OFFICIAL_DRIVER") || kinds.contains("PARTNER_DRIVER")
+        return !kinds.isEmpty && (hasDispatchWorkspace || hasDriverWorkspace)
+    }
+
+    private func isDriverOnlyWorkspace(_ profile: PPDeliveryCompanyProfile) -> Bool {
+        let kinds = Set(profile.workspaceKinds)
+        let hasDriverWorkspace = kinds.contains("OFFICIAL_DRIVER") || kinds.contains("PARTNER_DRIVER")
+        let hasDispatchWorkspace = kinds.contains("OFFICIAL_FLEET_STAFF") || kinds.contains("PARTNER_DISPATCH")
+        return hasDriverWorkspace && !hasDispatchWorkspace
+    }
 
     var canExecuteDossierCommands: Bool {
         dossier?.record.requestID == selectedRequestID && dossier != nil &&
@@ -469,6 +502,127 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         }
     }
 
+    func discoverAuthorizedFleets() {
+        let generation = UUID()
+        fleetDiscoveryGeneration = generation
+        isLoadingFleetProfiles = true
+        fleetDiscoveryErrorKey = nil
+
+        let requestedUID = PPDeliveryCompanyService.currentAccountUID()
+        PPDeliveryCompanyService.shared().discoverCompanyMemberships { [weak self] profiles, error in
+            // The Objective-C service contract delivers completions on the main
+            // queue. Assume MainActor synchronously so no unowned Task survives
+            // a dismissed picker or account switch.
+            MainActor.assumeIsolated {
+                guard let self, self.fleetDiscoveryGeneration == generation else { return }
+                guard PPDeliveryCompanyService.currentAccountUID() == requestedUID else {
+                    self.resetForAccountChange()
+                    return
+                }
+
+                self.isLoadingFleetProfiles = false
+                if error != nil {
+                    // Never turn a stale cached profile list into selectable access.
+                    self.authorizedFleetProfiles = []
+                    self.authorizedFleetProfilesUID = ""
+                    self.fleetDiscoveryErrorKey = "DeliveryCompany_FleetPicker_DiscoveryError"
+                    self.requiresFleetSelection = self.activeFleetCompanyID.isEmpty
+                    return
+                }
+
+                var seenCompanyIDs = Set<String>()
+                let eligibleProfiles = (profiles ?? []).filter { profile in
+                    let companyID = profile.companyID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !companyID.isEmpty,
+                          self.hasAuthorizedWorkspace(profile),
+                          !seenCompanyIDs.contains(companyID) else { return false }
+                    seenCompanyIDs.insert(companyID)
+                    return true
+                }
+                self.authorizedFleetProfiles = eligibleProfiles
+                self.authorizedFleetProfilesUID = requestedUID
+
+                let activeCompanyID = self.activeFleetCompanyID
+                let currentFleetIsAuthorized = eligibleProfiles.contains { $0.companyID == activeCompanyID }
+                self.requiresFleetSelection = !currentFleetIsAuthorized
+
+                if !activeCompanyID.isEmpty && !currentFleetIsAuthorized {
+                    // A revoked membership must never leave its old queue visible
+                    // under a now-invalid fleet identity. Let the user choose a
+                    // different company from this fresh server projection.
+                    self.clearActiveFleetContext()
+                    self.requiresFleetSelection = true
+                }
+            }
+        }
+    }
+
+    func selectAuthorizedFleet(_ requestedProfile: PPDeliveryCompanyProfile) {
+        guard !isExecuting,
+              !authorizedFleetProfilesUID.isEmpty,
+              PPDeliveryCompanyService.currentAccountUID() == authorizedFleetProfilesUID,
+              let profile = authorizedFleetProfiles.first(where: { $0.companyID == requestedProfile.companyID }),
+              hasAuthorizedWorkspace(profile) else { return }
+
+        guard activeFleetCompanyID != profile.companyID else {
+            PPDeliveryCompanyService.shared().storeVerifiedProfile(profile)
+            PPDeliveryService.shared().setCurrentCompanyID(profile.companyID)
+            requiresFleetSelection = false
+            if snapshot == nil { load() }
+            return
+        }
+
+        fleetDiscoveryGeneration = UUID()
+        isLoadingFleetProfiles = false
+        fleetDiscoveryErrorKey = nil
+        resetFleetScopedState()
+        PPDeliveryCompanyService.shared().storeVerifiedProfile(profile)
+        PPDeliveryService.shared().setCurrentCompanyID(profile.companyID)
+        requiresFleetSelection = false
+        selectedTab = isDriverOnlyWorkspace(profile) ? .assigned : .newRequests
+        load()
+    }
+
+    func resetForAccountChange() {
+        fleetDiscoveryGeneration = UUID()
+        authorizedFleetProfiles = []
+        authorizedFleetProfilesUID = ""
+        isLoadingFleetProfiles = false
+        fleetDiscoveryErrorKey = "DeliveryCompany_FleetPicker_DiscoveryError"
+        requiresFleetSelection = true
+        resetFleetScopedState()
+    }
+
+    private func resetFleetScopedState() {
+        workspaceLoadGeneration = UUID()
+        closeDossier()
+        snapshot = nil
+        companyMembers = []
+        isLoading = false
+        isRefreshing = false
+        isLoadingMembers = false
+        isLoadingDossier = false
+        isExecuting = false
+        incident = nil
+        dossierIncident = nil
+        commandIncident = nil
+        memberIncident = nil
+        memberErrorKey = nil
+        memberConfirmationKey = nil
+        searchText = ""
+        selectedTab = .newRequests
+        selectedRequestID = nil
+        lastDriverChange = nil
+        acceptanceCommandIDs.removeAll()
+    }
+
+    private func clearActiveFleetContext() {
+        fleetDiscoveryGeneration = UUID()
+        resetFleetScopedState()
+        PPDeliveryCompanyService.shared().disconnectCompany()
+        PPDeliveryService.shared().setCurrentCompanyID(nil)
+    }
+
     func load(refresh: Bool = false, completion: (@MainActor @Sendable () -> Void)? = nil) {
         guard !isLoading && !isRefreshing else {
             completion?()
@@ -476,12 +630,16 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         }
         if snapshot == nil { isLoading = true } else { isRefreshing = true }
         incident = nil
+        let generation = workspaceLoadGeneration
+        let requestedCompanyID = activeFleetCompanyID
         // Pro verifies the selected company for the current account before
         // loading. Staff dashboard access and company membership stay separate.
         PPDeliveryService.shared().fetchCommandCenter { [weak self] snapshot, error in
             Task { @MainActor in
                 defer { completion?() }
-                guard let self else { return }
+                guard let self,
+                      self.workspaceLoadGeneration == generation,
+                      self.activeFleetCompanyID == requestedCompanyID else { return }
                 self.isLoading = false
                 self.isRefreshing = false
                 if let error {
@@ -517,11 +675,15 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         isLoadingMembers = true
         memberIncident = nil
         memberErrorKey = nil
+        let generation = workspaceLoadGeneration
         PPDeliveryService.shared().fetchCompanyMembers(companyID: resolvedCompanyID) { [weak self] members, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self,
+                      self.workspaceLoadGeneration == generation,
+                      self.activeFleetCompanyID == resolvedCompanyID,
+                      self.snapshot != nil,
+                      self.officialCompanyID == resolvedCompanyID else { return }
                 self.isLoadingMembers = false
-                guard self.snapshot != nil, self.officialCompanyID == resolvedCompanyID else { return }
                 if let error {
                     self.memberIncident = DeliveryIncident.classify(error as NSError)
                     return
@@ -541,6 +703,7 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         let key = "\(companyID)/\(driverUID)/\(member.revision)/\(allowed)"
         let commandID = acceptanceCommandIDs[key] ?? UUID().uuidString
         acceptanceCommandIDs[key] = commandID
+        let generation = workspaceLoadGeneration
         isExecuting = true
         memberIncident = nil
         memberErrorKey = nil
@@ -554,7 +717,7 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
             let confirmedCanManage = confirmed?.canManageSelfAcceptance ?? false
             let confirmedRevision = confirmed?.revision ?? 0
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.workspaceLoadGeneration == generation else { return }
                 self.isExecuting = false
                 guard self.officialCompanyID == companyID else { return }
                 if let error {
@@ -587,10 +750,12 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         memberIncident = nil
         memberErrorKey = nil
         memberConfirmationKey = nil
+        let generation = workspaceLoadGeneration
         PPDeliveryService.shared().inviteDriver(identifier: safeIdentifier,
                                                 companyID: officialCompanyID) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self else { completion(false); return }
+                guard self.workspaceLoadGeneration == generation else { completion(false); return }
                 self.isExecuting = false
                 if let error {
                     self.recordMemberMutationError(error as NSError)
@@ -614,10 +779,12 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         memberIncident = nil
         memberErrorKey = nil
         memberConfirmationKey = nil
+        let generation = workspaceLoadGeneration
         PPDeliveryService.shared().disableDriver(driverUID: driverUID,
                                                  companyID: officialCompanyID) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self else { completion(false); return }
+                guard self.workspaceLoadGeneration == generation else { completion(false); return }
                 self.isExecuting = false
                 if let error {
                     self.recordMemberMutationError(error as NSError)
@@ -716,6 +883,7 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         }
         isExecuting = true
         commandIncident = nil
+        let generation = workspaceLoadGeneration
         PPDeliveryService.shared().execute(action: action,
                                            requestID: requestID,
                                            commandID: commandID,
@@ -723,7 +891,7 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
                                            handoverConfirmed: handoverConfirmed,
                                            reason: nil) { [weak self] _, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.workspaceLoadGeneration == generation else { return }
                 self.isExecuting = false
                 guard self.selectedRequestID == requestID else {
                     self.load(refresh: true)
@@ -751,6 +919,7 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         guard !isExecuting else { return }
         isExecuting = true
         commandIncident = nil
+        let generation = workspaceLoadGeneration
         let commandID = "admin-ios-driver-\(pending.action.lowercased())-\(UUID().uuidString)"
         let latestDriver = self.drivers.first(where: { $0.uid == pending.driver.uid })
         let currentMember = self.member(for: pending.driver.uid)
@@ -760,7 +929,8 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
                                                  expectedRevision: expectedRevision,
                                                  commandID: commandID) { [weak self] error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self else { completion?(false); return }
+                guard self.workspaceLoadGeneration == generation else { completion?(false); return }
                 self.isExecuting = false
                 if let error {
                     self.commandIncident = DeliveryIncident.classify(error as NSError)
@@ -783,6 +953,8 @@ public struct PPDeliveryListView: View {
     @StateObject private var viewModel = DeliveryCommandCenterViewModel()
     @State private var selectedDriver: PPDeliveryDriverRecord?
     @State private var presentsInviteDriver = false
+    @State private var presentsFleetPicker = false
+    @State private var fleetPickerSearchText = ""
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusState private var searchFocused: Bool
@@ -808,6 +980,13 @@ public struct PPDeliveryListView: View {
         .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
         .multilineTextAlignment(.leading)
         .onAppear { viewModel.load() }
+        .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in
+            viewModel.resetForAccountChange()
+            searchFocused = false
+            selectedDriver = nil
+            presentsInviteDriver = false
+            presentsFleetPicker = false
+        }
         .onChange(of: viewModel.incident?.domainCode) { _, code in
             if code == "DELIVERY_PERMISSION_DENIED" {
                 selectedDriver = nil
@@ -836,6 +1015,9 @@ public struct PPDeliveryListView: View {
             DeliveryDriverInviteSheet(viewModel: viewModel,
                                       onDismiss: { presentsInviteDriver = false })
                 .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        }
+        .sheet(isPresented: $presentsFleetPicker, onDismiss: { fleetPickerSearchText = "" }) {
+            fleetPickerSheet
         }
     }
 
@@ -875,24 +1057,45 @@ public struct PPDeliveryListView: View {
 
     private var fleetHeader: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "truck.box.fill")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(AdminSurface.primary)
-                    .frame(width: 48, height: 48)
-                    .background(AdminSurface.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(companyDisplayName)
-                        .font(AdminType.title2)
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(companySubheadline)
-                        .font(AdminType.subheadline)
+            Button(action: presentFleetPicker) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "truck.box.fill")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(AdminSurface.primary)
+                        .frame(width: 48, height: 48)
+                        .background(AdminSurface.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(companyDisplayName)
+                            .font(AdminType.title2)
+                            .foregroundStyle(AdminSurface.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(companySubheadline)
+                            .font(AdminType.subheadline)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(AdminSurface.secondaryText)
+                        .frame(width: 32, height: 32)
+                        .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .accessibilityHidden(true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .strokeBorder(AdminSurface.hairline, lineWidth: 0.7))
+                .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
             }
+            .buttonStyle(DeliveryCompanyCardButtonStyle())
+            .disabled(viewModel.isExecuting)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(companyDisplayName)
+            .accessibilityValue(companySubheadline)
+            .accessibilityHint(deliveryText("DeliveryCompany_FleetPicker_AccessibilityHint"))
             adaptiveRow(spacing: 12) {
                 if viewModel.availableTabs.contains(.drivers) {
                     Button { selectTab(.drivers) } label: {
@@ -948,8 +1151,221 @@ public struct PPDeliveryListView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    
+
+    private func presentFleetPicker() {
+        guard !viewModel.isExecuting else { return }
+        searchFocused = false
+        fleetPickerSearchText = ""
+        presentsFleetPicker = true
+        viewModel.discoverAuthorizedFleets()
+    }
+
+    private var filteredFleetProfiles: [PPDeliveryCompanyProfile] {
+        let query = fleetPickerSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return viewModel.authorizedFleetProfiles }
+        return viewModel.authorizedFleetProfiles.filter { profile in
+            profile.name.localizedCaseInsensitiveContains(query) ||
+                PPDeliveryCompanyRoleDisplayName(profile.role.rawValue).localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var fleetPickerSubtitle: String {
+        if viewModel.isLoadingFleetProfiles {
+            return deliveryText("DeliveryCompany_FleetPicker_Loading")
+        }
+        if let errorKey = viewModel.fleetDiscoveryErrorKey {
+            return deliveryText(errorKey)
+        }
+        if viewModel.requiresFleetSelection {
+            return deliveryText("DeliveryCompany_FleetPicker_RequiredSubtitle")
+        }
+        return deliveryFormat("DeliveryCompany_FleetPicker_Count_Format", deliveryNumber(viewModel.authorizedFleetProfiles.count))
+    }
+
+    private var fleetPickerSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Capsule()
+                .fill(AdminSurface.hairline)
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 5)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(deliveryText("DeliveryCompany_FleetPicker_Title"))
+                    .font(AdminType.title2)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                Text(fleetPickerSubtitle)
+                    .font(AdminType.subheadline)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if viewModel.authorizedFleetProfiles.count >= 6 && !viewModel.isLoadingFleetProfiles && viewModel.fleetDiscoveryErrorKey == nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .accessibilityHidden(true)
+                    TextField(deliveryText("DeliveryCompany_FleetPicker_Search"), text: $fleetPickerSearchText)
+                        .font(AdminType.body)
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .multilineTextAlignment(.leading)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .frame(minHeight: 46)
+                    if !fleetPickerSearchText.isEmpty {
+                        Button { fleetPickerSearchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(AdminSurface.secondaryText)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(deliveryText("DeliveryWorkspace_ClearSearch"))
+                    }
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, fleetPickerSearchText.isEmpty ? 14 : 4)
+                .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(AdminSurface.hairline, lineWidth: 0.7))
+            }
+
+            Group {
+                if viewModel.isLoadingFleetProfiles {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(AdminSurface.primary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewModel.fleetDiscoveryErrorKey != nil {
+                    VStack(spacing: 12) {
+                        Image(systemName: "arrow.clockwise.circle")
+                            .font(.system(size: 28, weight: .regular))
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .accessibilityHidden(true)
+                        Button {
+                            fleetPickerSearchText = ""
+                            viewModel.discoverAuthorizedFleets()
+                        } label: {
+                            Text(deliveryText("DeliveryCompany_FleetPicker_Retry"))
+                                .font(AdminType.subheadlineBold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: 44)
+                                .background(AdminSurface.primary, in: Capsule())
+                        }
+                        .buttonStyle(DeliveryCompanyCardButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewModel.authorizedFleetProfiles.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "truck.box")
+                            .font(.system(size: 30, weight: .regular))
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .accessibilityHidden(true)
+                        Text(deliveryText("DeliveryCompany_FleetPicker_Empty_Title"))
+                            .font(AdminType.headline)
+                            .foregroundStyle(AdminSurface.primaryText)
+                        Text(deliveryText("DeliveryCompany_FleetPicker_Empty_Subtitle"))
+                            .font(AdminType.subheadline)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if filteredFleetProfiles.isEmpty {
+                    Text(deliveryText("DeliveryCompany_FleetPicker_NoResults"))
+                        .font(AdminType.subheadline)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 7) {
+                            ForEach(filteredFleetProfiles, id: \.companyID) { profile in
+                                fleetPickerRow(profile)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, AdminSpacing.screenMargin)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(AdminSurface.surface)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
+        .presentationDetents(viewModel.authorizedFleetProfiles.count > 4 || dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(28)
+        .presentationBackground(AdminSurface.surface)
+    }
+
+    private func fleetPickerRow(_ profile: PPDeliveryCompanyProfile) -> some View {
+        let currentCompanyID = PPDeliveryService.shared().currentCompanyID
+            ?? PPDeliveryCompanyService.shared().verifiedProfile?.companyID
+            ?? PPDeliveryCompanyService.shared().configuredCompanyID
+        let isCurrent = currentCompanyID == profile.companyID
+        let displayName = profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? deliveryText("DeliveryCompany_Title") : profile.name
+        let roleName = PPDeliveryCompanyRoleDisplayName(profile.role.rawValue)
+
+        return Button {
+            viewModel.selectAuthorizedFleet(profile)
+            selectedDriver = nil
+            presentsInviteDriver = false
+            presentsFleetPicker = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "truck.box.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(AdminSurface.primary)
+                    .frame(width: 42, height: 42)
+                    .background(AdminSurface.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(displayName)
+                        .font(AdminType.subheadlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(isCurrent
+                         ? "\(roleName) · \(deliveryText("DeliveryCompany_FleetPicker_Current"))"
+                         : roleName)
+                        .font(AdminType.caption1)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if isCurrent {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(AdminSurface.primary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .background(isCurrent ? AdminSurface.primary.opacity(0.055) : AdminSurface.background,
+                        in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .strokeBorder(isCurrent ? AdminSurface.primary.opacity(0.24) : AdminSurface.hairline, lineWidth: 0.7))
+            .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+        }
+        .buttonStyle(DeliveryCompanyCardButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(displayName), \(roleName)")
+        .accessibilityValue(isCurrent ? deliveryText("DeliveryCompany_FleetPicker_Current") : "")
+        .accessibilityHint(deliveryText("DeliveryCompany_FleetPicker_SelectHint"))
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
     private var companyDisplayName: String {
+        if viewModel.requiresFleetSelection {
+            return deliveryText("DeliveryCompany_FleetPicker_ChooseFleet")
+        }
         if let name = PPDeliveryCompanyService.shared().verifiedProfile?.name, !name.isEmpty {
             return name
         }
@@ -960,6 +1376,9 @@ public struct PPDeliveryListView: View {
     }
 
     private var companySubheadline: String {
+        if viewModel.requiresFleetSelection {
+            return deliveryText("DeliveryCompany_FleetPicker_ChooseFleetSubtitle")
+        }
         if let profile = PPDeliveryCompanyService.shared().verifiedProfile {
             return PPDeliveryCompanyRoleDisplayName(profile.role.rawValue)
         }

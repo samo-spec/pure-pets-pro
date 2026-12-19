@@ -3991,6 +3991,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (BOOL)inventoryCanAct {
+    if ([self.inventoryUID isEqualToString:@"PUIDPOFFICILAL20262214"]) return NO;
     return [self inventoryEpochMatches:self.inventoryEpoch] && self.hasLoaded && !self.loadFailed && !self.inventoryMutating;
 }
 
@@ -4065,7 +4066,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 - (void)loadInventoryForUID:(NSString *)uid branchID:(NSString *)branchID epoch:(NSUUID *)epoch {
     if (![self inventoryEpochMatches:epoch]) return;
     __weak typeof(self) ws = self;
-    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
+    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID kindFilter:@"market" onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
         __strong typeof(ws) self = ws;
         if (![self inventoryEpochMatches:epoch]) return;
         self.hasLoaded = YES;

@@ -788,9 +788,17 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     return [UIColor ppElevatedSurface];
 }
 
+- (BOOL)pp_isOfficialPurePetsUser:(nullable UserModel *)user {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    NSString *uid = user.uid.length ? user.uid : activeUID;
+    return [uid isEqualToString:PPFulfillmentOfficialOwnerUID] &&
+           [activeUID isEqualToString:PPFulfillmentOfficialOwnerUID];
+}
+
 - (BOOL)pp_canManageServices {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
+    if ([self pp_isOfficialPurePetsUser:user]) return YES;
 
     return (user.canOfferServices || user.canOfferServicesFeature) && user.canManageServiceProviderPermission;
 }
@@ -808,6 +816,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 - (BOOL)pp_canManageVets {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
+    if ([self pp_isOfficialPurePetsUser:user]) return YES;
 
     return user.canVetFeature && user.canManageVetPermission;
 }
@@ -815,18 +824,21 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 - (BOOL)pp_canManagePharmacy {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
+    if ([self pp_isOfficialPurePetsUser:user]) return YES;
     return user.canPharmacyFeature && user.canManagePetMedicinesPermission;
 }
 
 - (BOOL)pp_canManageAdoption {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
+    if ([self pp_isOfficialPurePetsUser:user]) return YES;
     return user.canAdoption;
 }
 
 - (BOOL)pp_canManageMarketplace {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
+    if ([self pp_isOfficialPurePetsUser:user]) return YES;
     return user.canAccessProviderMarketplaceFeature;
 }
 
@@ -1042,6 +1054,10 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         NSArray<PPDeliveryCompanyProfile *> *authorized = error ? @[] : [(profiles ?: @[]) filteredArrayUsingPredicate:allowed];
         PPDeliveryCompanyProfile *profile = [PPDeliveryCompanyService.shared preferredProfileFromProfiles:authorized
                                                                                          requiresSelection:NULL];
+        if (profile.companyID.length > 0 &&
+            ![[PPDeliveryCompanyService.shared.verifiedProfile.companyID ?: @""] isEqualToString:profile.companyID]) {
+            [PPDeliveryCompanyService.shared storeVerifiedProfile:profile];
+        }
         [strongSelf pp_applyDeliveryCompanyProfile:profile];
         if (profile.companyID.length > 0) {
             [strongSelf pp_refreshDeliveryCompanyDashboardSummary];
@@ -1289,9 +1305,11 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         canAccessDeliveryPro ||
         canAccessDeliveryCompanyPro ||
         incomingUser.canOfferServices ||
+        incomingUser.canOfferServicesFeature ||
         incomingUser.canVetFeature ||
         incomingUser.canAccessProviderMarketplaceFeature ||
-        incomingUser.canPharmacyFeature;
+        incomingUser.canPharmacyFeature ||
+        incomingUser.canAdoption;
         BOOL blocked = incomingUser.isBlocked;
         BOOL hasReviewApplication = PPProDashboardUserHasPartnerApplicationInReview(incomingUser);
 
@@ -3414,66 +3432,25 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 }
 
 - (void)pp_startPendingOrdersObserverForUID:(NSString *)uid {
-    UserModel *user = [self pp_activeDashboardUser];
-    NSString *roleName = [PPRolePermission roleName:user.role].lowercaseString;
-    NSString *roleSummary = user.roleSummary.lowercaseString ?: @"";
-    BOOL canReadRootOrders = user.isAdmin ||
-                             user.isSuperAdmin ||
-                             user.isOwner ||
-                             user.role == UserRoleAdmin ||
-                             user.role == UserRoleOwner ||
-                             [roleName isEqualToString:@"admin"] ||
-                             [roleName isEqualToString:@"owner"] ||
-                             [roleName isEqualToString:@"operations_manager"] ||
-                             [roleSummary isEqualToString:@"admin"] ||
-                             [roleSummary isEqualToString:@"owner"] ||
-                             [roleSummary isEqualToString:@"operations_manager"];
-    if (!canReadRootOrders) {
-        self.pendingOrders = @[];
-        [self pp_refreshQuickActions];
-        return;
-    }
-
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) {
-        self.pendingOrders = @[];
-        [self pp_refreshQuickActions];
-        return;
-    }
-
-    FIRCollectionReference *ordersRef = [db collectionWithPath:@"Orders"];
-    NSUInteger observationGeneration = self.quickActionObservationGeneration;
-    __weak typeof(self) weakSelf = self;
-
-    FIRQuery *pendingQuery = [[[ordersRef queryWhereField:@"rawStatus" isEqualTo:PPOrderRawStatusPending]
-                               queryOrderedByField:@"createdAt" descending:YES]
-                              queryLimitedTo:50];
-
-    self.pendingOrdersListener = [pendingQuery addSnapshotListener:^(FIRQuerySnapshot * _Nullable snapshot, NSError * _Nullable error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.quickActionObservationGeneration != observationGeneration) return;
-        if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid]) return;
-
-        if (error) {
-            NSLog(@"[DashboardQuickActions] Pending orders listener error: %@", error.localizedDescription);
-            strongSelf.pendingOrders = @[];
-            [strongSelf pp_refreshQuickActions];
-            return;
-        }
-
-        NSMutableArray<PPDeliveryOrderModel *> *pendingOrders = [NSMutableArray array];
-        for (FIRDocumentSnapshot *document in snapshot.documents) {
-            PPDeliveryOrderModel *order = [PPDeliveryOrderModel fromDictionary:document.data withID:document.documentID];
-            if (order) {
-                [pendingOrders addObject:order];
-            }
-        }
-        strongSelf.pendingOrders = pendingOrders.copy;
-        [strongSelf pp_refreshQuickActions];
-    }];
+    // Pro fulfillment and orders are strictly owner-scoped through PPFulfillmentManager
+    // (partner ownerID == uid, or official ownerID == PUIDPOFFICILAL20262214 && ownerType == "platform").
+    // Never attach an unscoped root Orders query that mixes partner and official orders.
+    (void)uid;
+    self.pendingOrders = @[];
+    [self pp_refreshQuickActions];
 }
 
 - (void)pp_startDeliveryQuickActionSignalObserversForUID:(NSString *)uid {
+    UserModel *activeUser = [self pp_activeDashboardUser];
+    if (self.isDeliveryCompanyMode || [self pp_isOfficialPurePetsUser:activeUser]) {
+        // Company workspaces and the official Pure Pets account consume strictly scoped
+        // company/command-center delivery requests, never unscoped root Orders open offers.
+        self.deliveryOpenActionableOrders = @[];
+        self.deliveryAssignedActionableOrders = @[];
+        [self pp_clearCommandDataSources:(PPProCommandDataSourceDeliveryOpen |
+                                          PPProCommandDataSourceDeliveryAssigned)];
+        return;
+    }
     [self pp_beginCommandDataSources:(PPProCommandDataSourceDeliveryOpen |
                                       PPProCommandDataSourceDeliveryAssigned)];
     FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];

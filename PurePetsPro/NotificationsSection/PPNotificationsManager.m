@@ -18,11 +18,13 @@ static NSString * const kPPNotificationV2ProBindingDefaultsKey = @"PPNotificatio
 
 static NSString *PPNotificationV2ProEnvironment(void)
 {
-#if DEBUG
-    return @"sandbox";
-#else
+    NSString *configured = [PPNotificationsManager pp_trimmedString:
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"PPNotificationsEnvironment"]
+    ].lowercaseString;
+    if ([configured isEqualToString:@"sandbox"] || [configured isEqualToString:@"production"]) {
+        return configured;
+    }
     return @"production";
-#endif
 }
 
 @implementation PPNotificationsManager
@@ -153,9 +155,12 @@ static NSString *PPNotificationV2ProEnvironment(void)
     NSString *environment = [PPNotificationsManager pp_trimmedString:binding[@"environment"]];
     NSString *bindingGeneration = [PPNotificationsManager pp_trimmedString:binding[@"bindingGeneration"]];
     NSString *fcmTokenHash = [PPNotificationsManager pp_trimmedString:binding[@"fcmTokenHash"]];
+    BOOL bindingEnvironmentIsSupported = [environment isEqualToString:@"production"] ||
+        [environment isEqualToString:@"sandbox"] ||
+        [environment isEqualToString:PPNotificationV2ProEnvironment()];
     BOOL bindingMatchesSession = [bindingUID isEqualToString:safeUID] &&
         [appId isEqualToString:kPPNotificationV2ProAppID] &&
-        [environment isEqualToString:PPNotificationV2ProEnvironment()] &&
+        bindingEnvironmentIsSupported &&
         installationId.length > 0 && bindingGeneration.length > 0 && fcmTokenHash.length > 0;
     if (!bindingMatchesSession) {
         NSLog(@"PPLAB NotificationsV2 deactivation skipped | appId=%@ reason=%@ binding_match=no",

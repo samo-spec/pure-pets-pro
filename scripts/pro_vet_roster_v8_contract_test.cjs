@@ -17,7 +17,7 @@ test('compact roster uses one count source; no duplicate hero telemetry cards',(
   assert.match(view,/UIStackViewDistributionFillEqually/);
 });
 test('preserves provider ownership, native search/filter, list and inspector contracts',()=>{
-  for(const s of ['pp_currentUserOwnsVet:', 'observeAllVets:', 'pp_canManageVetWorkspace', 'setActiveFilter:', 'applyFilterAndReload', 'updateInspectorWithVet:', 'PPVetDetailViewController','PPVetSubscriptionViewController','addVetTapped','contextMenuConfigurationForRowAtIndexPath']) assert.ok(view.includes(s),s);
+  for(const s of ['pp_currentUserOwnsVet:', 'observeVetsForOwnerID:', 'pp_canManageVetWorkspace', 'setActiveFilter:', 'applyFilterAndReload', 'updateInspectorWithVet:', 'PPVetDetailViewController','PPVetSubscriptionViewController','addVetTapped','contextMenuConfigurationForRowAtIndexPath']) assert.ok(view.includes(s),s);
 });
 test('veterinarian identity and actions are content-first, accessible and minimally 44 points',()=>{
   assert.match(cell,/UIStackView.*initWithArrangedSubviews/s);

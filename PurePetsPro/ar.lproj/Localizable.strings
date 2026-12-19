@@ -2408,6 +2408,22 @@
 "DeliveryCompany_DashboardShell_MyAssignedSubtitle" = "افتح مسارك الخاص وحدّث كل توصيل مكلّف به.";
 "DeliveryCompany_DashboardShell_OpenCompany" = "فتح توصيلات الشركة";
 "DeliveryCompany_DashboardShell_OpenCompanySubtitle" = "راجع الطلبات المباشرة والتعيينات وتقدّم التوصيل.";
+
+"DeliveryCompany_FleetPicker_Title" = "اختر أسطولاً";
+"DeliveryCompany_FleetPicker_Count_Format" = "%@ أساطيل مصرح بها";
+"DeliveryCompany_FleetPicker_RequiredSubtitle" = "اختر أسطولاً مصرحاً به لفتح مساحة التوصيل الخاصة به.";
+"DeliveryCompany_FleetPicker_Search" = "ابحث عن أسطول";
+"DeliveryCompany_FleetPicker_Loading" = "جارٍ التحقق من الأساطيل المصرح بها…";
+"DeliveryCompany_FleetPicker_DiscoveryError" = "تعذر التحقق من الأساطيل. تحقق من الاتصال وحاول مرة أخرى.";
+"DeliveryCompany_FleetPicker_Retry" = "إعادة المحاولة";
+"DeliveryCompany_FleetPicker_Empty_Title" = "لا توجد أساطيل مصرح بها";
+"DeliveryCompany_FleetPicker_Empty_Subtitle" = "لا توجد عضويات نشطة في أساطيل التوصيل متاحة لهذا الحساب.";
+"DeliveryCompany_FleetPicker_NoResults" = "لا توجد أساطيل تطابق بحثك.";
+"DeliveryCompany_FleetPicker_Current" = "الأسطول الحالي";
+"DeliveryCompany_FleetPicker_SelectHint" = "التبديل إلى هذا الأسطول.";
+"DeliveryCompany_FleetPicker_AccessibilityHint" = "اختر أسطولاً آخر مصرحاً به لحسابك.";
+"DeliveryCompany_FleetPicker_ChooseFleet" = "اختر أسطولاً";
+"DeliveryCompany_FleetPicker_ChooseFleetSubtitle" = "اختر أسطولاً مصرحاً به للمتابعة.";
 "DeliveryCompany_DashboardShell_ContinueActive" = "متابعة التوصيل النشط";
 "DeliveryCompany_DashboardShell_ContinueActiveSubtitle" = "ارجع مباشرة إلى الخطوة التالية في مسارك الحالي.";
 "DeliveryCompany_DashboardShell_Metric_Pickups" = "بانتظار الاستلام";
@@ -2766,6 +2782,31 @@
 "MarketplaceBranches_SetDefaultToast" = "تم تعيين الفرع الافتراضي";
 "MarketplaceBranches_DeleteConfirmTitle" = "تأكيد حذف الفرع";
 "MarketplaceBranches_DeleteConfirmMessage" = "هل أنت متأكد من حذف هذا الفرع من شبكة نقاط الاستلام؟";
+"MarketplaceBranches_OfficialReadOnlyTitle" = "فروع بيور بيتس الرسمية (للقراءة فقط)";
+"MarketplaceBranches_OfficialReadOnlySubtitle" = "يتم إدارة فروع حساب بيور بيتس الرسمي وتحديثها من لوحة التحكم والإدارة فقط.";
+"MarketplaceBranches_ConsumerStockBadge" = "مخزون تطبيق العملاء";
+"MarketplaceBranches_Archive" = "أرشفة الفرع";
+"MarketplaceBranches_ArchivedToast" = "تمت أرشفة الفرع بنجاح";
+"MarketplaceBranches_ArchiveDefaultBlocked" = "عيّن فرعاً افتراضياً آخر قبل أرشفة هذا الفرع.";
+"MarketplaceBranches_Code" = "كود الفرع";
+"MarketplaceBranches_City" = "المدينة";
+"MarketplaceBranches_BluePlateSection" = "عنوان قطر (اللوحة الزرقاء)";
+"MarketplaceBranches_Zone" = "المنطقة";
+"MarketplaceBranches_Street" = "الشارع";
+"MarketplaceBranches_Building" = "المبنى";
+"MarketplaceBranches_WhatsApp" = "رقم واتساب";
+"MarketplaceBranches_Email" = "البريد الإلكتروني";
+"MarketplaceBranches_CapabilitiesSection" = "قدرات وخدمات الفرع";
+"MarketplaceBranches_Cap_Pickup" = "استلام الطلبات";
+"MarketplaceBranches_Cap_Delivery" = "تجهيز التوصيل";
+"MarketplaceBranches_Cap_POS" = "نقطة بيع";
+"MarketplaceBranches_Cap_Grooming" = "العناية والتجميل";
+"MarketplaceBranches_Cap_Vet" = "عيادة بيطرية";
+"MarketplaceBranches_Cap_Hotel" = "فندقة الحيوانات";
+"MarketplaceBranches_ClearCoords" = "مسح الإحداثيات";
+"MarketplaceBranches_RevisionFormat" = "الإصدار #%d";
+"MarketplaceBranches_GPSVerified" = "إحداثيات GPS موثقة";
+"MarketplaceBranches_GPSMissing" = "لم يتم تحديد موقع GPS";
 "New notification" = "إشعار جديد";
 
 /* إعدادات إشعارات برو المميزة */

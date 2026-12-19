@@ -946,17 +946,23 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      NSDictionary *meta = [safePayload[@"meta"] isKindOfClass:NSDictionary.class] ? safePayload[@"meta"] : @{};
      NSString *lifecycleEvent = PPSceneTrimmed(safePayload[@"lifecycleEvent"]);
      if (lifecycleEvent.length == 0) lifecycleEvent = PPSceneTrimmed(meta[@"lifecycleEvent"]);
+     NSString *eventType = PPSceneTrimmed(safePayload[@"eventType"] ?: meta[@"eventType"] ?: safePayload[@"notificationType"] ?: meta[@"notificationType"]).lowercaseString;
      NSString *route = PPSceneTrimmed(safePayload[@"route"]).lowercaseString;
      if (route.length == 0) route = PPSceneTrimmed(meta[@"route"]).lowercaseString;
-     if (![lifecycleEvent hasPrefix:@"partner."] ||
-         ![@[@"onboarding", @"dashboard", @"restrictions", @"offboarding"] containsObject:route]) return;
+     BOOL isPartnerLifecycle = [lifecycleEvent hasPrefix:@"partner."] &&
+         [@[@"onboarding", @"dashboard", @"restrictions", @"offboarding"] containsObject:route];
+     BOOL isDeliveryAccessUpdate = [route isEqualToString:@"pro_access_request"] ||
+         [eventType isEqualToString:@"applicant.access.updated"];
+     if (!isPartnerLifecycle && !isDeliveryAccessUpdate) return;
 
      FIRUser *currentUser = PPProSessionCoordinator.shared.currentUser;
      NSString *activeUID = PPSceneTrimmed(PPProSessionCoordinator.shared.activeUID);
      if (!currentUser.uid.length || ![currentUser.uid isEqualToString:activeUID]) return;
 
      [self cancelPendingProAccessRouting];
-     if ([route isEqualToString:@"dashboard"]) {
+     if ([route isEqualToString:@"dashboard"] ||
+         [lifecycleEvent isEqualToString:@"partner.approved"] ||
+         [PPSceneTrimmed(safePayload[@"kind"] ?: meta[@"kind"]).uppercaseString isEqualToString:@"ACTIVE"]) {
           [self pp_applyAdminRoutingForAuthUser:currentUser animated:YES];
           return;
      }

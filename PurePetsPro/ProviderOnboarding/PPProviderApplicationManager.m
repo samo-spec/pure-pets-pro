@@ -1844,12 +1844,12 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
                       [PPSafeNumber(safeRoot[@"isDeleted"]) boolValue] ||
                       [accountStatus isEqualToString:@"blocked"] ||
                       [accountStatus isEqualToString:@"disabled"];
-    state.canOfferServices = [PPSafeNumber(features[@"canOfferServices"]) boolValue] || [PPSafeNumber(features[@"service_provider"]) boolValue] || cachedUser.canOfferServices || cachedUser.canOfferServicesFeature;
+    state.canOfferServices = [PPSafeNumber(features[@"canOfferServices"]) boolValue] || [PPSafeNumber(features[@"service_provider"]) boolValue] || [PPSafeNumber(features[@"serviceProvider"]) boolValue] || cachedUser.canOfferServices || cachedUser.canOfferServicesFeature;
     state.canDelivery = [PPSafeNumber(features[@"canDelivery"]) boolValue] || [PPSafeNumber(features[@"delivery"]) boolValue] || cachedUser.canDelivery || cachedUser.canDeliveryFeature;
     state.canDeliveryCompany = [PPSafeNumber(features[@"canDeliveryCompany"]) boolValue];
-    state.canVet = [PPSafeNumber(features[@"canVet"]) boolValue] || [PPSafeNumber(features[@"vet"]) boolValue] || cachedUser.canVetFeature;
+    state.canVet = [PPSafeNumber(features[@"canVet"]) boolValue] || [PPSafeNumber(features[@"vet"]) boolValue] || [PPSafeNumber(features[@"veterinarians"]) boolValue] || cachedUser.canVetFeature;
     state.canPharmacy = [PPSafeNumber(features[@"canPharmacy"]) boolValue] || [PPSafeNumber(features[@"pharmacy"]) boolValue] || cachedUser.canPharmacyFeature;
-    state.canAccessProviderMarketplace = [PPSafeNumber(features[@"canAccessProviderMarketplace"]) boolValue] || cachedUser.canAccessProviderMarketplaceFeature;
+    state.canAccessProviderMarketplace = [PPSafeNumber(features[@"canAccessProviderMarketplace"]) boolValue] || [PPSafeNumber(features[@"production"]) boolValue] || cachedUser.canAccessProviderMarketplaceFeature;
     NSDictionary *onboarding = [safeRoot[@"onboarding"] isKindOfClass:NSDictionary.class] ? safeRoot[@"onboarding"] : @{};
     NSDictionary *partnerRoot = onboarding.count > 0 ? onboarding : safeRoot;
     state.partnerOnboardingVisible = [PPSafeNumber(partnerRoot[@"partnerOnboardingVisible"]) boolValue] || cachedUser.partnerOnboardingVisible;

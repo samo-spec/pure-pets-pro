@@ -9,6 +9,7 @@
 
 import SwiftUI
 import UIKit
+import CoreLocation
 
 // MARK: - Typography & Visual Design System Tokens
 
@@ -96,42 +97,178 @@ public extension View {
 public struct PPMarketplaceBranchItem: Identifiable, Hashable, Sendable {
     public let id: String
     public let code: String
+    public let ownerType: String
+    public let providerID: String
+    public let branchScope: String
     public let nameAr: String
     public let nameEn: String
     public let address: String
+    public let city: String
+    public let zoneNumber: String
+    public let streetNumber: String
+    public let buildingNumber: String
     public let phone: String
+    public let whatsapp: String
+    public let email: String
+    public let latitude: Double
+    public let longitude: Double
+    public let hasCoordinates: Bool
+    public let locationPoints: String
+    public let stockMode: String
+    public let operatingHours: String
+    public let capabilities: [String: Bool]
+    public let crNumber: String
+    public let taxNumber: String
     public var active: Bool
     public var defaultBranch: Bool
+    public let consumerAppStock: Bool
+    public var revision: Int
+    public let schemaVersion: Int
 
     public init(
         id: String,
         code: String = "",
+        ownerType: String = "partner",
+        providerID: String = "",
+        branchScope: String = "marketplace_provider",
         nameAr: String = "",
         nameEn: String = "",
         address: String = "",
+        city: String = "",
+        zoneNumber: String = "",
+        streetNumber: String = "",
+        buildingNumber: String = "",
         phone: String = "",
+        whatsapp: String = "",
+        email: String = "",
+        latitude: Double = 0,
+        longitude: Double = 0,
+        hasCoordinates: Bool = false,
+        locationPoints: String = "",
+        stockMode: String = "branch",
+        operatingHours: String = "",
+        capabilities: [String: Bool] = ["pickup": true, "deliveryDispatch": true],
+        crNumber: String = "",
+        taxNumber: String = "",
         active: Bool = true,
-        defaultBranch: Bool = false
+        defaultBranch: Bool = false,
+        consumerAppStock: Bool = false,
+        revision: Int = 0,
+        schemaVersion: Int = 2
     ) {
         self.id = id
         self.code = code
+        self.ownerType = ownerType
+        self.providerID = providerID
+        self.branchScope = branchScope
         self.nameAr = nameAr
         self.nameEn = nameEn
         self.address = address
+        self.city = city
+        self.zoneNumber = zoneNumber
+        self.streetNumber = streetNumber
+        self.buildingNumber = buildingNumber
         self.phone = phone
+        self.whatsapp = whatsapp
+        self.email = email
+        self.latitude = latitude
+        self.longitude = longitude
+        self.hasCoordinates = hasCoordinates
+        self.locationPoints = locationPoints
+        self.stockMode = stockMode
+        self.operatingHours = operatingHours
+        self.capabilities = capabilities
+        self.crNumber = crNumber
+        self.taxNumber = taxNumber
         self.active = active
         self.defaultBranch = defaultBranch
+        self.consumerAppStock = consumerAppStock
+        self.revision = revision
+        self.schemaVersion = schemaVersion
     }
 
     public init(from branch: PPMarketplaceBranch) {
         self.id = branch.branchID ?? UUID().uuidString
         self.code = branch.code ?? ""
+        self.ownerType = branch.ownerType ?? "partner"
+        self.providerID = branch.providerID ?? ""
+        self.branchScope = branch.branchScope ?? "marketplace_provider"
         self.nameAr = branch.nameAr ?? ""
         self.nameEn = branch.nameEn ?? ""
         self.address = branch.address ?? ""
+        self.city = branch.city ?? ""
+        self.zoneNumber = branch.zoneNumber ?? ""
+        self.streetNumber = branch.streetNumber ?? ""
+        self.buildingNumber = branch.buildingNumber ?? ""
         self.phone = branch.phone ?? ""
+        self.whatsapp = branch.whatsapp ?? ""
+        self.email = branch.email ?? ""
+        self.latitude = branch.latitude
+        self.longitude = branch.longitude
+        self.hasCoordinates = branch.hasCoordinates
+        self.locationPoints = branch.locationPoints ?? ""
+        self.stockMode = (branch.stockMode?.isEmpty == false) ? (branch.stockMode ?? "branch") : "branch"
+        self.operatingHours = branch.operatingHours ?? ""
+        var parsedCaps: [String: Bool] = [:]
+        if let rawCaps = branch.capabilities {
+            for (k, v) in rawCaps {
+                parsedCaps[k] = v.boolValue
+            }
+        }
+        if parsedCaps.isEmpty {
+            parsedCaps = ["pickup": true, "deliveryDispatch": true]
+        }
+        self.capabilities = parsedCaps
+        self.crNumber = branch.crNumber ?? ""
+        self.taxNumber = branch.taxNumber ?? ""
         self.active = branch.active
         self.defaultBranch = branch.defaultBranch
+        self.consumerAppStock = branch.consumerAppStock
+        self.revision = branch.revision
+        self.schemaVersion = branch.schemaVersion > 0 ? branch.schemaVersion : 2
+    }
+
+    public var isOfficialPlatformBranch: Bool {
+        ownerType.lowercased() == "platform" || branchScope.lowercased() == "platform_official"
+    }
+
+    public var formattedBluePlate: String? {
+        var parts: [String] = []
+        if !zoneNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("\(Language.get("MarketplaceBranches_Zone", alter: "المنطقة")) \(zoneNumber)")
+        }
+        if !streetNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("\(Language.get("MarketplaceBranches_Street", alter: "الشارع")) \(streetNumber)")
+        }
+        if !buildingNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("\(Language.get("MarketplaceBranches_Building", alter: "المبنى")) \(buildingNumber)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+
+    public var formattedCoordinates: String? {
+        guard hasCoordinates else { return nil }
+        return String(format: "%.6f, %.6f", latitude, longitude)
+    }
+
+    public static let orderedCapabilityKeys: [String] = [
+        "pickup", "deliveryDispatch", "pos", "grooming", "vet", "hotel"
+    ]
+
+    public static func capabilityTitle(for key: String) -> String {
+        switch key {
+        case "pickup": return Language.get("MarketplaceBranches_Cap_Pickup", alter: "استلام الطلبات")
+        case "deliveryDispatch": return Language.get("MarketplaceBranches_Cap_Delivery", alter: "تجهيز التوصيل")
+        case "pos": return Language.get("MarketplaceBranches_Cap_POS", alter: "نقطة بيع")
+        case "grooming": return Language.get("MarketplaceBranches_Cap_Grooming", alter: "العناية والتجميل")
+        case "vet": return Language.get("MarketplaceBranches_Cap_Vet", alter: "عيادة بيطرية")
+        case "hotel": return Language.get("MarketplaceBranches_Cap_Hotel", alter: "فندقة الحيوانات")
+        default: return key
+        }
+    }
+
+    public var enabledCapabilityKeys: [String] {
+        Self.orderedCapabilityKeys.filter { capabilities[$0] == true }
     }
 
     public func localizedName() -> String {
@@ -164,12 +301,54 @@ public struct PPMarketplaceBranchItem: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct PPMarketplaceBranchExtendedDraft: Hashable, Sendable {
+    public var code: String = ""
+    public var city: String = ""
+    public var zoneNumber: String = ""
+    public var streetNumber: String = ""
+    public var buildingNumber: String = ""
+    public var whatsapp: String = ""
+    public var email: String = ""
+    public var latitude: Double = 0
+    public var longitude: Double = 0
+    public var hasCoordinates: Bool = false
+    public var hadOriginalCoordinates: Bool = false
+    public var locationPoints: String = ""
+    public var stockMode: String = "branch"
+    public var operatingHours: String = ""
+    public var capabilities: [String: Bool] = ["pickup": true, "deliveryDispatch": true]
+    public var crNumber: String = ""
+    public var taxNumber: String = ""
+
+    public init(from branch: PPMarketplaceBranchItem? = nil) {
+        guard let branch else { return }
+        self.code = branch.code
+        self.city = branch.city
+        self.zoneNumber = branch.zoneNumber
+        self.streetNumber = branch.streetNumber
+        self.buildingNumber = branch.buildingNumber
+        self.whatsapp = branch.whatsapp
+        self.email = branch.email
+        self.latitude = branch.latitude
+        self.longitude = branch.longitude
+        self.hasCoordinates = branch.hasCoordinates
+        self.hadOriginalCoordinates = branch.hasCoordinates
+        self.locationPoints = branch.locationPoints
+        self.stockMode = branch.stockMode.isEmpty ? "branch" : branch.stockMode
+        self.operatingHours = branch.operatingHours
+        self.capabilities = branch.capabilities.isEmpty ? ["pickup": true, "deliveryDispatch": true] : branch.capabilities
+        self.crNumber = branch.crNumber
+        self.taxNumber = branch.taxNumber
+    }
+}
+
 // MARK: - Studio View Model
 
 @MainActor
 public final class PPMarketplaceBranchesViewModel: ObservableObject {
     @Published public var branches: [PPMarketplaceBranchItem] = []
     @Published public var isLoading: Bool = false
+    @Published public var isReadOnly: Bool = false
     @Published public var errorMessage: String? = nil
     @Published public var searchQuery: String = ""
     @Published public var filterMode: Int = 0 // 0: All, 1: Active, 2: Paused, 3: Default
@@ -177,9 +356,11 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     @Published public var selectedInspectedBranchID: String? = nil
     @Published public var showEditorSheet: Bool = false
     @Published public var branchToEdit: PPMarketplaceBranchItem? = nil
+    @Published public var branchPendingArchive: PPMarketplaceBranchItem? = nil
     @Published public var isSavingBranch: Bool = false
     @Published public var isTogglingActiveID: String? = nil
     @Published public var isSettingDefaultID: String? = nil
+    @Published public var isArchivingID: String? = nil
     @Published public var copiedToastAddress: String? = nil
 
     private var loadRequestID = UUID()
@@ -286,7 +467,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             self.isLoading = false
             self.errorMessage = Language.isRTL() ? "تعذر تحميل الفروع. حاول مرة أخرى." : "Branches could not be loaded. Try again."
         }
-        PPProviderMarketplaceManager.shared().listMarketplaceBranches { [weak self] rawBranches, error in
+        PPProviderMarketplaceManager.shared().listBranchesIncludingInactive(!selectionMode) { [weak self] rawBranches, readOnly, error in
             guard let self, self.loadRequestID == requestID else { return }
             self.loadTimeout?.cancel()
             self.loadTimeout = nil
@@ -295,6 +476,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
                 self.errorMessage = err.localizedDescription
                 return
             }
+            self.isReadOnly = readOnly
             let models = rawBranches ?? []
             let loaded = models.map { PPMarketplaceBranchItem(from: $0) }
             self.branchModels = Dictionary(models.map { ($0.branchID ?? "", $0) }, uniquingKeysWith: { first, _ in first })
@@ -320,16 +502,22 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     }
 
     public func toggleBranchActive(_ branch: PPMarketplaceBranchItem) {
+        guard !isReadOnly else { return }
         let newStatus = !branch.active
         isTogglingActiveID = branch.id
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
-        PPProviderMarketplaceManager.shared().setMarketplaceBranchID(branch.id, active: newStatus) { [weak self] success, _, error in
+        PPProviderMarketplaceManager.shared().setMarketplaceBranchID(
+            branch.id,
+            active: newStatus,
+            expectedRevision: branch.revision
+        ) { [weak self] success, _, error in
             guard let self = self else { return }
             self.isTogglingActiveID = nil
             if success {
                 if let idx = self.branches.firstIndex(where: { $0.id == branch.id }) {
                     self.branches[idx].active = newStatus
+                    self.branches[idx].revision += 1
                     self.branchModels[branch.id]?.active = newStatus
                     if !newStatus && self.selectedBranchID == branch.id { self.selectedBranchID = nil }
                 }
@@ -344,24 +532,22 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     }
 
     public func setBranchAsDefault(_ branch: PPMarketplaceBranchItem) {
-        guard !branch.defaultBranch else { return }
+        guard !isReadOnly, !branch.defaultBranch else { return }
         isSettingDefaultID = branch.id
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
-        PPProviderMarketplaceManager.shared().saveMarketplaceBranch(
-            withID: branch.id,
-            nameAr: branch.nameAr,
-            nameEn: branch.nameEn,
-            address: branch.address,
-            phone: branch.phone,
-            isDefault: true
+        PPProviderMarketplaceManager.shared().setDefaultBranchID(
+            branch.id,
+            expectedRevision: branch.revision
         ) { [weak self] success, _, error in
             guard let self = self else { return }
             self.isSettingDefaultID = nil
             if success {
                 for i in 0..<self.branches.count {
-                    self.branches[i].defaultBranch = (self.branches[i].id == branch.id)
-                    self.branchModels[self.branches[i].id]?.defaultBranch = self.branches[i].defaultBranch
+                    let isTarget = (self.branches[i].id == branch.id)
+                    self.branches[i].defaultBranch = isTarget
+                    if isTarget { self.branches[i].revision += 1 }
+                    self.branchModels[self.branches[i].id]?.defaultBranch = isTarget
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 PPToast.toast(Language.get("MarketplaceBranches_SetDefaultToast", alter: "تم تعيين الفرع الافتراضي"), style: .success, haptic: true, duration: 1.8)
@@ -371,13 +557,62 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
         }
     }
 
+    public func requestArchiveBranch(_ branch: PPMarketplaceBranchItem) {
+        guard !isReadOnly else { return }
+        if branch.defaultBranch {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            PPToast.toast(
+                Language.get("MarketplaceBranches_ArchiveDefaultBlocked", alter: "عيّن فرعاً افتراضياً آخر قبل أرشفة هذا الفرع."),
+                style: .warning,
+                haptic: true,
+                duration: 2.4
+            )
+            return
+        }
+        branchPendingArchive = branch
+    }
+
+    public func confirmArchiveBranch(_ branch: PPMarketplaceBranchItem) {
+        guard !isReadOnly, !branch.defaultBranch else { return }
+        isArchivingID = branch.id
+        branchPendingArchive = nil
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
+        PPProviderMarketplaceManager.shared().archiveBranchID(
+            branch.id,
+            expectedRevision: branch.revision
+        ) { [weak self] success, _, error in
+            guard let self = self else { return }
+            self.isArchivingID = nil
+            if success {
+                self.branches.removeAll { $0.id == branch.id }
+                self.branchModels.removeValue(forKey: branch.id)
+                if self.selectedBranchID == branch.id { self.selectedBranchID = nil }
+                if self.selectedInspectedBranchID == branch.id {
+                    self.selectedInspectedBranchID = self.defaultBranch?.id ?? self.branches.first?.id
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                PPToast.toast(
+                    Language.get("MarketplaceBranches_ArchivedToast", alter: "تمت أرشفة الفرع بنجاح"),
+                    style: .success,
+                    haptic: true,
+                    duration: 1.8
+                )
+            } else if let err = error {
+                PPToast.toast(err.localizedDescription, style: .error, haptic: true, duration: 2.5)
+            }
+        }
+    }
+
     public func presentAddBranch() {
+        guard !isReadOnly else { return }
         branchToEdit = nil
         showEditorSheet = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     public func presentAddWithTemplate(nameAr: String, nameEn: String, address: String) {
+        guard !isReadOnly else { return }
         branchToEdit = PPMarketplaceBranchItem(
             id: "",
             code: "",
@@ -393,6 +628,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     }
 
     public func presentEditBranch(_ branch: PPMarketplaceBranchItem) {
+        guard !isReadOnly else { return }
         branchToEdit = branch
         showEditorSheet = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -463,6 +699,23 @@ public struct PPMarketplaceBranchesScreen: View {
                 }
             )
             .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        }
+        .alert(
+            Language.get("MarketplaceBranches_DeleteConfirmTitle", alter: "تأكيد حذف الفرع"),
+            isPresented: Binding(
+                get: { viewModel.branchPendingArchive != nil },
+                set: { if !$0 { viewModel.branchPendingArchive = nil } }
+            ),
+            presenting: viewModel.branchPendingArchive
+        ) { branch in
+            Button(Language.get("MarketplaceBranches_Archive", alter: "أرشفة الفرع"), role: .destructive) {
+                viewModel.confirmArchiveBranch(branch)
+            }
+            Button(Language.get("Cancel", alter: "إلغاء"), role: .cancel) {
+                viewModel.branchPendingArchive = nil
+            }
+        } message: { branch in
+            Text("\(branch.localizedName()) — \(Language.get("MarketplaceBranches_DeleteConfirmMessage", alter: "هل أنت متأكد من حذف هذا الفرع من شبكة نقاط الاستلام؟"))")
         }
     }
 }
@@ -726,12 +979,48 @@ public struct PPDispatchHubHero: View {
     }
 }
 
+// MARK: - Official Pure Pets Read-Only Banner
+
+public struct PPMarketplaceOfficialReadOnlyBanner: View {
+    public var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color(uiColor: .ppPrimary))
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Language.get("MarketplaceBranches_OfficialReadOnlyTitle", alter: "فروع بيور بيتس الرسمية (للقراءة فقط)"))
+                    .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
+                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+
+                Text(Language.get("MarketplaceBranches_OfficialReadOnlySubtitle", alter: "يتم إدارة فروع حساب بيور بيتس الرسمي وتحديثها من لوحة التحكم والإدارة فقط."))
+                    .font(PPBeirutiFont.regular(12, relativeTo: .caption))
+                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(uiColor: .ppPrimary).opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(uiColor: .ppPrimary).opacity(0.22), lineWidth: 1)
+                )
+        )
+    }
+}
+
 // MARK: - Tactile Branch Card (Bento Design)
 
 public struct PPMarketplaceBranchCard: View {
     let branch: PPMarketplaceBranchItem
     let isSelected: Bool
     let isSelectionMode: Bool
+    let isReadOnly: Bool
     let isInspectedOnPad: Bool
     let isToggling: Bool
     let copiedToast: Bool
@@ -739,6 +1028,7 @@ public struct PPMarketplaceBranchCard: View {
     let onEdit: () -> Void
     let onToggleActive: () -> Void
     let onSetDefault: () -> Void
+    let onArchive: () -> Void
     let onCopyAddress: () -> Void
 
     public var body: some View {
@@ -794,6 +1084,23 @@ public struct PPMarketplaceBranchCard: View {
                         .fill((branch.active ? Color.green : Color.gray).opacity(0.12))
                 )
 
+                // Consumer App Stock Badge (Official Pure Pets)
+                if branch.consumerAppStock {
+                    HStack(spacing: 4) {
+                        Image(systemName: "shippingbox.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text(Language.get("MarketplaceBranches_ConsumerStockBadge", alter: "مخزون تطبيق العملاء"))
+                            .font(PPBeirutiFont.bold(10, relativeTo: .caption2))
+                    }
+                    .foregroundColor(Color(uiColor: .ppPrimary))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(Color(uiColor: .ppPrimary).opacity(0.12))
+                    )
+                }
+
                 // Branch Code Tag
                 Text(branch.displayCode)
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -808,7 +1115,7 @@ public struct PPMarketplaceBranchCard: View {
                 Spacer()
 
                 // Context Menu / Edit Button
-                if !isSelectionMode {
+                if !isSelectionMode && !isReadOnly {
                     Menu {
                         Button(action: onEdit) {
                             Label(Language.get("Edit", alter: "تعديل"), systemImage: "pencil")
@@ -824,6 +1131,10 @@ public struct PPMarketplaceBranchCard: View {
                         if !branch.defaultBranch {
                             Button(action: onSetDefault) {
                                 Label(Language.get("MarketplaceBranches_SetDefault", alter: "تعيين كافتراضي"), systemImage: "star")
+                            }
+
+                            Button(role: .destructive, action: onArchive) {
+                                Label(Language.get("MarketplaceBranches_Archive", alter: "أرشفة الفرع"), systemImage: "archivebox")
                             }
                         }
 
@@ -894,6 +1205,36 @@ public struct PPMarketplaceBranchCard: View {
             }
             .buttonStyle(PlainButtonStyle())
 
+            // Metadata Strip: GPS Coordinates & Qatar Blue Plate
+            if branch.hasCoordinates || branch.formattedBluePlate != nil {
+                HStack(spacing: 6) {
+                    if branch.hasCoordinates {
+                        HStack(spacing: 4) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text(Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة"))
+                                .font(PPBeirutiFont.bold(10, relativeTo: .caption2))
+                        }
+                        .foregroundColor(.green)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.green.opacity(0.11)))
+                    }
+
+                    if let bluePlate = branch.formattedBluePlate {
+                        Text(bluePlate)
+                            .font(PPBeirutiFont.medium(10.5, relativeTo: .caption2))
+                            .foregroundColor(Color(uiColor: .ppTextSecondary))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color(uiColor: .ppSurface)))
+                    }
+
+                    Spacer()
+                }
+            }
+
             // Footer: Phone number & Quick Status Toggle
             HStack(spacing: 12) {
                 if !branch.phone.isEmpty {
@@ -919,7 +1260,7 @@ public struct PPMarketplaceBranchCard: View {
 
                 Spacer()
 
-                if !isSelectionMode {
+                if !isSelectionMode && !isReadOnly {
                     Button(action: onToggleActive) {
                         HStack(spacing: 4) {
                             if isToggling {
@@ -1000,6 +1341,7 @@ public struct PPMarketplaceBranchesSkeletonView: View {
 
 public struct PPMarketplaceEmptyNetworkView: View {
     let isSelectionMode: Bool
+    let isReadOnly: Bool
     let onAddAction: () -> Void
     let onSelectTemplate: (String, String, String) -> Void
     @State private var ringsPulse: Bool = false
@@ -1074,35 +1416,37 @@ public struct PPMarketplaceEmptyNetworkView: View {
             .frame(maxWidth: 340)
 
             // Primary Add Button
-            Button(action: onAddAction) {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .bold))
-                    Text(Language.get("MarketplaceBranches_Add", alter: "إضافة فرع"))
-                        .font(PPBeirutiFont.bold(15, relativeTo: .callout))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: 240)
-                .padding(.vertical, 14)
-                .background(
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(uiColor: .ppPrimary),
-                                    Color(uiColor: .ppPrimaryDarker)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+            if !isReadOnly {
+                Button(action: onAddAction) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .bold))
+                        Text(Language.get("MarketplaceBranches_Add", alter: "إضافة فرع"))
+                            .font(PPBeirutiFont.bold(15, relativeTo: .callout))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: 240)
+                    .padding(.vertical, 14)
+                    .background(
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(uiColor: .ppPrimary),
+                                        Color(uiColor: .ppPrimaryDarker)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                        .shadow(color: Color(uiColor: .ppPrimary).opacity(0.38), radius: 10, x: 0, y: 5)
-                )
+                            .shadow(color: Color(uiColor: .ppPrimary).opacity(0.38), radius: 10, x: 0, y: 5)
+                    )
+                }
+                .ppTactile()
             }
-            .ppTactile()
 
             // Quick Starter Templates for Qatar
-            if !isSelectionMode {
+            if !isSelectionMode && !isReadOnly {
                 VStack(spacing: 8) {
                     Text(Language.get("MarketplaceBranches_Editor_DistrictChips_Title", alter: "نماذج سريعة للبدء"))
                         .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
@@ -1249,7 +1593,7 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                 totalNodesCount: viewModel.totalCount,
                 isSelectionMode: viewModel.selectionMode,
                 showBack: true,
-                showAdd: !viewModel.selectionMode,
+                showAdd: !viewModel.selectionMode && !viewModel.isReadOnly,
                 onBack: viewModel.onDismiss,
                 onAdd: viewModel.presentAddBranch
             )
@@ -1265,6 +1609,11 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                     )
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
+
+                    if viewModel.isReadOnly {
+                        PPMarketplaceOfficialReadOnlyBanner()
+                            .padding(.horizontal, 16)
+                    }
 
                     // Search & Segmented Filter Bar (When branches exist)
                     if !viewModel.branches.isEmpty {
@@ -1321,6 +1670,7 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                     } else if viewModel.branches.isEmpty {
                         PPMarketplaceEmptyNetworkView(
                             isSelectionMode: viewModel.selectionMode,
+                            isReadOnly: viewModel.isReadOnly,
                             onAddAction: viewModel.presentAddBranch,
                             onSelectTemplate: { nameAr, nameEn, address in
                                 viewModel.presentAddWithTemplate(nameAr: nameAr, nameEn: nameEn, address: address)
@@ -1343,13 +1693,14 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                                 branch: branch,
                                 isSelected: viewModel.selectedBranchID == branch.id,
                                 isSelectionMode: viewModel.selectionMode,
+                                isReadOnly: viewModel.isReadOnly,
                                 isInspectedOnPad: false,
                                 isToggling: viewModel.isTogglingActiveID == branch.id,
                                 copiedToast: viewModel.copiedToastAddress == branch.address,
                                 onSelect: {
                                     if viewModel.selectionMode {
                                         viewModel.selectBranchForDispatch(branch)
-                                    } else {
+                                    } else if !viewModel.isReadOnly {
                                         viewModel.presentEditBranch(branch)
                                     }
                                 },
@@ -1361,6 +1712,9 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                                 },
                                 onSetDefault: {
                                     viewModel.setBranchAsDefault(branch)
+                                },
+                                onArchive: {
+                                    viewModel.requestArchiveBranch(branch)
                                 },
                                 onCopyAddress: {
                                     viewModel.copyAddress(branch.address)
@@ -1464,7 +1818,7 @@ public struct PPMarketplaceBranchesIPadView: View {
                 totalNodesCount: viewModel.totalCount,
                 isSelectionMode: viewModel.selectionMode,
                 showBack: true,
-                showAdd: true,
+                showAdd: !viewModel.isReadOnly,
                 onBack: viewModel.onDismiss,
                 onAdd: viewModel.presentAddBranch
             )
@@ -1483,6 +1837,11 @@ public struct PPMarketplaceBranchesIPadView: View {
                         )
                         .padding(.horizontal, 16)
                         .padding(.top, 10)
+
+                        if viewModel.isReadOnly {
+                            PPMarketplaceOfficialReadOnlyBanner()
+                                .padding(.horizontal, 16)
+                        }
 
                         // Search & Filter
                         VStack(spacing: 8) {
@@ -1531,6 +1890,7 @@ public struct PPMarketplaceBranchesIPadView: View {
                                 } else if viewModel.branches.isEmpty {
                                     PPMarketplaceEmptyNetworkView(
                                         isSelectionMode: viewModel.selectionMode,
+                                        isReadOnly: viewModel.isReadOnly,
                                         onAddAction: viewModel.presentAddBranch,
                                         onSelectTemplate: { nameAr, nameEn, address in
                                             viewModel.presentAddWithTemplate(nameAr: nameAr, nameEn: nameEn, address: address)
@@ -1542,6 +1902,7 @@ public struct PPMarketplaceBranchesIPadView: View {
                                             branch: branch,
                                             isSelected: viewModel.selectedBranchID == branch.id,
                                             isSelectionMode: viewModel.selectionMode,
+                                            isReadOnly: viewModel.isReadOnly,
                                             isInspectedOnPad: viewModel.selectedInspectedBranchID == branch.id,
                                             isToggling: viewModel.isTogglingActiveID == branch.id,
                                             copiedToast: viewModel.copiedToastAddress == branch.address,
@@ -1559,6 +1920,9 @@ public struct PPMarketplaceBranchesIPadView: View {
                                             },
                                             onSetDefault: {
                                                 viewModel.setBranchAsDefault(branch)
+                                            },
+                                            onArchive: {
+                                                viewModel.requestArchiveBranch(branch)
                                             },
                                             onCopyAddress: {
                                                 viewModel.copyAddress(branch.address)
@@ -1587,6 +1951,7 @@ public struct PPMarketplaceBranchesIPadView: View {
                             PPMarketplaceBranchDossierView(
                                 branch: branch,
                                 isSelectionMode: viewModel.selectionMode,
+                                isReadOnly: viewModel.isReadOnly,
                                 isSelectedForDispatch: viewModel.selectedBranchID == branch.id,
                                 isSettingDefault: viewModel.isSettingDefaultID == branch.id,
                                 onConfirmDispatch: {
@@ -1601,6 +1966,9 @@ public struct PPMarketplaceBranchesIPadView: View {
                                 },
                                 onSetDefault: {
                                     viewModel.setBranchAsDefault(branch)
+                                },
+                                onArchive: {
+                                    viewModel.requestArchiveBranch(branch)
                                 },
                                 onCopyAddress: {
                                     viewModel.copyAddress(branch.address)
@@ -1659,12 +2027,14 @@ public struct PPMarketplaceBranchesIPadView: View {
 public struct PPMarketplaceBranchDossierView: View {
     let branch: PPMarketplaceBranchItem
     let isSelectionMode: Bool
+    let isReadOnly: Bool
     let isSelectedForDispatch: Bool
     let isSettingDefault: Bool
     let onConfirmDispatch: () -> Void
     let onEdit: () -> Void
     let onToggleActive: () -> Void
     let onSetDefault: () -> Void
+    let onArchive: () -> Void
     let onCopyAddress: () -> Void
 
     public var body: some View {
@@ -1739,34 +2109,49 @@ public struct PPMarketplaceBranchDossierView: View {
                     Spacer()
 
                     // Quick Actions
-                    HStack(spacing: 8) {
-                        if !branch.defaultBranch {
-                            Button(action: onSetDefault) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "star")
-                                    Text(Language.get("MarketplaceBranches_SetDefault", alter: "تعيين كافتراضي"))
+                    if !isReadOnly {
+                        HStack(spacing: 8) {
+                            if !branch.defaultBranch {
+                                Button(action: onSetDefault) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "star")
+                                        Text(Language.get("MarketplaceBranches_SetDefault", alter: "تعيين كافتراضي"))
+                                    }
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color.orange)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(Color.orange.opacity(0.12)))
                                 }
-                                .font(PPBeirutiFont.bold(12, relativeTo: .caption))
-                                .foregroundColor(Color.orange)
-                                .padding(.horizontal, 10)
+                                .hoverEffect(.highlight)
+
+                                Button(action: onArchive) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "archivebox")
+                                        Text(Language.get("MarketplaceBranches_Archive", alter: "أرشفة الفرع"))
+                                    }
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color.red)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(Color.red.opacity(0.10)))
+                                }
+                                .hoverEffect(.highlight)
+                            }
+
+                            Button(action: onEdit) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "pencil")
+                                    Text(Language.get("Edit", alter: "تعديل"))
+                                }
+                                .font(PPBeirutiFont.bold(13, relativeTo: .caption))
+                                .foregroundColor(Color(uiColor: .ppPrimary))
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(Capsule().fill(Color.orange.opacity(0.12)))
+                                .background(Capsule().fill(Color(uiColor: .ppPrimary).opacity(0.10)))
                             }
                             .hoverEffect(.highlight)
                         }
-
-                        Button(action: onEdit) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "pencil")
-                                Text(Language.get("Edit", alter: "تعديل"))
-                            }
-                            .font(PPBeirutiFont.bold(13, relativeTo: .caption))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(Color(uiColor: .ppPrimary).opacity(0.10)))
-                        }
-                        .hoverEffect(.highlight)
                     }
                 }
                 .padding(20)
@@ -1787,12 +2172,18 @@ public struct PPMarketplaceBranchDossierView: View {
 
                         Spacer()
 
-                        Text(Language.get("MarketplaceBranches_Editor_VerifiedNode", alter: "نقطة استلام معتمدة"))
-                            .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
-                            .foregroundColor(Color.green)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.green.opacity(0.12)))
+                        HStack(spacing: 5) {
+                            Image(systemName: branch.hasCoordinates ? "location.fill" : "location.slash")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(branch.hasCoordinates ?
+                                 Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة") :
+                                 Language.get("MarketplaceBranches_GPSMissing", alter: "لم يتم تحديد موقع GPS"))
+                                .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
+                        }
+                        .foregroundColor(branch.hasCoordinates ? Color.green : Color.orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill((branch.hasCoordinates ? Color.green : Color.orange).opacity(0.12)))
                     }
 
                     // Simulated Phone Preview Frame
@@ -1922,6 +2313,154 @@ public struct PPMarketplaceBranchDossierView: View {
                                 .fill(Color(uiColor: .ppSurface))
                         )
                     }
+
+                    // Schema V2 Telemetry: Coordinates, Blue Plate, Contact, Operations, Compliance
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let coords = branch.formattedCoordinates {
+                            HStack(spacing: 8) {
+                                Image(systemName: "location.circle.fill")
+                                    .foregroundColor(.green)
+                                Text(Language.get("MarketplaceBranches_Coords_Label", alter: "الإحداثيات الجغرافية"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(coords)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if let bluePlate = branch.formattedBluePlate {
+                            HStack(spacing: 8) {
+                                Image(systemName: "signpost.right.fill")
+                                    .foregroundColor(Color(uiColor: .ppPrimary))
+                                Text(Language.get("MarketplaceBranches_BluePlateSection", alter: "عنوان قطر (اللوحة الزرقاء)"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(bluePlate)
+                                    .font(PPBeirutiFont.medium(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if !branch.city.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "building.2")
+                                    .foregroundColor(Color(uiColor: .ppPrimary))
+                                Text(Language.get("MarketplaceBranches_City", alter: "المدينة"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(branch.city)
+                                    .font(PPBeirutiFont.medium(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if !branch.whatsapp.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "message.fill")
+                                    .foregroundColor(.green)
+                                Text(Language.get("MarketplaceBranches_WhatsApp", alter: "رقم واتساب"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(branch.whatsapp)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if !branch.email.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "envelope.fill")
+                                    .foregroundColor(Color(uiColor: .ppPrimary))
+                                Text(Language.get("MarketplaceBranches_Email", alter: "البريد الإلكتروني"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(branch.email)
+                                    .font(PPBeirutiFont.medium(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if !branch.operatingHours.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "clock.fill")
+                                    .foregroundColor(Color(uiColor: .ppPrimary))
+                                Text(Language.get("MarketplaceBranches_OperatingHours", alter: "ساعات العمل"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text(branch.operatingHours)
+                                    .font(PPBeirutiFont.medium(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Image(systemName: "cube.box.fill")
+                                .foregroundColor(Color(uiColor: .ppPrimary))
+                            Text(Language.get("MarketplaceBranches_Stock_Mode", alter: "نمط المخزون"))
+                                .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                .foregroundColor(Color(uiColor: .ppTextSecondary))
+                            Spacer()
+                            Text(branch.stockMode == "perAgent" ?
+                                 Language.get("MarketplaceBranches_Stock_Separate", alter: "مخزون مستقل (لكل موظف)") :
+                                 Language.get("MarketplaceBranches_Stock_Shared", alter: "مخزون موحد (مشترك)"))
+                                .font(PPBeirutiFont.medium(12, relativeTo: .caption))
+                                .foregroundColor(Color(uiColor: .ppTextPrimary))
+                        }
+
+                        if !branch.crNumber.isEmpty || !branch.taxNumber.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text.fill")
+                                    .foregroundColor(Color(uiColor: .ppPrimary))
+                                Text(Language.get("MarketplaceBranches_EnterpriseSection", alter: "السجل التجاري والامتثال"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                Spacer()
+                                Text([branch.crNumber.isEmpty ? nil : "CR: \(branch.crNumber)",
+                                      branch.taxNumber.isEmpty ? nil : "TIN: \(branch.taxNumber)"].compactMap { $0 }.joined(separator: " • "))
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
+                            }
+                        }
+
+                        if !branch.enabledCapabilityKeys.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(Language.get("MarketplaceBranches_CapabilitiesSection", alter: "قدرات وخدمات الفرع"))
+                                    .font(PPBeirutiFont.bold(12, relativeTo: .caption))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], alignment: .leading, spacing: 6) {
+                                    ForEach(branch.enabledCapabilityKeys, id: \.self) { capKey in
+                                        Text(PPMarketplaceBranchItem.capabilityTitle(for: capKey))
+                                            .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
+                                            .foregroundColor(Color(uiColor: .ppPrimary))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(Capsule().fill(Color(uiColor: .ppPrimary).opacity(0.10)))
+                                    }
+                                }
+                            }
+                        }
+
+                        if branch.revision > 0 {
+                            HStack {
+                                Spacer()
+                                Text(String(format: Language.get("MarketplaceBranches_RevisionFormat", alter: "الإصدار #%d"), branch.revision))
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color(uiColor: .ppSurface))
+                    )
 
                     // Courier Advisory Note
                     HStack(alignment: .top, spacing: 10) {
@@ -2484,6 +3023,215 @@ public struct PPMarketplaceBranchEditorNavBar: View {
     }
 }
 
+// MARK: - Schema V2 Extended Fields Card (GPS, Qatar Blue Plate, Contact, Operations, Compliance)
+
+public struct PPMarketplaceBranchSchemaV2Section: View {
+    @Binding public var draft: PPMarketplaceBranchExtendedDraft
+    public let onPickLocation: () -> Void
+
+    public var body: some View {
+        VStack(spacing: 14) {
+            // Card A: GPS Pickup Location (Wired to PPMarketplaceBranchLocationPicker)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: draft.hasCoordinates ? "location.fill" : "map.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(draft.hasCoordinates ? .green : Color(uiColor: .ppPrimary))
+                    Text(Language.get("MarketplaceBranches_Coords_Label", alter: "الإحداثيات الجغرافية"))
+                        .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
+                        .foregroundColor(Color(uiColor: .ppTextPrimary))
+                    Spacer()
+                    Text(draft.hasCoordinates ?
+                         Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة") :
+                         Language.get("MarketplaceBranches_GPSMissing", alter: "لم يتم تحديد موقع GPS"))
+                        .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
+                        .foregroundColor(draft.hasCoordinates ? .green : .orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill((draft.hasCoordinates ? Color.green : Color.orange).opacity(0.12)))
+                }
+
+                if draft.hasCoordinates {
+                    HStack(spacing: 8) {
+                        Text(String(format: "%.6f, %.6f", draft.latitude, draft.longitude))
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color(uiColor: .ppTextPrimary))
+                        Spacer()
+                        Button(action: {
+                            draft.hasCoordinates = false
+                            draft.latitude = 0
+                            draft.longitude = 0
+                            draft.locationPoints = ""
+                        }) {
+                            Text(Language.get("MarketplaceBranches_ClearCoords", alter: "مسح الإحداثيات"))
+                                .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
+                                .foregroundColor(.red)
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color(uiColor: .ppSurface))
+                    )
+                }
+
+                Button(action: onPickLocation) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 14, weight: .bold))
+                        Text(draft.hasCoordinates ?
+                             Language.get("MarketplaceBranches_LocationPicker_EditCTA", alter: "تعديل موقع الاستلام على الخريطة") :
+                             Language.get("MarketplaceBranches_LocationPicker_CTA", alter: "تحديد موقع الفرع على الخريطة"))
+                            .font(PPBeirutiFont.bold(13.5, relativeTo: .subheadline))
+                    }
+                    .foregroundColor(Color(uiColor: .ppPrimary))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color(uiColor: .ppPrimary).opacity(0.10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color(uiColor: .ppPrimary).opacity(0.25), lineWidth: 1)
+                            )
+                    )
+                }
+                .ppTactile()
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color(uiColor: .ppCard))
+                    .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+            )
+
+            // Card B: Branch Code, City & Qatar Blue Plate Address
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "signpost.right.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color(uiColor: .ppPrimary))
+                    Text(Language.get("MarketplaceBranches_BluePlateSection", alter: "عنوان قطر (اللوحة الزرقاء)"))
+                        .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
+                        .foregroundColor(Color(uiColor: .ppTextPrimary))
+                }
+
+                HStack(spacing: 10) {
+                    schemaField(title: Language.get("MarketplaceBranches_Code", alter: "كود الفرع"), text: $draft.code, placeholder: "DOH-01")
+                    schemaField(title: Language.get("MarketplaceBranches_City", alter: "المدينة"), text: $draft.city, placeholder: Language.isRTL() ? "الدوحة" : "Doha")
+                }
+
+                HStack(spacing: 10) {
+                    schemaField(title: Language.get("MarketplaceBranches_Zone", alter: "المنطقة"), text: $draft.zoneNumber, placeholder: "55")
+                    schemaField(title: Language.get("MarketplaceBranches_Street", alter: "الشارع"), text: $draft.streetNumber, placeholder: "820")
+                    schemaField(title: Language.get("MarketplaceBranches_Building", alter: "المبنى"), text: $draft.buildingNumber, placeholder: "14")
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color(uiColor: .ppCard))
+                    .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+            )
+
+            // Card C: Extended Contact, Stock Mode, Operating Hours & Compliance
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "building.columns.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color(uiColor: .ppPrimary))
+                    Text(Language.get("MarketplaceBranches_EnterpriseSection", alter: "السجل التجاري والامتثال"))
+                        .font(PPBeirutiFont.bold(13, relativeTo: .subheadline))
+                        .foregroundColor(Color(uiColor: .ppTextPrimary))
+                }
+
+                HStack(spacing: 10) {
+                    schemaField(title: Language.get("MarketplaceBranches_WhatsApp", alter: "رقم واتساب"), text: $draft.whatsapp, placeholder: "+974 ...")
+                    schemaField(title: Language.get("MarketplaceBranches_Email", alter: "البريد الإلكتروني"), text: $draft.email, placeholder: "branch@store.qa")
+                }
+
+                schemaField(title: Language.get("MarketplaceBranches_OperatingHours", alter: "ساعات العمل"), text: $draft.operatingHours, placeholder: "09:00 - 22:00")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Language.get("MarketplaceBranches_Stock_Mode", alter: "نمط المخزون"))
+                        .font(PPBeirutiFont.bold(11.5, relativeTo: .caption))
+                        .foregroundColor(Color(uiColor: .ppTextSecondary))
+                    Picker("", selection: $draft.stockMode) {
+                        Text(Language.get("MarketplaceBranches_Stock_Shared", alter: "مخزون موحد (مشترك)")).tag("branch")
+                        Text(Language.get("MarketplaceBranches_Stock_Separate", alter: "مخزون مستقل (لكل موظف)")).tag("perAgent")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                HStack(spacing: 10) {
+                    schemaField(title: Language.get("MarketplaceBranches_CRNumber", alter: "السجل التجاري (CR)"), text: $draft.crNumber, placeholder: "123456")
+                    schemaField(title: Language.get("MarketplaceBranches_TaxNumber", alter: "الرقم الضريبي (TIN)"), text: $draft.taxNumber, placeholder: "TIN-...")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(Language.get("MarketplaceBranches_CapabilitiesSection", alter: "قدرات وخدمات الفرع"))
+                        .font(PPBeirutiFont.bold(11.5, relativeTo: .caption))
+                        .foregroundColor(Color(uiColor: .ppTextSecondary))
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(PPMarketplaceBranchItem.orderedCapabilityKeys, id: \.self) { capKey in
+                            let enabled = draft.capabilities[capKey] == true
+                            Button(action: {
+                                draft.capabilities[capKey] = !enabled
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 13))
+                                    Text(PPMarketplaceBranchItem.capabilityTitle(for: capKey))
+                                        .font(PPBeirutiFont.bold(11.5, relativeTo: .caption))
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .foregroundColor(enabled ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppTextSecondary))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(enabled ? Color(uiColor: .ppPrimary).opacity(0.12) : Color(uiColor: .ppSurface))
+                                )
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color(uiColor: .ppCard))
+                    .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+            )
+        }
+    }
+
+    private func schemaField(title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
+                .foregroundColor(Color(uiColor: .ppTextSecondary))
+                .lineLimit(1)
+            TextField(placeholder, text: text)
+                .font(PPBeirutiFont.regular(13, relativeTo: .subheadline))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(uiColor: .ppSurface))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color(uiColor: .ppBorder).opacity(0.35), lineWidth: 1)
+                        )
+                )
+        }
+    }
+}
+
 // MARK: - iPhone Branch Editor View (`PPMarketplaceBranchEditorIPhoneView`)
 
 public struct PPMarketplaceBranchEditorIPhoneView: View {
@@ -2494,9 +3242,11 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
     @Binding public var phone: String
     @Binding public var isDefault: Bool
     @Binding public var selectedRole: PPMarketplaceBranchRole?
+    @Binding public var extendedDraft: PPMarketplaceBranchExtendedDraft
     @Binding public var isSubmitting: Bool
     @Binding public var errorMessage: String?
     public let isValid: Bool
+    public let onPickLocation: () -> Void
     public let onDismiss: () -> Void
     public let onSave: () -> Void
 
@@ -2981,6 +3731,11 @@ public struct PPMarketplaceBranchEditorIPhoneView: View {
                             .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
                     )
 
+                    PPMarketplaceBranchSchemaV2Section(
+                        draft: $extendedDraft,
+                        onPickLocation: onPickLocation
+                    )
+
                     Spacer()
                         .frame(height: 80)
                 }
@@ -3090,9 +3845,11 @@ public struct PPMarketplaceBranchEditorIPadView: View {
     @Binding public var phone: String
     @Binding public var isDefault: Bool
     @Binding public var selectedRole: PPMarketplaceBranchRole?
+    @Binding public var extendedDraft: PPMarketplaceBranchExtendedDraft
     @Binding public var isSubmitting: Bool
     @Binding public var errorMessage: String?
     public let isValid: Bool
+    public let onPickLocation: () -> Void
     public let onDismiss: () -> Void
     public let onSave: () -> Void
 
@@ -3119,9 +3876,11 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                     phone: $phone,
                     isDefault: $isDefault,
                     selectedRole: $selectedRole,
+                    extendedDraft: $extendedDraft,
                     isSubmitting: $isSubmitting,
                     errorMessage: $errorMessage,
                     isValid: isValid,
+                    onPickLocation: onPickLocation,
                     onDismiss: onDismiss,
                     onSave: onSave
                 )
@@ -3555,6 +4314,11 @@ public struct PPMarketplaceBranchEditorIPadView: View {
                                         .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
                                 )
 
+                                PPMarketplaceBranchSchemaV2Section(
+                                    draft: $extendedDraft,
+                                    onPickLocation: onPickLocation
+                                )
+
                                 // Left Pane Commit Button
                                 Button(action: {
                                     if isValid && !isSubmitting {
@@ -3742,6 +4506,8 @@ public struct PPMarketplaceBranchEditorSheet: View {
     @State private var phone: String = ""
     @State private var isDefault: Bool = false
     @State private var selectedRole: PPMarketplaceBranchRole? = nil
+    @State private var extendedDraft: PPMarketplaceBranchExtendedDraft = PPMarketplaceBranchExtendedDraft()
+    @State private var showLocationPicker: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String? = nil
 
@@ -3760,6 +4526,7 @@ public struct PPMarketplaceBranchEditorSheet: View {
         _address = State(initialValue: branch?.address ?? "")
         _phone = State(initialValue: branch?.phone ?? "")
         _isDefault = State(initialValue: branch?.defaultBranch ?? false)
+        _extendedDraft = State(initialValue: PPMarketplaceBranchExtendedDraft(from: branch))
     }
 
     private var isValid: Bool {
@@ -3780,9 +4547,11 @@ public struct PPMarketplaceBranchEditorSheet: View {
                     phone: $phone,
                     isDefault: $isDefault,
                     selectedRole: $selectedRole,
+                    extendedDraft: $extendedDraft,
                     isSubmitting: $isSubmitting,
                     errorMessage: $errorMessage,
                     isValid: isValid,
+                    onPickLocation: { showLocationPicker = true },
                     onDismiss: onDismiss,
                     onSave: saveBranch
                 )
@@ -3795,15 +4564,39 @@ public struct PPMarketplaceBranchEditorSheet: View {
                     phone: $phone,
                     isDefault: $isDefault,
                     selectedRole: $selectedRole,
+                    extendedDraft: $extendedDraft,
                     isSubmitting: $isSubmitting,
                     errorMessage: $errorMessage,
                     isValid: isValid,
+                    onPickLocation: { showLocationPicker = true },
                     onDismiss: onDismiss,
                     onSave: saveBranch
                 )
             }
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .sheet(isPresented: $showLocationPicker) {
+            PPMarketplaceBranchLocationPicker(
+                branchName: nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nameEn : nameAr,
+                initialCoordinate: extendedDraft.hasCoordinates ? CLLocationCoordinate2D(latitude: extendedDraft.latitude, longitude: extendedDraft.longitude) : nil,
+                initialAddress: address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : address,
+                onConfirm: { coordinate, resolvedAddress in
+                    extendedDraft.latitude = coordinate.latitude
+                    extendedDraft.longitude = coordinate.longitude
+                    extendedDraft.hasCoordinates = true
+                    extendedDraft.locationPoints = String(format: "%.6f,%.6f", coordinate.latitude, coordinate.longitude)
+                    let trimmedResolved = resolvedAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedResolved.isEmpty {
+                        address = trimmedResolved
+                    }
+                    showLocationPicker = false
+                },
+                onDismiss: {
+                    showLocationPicker = false
+                }
+            )
+            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        }
     }
 
     private func saveBranch() {
@@ -3817,14 +4610,53 @@ public struct PPMarketplaceBranchEditorSheet: View {
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPhone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        PPProviderMarketplaceManager.shared().saveMarketplaceBranch(
-            withID: originalBranch?.id,
-            nameAr: trimmedAr,
-            nameEn: trimmedEn,
-            address: trimmedAddress,
-            phone: trimmedPhone,
-            isDefault: isDefault
-        ) { [self] success, _, error in
+        var payload: [String: Any] = [
+            "nameAr": trimmedAr,
+            "nameEn": trimmedEn,
+            "address": trimmedAddress,
+            "phone": trimmedPhone,
+            "isDefault": isDefault,
+            "stockMode": extendedDraft.stockMode.isEmpty ? "branch" : extendedDraft.stockMode,
+            "capabilities": extendedDraft.capabilities
+        ]
+        if let existingID = originalBranch?.id, !existingID.isEmpty {
+            payload["branchId"] = existingID
+            if let rev = originalBranch?.revision, rev > 0 {
+                payload["expectedRevision"] = rev
+            }
+        }
+        let code = extendedDraft.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !code.isEmpty { payload["code"] = code }
+        let city = extendedDraft.city.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !city.isEmpty { payload["city"] = city }
+        let zone = extendedDraft.zoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !zone.isEmpty { payload["zoneNumber"] = zone }
+        let street = extendedDraft.streetNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !street.isEmpty { payload["streetNumber"] = street }
+        let building = extendedDraft.buildingNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !building.isEmpty { payload["buildingNumber"] = building }
+        let whatsapp = extendedDraft.whatsapp.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !whatsapp.isEmpty { payload["whatsapp"] = whatsapp }
+        let email = extendedDraft.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !email.isEmpty { payload["email"] = email }
+        let hours = extendedDraft.operatingHours.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hours.isEmpty { payload["operatingHours"] = hours }
+        let cr = extendedDraft.crNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cr.isEmpty { payload["crNumber"] = cr }
+        let tax = extendedDraft.taxNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tax.isEmpty { payload["taxNumber"] = tax }
+
+        if extendedDraft.hasCoordinates {
+            payload["latitude"] = extendedDraft.latitude
+            payload["longitude"] = extendedDraft.longitude
+            payload["locationPoints"] = extendedDraft.locationPoints.isEmpty
+                ? String(format: "%.6f,%.6f", extendedDraft.latitude, extendedDraft.longitude)
+                : extendedDraft.locationPoints
+        } else if extendedDraft.hadOriginalCoordinates {
+            payload["clearCoordinates"] = true
+        }
+
+        PPProviderMarketplaceManager.shared().saveBranchPayload(payload) { [self] success, _, _, error in
             self.isSubmitting = false
             if let err = error {
                 self.errorMessage = err.localizedDescription

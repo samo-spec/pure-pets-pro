@@ -7653,7 +7653,8 @@ private struct PPProMoreView: View {
             ))
         }
 
-        if ids.contains("deliveryCompany") {
+        if ids.contains("deliveryCompany"),
+           PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true {
             list.append(MoreEntry(
                 id: "deliveryCompanyMembers",
                 title: localized("DeliveryCompany_Tab_Members"),

@@ -2378,6 +2378,22 @@
 "DeliveryCompany_DashboardShell_MyAssignedSubtitle" = "Open your private route queue and update each assigned stop.";
 "DeliveryCompany_DashboardShell_OpenCompany" = "Open Company Deliveries";
 "DeliveryCompany_DashboardShell_OpenCompanySubtitle" = "Review live requests, assignments, and delivery progress.";
+
+"DeliveryCompany_FleetPicker_Title" = "Choose a fleet";
+"DeliveryCompany_FleetPicker_Count_Format" = "%@ authorized fleets";
+"DeliveryCompany_FleetPicker_RequiredSubtitle" = "Choose an authorized fleet to load its delivery workspace.";
+"DeliveryCompany_FleetPicker_Search" = "Search fleets";
+"DeliveryCompany_FleetPicker_Loading" = "Checking your authorized fleets…";
+"DeliveryCompany_FleetPicker_DiscoveryError" = "Couldn’t verify your fleets. Check your connection and try again.";
+"DeliveryCompany_FleetPicker_Retry" = "Try again";
+"DeliveryCompany_FleetPicker_Empty_Title" = "No authorized fleets";
+"DeliveryCompany_FleetPicker_Empty_Subtitle" = "No active delivery fleet memberships are available for this account.";
+"DeliveryCompany_FleetPicker_NoResults" = "No fleets match your search.";
+"DeliveryCompany_FleetPicker_Current" = "Current fleet";
+"DeliveryCompany_FleetPicker_SelectHint" = "Switch to this fleet.";
+"DeliveryCompany_FleetPicker_AccessibilityHint" = "Choose another fleet authorized for your account.";
+"DeliveryCompany_FleetPicker_ChooseFleet" = "Choose a fleet";
+"DeliveryCompany_FleetPicker_ChooseFleetSubtitle" = "Select an authorized fleet to continue.";
 "DeliveryCompany_DashboardShell_ContinueActive" = "Continue Active Delivery";
 "DeliveryCompany_DashboardShell_ContinueActiveSubtitle" = "Return to the next step of your current route.";
 "DeliveryCompany_DashboardShell_Metric_Pickups" = "Pickups Pending";
@@ -2736,6 +2752,31 @@
 "MarketplaceBranches_SetDefaultToast" = "Default pickup branch updated";
 "MarketplaceBranches_DeleteConfirmTitle" = "Delete Branch";
 "MarketplaceBranches_DeleteConfirmMessage" = "Are you sure you want to remove this branch from your pickup network?";
+"MarketplaceBranches_OfficialReadOnlyTitle" = "Official Pure Pets Branches (Read-Only)";
+"MarketplaceBranches_OfficialReadOnlySubtitle" = "Official Pure Pets branches are owned by the platform and managed exclusively from Admin / Console.";
+"MarketplaceBranches_ConsumerStockBadge" = "Consumer App Stock";
+"MarketplaceBranches_Archive" = "Archive Branch";
+"MarketplaceBranches_ArchivedToast" = "Branch archived successfully";
+"MarketplaceBranches_ArchiveDefaultBlocked" = "Set another default branch before archiving this one.";
+"MarketplaceBranches_Code" = "Branch Code";
+"MarketplaceBranches_City" = "City";
+"MarketplaceBranches_BluePlateSection" = "Qatar Address (Blue Plate)";
+"MarketplaceBranches_Zone" = "Zone";
+"MarketplaceBranches_Street" = "Street";
+"MarketplaceBranches_Building" = "Building";
+"MarketplaceBranches_WhatsApp" = "WhatsApp Number";
+"MarketplaceBranches_Email" = "Email Address";
+"MarketplaceBranches_CapabilitiesSection" = "Branch Capabilities";
+"MarketplaceBranches_Cap_Pickup" = "Order Pickup";
+"MarketplaceBranches_Cap_Delivery" = "Delivery Dispatch";
+"MarketplaceBranches_Cap_POS" = "Point of Sale";
+"MarketplaceBranches_Cap_Grooming" = "Grooming";
+"MarketplaceBranches_Cap_Vet" = "Veterinary";
+"MarketplaceBranches_Cap_Hotel" = "Pet Hotel";
+"MarketplaceBranches_ClearCoords" = "Clear Coordinates";
+"MarketplaceBranches_RevisionFormat" = "Revision #%d";
+"MarketplaceBranches_GPSVerified" = "GPS Verified";
+"MarketplaceBranches_GPSMissing" = "GPS Not Set";
 "New notification" = "New notification";
 
 /* Premium Pro notification settings */

@@ -766,7 +766,9 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
     m.canDelivery      = [FUNumber(raw[@"canDelivery"]) boolValue];
     if (features) {
         if (!m.canOfferServices) {
-            m.canOfferServices = [FUNumber(features[@"canOfferServices"]) boolValue] || [FUNumber(features[@"service_provider"]) boolValue];
+            m.canOfferServices = [FUNumber(features[@"canOfferServices"]) boolValue] ||
+                                 [FUNumber(features[@"service_provider"]) boolValue] ||
+                                 [FUNumber(features[@"serviceProvider"]) boolValue];
         }
         if (!m.canDelivery) {
             m.canDelivery = [FUNumber(features[@"canDelivery"]) boolValue] || [FUNumber(features[@"delivery"]) boolValue];
@@ -778,10 +780,14 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
                                   [FUNumber(features[@"canDeliveryCompany"]) boolValue];
     m.canVetFeature = [FUNumber(raw[@"canVet"]) boolValue] ||
                       [FUNumber(features[@"canVet"]) boolValue] ||
-                      [FUNumber(features[@"vet"]) boolValue];
+                      [FUNumber(features[@"vet"]) boolValue] ||
+                      [FUNumber(features[@"veterinarians"]) boolValue];
     m.canPharmacyFeature = [FUNumber(raw[@"canPharmacy"]) boolValue] ||
                            [FUNumber(features[@"canPharmacy"]) boolValue] ||
                            [FUNumber(features[@"pharmacy"]) boolValue];
+    m.canAccessProviderMarketplaceFeature = [FUNumber(raw[@"canAccessProviderMarketplace"]) boolValue] ||
+                                            [FUNumber(features[@"canAccessProviderMarketplace"]) boolValue] ||
+                                            [FUNumber(features[@"production"]) boolValue];
 
     NSDictionary *partnerRoot = onboarding ?: raw;
     m.partnerOnboardingVisible = [FUNumber(partnerRoot[@"partnerOnboardingVisible"]) boolValue];

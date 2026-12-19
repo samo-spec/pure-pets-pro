@@ -1057,8 +1057,13 @@ typedef NS_ENUM(NSInteger, PPVetListFilter) {
 }
 
 - (void)onRefresh {
+    NSString *ownerID = [self pp_currentPartnerUID];
+    if (ownerID.length == 0) {
+        [self.tableView.refreshControl endRefreshing];
+        return;
+    }
     __weak typeof(self) weakSelf = self;
-    [[PPVetManager sharedManager] fetchAllVetsWithCompletion:^(NSArray<PPVetModel *> *vets, NSError *error) {
+    [[PPVetManager sharedManager] fetchVetsForUserID:ownerID completion:^(NSArray<PPVetModel *> *vets, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [weakSelf.tableView.refreshControl endRefreshing];
             if (error) {
@@ -1173,8 +1178,9 @@ typedef NS_ENUM(NSInteger, PPVetListFilter) {
 
 - (void)startListening {
     [self pp_setVetsLoading:YES];
+    NSString *ownerID = [self pp_currentPartnerUID];
     __weak typeof(self) weakSelf = self;
-    self.listener = [[PPVetManager sharedManager] observeAllVets:^(NSArray<PPVetModel *> *vets, NSError *error) {
+    self.listener = [[PPVetManager sharedManager] observeVetsForOwnerID:ownerID onChange:^(NSArray<PPVetModel *> *vets, NSError *error) {
         if (error) {
             [weakSelf pp_setVetsLoading:NO];
             weakSelf.emptyHeadline.text = kLang(@"Vet_Roster_Load_Error");

@@ -76,10 +76,40 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     NSDictionary *name = [dictionary[@"name"] isKindOfClass:NSDictionary.class] ? dictionary[@"name"] : @{};
     branch.branchID = PPSafeString(dictionary[@"id"]);
     branch.code = PPSafeString(dictionary[@"code"]);
-    branch.nameAr = PPSafeString(name[@"ar"]);
-    branch.nameEn = PPSafeString(name[@"en"]);
+
+    NSString *rawOwnerType = PPSafeString(dictionary[@"ownerType"]).lowercaseString;
+    NSString *rawProviderID = PPSafeString(dictionary[@"providerId"]);
+    if (rawProviderID.length == 0) rawProviderID = PPSafeString(dictionary[@"ownerId"]);
+    if (rawProviderID.length == 0) rawProviderID = PPSafeString(dictionary[@"ownerID"]);
+    NSString *rawBranchScope = PPSafeString(dictionary[@"branchScope"]);
+    BOOL isPartner = [rawOwnerType isEqualToString:@"partner"] ||
+                     [rawBranchScope isEqualToString:@"marketplace_provider"] ||
+                     (rawProviderID.length > 0 &&
+                      ![rawProviderID isEqualToString:@"platform"] &&
+                      ![rawProviderID isEqualToString:@"PUIDPOFFICILAL20262214"]);
+    branch.ownerType = isPartner ? @"partner" : @"platform";
+    branch.providerID = rawProviderID.length > 0 ? rawProviderID : (isPartner ? @"" : @"PUIDPOFFICILAL20262214");
+    branch.ownerID = branch.providerID;
+    branch.branchScope = isPartner ? @"marketplace_provider" : @"platform_official";
+
+    NSString *flatAr = PPSafeString(dictionary[@"nameAr"]);
+    NSString *flatEn = PPSafeString(dictionary[@"nameEn"]);
+    branch.nameAr = flatAr.length > 0 ? flatAr : PPSafeString(name[@"ar"]);
+    branch.nameEn = flatEn.length > 0 ? flatEn : PPSafeString(name[@"en"]);
     branch.address = PPSafeString(dictionary[@"address"]);
+    branch.city = PPSafeString(dictionary[@"city"]);
+    branch.zoneNumber = PPSafeString(dictionary[@"zoneNumber"]);
+    branch.streetNumber = PPSafeString(dictionary[@"streetNumber"]);
+    branch.buildingNumber = PPSafeString(dictionary[@"buildingNumber"]);
+    NSString *cc = PPSafeString(dictionary[@"countryCode"]);
+    branch.countryCode = cc.length > 0 ? cc : @"QA";
+    NSString *tz = PPSafeString(dictionary[@"timezone"]);
+    branch.timezone = tz.length > 0 ? tz : @"Asia/Qatar";
+    NSString *curr = PPSafeString(dictionary[@"currency"]);
+    branch.currency = curr.length > 0 ? curr : @"QAR";
     branch.phone = PPSafeString(dictionary[@"phone"]);
+    branch.whatsapp = PPSafeString(dictionary[@"whatsapp"]);
+    branch.email = PPSafeString(dictionary[@"email"]);
 
     // Coordinates & Pickup Telemetry
     double lat = 0.0;
@@ -104,15 +134,25 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     branch.latitude = lat;
     branch.longitude = lng;
     branch.hasCoordinates = hasCoords;
-    branch.locationPoints = hasCoords ? [NSString stringWithFormat:@"%f,%f", lat, lng] : nil;
+    branch.locationPoints = hasCoords ? [NSString stringWithFormat:@"%.6f,%.6f", lat, lng] : nil;
 
-    branch.stockMode = PPSafeString(dictionary[@"stockMode"]);
+    NSString *rawStockMode = PPSafeString(dictionary[@"stockMode"]);
+    if ([rawStockMode.lowercaseString isEqualToString:@"shared"]) rawStockMode = @"branch";
+    else if ([rawStockMode.lowercaseString isEqualToString:@"separate"] ||
+             [rawStockMode.lowercaseString isEqualToString:@"per_agent"]) rawStockMode = @"perAgent";
+    branch.stockMode = rawStockMode.length > 0 ? rawStockMode : @"branch";
     branch.operatingHours = PPSafeString(dictionary[@"operatingHours"]);
+    branch.operatingSchedule = [dictionary[@"operatingSchedule"] isKindOfClass:NSDictionary.class] ? dictionary[@"operatingSchedule"] : nil;
+    branch.capabilities = [dictionary[@"capabilities"] isKindOfClass:NSDictionary.class] ? dictionary[@"capabilities"] : nil;
     branch.crNumber = PPSafeString(dictionary[@"crNumber"]);
     branch.taxNumber = PPSafeString(dictionary[@"taxNumber"]);
 
     branch.active = PPMarketplaceBranchFlag(dictionary[@"isActive"], YES);
     branch.defaultBranch = PPMarketplaceBranchFlag(dictionary[@"isDefault"], NO);
+    branch.consumerAppStock = PPMarketplaceBranchFlag(dictionary[@"isConsumerAppStock"], NO);
+    branch.deletedBranch = PPMarketplaceBranchFlag(dictionary[@"isDeleted"], NO);
+    branch.schemaVersion = [PPSafeNumber(dictionary[@"schemaVersion"]) integerValue] ?: 2;
+    branch.revision = [PPSafeNumber(dictionary[@"revision"]) integerValue];
     return branch;
 }
 
@@ -211,7 +251,8 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
                 if (detailsMessage.length > 0) {
                     message = detailsMessage;
                 }
-                BOOL recoverableUnavailable = [name isEqualToString:@"providerListMarketplaceBranches"] &&
+                BOOL recoverableUnavailable = ([name isEqualToString:@"providerListMarketplaceBranches"] ||
+                                               [name isEqualToString:@"providerBranchCommand"]) &&
                                                PPMarketplaceErrorLooksUnavailable(error, message);
                 if (recoverableUnavailable) {
                     message = kLang(@"MarketplaceBranches_LoadUnavailableSubtitle");
@@ -242,32 +283,64 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
 - (void)fetchInventoryForOwnerID:(NSString *)ownerID
                          branchID:(NSString * _Nullable)branchID
                         onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+    [self fetchInventoryForOwnerID:ownerID branchID:branchID kindFilter:nil onChange:onChange];
+}
+
+- (void)fetchInventoryForOwnerID:(NSString *)ownerID
+                         branchID:(NSString * _Nullable)branchID
+                       kindFilter:(NSString * _Nullable)kindFilter
+                        onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+    [self fetchRawInventoryForOwnerID:ownerID branchID:branchID kindFilter:kindFilter completion:^(NSArray<NSDictionary<NSString *, id> *> *rawItems, NSError *error) {
+        if (error || !rawItems) {
+            if (onChange) onChange(nil, error);
+            return;
+        }
+        NSMutableArray<PPProviderMarketItem *> *mapped = [NSMutableArray arrayWithCapacity:rawItems.count];
+        for (NSDictionary *data in rawItems) {
+            NSString *itemID = PPSafeString(data[@"itemID"]);
+            if (!itemID.length) continue;
+            PPProviderMarketItem *item = [PPProviderMarketItem fromDictionary:data itemID:itemID];
+            if (item) [mapped addObject:item];
+        }
+        [mapped sortUsingComparator:^NSComparisonResult(PPProviderMarketItem *a, PPProviderMarketItem *b) {
+            return [(b.updatedAt ?: NSDate.distantPast) compare:(a.updatedAt ?: NSDate.distantPast)];
+        }];
+        if (onChange) onChange(mapped.copy, nil);
+    }];
+}
+
+- (void)fetchRawInventoryForOwnerID:(NSString *)ownerID
+                           branchID:(NSString * _Nullable)branchID
+                         kindFilter:(NSString * _Nullable)kindFilter
+                         completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> *, NSError *))completion {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
     NSString *uid = [ownerID copy];
     NSString *branch = [branchID copy] ?: @"";
+    NSString *cleanKindFilter = [kindFilter copy] ?: @"";
     if (!uid.length || ![session.activeUID isEqualToString:uid] ||
         session.isTransitionInProgress || session.isSuspendedOrLocked) {
-        if (onChange) onChange(nil, [NSError errorWithDomain:@"PurePetsPro.Inventory" code:401 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
+        if (completion) completion(nil, [NSError errorWithDomain:@"PurePetsPro.Inventory" code:401 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
         return;
     }
-    [self fetchInventoryPageForUID:uid branchID:branch generation:session.sessionGeneration cursor:nil page:0
-        records:[NSMutableDictionary dictionary] onChange:onChange];
+    [self fetchRawInventoryPageForUID:uid branchID:branch kindFilter:cleanKindFilter generation:session.sessionGeneration cursor:nil page:0
+        records:[NSMutableDictionary dictionary] completion:completion];
 }
 
-- (void)fetchInventoryPageForUID:(NSString *)uid branchID:(NSString *)branchID generation:(NSUInteger)generation cursor:(NSString *)cursor
-                            page:(NSUInteger)page records:(NSMutableDictionary<NSString *,PPProviderMarketItem *> *)records
-                        onChange:(void (^)(NSArray<PPProviderMarketItem *> *, NSError *))onChange {
+- (void)fetchRawInventoryPageForUID:(NSString *)uid branchID:(NSString *)branchID kindFilter:(NSString *)kindFilter generation:(NSUInteger)generation cursor:(NSString *)cursor
+                               page:(NSUInteger)page records:(NSMutableDictionary<NSString *, NSDictionary<NSString *, id> *> *)records
+                         completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> *, NSError *))completion {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
     if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
         session.isTransitionInProgress || session.isSuspendedOrLocked) return;
     NSMutableDictionary *payload = [@{@"pageSize":@100} mutableCopy];
     if (branchID.length) payload[@"branchId"] = branchID;
+    if (kindFilter.length) payload[@"kindFilter"] = kindFilter;
     if (cursor.length) payload[@"cursor"] = cursor;
     [self callFunctionResult:@"providerListInventoryV1" payload:payload completion:^(NSDictionary *result, NSError *error) {
         if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
             session.isTransitionInProgress || session.isSuspendedOrLocked) return;
         void (^fail)(void) = ^{
-            if (onChange) onChange(nil, error ?: [NSError errorWithDomain:@"PurePetsPro.Inventory" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
+            if (completion) completion(nil, error ?: [NSError errorWithDomain:@"PurePetsPro.Inventory" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
         };
         if (error || ![result[@"schemaVersion"] isEqual:@1] || ![result[@"items"] isKindOfClass:NSArray.class]) { fail(); return; }
         for (id raw in result[@"items"]) {
@@ -277,23 +350,20 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
             NSInteger kind = [PPSafeNumber(data[@"accessKindType"]) integerValue];
             if (!itemID.length || ![PPSafeString(data[@"ownerID"]) isEqualToString:uid] ||
                 (kind != 1 && kind != 2 && kind != 4)) { fail(); return; }
-            for (NSString *key in @[@"createdAt",@"updatedAt"]) {
+            for (NSString *key in @[@"createdAt",@"updatedAt",@"expiryDate"]) {
                 id millis = data[[key stringByAppendingString:@"Millis"]];
                 if ([millis isKindOfClass:NSNumber.class]) data[key] = [NSDate dateWithTimeIntervalSince1970:[millis doubleValue]/1000.0];
             }
-            records[itemID] = [PPProviderMarketItem fromDictionary:data itemID:itemID];
+            records[itemID] = data.copy;
         }
         id next = result[@"nextCursor"];
         if ([next isKindOfClass:NSString.class] && [next length]) {
             if ([next isEqual:cursor] || page >= 249) { fail(); return; }
-            [self fetchInventoryPageForUID:uid branchID:branchID generation:generation cursor:next page:page+1 records:records onChange:onChange];
+            [self fetchRawInventoryPageForUID:uid branchID:branchID kindFilter:kindFilter generation:generation cursor:next page:page+1 records:records completion:completion];
             return;
         }
         if (next && next != NSNull.null) { fail(); return; }
-        NSArray *items = [records.allValues sortedArrayUsingComparator:^NSComparisonResult(PPProviderMarketItem *a, PPProviderMarketItem *b) {
-            return [(b.updatedAt ?: NSDate.distantPast) compare:(a.updatedAt ?: NSDate.distantPast)];
-        }];
-        if (onChange) onChange(items,nil);
+        if (completion) completion(records.allValues, nil);
     }];
 }
 
@@ -343,35 +413,119 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     [self callFunction:@"providerPublishMarketItem" payload:@{@"itemID": itemID ?: @""} completion:completion];
 }
 
-- (void)listMarketplaceBranchesWithCompletion:(void (^)(NSArray<PPMarketplaceBranch *> *, NSError *))completion {
-    [self callFunctionResult:@"providerListMarketplaceBranches" payload:@{} completion:^(NSDictionary *result, NSError *error) {
+- (void)listBranchesIncludingInactive:(BOOL)includeInactive
+                           completion:(void (^)(NSArray<PPMarketplaceBranch *> *, BOOL, NSError *))completion {
+    NSString *activeUID = [PPProSessionCoordinator.shared.activeUID copy] ?: @"";
+    BOOL isOfficial = [activeUID isEqualToString:@"PUIDPOFFICILAL20262214"];
+    NSDictionary *payload = @{
+        @"action": @"list",
+        @"includeInactive": @(includeInactive),
+    };
+    [self callFunctionResult:@"providerBranchCommand" payload:payload completion:^(NSDictionary *result, NSError *error) {
         if (error) {
-            if (completion) completion(nil, error);
+            if (completion) completion(nil, isOfficial, error);
             return;
         }
         NSMutableArray<PPMarketplaceBranch *> *branches = [NSMutableArray array];
         NSMutableSet<NSString *> *seen = [NSMutableSet set];
         id raw = result[@"branches"];
+        BOOL readOnly = isOfficial || PPMarketplaceBranchFlag(result[@"readOnly"], NO);
         NSError *invalid = [NSError errorWithDomain:@"PurePetsPro.MarketplaceBranches" code:502
                                            userInfo:@{NSLocalizedDescriptionKey: kLang(@"Market_LoadError") ?: @"Invalid branch response"}];
         if (![raw isKindOfClass:NSArray.class]) {
-            if (completion) completion(nil, invalid);
+            if (completion) completion(nil, readOnly, invalid);
             return;
         }
         for (id item in raw) {
             if (![item isKindOfClass:NSDictionary.class]) {
-                if (completion) completion(nil, invalid);
+                if (completion) completion(nil, readOnly, invalid);
                 return;
             }
             PPMarketplaceBranch *branch = [PPMarketplaceBranch branchFromDictionary:item];
             if (!branch.branchID.length || [seen containsObject:branch.branchID]) {
-                if (completion) completion(nil, invalid);
+                if (completion) completion(nil, readOnly, invalid);
                 return;
+            }
+            // Fail closed if any branch violates strict tenant ownership isolation.
+            if (isOfficial) {
+                if (![branch.ownerType isEqualToString:@"platform"]) {
+                    if (completion) completion(nil, readOnly, invalid);
+                    return;
+                }
+            } else {
+                if (![branch.ownerType isEqualToString:@"partner"] ||
+                    ![branch.providerID isEqualToString:activeUID]) {
+                    if (completion) completion(nil, readOnly, invalid);
+                    return;
+                }
             }
             [seen addObject:branch.branchID];
             [branches addObject:branch];
         }
-        if (completion) completion(branches.copy, nil);
+        if (completion) completion(branches.copy, readOnly, nil);
+    }];
+}
+
+- (void)listMarketplaceBranchesWithCompletion:(void (^)(NSArray<PPMarketplaceBranch *> *, NSError *))completion {
+    [self listBranchesIncludingInactive:NO completion:^(NSArray<PPMarketplaceBranch *> *branches, BOOL readOnly, NSError *error) {
+        (void)readOnly;
+        if (completion) completion(branches, error);
+    }];
+}
+
+- (void)saveBranchPayload:(NSDictionary *)payload
+               completion:(void (^)(BOOL, PPMarketplaceBranch *, NSString *, NSError *))completion {
+    NSMutableDictionary *body = [NSMutableDictionary dictionaryWithDictionary:payload ?: @{}];
+    body[@"action"] = @"save";
+    [self callFunctionResult:@"providerBranchCommand" payload:body completion:^(NSDictionary *result, NSError *error) {
+        if (error) {
+            if (completion) completion(NO, nil, error.localizedDescription, error);
+            return;
+        }
+        NSDictionary *branchDict = [result[@"branch"] isKindOfClass:NSDictionary.class] ? result[@"branch"] : nil;
+        PPMarketplaceBranch *branch = branchDict ? [PPMarketplaceBranch branchFromDictionary:branchDict] : nil;
+        if (completion) completion(YES, branch, nil, nil);
+    }];
+}
+
+- (void)setDefaultBranchID:(NSString *)branchID
+          expectedRevision:(NSInteger)expectedRevision
+                completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSMutableDictionary *payload = [@{
+        @"action": @"set_default",
+        @"branchId": branchID ?: @"",
+    } mutableCopy];
+    if (expectedRevision >= 0) payload[@"expectedRevision"] = @(expectedRevision);
+    [self callFunctionResult:@"providerBranchCommand" payload:payload completion:^(NSDictionary *result, NSError *error) {
+        if (completion) completion(error == nil, error.localizedDescription, error);
+    }];
+}
+
+- (void)setMarketplaceBranchID:(NSString *)branchID
+                        active:(BOOL)active
+              expectedRevision:(NSInteger)expectedRevision
+                    completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSMutableDictionary *payload = [@{
+        @"action": @"set_active",
+        @"branchId": branchID ?: @"",
+        @"isActive": @(active),
+    } mutableCopy];
+    if (expectedRevision >= 0) payload[@"expectedRevision"] = @(expectedRevision);
+    [self callFunctionResult:@"providerBranchCommand" payload:payload completion:^(NSDictionary *result, NSError *error) {
+        if (completion) completion(error == nil, error.localizedDescription, error);
+    }];
+}
+
+- (void)archiveBranchID:(NSString *)branchID
+       expectedRevision:(NSInteger)expectedRevision
+             completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSMutableDictionary *payload = [@{
+        @"action": @"archive",
+        @"branchId": branchID ?: @"",
+    } mutableCopy];
+    if (expectedRevision >= 0) payload[@"expectedRevision"] = @(expectedRevision);
+    [self callFunctionResult:@"providerBranchCommand" payload:payload completion:^(NSDictionary *result, NSError *error) {
+        if (completion) completion(error == nil, error.localizedDescription, error);
     }];
 }
 
@@ -400,15 +554,16 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     if (fabs(latitude) > 0.0001 || fabs(longitude) > 0.0001) {
         payload[@"latitude"] = @(latitude);
         payload[@"longitude"] = @(longitude);
-        payload[@"locationPoints"] = locationPoints.length ? locationPoints : [NSString stringWithFormat:@"%f,%f", latitude, longitude];
+        payload[@"locationPoints"] = locationPoints.length ? locationPoints : [NSString stringWithFormat:@"%.6f,%.6f", latitude, longitude];
     }
     if (stockMode.length > 0) payload[@"stockMode"] = stockMode;
     if (operatingHours.length > 0) payload[@"operatingHours"] = operatingHours;
     if (crNumber.length > 0) payload[@"crNumber"] = crNumber;
     if (taxNumber.length > 0) payload[@"taxNumber"] = taxNumber;
 
-    [self callFunctionResult:@"providerSaveMarketplaceBranch" payload:payload completion:^(NSDictionary *result, NSError *error) {
-        if (completion) completion(error == nil, error.localizedDescription, error);
+    [self saveBranchPayload:payload completion:^(BOOL success, PPMarketplaceBranch *branch, NSString *message, NSError *error) {
+        (void)branch;
+        if (completion) completion(success, message, error);
     }];
 }
 
@@ -438,11 +593,7 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
 - (void)setMarketplaceBranchID:(NSString *)branchID
                         active:(BOOL)active
                     completion:(void (^)(BOOL, NSString *, NSError *))completion {
-    [self callFunctionResult:@"providerSetMarketplaceBranchActive"
-                     payload:@{@"branchId": branchID ?: @"", @"isActive": @(active)}
-                  completion:^(NSDictionary *result, NSError *error) {
-        if (completion) completion(error == nil, error.localizedDescription, error);
-    }];
+    [self setMarketplaceBranchID:branchID active:active expectedRevision:-1 completion:completion];
 }
 
 @end

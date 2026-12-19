@@ -1607,7 +1607,8 @@ static NSString *PPDeliveryDisplayPaymentStatus(PPDeliveryOrderModel *order, UIC
         return;
     }
 
-    FIRFirestore *db = [FIRFirestore firestore];
+    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
+    if (!db) return;
     NSString *threadID = ([currentUID compare:customerUID] == NSOrderedAscending)
         ? [NSString stringWithFormat:@"%@_%@", currentUID, customerUID]
         : [NSString stringWithFormat:@"%@_%@", customerUID, currentUID];

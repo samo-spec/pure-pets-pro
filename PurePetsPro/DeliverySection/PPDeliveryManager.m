@@ -469,9 +469,6 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
     FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
     if (!db) return;
     FIRCollectionReference *ordersRef = [db collectionWithPath:@"Orders"];
-    BOOL canSeeAllDeliveryOrders = staff.isActive &&
-        ([PPStaffAuth isAdminRole:staff.role] || [staff.role isEqualToString:PPStaffRoleOperationsManager]);
-
     NSUInteger listenerGeneration = ++self.orderListenerGeneration;
     __weak typeof(self) weakSelf = self;
     void (^applyParentDocuments)(NSArray<FIRDocumentSnapshot *> *, BOOL) = ^(NSArray<FIRDocumentSnapshot *> *documents,
@@ -505,25 +502,8 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
         [strongSelf mergeAndPublishOrders];
     };
 
-    if (canSeeAllDeliveryOrders) {
-        // Infra policy grants broad operational visibility to admin/owner and
-        // operations_manager. payments_manager is financial-only and must not
-        // select this branch merely because it has payments.view/manage.
-        FIRQuery *query = [[ordersRef queryWhereField:@"deliveryStatus" in:PPDeliveryAllStatuses()] queryOrderedByField:@"createdAt" descending:YES];
-        self.primaryListener = [query addSnapshotListenerWithIncludeMetadataChanges:YES listener:^(FIRQuerySnapshot * _Nullable snapshot, NSError * _Nullable error) {
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || listenerGeneration != strongSelf.orderListenerGeneration) return;
-            if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid]) return;
-            if (error) {
-                DLog(@"[PPDeliveryManager] ❌ All-order delivery listener error: %@", error.localizedDescription);
-                [strongSelf postOrdersChangeWithError:error];
-                return;
-            }
-            applyParentDocuments(snapshot.documents ?: @[], !snapshot.metadata.isFromCache);
-        }];
-        return;
-    }
-
+    // Never attach an unscoped all-Orders listener in Pro (even for official/admin staff),
+    // so partner-owned deliveries never leak into the official fleet or driver workspace.
     FIRQuery *openQuery = [[ordersRef queryWhereField:@"deliveryStatus" isEqualTo:PPDeliveryStatusRequested] queryOrderedByField:@"createdAt" descending:YES];
     FIRCollectionReference *fulfillmentsRef = [db collectionWithPath:@"FulfillmentOrders"];
     NSArray<NSString *> *activeStatuses = PPAssignedFulfillmentActiveStatuses();
@@ -872,6 +852,14 @@ static NSSet<NSString *> *PPCancelledStatuses(void) {
         for (FIRDocumentSnapshot *doc in snapshot.documents) {
             NSDictionary *data = doc.data;
             if (!data) continue;
+            if (PPDeliveryBranchFlag(data, @"isDeleted")) continue;
+            NSString *ownerType = PPDeliveryBranchText(data[@"ownerType"]).lowercaseString;
+            NSString *branchScope = PPDeliveryBranchText(data[@"branchScope"]).lowercaseString;
+            NSString *providerID = PPDeliveryBranchText(data[@"providerId"]);
+            BOOL isPartnerBranch = [ownerType isEqualToString:@"partner"] ||
+                                   [branchScope isEqualToString:@"marketplace_provider"] ||
+                                   (providerID.length > 0 && ![providerID isEqualToString:PPDeliveryOfficialSupportUserID]);
+            if (isPartnerBranch) continue;
 
             NSString *docID = doc.documentID;
             NSString *resolvedName = PPDeliveryBranchDisplayName(data);

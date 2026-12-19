@@ -81,6 +81,7 @@ static NSString *PPVetNormalizedTypeString(id value) {
     NSString *descriptionText = self.descriptionText ?: @"";
     NSMutableDictionary *dict = [@{
         @"type":            [self normalizedTypeValue],
+        @"userID":          self.userID ?: @"",
         @"userId":          self.userID ?: @"",
         @"petMainKindID":   @(self.petMainKindID),
         @"logoUrl":         self.logoURL ?: @"",
@@ -118,7 +119,7 @@ static NSString *PPVetNormalizedTypeString(id value) {
     PPVetModel *m = [[PPVetModel alloc] init];
     m.vetID           = vetID ?: @"";
     m.type            = [PPVetNormalizedTypeString(dict[@"type"]) isEqualToString:@"clinic"] ? PPVetTypeCompany : PPVetTypePersonal;
-    m.userID          = PPVetSafeString(dict[@"userId"]).length > 0 ? PPVetSafeString(dict[@"userId"]) : PPVetSafeString(dict[@"userID"]);
+    m.userID          = PPVetSafeString(dict[@"userID"]).length > 0 ? PPVetSafeString(dict[@"userID"]) : PPVetSafeString(dict[@"userId"]);
     m.petMainKindID   = [dict[@"petMainKindID"] integerValue];
     m.logoURL         = PPVetSafeString(dict[@"logoUrl"]).length > 0 ? PPVetSafeString(dict[@"logoUrl"]) : PPVetSafeString(dict[@"logoURL"]);
     m.title           = PPVetSafeString(dict[@"title"]);

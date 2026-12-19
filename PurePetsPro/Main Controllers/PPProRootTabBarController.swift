@@ -746,6 +746,13 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     }
 
     private func viewController(forRoute route: String) -> UIViewController? {
+        if route == "deliveryCompanyMembers" {
+            if let profile = PPDeliveryCompanyService.shared().verifiedProfile {
+                guard profile.canViewMembers() else { return nil }
+                return PPDeliveryCompanyMembersViewController(profile: profile)
+            }
+            return PPDeliveryCompanyMembersViewController()
+        }
         // Map route tags to concrete view controller class names.
         // Uses NSClassFromString so no hard import dependency is required.
         let mapping: [String: String] = [

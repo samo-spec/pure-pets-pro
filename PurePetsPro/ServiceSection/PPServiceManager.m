@@ -65,9 +65,21 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
 #pragma mark - READ (Provider-Scoped)
 
 - (id<FIRListenerRegistration>)observeServicesForOwnerID:(NSString *)ownerID onChange:(PPServiceArrayBlock)onChange {
-    FIRQuery *q = [[[self col] queryWhereField:@"serviceOwnerID" isEqualTo:ownerID ?: @""] queryLimitedTo:100];
+    NSString *safeOwnerID = [ownerID copy] ?: @"";
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    FIRCollectionReference *services = [self col];
+    if (safeOwnerID.length == 0 || ![session.activeUID isEqualToString:safeOwnerID] ||
+        session.isTransitionInProgress || session.isSuspendedOrLocked || !services) {
+        if (onChange) {
+            dispatch_async(dispatch_get_main_queue(), ^{ onChange(@[], nil); });
+        }
+        return nil;
+    }
+    NSUInteger generation = session.sessionGeneration;
+    FIRQuery *q = [[services queryWhereField:@"serviceOwnerID" isEqualTo:safeOwnerID] queryLimitedTo:100];
     return [q addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
         if (!onChange) return;
+        if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:safeOwnerID]) return;
         if (error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 onChange(nil, error);
@@ -76,9 +88,17 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         }
         NSArray<FIRDocumentSnapshot *> *docs = snap.documents ?: @[];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSArray<PPServiceModel *> *services = [self _mapDocs:docs];
+            NSMutableArray<PPServiceModel *> *activeServices = [NSMutableArray arrayWithCapacity:docs.count];
+            for (FIRDocumentSnapshot *doc in docs) {
+                NSDictionary *data = doc.data ?: @{};
+                if ([data[@"isDeleted"] isEqual:@YES]) continue;
+                PPServiceModel *model = [self _mapDoc:doc];
+                if ([model.serviceOwnerID isEqualToString:safeOwnerID]) {
+                    [activeServices addObject:model];
+                }
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
-                onChange(services, nil);
+                onChange(activeServices.copy, nil);
             });
         });
     }];
@@ -89,11 +109,22 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         if (completion) completion(nil, PPServiceError(400, @"Service ID is required."));
         return;
     }
-    [[[self col] documentWithPath:serviceID] getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *services = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !services) {
+        if (completion) completion(nil, PPServiceError(401, @"An active provider session is required."));
+        return;
+    }
+    [[services documentWithPath:serviceID] getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
         if (!completion) return;
         if (error) { completion(nil, error); return; }
-        if (!snap.exists) { completion(nil, PPServiceError(404, @"Service not found.")); return; }
-        completion([self _mapDoc:snap], nil);
+        if (!snap.exists || [snap.data[@"isDeleted"] isEqual:@YES]) { completion(nil, PPServiceError(404, @"Service not found.")); return; }
+        PPServiceModel *model = [self _mapDoc:snap];
+        if (![model.serviceOwnerID isEqualToString:activeUID]) {
+            completion(nil, PPServiceError(403, @"This service is not owned by the active provider account."));
+            return;
+        }
+        completion(model, nil);
     }];
 }
 
@@ -179,12 +210,26 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         if (completion) completion(PPServiceError(400, @"Service ID is missing."));
         return;
     }
-    [[[self col] documentWithPath:serviceID]
-     updateData:@{
-        @"isAvailable": @(available),
-        @"updatedAt": [FIRTimestamp timestamp]
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *services = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !services) {
+        if (completion) completion(PPServiceError(401, @"An active provider session is required."));
+        return;
     }
-     completion:completion];
+    FIRDocumentReference *docRef = [services documentWithPath:serviceID];
+    [docRef getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
+        if (error) { if (completion) completion(error); return; }
+        if (!snap.exists) { if (completion) completion(PPServiceError(404, @"Service not found.")); return; }
+        PPServiceModel *existing = [self _mapDoc:snap];
+        if (![existing.serviceOwnerID isEqualToString:activeUID]) {
+            if (completion) completion(PPServiceError(403, @"This service is not owned by the active provider account."));
+            return;
+        }
+        [docRef updateData:@{
+            @"isAvailable": @(available),
+            @"updatedAt": [FIRTimestamp timestamp]
+        } completion:completion];
+    }];
 }
 
 - (void)deleteService:(PPServiceModel *)service completion:(PPServiceVoidBlock)completion {
@@ -192,12 +237,28 @@ static NSError *PPServiceError(NSInteger code, NSString *message) {
         if (completion) completion(PPServiceError(400, @"Service ID is required for deletion."));
         return;
     }
-    [[[self col] documentWithPath:service.serviceID] updateData:@{
-        @"isDeleted": @YES,
-        @"archivedAt": [NSDate date],
-        @"archivedBy": [PPProSessionCoordinator.shared activeUID] ?: @"",
-        @"updatedAt": [FIRTimestamp timestamp]
-    } completion:completion];
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRCollectionReference *services = [self col];
+    if (activeUID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked] || !services) {
+        if (completion) completion(PPServiceError(401, @"An active provider session is required."));
+        return;
+    }
+    if (service.serviceOwnerID.length > 0 && ![service.serviceOwnerID isEqualToString:activeUID]) {
+        if (completion) completion(PPServiceError(403, @"This service is not owned by the active provider account."));
+        return;
+    }
+    FIRDocumentReference *docRef = [services documentWithPath:service.serviceID];
+    [docRef getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
+        if (error) { if (completion) completion(error); return; }
+        if (!snap.exists) { if (completion) completion(nil); return; }
+        PPServiceModel *existing = [self _mapDoc:snap];
+        if (![existing.serviceOwnerID isEqualToString:activeUID]) {
+            if (completion) completion(PPServiceError(403, @"This service is not owned by the active provider account."));
+            return;
+        }
+        // Align with firestore.rules `serviceOffers` allow delete for owners.
+        [docRef deleteDocumentWithCompletion:completion];
+    }];
 }
 
 #pragma mark - Image Upload
@@ -290,107 +351,15 @@ static NSString * const kBookingsStoragePrefix = @"pp_provider_service_bookings_
         NSMutableArray<PPServiceBookingItem *> *items = [NSMutableArray arrayWithCapacity:raw.count];
         for (NSDictionary *d in raw) {
             if ([d isKindOfClass:[NSDictionary class]]) {
-                [items addObject:[PPServiceBookingItem fromDictionary:d withID:d[@"requestID"]]];
+                PPServiceBookingItem *item = [PPServiceBookingItem fromDictionary:d withID:d[@"requestID"]];
+                if (item.serviceOwnerID.length == 0 || [item.serviceOwnerID isEqualToString:ownerID]) {
+                    [items addObject:item];
+                }
             }
         }
         return [items copy];
     }
-    
-    // Seed initial realistic bookings for newly active provider pipeline
-    BOOL isRTL = [NSLocale.preferredLanguages.firstObject hasPrefix:@"ar"];
-    NSMutableArray<PPServiceBookingItem *> *seeds = [NSMutableArray array];
-
-    PPServiceBookingItem *b1 = [PPServiceBookingItem new];
-    b1.requestID = @"REQ-101";
-    b1.serviceTitle = isRTL ? @"باقة العناية والحلاقة الملكية" : @"Royal Grooming Package";
-    b1.serviceOwnerID = ownerID ?: @"";
-    b1.petName = isRTL ? @"روكي" : @"Rocky";
-    b1.petBreed = isRTL ? @"جولدن ريتريفر" : @"Golden Retriever";
-    b1.petKindID = 1;
-    b1.petAge = isRTL ? @"سنتين" : @"2 years";
-    b1.petNotes = isRTL ? @"أليف ولطيف، يفضل استخدام شامبو معطر للبشرة الحساسة" : @"Very friendly, prefers sensitive skin perfume";
-    b1.customerID = @"CUST-201";
-    b1.customerName = isRTL ? @"سارة المهندي" : @"Sara Al-Mohannadi";
-    b1.customerPhone = @"+974 5512 3456";
-    b1.bookingDateText = isRTL ? @"اليوم · 4:30 مساءً" : @"Today · 4:30 PM";
-    b1.locationText = isRTL ? @"الدوحة، جزيرة اللؤلؤة" : @"The Pearl, Doha";
-    b1.isHomeVisit = YES;
-    b1.price = 150.0;
-    b1.currency = @"QAR";
-    b1.status = @"new";
-    b1.inclusionsText = isRTL ? @"قص شعر · تقليم أظافر · استحمام طبي · تعطير" : @"Haircut · Nail Trimming · Medicated Bath · Fragrance";
-    b1.createdAt = [NSDate date];
-    [seeds addObject:b1];
-
-    PPServiceBookingItem *b2 = [PPServiceBookingItem new];
-    b2.requestID = @"REQ-102";
-    b2.serviceTitle = isRTL ? @"استحمام طبي وعناية بالجلد" : @"Medicated Bath & Coat Care";
-    b2.serviceOwnerID = ownerID ?: @"";
-    b2.petName = isRTL ? @"ميشو" : @"Misho";
-    b2.petBreed = isRTL ? @"قط شيرازي" : @"Persian Cat";
-    b2.petKindID = 2;
-    b2.petAge = isRTL ? @"سنة واحدة" : @"1 year";
-    b2.petNotes = isRTL ? @"يحتاج تمشيط لطيف لإزالة العقد في الفرو" : @"Gentle brush required for fur dematting";
-    b2.customerID = @"CUST-202";
-    b2.customerName = isRTL ? @"فهد الكواري" : @"Fahad Al-Kuwari";
-    b2.customerPhone = @"+974 6623 8899";
-    b2.bookingDateText = isRTL ? @"غداً · 11:00 صباحاً" : @"Tomorrow · 11:00 AM";
-    b2.locationText = isRTL ? @"في المركز (الوعب)" : @"At Center (Al Waab)";
-    b2.isHomeVisit = NO;
-    b2.price = 120.0;
-    b2.currency = @"QAR";
-    b2.status = @"new";
-    b2.inclusionsText = isRTL ? @"استحمام طبي · تنظيف أذن · تسريح شعر" : @"Medicated Bath · Ear Cleanse · Blow Dry";
-    b2.createdAt = [NSDate date];
-    [seeds addObject:b2];
-
-    PPServiceBookingItem *b3 = [PPServiceBookingItem new];
-    b3.requestID = @"REQ-103";
-    b3.serviceTitle = isRTL ? @"جلسة تدريب وتعديل سلوك" : @"Behavioral Training Session";
-    b3.serviceOwnerID = ownerID ?: @"";
-    b3.petName = isRTL ? @"ماكس" : @"Max";
-    b3.petBreed = isRTL ? @"جيرمن شيبرد" : @"German Shepherd";
-    b3.petKindID = 1;
-    b3.petAge = isRTL ? @"3 سنوات" : @"3 years";
-    b3.petNotes = isRTL ? @"تدريب على المشي الهادئ بجانب صاحبه بدون شد المقود" : @"Leash pulling correction";
-    b3.customerID = @"CUST-203";
-    b3.customerName = isRTL ? @"عبدالله الهاجري" : @"Abdullah Al-Hajri";
-    b3.customerPhone = @"+974 3345 7711";
-    b3.bookingDateText = isRTL ? @"الخميس القادم · 5:00 مساءً" : @"Next Thursday · 5:00 PM";
-    b3.locationText = isRTL ? @"الدفنة، الدوحة" : @"Dafna, Doha";
-    b3.isHomeVisit = YES;
-    b3.price = 250.0;
-    b3.currency = @"QAR";
-    b3.status = @"scheduled";
-    b3.inclusionsText = isRTL ? @"تدريب عملي 60 دقيقة · توجيه للمربي" : @"60 min Hands-on Training · Owner Guide";
-    b3.createdAt = [NSDate date];
-    [seeds addObject:b3];
-
-    PPServiceBookingItem *b4 = [PPServiceBookingItem new];
-    b4.requestID = @"REQ-104";
-    b4.serviceTitle = isRTL ? @"استضافة ورعاية فندقية يومية" : @"Day Care & Boarding";
-    b4.serviceOwnerID = ownerID ?: @"";
-    b4.petName = isRTL ? @"لونا" : @"Luna";
-    b4.petBreed = isRTL ? @"بوميرانيان" : @"Pomeranian";
-    b4.petKindID = 1;
-    b4.petAge = isRTL ? @"4 أشهر" : @"4 months";
-    b4.petNotes = isRTL ? @"جرو صغير، يحب اللعب ويحتاج وجبة غداء خفيفة الساعة 2 ظهراً" : @"Playful puppy, needs meal at 2 PM";
-    b4.customerID = @"CUST-204";
-    b4.customerName = isRTL ? @"مريم العطية" : @"Maryam Al-Attiyah";
-    b4.customerPhone = @"+974 5599 0011";
-    b4.bookingDateText = isRTL ? @"نشطة حالياً · تنتهي 8:00 م" : @"Active Now · Ends 8:00 PM";
-    b4.locationText = isRTL ? @"في المركز (الريان)" : @"At Center (Al Rayyan)";
-    b4.isHomeVisit = NO;
-    b4.price = 180.0;
-    b4.currency = @"QAR";
-    b4.status = @"in_progress";
-    b4.inclusionsText = isRTL ? @"إقامة يومية · وجبة غذائية · مساحة لعب" : @"Day Stay · Meal · Play Area";
-    b4.createdAt = [NSDate date];
-    [seeds addObject:b4];
-
-    // Save initial seeds to persistent cache
-    [self _saveBookingsToCache:[seeds copy] forOwner:ownerID];
-    return [seeds copy];
+    return @[];
 }
 
 - (void)_saveBookingsToCache:(NSArray<PPServiceBookingItem *> *)bookings forOwner:(NSString *)ownerID {

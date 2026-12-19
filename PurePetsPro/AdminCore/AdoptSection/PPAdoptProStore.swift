@@ -67,8 +67,29 @@ public final class PPAdoptProStore: ObservableObject {
 
     private var hasStarted = false
     private var selectedListingID: String?
+    private var teardownToken: Any?
 
-    public init() {}
+    public init() {
+        teardownToken = PPProSessionCoordinator.shared().registerSessionTeardownHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.resetForSessionSwitch()
+            }
+        }
+    }
+
+    public func resetForSessionSwitch() {
+        hasStarted = false
+        selectedListingID = nil
+        listings = []
+        applications = []
+        selectedApplications = []
+        overviewStats = [:]
+        isLoading = false
+        isRefreshing = false
+        isLoadingChat = false
+        errorMessage = nil
+        successMessage = nil
+    }
 
     public func start() {
         guard !hasStarted else { return }

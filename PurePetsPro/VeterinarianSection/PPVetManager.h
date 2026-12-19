@@ -83,10 +83,14 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 // ── READ ──
 - (void)fetchAllVetsWithCompletion:(PPVetArrayBlock)completion;
 - (id<FIRListenerRegistration>)observeAllVets:(PPVetArrayBlock)onChange;
+- (id<FIRListenerRegistration>)observeVetsForOwnerID:(NSString *)ownerID onChange:(PPVetArrayBlock)onChange;
 - (void)fetchVetsForUserID:(NSString *)userID completion:(PPVetArrayBlock)completion;
 - (void)fetchVetByID:(NSString *)vetID completion:(void(^)(PPVetModel * _Nullable vet, NSError * _Nullable error))completion;
 - (void)fetchMedicinesForVetID:(NSString *)vetID completion:(void(^)(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error))completion;
 - (void)fetchMedicinesForUserID:(NSString *)userID completion:(void(^)(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error))completion;
+- (void)fetchMedicinesForUserID:(NSString *)userID
+                       branchID:(nullable NSString *)branchID
+                     completion:(void(^)(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error))completion;
 
 // ── WRITE ──
 - (void)addVet:(PPVetModel *)vet

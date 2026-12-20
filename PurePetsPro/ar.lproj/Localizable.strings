@@ -5234,3 +5234,12 @@
 "AccessGateway_responseTitle" = "ردّك";
 "AccessGateway_responsePlaceholder" = "اكتب ردك للمراجع (اختياري)";
 "AccessGateway_responsePrivacy" = "لا تدخل كلمات المرور أو أرقام الهوية أو بيانات الدفع.";
+
+"ch_partner_support_cta" = "تواصل مع دعم بيور بتس";
+"ch_partner_support_title" = "دعم شركاء بيور بتس";
+"ch_partner_support_opening" = "جارٍ فتح محادثة الدعم…";
+"ch_partner_support_open_error" = "تعذر فتح دعم الشركاء الآن. حاول مرة أخرى.";
+"ch_partner_support_status_waiting" = "بانتظار فريق الدعم";
+"ch_partner_support_status_active" = "محادثة دعم نشطة";
+"ch_partner_support_status_resolved" = "تم الحل — أرسل رسالة لإعادة الفتح";
+"ch_partner_support_status_closed" = "مغلقة — أرسل رسالة لإعادة الفتح";

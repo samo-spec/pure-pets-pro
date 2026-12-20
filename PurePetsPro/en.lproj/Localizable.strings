@@ -5205,3 +5205,12 @@
 "AccessGateway_responseTitle" = "Your response";
 "AccessGateway_responsePlaceholder" = "Reply to the reviewer (optional)";
 "AccessGateway_responsePrivacy" = "Do not enter passwords, identity numbers or payment details.";
+
+"ch_partner_support_cta" = "Contact Pure Pets Support";
+"ch_partner_support_title" = "Pure Pets Partner Support";
+"ch_partner_support_opening" = "Opening Partner Support…";
+"ch_partner_support_open_error" = "Could not open Partner Support right now. Please try again.";
+"ch_partner_support_status_waiting" = "Waiting for support team";
+"ch_partner_support_status_active" = "Active support conversation";
+"ch_partner_support_status_resolved" = "Resolved — send a message to reopen";
+"ch_partner_support_status_closed" = "Closed — send a message to reopen";

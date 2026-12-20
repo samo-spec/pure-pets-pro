@@ -1240,11 +1240,30 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     return PPMessageStatusValue(message[@"status"]) < PPMessageStatusRead;
 }
 
+- (BOOL)pp_isPartnerSupportThread
+{
+    NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
+    return [conversationType isEqualToString:@"provider_support"] ||
+           [self.chatThread.ID hasPrefix:@"provider_support_"];
+}
+
 - (void)pp_markIncomingMessagesAsRead
 {
     NSString *currentUID = [PPProSessionCoordinator.shared activeUID];
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
     if (!currentUID.length || !functions || self.chatThread.ID.length == 0) return;
+
+    if ([self pp_isPartnerSupportThread]) {
+        FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"supportChatCommand"];
+        callable.timeoutInterval = 30.0;
+        [callable callWithObject:@{
+            @"action": @"mark_read",
+            @"threadId": self.chatThread.ID,
+            @"sourceApp": @"pro_ios",
+            @"sourcePlatform": @"ios"
+        } completion:nil];
+        return;
+    }
 
     FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
     callable.timeoutInterval = 30.0;
@@ -1273,8 +1292,21 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         if (otherUID.length > 0) {
             isTyping = [typingStatus[otherUID] boolValue] || [typing[otherUID] boolValue];
         }
+        NSString *subtitleText = isTyping ? kLang(@"ch_provider_typing_hint") : kLang(@"ch_provider_reply_hint");
+        if (!isTyping && [strongSelf pp_isPartnerSupportThread]) {
+            NSString *status = [PPMessageTrimmedString(data[@"supportStatus"]) lowercaseString];
+            if ([status isEqualToString:@"active"]) {
+                subtitleText = kLang(@"ch_partner_support_status_active");
+            } else if ([status isEqualToString:@"resolved"]) {
+                subtitleText = kLang(@"ch_partner_support_status_resolved");
+            } else if ([status isEqualToString:@"closed"]) {
+                subtitleText = kLang(@"ch_partner_support_status_closed");
+            } else {
+                subtitleText = kLang(@"ch_partner_support_status_waiting");
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            strongSelf.conversationSubtitleLabel.text = isTyping ? kLang(@"ch_provider_typing_hint") : kLang(@"ch_provider_reply_hint");
+            strongSelf.conversationSubtitleLabel.text = subtitleText;
         });
     }];
 }
@@ -1282,11 +1314,27 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 - (void)pp_setTypingActive:(BOOL)isTyping
 {
     NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (currentUID.length == 0 || !db || self.chatThread.ID.length == 0) return;
+    if (currentUID.length == 0 || self.chatThread.ID.length == 0) return;
     if (self.didWriteTypingActive == isTyping) return;
     self.didWriteTypingActive = isTyping;
 
+    if ([self pp_isPartnerSupportThread]) {
+        FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+        if (!functions) return;
+        FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"supportChatCommand"];
+        callable.timeoutInterval = 30.0;
+        [callable callWithObject:@{
+            @"action": @"set_typing",
+            @"threadId": self.chatThread.ID,
+            @"isTyping": @(isTyping),
+            @"sourceApp": @"pro_ios",
+            @"sourcePlatform": @"ios"
+        } completion:nil];
+        return;
+    }
+
+    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
+    if (!db) return;
     NSString *typingStatusPath = [NSString stringWithFormat:@"typingStatus.%@", currentUID];
     NSString *typingPath = [NSString stringWithFormat:@"typing.%@", currentUID];
     FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:self.chatThread.ID];
@@ -1318,8 +1366,9 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_sendMessage
 {
+    BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
     NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
-    if (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"]) {
+    if (!isPartnerSupport && (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"])) {
         [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
         return;
     }
@@ -1329,27 +1378,40 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     NSString *senderID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     NSString *receiverID = [self pp_receiverIDForCurrentSender:senderID];
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (senderID.length == 0 || receiverID.length == 0 || !functions || self.chatThread.ID.length == 0) return;
+    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !functions || self.chatThread.ID.length == 0) return;
 
     [self pp_setSendInFlight:YES];
 
     NSString *messageID = [[NSUUID UUID] UUIDString];
-    NSDictionary *payload = @{
-        @"action": @"send",
-        @"threadId": self.chatThread.ID,
-        @"messageId": messageID,
-        @"receiverID": receiverID,
-        @"text": text,
-        @"message": @{
-            @"text": text,
-            @"type": @0,
+    NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
+    NSDictionary *payload = isPartnerSupport
+        ? @{
+            @"action": @"send_customer_message",
+            @"threadId": self.chatThread.ID,
+            @"messageId": messageID,
             @"sourceApp": @"pro_ios",
-            @"sourcePlatform": @"ios"
+            @"sourcePlatform": @"ios",
+            @"message": @{
+                @"text": text,
+                @"type": @0
+            }
         }
-    };
+        : @{
+            @"action": @"send",
+            @"threadId": self.chatThread.ID,
+            @"messageId": messageID,
+            @"receiverID": receiverID,
+            @"text": text,
+            @"message": @{
+                @"text": text,
+                @"type": @0,
+                @"sourceApp": @"pro_ios",
+                @"sourcePlatform": @"ios"
+            }
+        };
 
     __weak typeof(self) weakSelf = self;
-    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         (void)result;
@@ -1365,8 +1427,9 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_sendVoiceRecordingAtURL:(NSURL *)fileURL duration:(NSTimeInterval)duration waveformSamples:(NSArray<NSNumber *> *)waveformSamples
 {
+    BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
     NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
-    if (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"]) {
+    if (!isPartnerSupport && (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"])) {
         [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
         return;
     }
@@ -1375,7 +1438,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     NSString *senderID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     NSString *receiverID = [self pp_receiverIDForCurrentSender:senderID];
     FIRStorage *storage = [PPProSessionCoordinator.shared activeStorage];
-    if (senderID.length == 0 || receiverID.length == 0 || !storage || self.chatThread.ID.length == 0) {
+    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !storage || self.chatThread.ID.length == 0) {
         [PPToast toast:kLang(@"ch_provider_voice_send_error")];
         return;
     }
@@ -1389,7 +1452,9 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     [self pp_setSendInFlight:YES];
 
     NSString *messageID = [[NSUUID UUID] UUIDString];
-    NSString *storagePath = [NSString stringWithFormat:@"Chats/%@/audio/%@.m4a", self.chatThread.ID, messageID];
+    NSString *storagePath = isPartnerSupport
+        ? [NSString stringWithFormat:@"Chats/%@/media/audio/%@.m4a", self.chatThread.ID, messageID]
+        : [NSString stringWithFormat:@"Chats/%@/audio/%@.m4a", self.chatThread.ID, messageID];
     FIRStorageReference *ref = [[storage reference] child:storagePath];
     FIRStorageMetadata *metadata = [FIRStorageMetadata new];
     metadata.contentType = @"audio/mp4";
@@ -1472,6 +1537,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
                     waveformSamples:(NSArray<NSNumber *> *)waveformSamples
                        localFileURL:(NSURL *)localFileURL
 {
+    BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
     NSMutableDictionary *messagePayload = [@{
         @"text": kLang(@"ch_provider_voice_message"),
         @"type": @2,
@@ -1482,15 +1548,28 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         @"sourceApp": @"pro_ios",
         @"sourcePlatform": @"ios"
     } mutableCopy];
+    if (isPartnerSupport) {
+        messagePayload[@"mediaThreadId"] = self.chatThread.ID ?: @"";
+    }
     if (waveformSamples.count > 0) messagePayload[@"waveform"] = waveformSamples;
-    NSDictionary *payload = @{
-        @"action": @"send",
-        @"threadId": self.chatThread.ID,
-        @"messageId": messageID,
-        @"receiverID": receiverID,
-        @"text": kLang(@"ch_provider_voice_message"),
-        @"message": messagePayload
-    };
+    NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
+    NSDictionary *payload = isPartnerSupport
+        ? @{
+            @"action": @"send_customer_message",
+            @"threadId": self.chatThread.ID,
+            @"messageId": messageID,
+            @"sourceApp": @"pro_ios",
+            @"sourcePlatform": @"ios",
+            @"message": messagePayload
+        }
+        : @{
+            @"action": @"send",
+            @"threadId": self.chatThread.ID,
+            @"messageId": messageID,
+            @"receiverID": receiverID,
+            @"text": kLang(@"ch_provider_voice_message"),
+            @"message": messagePayload
+        };
 
     __weak typeof(self) weakSelf = self;
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
@@ -1503,7 +1582,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
         return;
     }
-    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         (void)result;

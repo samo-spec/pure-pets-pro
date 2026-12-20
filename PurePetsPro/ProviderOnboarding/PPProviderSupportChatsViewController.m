@@ -12,6 +12,8 @@
 #import "UIImageView+WebCache.h"
 #import <FirebaseFirestore/FirebaseFirestore.h>
 #import <FirebaseAuth/FirebaseAuth.h>
+#import <FirebaseFunctions/FirebaseFunctions.h>
+#import "PPToast.h"
 
 static NSString * const kPPProviderSupportChatsTitle = @"ch_provider_support_chats_title";
 static NSString * const kPPProviderSupportChatsSubtitle = @"ch_provider_support_chats_subtitle";
@@ -430,6 +432,8 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
 @property (nonatomic, strong) UILabel *headerUnreadValueLabel;
 @property (nonatomic, strong) UILabel *headerLatestValueLabel;
 @property (nonatomic, strong) UILabel *headerStatusLabel;
+@property (nonatomic, strong) UIButton *contactSupportButton;
+@property (nonatomic, assign) BOOL isOpeningPartnerSupport;
 @property (nonatomic, strong) UIView *ambientTopGlowView;
 @property (nonatomic, strong) UIView *ambientBottomGlowView;
 @property (nonatomic, strong) NSArray<ChatThreadModel *> *supportThreads;
@@ -702,7 +706,23 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         value.textAlignment = [Language isRTL] ? NSTextAlignmentLeft : NSTextAlignmentRight;
         [metrics addArrangedSubview:line];
     }
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[top, metrics]];
+    UIButton *contactSupport = [UIButton buttonWithType:UIButtonTypeSystem];
+    contactSupport.translatesAutoresizingMaskIntoConstraints = NO;
+    [contactSupport setTitle:kLang(@"ch_partner_support_cta") forState:UIControlStateNormal];
+    UIImageSymbolConfiguration *supportIconCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+    [contactSupport setImage:[UIImage systemImageNamed:@"lifepreserver.fill" withConfiguration:supportIconCfg] forState:UIControlStateNormal];
+    contactSupport.titleLabel.font = [Styling fontBold:15.0];
+    PPEnableDynamicType(contactSupport.titleLabel, UIFontTextStyleSubheadline);
+    contactSupport.tintColor = UIColor.whiteColor;
+    contactSupport.backgroundColor = AppPrimaryClr;
+    PPApplyContinuousCorners(contactSupport, 14.0);
+    contactSupport.contentEdgeInsets = UIEdgeInsetsMake(12.0, 14.0, 12.0, 14.0);
+    contactSupport.imageEdgeInsets = [Language isRTL] ? UIEdgeInsetsMake(0, 8.0, 0, 0) : UIEdgeInsetsMake(0, 0, 0, 8.0);
+    [contactSupport.heightAnchor constraintGreaterThanOrEqualToConstant:48.0].active = YES;
+    [contactSupport addTarget:self action:@selector(pp_openPartnerSupportChat) forControlEvents:UIControlEventTouchUpInside];
+    self.contactSupportButton = contactSupport;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[top, metrics, contactSupport]];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 14;
@@ -1136,6 +1156,90 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         self.headerStatusLabel.textColor = AppPrimaryClr;
         self.headerStatusLabel.backgroundColor = AppPrimaryClrWithAlpha(0.10);
     }
+}
+
+- (void)pp_openPartnerSupportChat
+{
+    if (self.isOpeningPartnerSupport) return;
+    NSString *providerUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
+    if (providerUID.length == 0 || !functions || !db) {
+        [PPToast toast:kLang(@"ch_partner_support_open_error")];
+        return;
+    }
+
+    self.isOpeningPartnerSupport = YES;
+    self.contactSupportButton.enabled = NO;
+    [self.contactSupportButton setTitle:kLang(@"ch_partner_support_opening") forState:UIControlStateNormal];
+
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"supportChatCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"conversationType": @"provider_support",
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
+
+    __weak typeof(self) weakSelf = self;
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+
+            if (error) {
+                strongSelf.isOpeningPartnerSupport = NO;
+                strongSelf.contactSupportButton.enabled = YES;
+                [strongSelf.contactSupportButton setTitle:kLang(@"ch_partner_support_cta") forState:UIControlStateNormal];
+                [PPToast toast:kLang(@"ch_partner_support_open_error")];
+                return;
+            }
+
+            NSDictionary *resultData = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *threadID = PPChatTrimmedString(resultData[@"threadId"]);
+            if (threadID.length == 0) {
+                threadID = [NSString stringWithFormat:@"provider_support_%@", providerUID];
+            }
+
+            [[[db collectionWithPath:@"Chats"] documentWithPath:threadID] getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable fetchError) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) innerSelf = weakSelf;
+                    if (!innerSelf) return;
+                    innerSelf.isOpeningPartnerSupport = NO;
+                    innerSelf.contactSupportButton.enabled = YES;
+                    [innerSelf.contactSupportButton setTitle:kLang(@"ch_partner_support_cta") forState:UIControlStateNormal];
+
+                    NSMutableDictionary *docData = (snapshot.exists && [snapshot.data isKindOfClass:NSDictionary.class])
+                        ? [snapshot.data mutableCopy]
+                        : [@{
+                            @"supportThread": @YES,
+                            @"threadType": @"support",
+                            @"conversationType": @"provider_support",
+                            @"customerId": providerUID,
+                            @"supportUserId": @"PUIDPOFFICILAL20262214",
+                            @"members": @[providerUID, @"PUIDPOFFICILAL20262214"]
+                        } mutableCopy];
+                    (void)fetchError;
+                    ChatThreadModel *thread = [[ChatThreadModel alloc] initWithDictionary:docData];
+                    thread.ID = threadID;
+                    thread.conversationType = @"provider_support";
+                    thread.supportThread = YES;
+                    thread.participantType = PPChatParticipantTypeConsole;
+                    UserModel *supportOfficial = [UserModel new];
+                    supportOfficial.ID = PPChatTrimmedString(docData[@"supportUserId"]).length > 0
+                        ? PPChatTrimmedString(docData[@"supportUserId"])
+                        : @"PUIDPOFFICILAL20262214";
+                    supportOfficial.UserName = kLang(@"ch_partner_support_title");
+                    thread.otherUser = supportOfficial;
+
+                    PPUserMessagesViewController *messagesVC = [[PPUserMessagesViewController alloc] initWithChatThread:thread];
+                    messagesVC.hidesBottomBarWhenPushed = YES;
+                    [innerSelf.navigationController pushViewController:messagesVC animated:YES];
+                });
+            }];
+        });
+    }];
 }
 
 - (void)pp_retryLoadingChats

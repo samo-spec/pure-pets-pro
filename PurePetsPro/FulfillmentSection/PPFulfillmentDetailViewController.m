@@ -313,6 +313,18 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 - (void)observeFulfillment;
 - (void)refreshActionBarFromLiveFulfillment;
 - (void)removeActionBar;
+- (BOOL)confirmAction:(NSString *)action;
+- (BOOL)confirmAction:(NSString *)action
+       pickupBranchID:(NSString *)pickupBranchID
+pickupSelectionResolved:(BOOL)pickupSelectionResolved;
+- (BOOL)submitFulfillmentAction:(NSString *)action
+                     fromStatus:(NSString *)source
+                   targetStatus:(NSString *)target
+                  fulfillmentID:(NSString *)fulfillmentID
+                            uid:(NSString *)uid
+                       official:(BOOL)official
+                 pickupBranchID:(NSString *)pickupBranchID
+                           note:(NSString *)rawNote;
 - (void)performCanonicalFulfillmentAction:(NSString *)action
                                      note:(NSString *)note
                                completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
@@ -1109,8 +1121,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
                     onSlideComplete:^BOOL{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return NO;
-            [strongSelf confirmAction:activeAction];
-            return NO;
+            return [strongSelf confirmAction:activeAction];
         }
                       onMoreOptions:^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -2044,17 +2055,17 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
     [self confirmAction:action];
 }
 
-- (void)confirmAction:(NSString *)action {
-    [self confirmAction:action pickupBranchID:nil pickupSelectionResolved:NO];
+- (BOOL)confirmAction:(NSString *)action {
+    return [self confirmAction:action pickupBranchID:nil pickupSelectionResolved:NO];
 }
 
-- (void)confirmAction:(NSString *)action pickupBranchID:(NSString *)pickupBranchID pickupSelectionResolved:(BOOL)pickupSelectionResolved {
-    if (self.submitting || self.pendingAction.length || self.presentedViewController || !self.hasLiveFulfillmentState || ![self.model.availableActions containsObject:action]) return;
+- (BOOL)confirmAction:(NSString *)action pickupBranchID:(NSString *)pickupBranchID pickupSelectionResolved:(BOOL)pickupSelectionResolved {
+    if (self.submitting || self.pendingAction.length || self.presentedViewController || !self.hasLiveFulfillmentState || ![self.model.availableActions containsObject:action]) return NO;
     NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
     NSString *source = [self.model.status copy];
     NSString *target = [PPFulfillmentModel targetStatusForAction:action];
     NSString *fulfillmentID = [self.model.fulfillmentID copy];
-    if (!target.length || ![self isOwnedModel:self.model uid:uid]) return;
+    if (!target.length || ![self isOwnedModel:self.model uid:uid]) return NO;
     BOOL official = [PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid];
     if (official && [action isEqualToString:@"request_delivery"] && !pickupSelectionResolved) {
         __weak typeof(self) weakSelf = self;
@@ -2077,14 +2088,27 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
         navigation.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent largeDetent]];
         navigation.sheetPresentationController.prefersGrabberVisible = YES;
         [self presentViewController:navigation animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
-        return;
+        return NO;
     }
+
+    // Positive forward transitions are already confirmed by the slide action dock
+    // (or pickup branch selection), so execute immediately without a redundant alert.
+    BOOL destructive = [action isEqualToString:@"reject"] || [action isEqualToString:@"cancel_request"];
+    if (!destructive) {
+        return [self submitFulfillmentAction:action
+                                  fromStatus:source
+                                targetStatus:target
+                               fulfillmentID:fulfillmentID
+                                         uid:uid
+                                    official:official
+                              pickupBranchID:pickupBranchID
+                                        note:nil];
+    }
+
     self.reviewRequiresNote = NO;
     NSString *message = [NSString stringWithFormat:kLang(@"ProFulfillment_ReviewTransition"), self.model.statusDisplayName, [PPFulfillmentModel displayNameForStatus:target]];
-    if ([action isEqualToString:@"confirm_handover"]) message = [message stringByAppendingFormat:@"\n\n%@", kLang(@"ProFulfillment_HandoverReview")];
     if (official) message = [message stringByAppendingFormat:@"\n\n%@", kLang(@"Fulfillment_StaffNoteMessage")];
 
-    BOOL destructive = [action isEqualToString:@"reject"] || [action isEqualToString:@"cancel_request"];
     NSString *placeholder = kLang(@"Fulfillment_NoteOptional");
     NSString *confirmTitle = [self displayNameForAction:action];
     NSString *cancelTitle = kLang(@"ProFulfillment_KeepOrder");
@@ -2097,32 +2121,52 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
                             initialText:nil
                             confirmText:confirmTitle
                              cancelText:cancelTitle
-                            destructive:destructive
+                            destructive:YES
                              completion:^(NSString * _Nullable text, BOOL didConfirm) {
         if (!didConfirm) return;
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        NSString *note = [text ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid] || !self.hasLiveFulfillmentState || ![self.model.fulfillmentID isEqualToString:fulfillmentID] || ![self.model.status isEqualToString:source] || ![self.model.availableActions containsObject:action] || official != [PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid]) {
-            self.operationMessage = kLang(@"ProFulfillment_StateChanged");
-            [self observeFulfillment];
-            return;
-        }
-        if (note.length < 3) {
-            note = [PPFulfillmentModel autoGeneratedNoteForAction:action targetStatus:target];
-        }
-        if (note.length > 512) {
-            note = [note substringToIndex:512];
-        }
-        self.pendingAction = action;
-        self.pendingFromStatus = source;
-        self.pendingTargetStatus = target;
-        self.pendingNote = note;
-        self.pendingUID = uid;
-        self.pendingPickupBranchID = pickupBranchID;
-        self.commandAccepted = NO;
-        [self executeAction:action note:note];
+        [self submitFulfillmentAction:action
+                           fromStatus:source
+                         targetStatus:target
+                        fulfillmentID:fulfillmentID
+                                  uid:uid
+                             official:official
+                       pickupBranchID:pickupBranchID
+                                 note:text];
     }];
+    return NO;
+}
+
+- (BOOL)submitFulfillmentAction:(NSString *)action
+                     fromStatus:(NSString *)source
+                   targetStatus:(NSString *)target
+                  fulfillmentID:(NSString *)fulfillmentID
+                            uid:(NSString *)uid
+                       official:(BOOL)official
+                 pickupBranchID:(NSString *)pickupBranchID
+                           note:(NSString *)rawNote {
+    NSString *note = [rawNote ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid] || !self.hasLiveFulfillmentState || ![self.model.fulfillmentID isEqualToString:fulfillmentID] || ![self.model.status isEqualToString:source] || ![self.model.availableActions containsObject:action] || official != [PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid]) {
+        self.operationMessage = kLang(@"ProFulfillment_StateChanged");
+        [self observeFulfillment];
+        return NO;
+    }
+    if (note.length < 3) {
+        note = [PPFulfillmentModel autoGeneratedNoteForAction:action targetStatus:target];
+    }
+    if (note.length > 512) {
+        note = [note substringToIndex:512];
+    }
+    self.pendingAction = action;
+    self.pendingFromStatus = source;
+    self.pendingTargetStatus = target;
+    self.pendingNote = note;
+    self.pendingUID = uid;
+    self.pendingPickupBranchID = pickupBranchID;
+    self.commandAccepted = NO;
+    [self executeAction:action note:note];
+    return YES;
 }
 
 - (void)executeAction:(NSString *)action note:(NSString *)note {

@@ -16,6 +16,10 @@ static NSString * const kPPNotificationDeactivationReasonManual = @"manual";
 static NSString * const kPPNotificationV2ProAppID = @"pro_ios";
 static NSString * const kPPNotificationV2ProBindingDefaultsKey = @"PPNotificationV2ProBindingV1";
 
+@interface PPNotificationsManager ()
++ (NSString *)pp_trimmedString:(id)value;
+@end
+
 static NSString *PPNotificationV2ProEnvironment(void)
 {
     NSString *configured = [PPNotificationsManager pp_trimmedString:
@@ -271,7 +275,7 @@ static NSString *PPNotificationV2ProEnvironment(void)
     if (completion) completion(granted, NO);
 }
 
-+ (NSString *)pp_trimmedString:(NSString *)value {
++ (NSString *)pp_trimmedString:(id)value {
     if (![value isKindOfClass:[NSString class]]) return @"";
     return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }

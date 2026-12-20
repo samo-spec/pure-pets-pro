@@ -1055,7 +1055,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         PPDeliveryCompanyProfile *profile = [PPDeliveryCompanyService.shared preferredProfileFromProfiles:authorized
                                                                                          requiresSelection:NULL];
         if (profile.companyID.length > 0 &&
-            ![[PPDeliveryCompanyService.shared.verifiedProfile.companyID ?: @""] isEqualToString:profile.companyID]) {
+            ![(PPDeliveryCompanyService.shared.verifiedProfile.companyID ?: @"") isEqualToString:profile.companyID]) {
             [PPDeliveryCompanyService.shared storeVerifiedProfile:profile];
         }
         [strongSelf pp_applyDeliveryCompanyProfile:profile];

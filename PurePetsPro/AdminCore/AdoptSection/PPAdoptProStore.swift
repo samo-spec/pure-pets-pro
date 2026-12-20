@@ -67,14 +67,18 @@ public final class PPAdoptProStore: ObservableObject {
 
     private var hasStarted = false
     private var selectedListingID: String?
-    private var teardownToken: Any?
+    private let sessionCoordinatorKey = "PPAdoptProStore.\(UUID().uuidString)"
 
     public init() {
-        teardownToken = PPProSessionCoordinator.shared().registerSessionTeardownHandler { [weak self] in
+        PPProSessionCoordinator.shared().registerSessionTeardownHandler({ [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.resetForSessionSwitch()
             }
-        }
+        }, forKey: sessionCoordinatorKey)
+    }
+
+    deinit {
+        PPProSessionCoordinator.shared().unregisterSessionTeardownHandler(forKey: sessionCoordinatorKey)
     }
 
     public func resetForSessionSwitch() {

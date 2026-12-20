@@ -467,7 +467,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             self.isLoading = false
             self.errorMessage = Language.isRTL() ? "تعذر تحميل الفروع. حاول مرة أخرى." : "Branches could not be loaded. Try again."
         }
-        PPProviderMarketplaceManager.shared().listBranchesIncludingInactive(!selectionMode) { [weak self] rawBranches, readOnly, error in
+        PPProviderMarketplaceManager.shared().listBranches(includingInactive: !selectionMode) { [weak self] rawBranches, readOnly, error in
             guard let self, self.loadRequestID == requestID else { return }
             self.loadTimeout?.cancel()
             self.loadTimeout = nil

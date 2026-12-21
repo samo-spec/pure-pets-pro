@@ -13,6 +13,12 @@
     m.ownerID = PPSafeString(dict[@"ownerID"]);
     m.ownerType = PPSafeString(dict[@"ownerType"]);
     m.fulfillmentMode = PPSafeString(dict[@"fulfillmentMode"]);
+    NSString *driverUID = [dict[@"deliveryUserId"] isKindOfClass:NSString.class] ? dict[@"deliveryUserId"] : @"";
+    driverUID = [driverUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    m.deliveryUserId = driverUID.length <= 128 ? driverUID : @"";
+    NSString *driverName = [dict[@"deliveryUserName"] isKindOfClass:NSString.class] ? dict[@"deliveryUserName"] : @"";
+    driverName = [driverName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    m.deliveryUserName = !m.deliveryUserId.length || [driverName isEqualToString:m.deliveryUserId] ? @"" : driverName;
     m.status = [self normalizedStatusValue:PPSafeString(dict[@"status"])];
 
     NSArray *items = PPSafeArray(dict[@"items"]);
@@ -119,7 +125,7 @@
     if ([s isEqualToString:@"accepted"])           return kLang(@"Fulfillment_StartPreparing");
     if ([s isEqualToString:@"preparing"])          return kLang(@"Fulfillment_MarkReady");
     if ([s isEqualToString:@"ready_for_pickup"])   return kLang(@"Fulfillment_RequestDelivery");
-    if ([s isEqualToString:@"delivery_assigned"])  return kLang(@"Fulfillment_ConfirmHandover");
+    if ([s isEqualToString:@"delivery_assigned"] && self.deliveryUserId.length) return kLang(@"Fulfillment_ConfirmHandover");
     return nil;
 }
 
@@ -130,7 +136,7 @@
     if ([s isEqualToString:@"preparing"])          return @[@"mark_ready", @"cancel_request"];
     if ([s isEqualToString:@"ready_for_pickup"])   return @[@"request_delivery", @"cancel_request"];
     if ([s isEqualToString:@"delivery_requested"]) return @[@"cancel_request"];
-    if ([s isEqualToString:@"delivery_assigned"])  return @[@"confirm_handover", @"cancel_request"];
+    if ([s isEqualToString:@"delivery_assigned"]) return self.deliveryUserId.length ? @[@"confirm_handover", @"cancel_request"] : @[@"cancel_request"];
     if ([s isEqualToString:@"awaiting_handover"])  return @[@"cancel_request"];
     return @[];
 }
@@ -163,7 +169,7 @@
         if ([act isEqualToString:@"start_preparing"]) return @"تم بدء تجهيز وتحضير الطلب في المتجر";
         if ([act isEqualToString:@"mark_ready"]) return @"تم تجهيز وتغليف الطلب وجاهز للاستلام";
         if ([act isEqualToString:@"request_delivery"]) return @"تم طلب مندوب لتوصيل الشحنة";
-        if ([act isEqualToString:@"confirm_handover"]) return @"تم تسليم الطلب بنجاح إلى مندوب التوصيل";
+        if ([act isEqualToString:@"confirm_handover"]) return @"الطلب جاهز في المتجر · بانتظار استلام المندوب";
         if ([act isEqualToString:@"accept"]) return @"تم قبول وتأكيد استلام الطلب";
         if ([act isEqualToString:@"reject"]) return @"تم تعذر تجهيز الطلب من قبل المتجر";
         if ([act isEqualToString:@"cancel_request"]) return @"تم إلغاء الطلب من قبل المتجر";
@@ -172,7 +178,7 @@
         if ([act isEqualToString:@"start_preparing"]) return @"Order preparation started at branch";
         if ([act isEqualToString:@"mark_ready"]) return @"Order prepared and ready for pickup";
         if ([act isEqualToString:@"request_delivery"]) return @"Delivery courier requested for shipment";
-        if ([act isEqualToString:@"confirm_handover"]) return @"Order successfully handed over to courier";
+        if ([act isEqualToString:@"confirm_handover"]) return @"Store ready · Awaiting driver pickup";
         if ([act isEqualToString:@"accept"]) return @"Order accepted and confirmed";
         if ([act isEqualToString:@"reject"]) return @"Order rejected due to fulfillment constraint";
         if ([act isEqualToString:@"cancel_request"]) return @"Order cancelled by store";
@@ -196,6 +202,7 @@
 
 - (NSString *)waitingDescription {
     if (self.isTerminal) return kLang(@"ProFulfillment_Closed");
+    if ([self.status isEqualToString:@"delivery_assigned"] && !self.deliveryUserId.length) return kLang(@"ProFulfillment_DriverRequired");
     if ([self.status isEqualToString:@"delivery_requested"]) return kLang(@"ProFulfillment_WaitingDriver");
     if ([self.status isEqualToString:@"awaiting_handover"]) return kLang(@"ProFulfillment_WaitingHandover");
     if ([@[@"handed_over", @"in_transit", @"delivered", @"payment_pending", @"payment_confirmed"] containsObject:self.status]) return kLang(@"ProFulfillment_ExternalProgress");

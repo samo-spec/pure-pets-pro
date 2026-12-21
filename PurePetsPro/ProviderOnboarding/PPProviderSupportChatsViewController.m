@@ -12,7 +12,7 @@
 #import "UIImageView+WebCache.h"
 #import <FirebaseFirestore/FirebaseFirestore.h>
 #import <FirebaseAuth/FirebaseAuth.h>
-#import <FirebaseFunctions/FirebaseFunctions.h>
+@import FirebaseFunctions;
 #import "PPToast.h"
 
 static NSString * const kPPProviderSupportChatsTitle = @"ch_provider_support_chats_title";

@@ -1933,7 +1933,7 @@
 "Fulfillment_StartPreparing"     = "بدء التحضير";
 "Fulfillment_MarkReady"          = "تحديد كجاهز";
 "Fulfillment_RequestDelivery"    = "طلب توصيل";
-"Fulfillment_ConfirmHandover"    = "تأكيد التسليم";
+"Fulfillment_ConfirmHandover"    = "تأكيد جاهزية المتجر";
 "Fulfillment_CancelRequest"      = "إلغاء";
 
 /* حالات التنفيذ */
@@ -1944,8 +1944,8 @@
 "Fulfillment_Status_ReadyForPickup"    = "جاهز للاستلام";
 "Fulfillment_Status_DeliveryRequested" = "تم طلب التوصيل";
 "Fulfillment_Status_DeliveryAssigned"  = "تم تعيين مندوب توصيل";
-"Fulfillment_Status_AwaitingHandover"  = "بانتظار التسليم";
-"Fulfillment_Status_HandedOver"        = "تم التسليم";
+"Fulfillment_Status_AwaitingHandover"  = "بانتظار استلام المندوب";
+"Fulfillment_Status_HandedOver"        = "استلم المندوب الطلب";
 "Fulfillment_Status_Completed"         = "مكتمل";
 "Fulfillment_Status_Cancelled"         = "ملغى";
 "Fulfillment_Status_Failed"            = "فشل";
@@ -4441,7 +4441,7 @@
 "DriverCockpit_Status_accepted_by_company" = "قبله الأسطول";
 "DriverCockpit_Status_offered" = "معروض";
 "DriverCockpit_Status_delivery_assigned" = "مُسند";
-"DriverCockpit_Status_awaiting_handover" = "بانتظار التسليم من المتجر";
+"DriverCockpit_Status_awaiting_handover" = "بانتظار استلامك للطلب";
 "DriverCockpit_Status_assigned_to_driver" = "مُسند إليك";
 "DriverCockpit_Status_handed_over" = "سُلّم إليك";
 "DriverCockpit_Status_picked_up" = "تم الاستلام";
@@ -4490,13 +4490,13 @@
 "DriverCockpit_Idle_Offline_Body" = "ابدأ الاستقبال عندما تكون مستعدًا لاستلام التوصيلات.";
 "DriverCockpit_Idle_Paused_Title" = "التكليفات متوقفة";
 "DriverCockpit_Idle_Paused_Body" = "أوقف المنسق التكليفات الجديدة لك. تواصل معه إن كنت تعتقد أن ذلك خطأ.";
-"DriverCockpit_Wait_StoreHandover" = "بانتظار أن يسلّمك المتجر الطلب.";
+"DriverCockpit_Wait_StoreHandover" = "بانتظار تأكيد المتجر جاهزية الطلب.";
 "DriverCockpit_Handover_Next" = "الخطوة التالية: تأكيد الاستلام";
-"DriverCockpit_Handover_Instructions" = "اطلب من فريق المتجر تأكيد التسليم للمندوب من شاشة الطلب. بعدها أكّد الاستلام هنا بعد استلام الطلب فعليًا.";
+"DriverCockpit_Handover_Instructions" = "اطلب من المتجر تأكيد جاهزية الطلب. أكّد الاستلام هنا بعد تسلّم الطلب فعليًا.";
 "DriverCockpit_Handover_Check" = "تحقق من جاهزية الاستلام";
 "DriverCockpit_Handover_Checking" = "جارٍ التحقق من جاهزية الاستلام…";
 "DriverCockpit_Handover_Check_Hint" = "يحدّث حالة استلام هذا الطلب.";
-"DriverCockpit_Handover_Ready" = "أكد المتجر التسليم. أكّد الاستلام بعد استلام الطلب فعليًا.";
+"DriverCockpit_Handover_Ready" = "أكّد المتجر جاهزية الطلب. أكّد الاستلام بعد تسلّم الطلب فعليًا.";
 "DriverCockpit_Wait_Dispatch" = "سيُغلق المنسق هذا التوصيل.";
 "DriverCockpit_Wait_Generic" = "لا يلزمك أي إجراء الآن.";
 "DriverCockpit_Blocked_Proof" = "يتطلب هذا التوصيل صورة أو توقيعًا لا يدعمهما التطبيق بعد. اتصل بالمنسق لإكماله.";
@@ -4684,7 +4684,7 @@
 "Fulfillment_AutoNote_start_preparing" = "تم بدء تجهيز وتحضير الطلب في المتجر";
 "Fulfillment_AutoNote_mark_ready" = "تم تجهيز وتغليف الطلب وجاهز للاستلام";
 "Fulfillment_AutoNote_request_delivery" = "تم طلب مندوب لتوصيل الشحنة";
-"Fulfillment_AutoNote_confirm_handover" = "تم تسليم الطلب بنجاح إلى مندوب التوصيل";
+"Fulfillment_AutoNote_confirm_handover" = "الطلب جاهز في المتجر · بانتظار استلام المندوب";
 "Fulfillment_AutoNote_accept" = "تم قبول وتأكيد استلام الطلب";
 "Fulfillment_AutoNote_reject" = "تم تعذر تجهيز الطلب من قبل المتجر";
 "Fulfillment_AutoNote_cancel_request" = "تم إلغاء الطلب من قبل المتجر";
@@ -4742,7 +4742,7 @@
 "ProFulfillment_StatusUpdate" = "تحديث الطلب";
 "ProFulfillment_StatusChange" = "من %@\nإلى %@";
 "ProFulfillment_ReviewTransition" = "الحالة الحالية: %@\nبعد التأكيد: %@";
-"ProFulfillment_HandoverReview" = "يطلب هذا الإجراء من المندوب تأكيد الاستلام. يظل الطلب بانتظار الاستلام حتى يؤكده المندوب.";
+"ProFulfillment_HandoverReview" = "أكّد جاهزية المتجر. يُسجّل الاستلام عندما يتسلّم المندوب الطلب ويؤكّد استلامه.";
 "ProFulfillment_StateChanged" = "تغيّر الطلب. جارٍ تحميل آخر حالة؛ راجعها واختر الإجراء من جديد.";
 "ProFulfillment_ActionDenied" = "لا يُسمح بهذا الإجراء للطلب أو الحساب الحالي. حدّث وراجع الإجراءات المتاحة.";
 "ProFulfillment_ActionUncertain" = "لم تتأكد النتيجة بعد. تحقّق من الخادم، أو أعد محاولة الإجراء نفسه دون تغيير ملاحظته.";
@@ -4758,7 +4758,8 @@
 "ProFulfillment_RefreshHistory" = "تحديث سجل الطلب";
 "ProFulfillment_RetryNeedsLive" = "تحقّق من نتيجة الطلب عبر الخادم قبل إعادة محاولة الإجراء.";
 "ProFulfillment_PaymentRequired" = "يجب تأكيد الدفع قبل هذا الإجراء. اطلب من فريق المدفوعات مراجعة الطلب.";
-"ProFulfillment_DriverRequired" = "يجب تعيين مندوب قبل تأكيد التسليم. حدّث بعد تعيينه.";
+"ProFulfillment_AssignedDriver" = "المندوب المعيّن · %@";
+"ProFulfillment_DriverRequired" = "بانتظار تعيين مندوب. حدّث الطلب للتحقق مجددًا.";
 "ProFulfillment_ReturnRequired" = "سُلّمت هذه العناصر بالفعل. اطلب من فريق العمليات استخدام مسار الإرجاع.";
 "ProFulfillment_ReservationReview" = "يتطلب هذا الإلغاء مراجعة حجز الطلب كاملًا. اطلب من فريق العمليات مراجعته.";
 "ProFulfillment_CancellationReview" = "الإلغاء متوقف حتى مراجعة توزيع المخزون. اطلب من فريق العمليات تسويته.";
@@ -4793,7 +4794,7 @@
 "ProFulfillment_SlideStartPreparing" = "اسحب لبدء التحضير";
 "ProFulfillment_SlideMarkReady" = "اسحب لتأكيد الجاهزية";
 "ProFulfillment_SlideRequestDelivery" = "اسحب لطلب التوصيل";
-"ProFulfillment_SlideConfirmHandover" = "اسحب لتأكيد التسليم";
+"ProFulfillment_SlideConfirmHandover" = "اسحب لتأكيد الجاهزية";
 "ProFulfillment_SlideActionFormat" = "اسحب: %@";
 "ProFulfillment_SlideRelease" = "أفلت للتأكيد";
 "ProFulfillment_SlideConfirming" = "جارٍ التأكيد…";

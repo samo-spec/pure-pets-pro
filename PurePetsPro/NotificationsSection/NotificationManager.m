@@ -119,6 +119,46 @@
     return [UsrMgrCls inboxRefForCurrentUser];
 }
 
+- (void)resolveOrderNotificationReference:(NSDictionary<NSString *, NSString *> *)reference
+                               completion:(void (^)(NotificationModel *, NSError *))completion {
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    NSString *notificationID = reference[@"notificationId"];
+    NSString *scope = reference[@"scope"];
+    BOOL staff = [scope isEqualToString:@"staff.orders"] || [scope isEqualToString:@"staff.delivery"];
+    if (!uid.length || ![uid isEqualToString:reference[@"targetUid"]] ||
+        (!staff && ![scope isEqualToString:@"provider.orders"]) ||
+        !notificationID.length || notificationID.length > 500 || [notificationID containsString:@"/"]) {
+        completion(nil, nil);
+        return;
+    }
+    FIRCollectionReference *inbox = staff ? [self staffInboxForUser:uid] : [self inboxForUser:uid];
+    if (!inbox) { completion(nil, nil); return; }
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+    [[inbox documentWithPath:notificationID] getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *doc, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![PPProSessionCoordinator.shared.activeUID isEqualToString:uid] || error ||
+                !doc.exists || !doc.data || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
+                completion(nil, error);
+                return;
+            }
+            NotificationModel *model = [NotificationModel fromDoc:doc];
+            NSDictionary *meta = model.meta;
+            NSArray *apps = [meta[@"targetApps"] isKindOfClass:NSArray.class] ? meta[@"targetApps"] : nil;
+            NSSet *allowedEvents = [scope isEqualToString:@"staff.orders"] ? [NSSet setWithObject:@"staff.order.created"] :
+                ([scope isEqualToString:@"staff.delivery"] ? [NSSet setWithObject:@"staff.delivery.status_changed"] :
+                 [NSSet setWithArray:@[@"provider.order.created", @"provider.order.cancelled", @"provider.fulfillment.status_changed",
+                                       @"provider.delivery.status_changed", @"company.delivery.requested", @"company.delivery.assigned"]]);
+            BOOL valid = [model.nid isEqualToString:notificationID] && [model.targetUserID isEqualToString:uid] &&
+                [meta[@"notificationId"] isEqual:notificationID] && [[meta[@"schemaVersion"] description] isEqualToString:@"2"] &&
+                [apps containsObject:@"pro_ios"] && [meta[@"eventType"] isKindOfClass:NSString.class] &&
+                [allowedEvents containsObject:meta[@"eventType"]] &&
+                (!meta[@"scope"] || [meta[@"scope"] isEqual:scope]);
+            completion(valid ? model : nil, nil);
+        });
+    }];
+}
+
 - (NSArray<NotificationModel *> *)mergedNotificationsWithUserItems:(NSArray<NotificationModel *> *)userItems
                                                         staffItems:(NSArray<NotificationModel *> *)staffItems {
     NSMutableDictionary<NSString *, NotificationModel *> *byKey = [NSMutableDictionary dictionary];

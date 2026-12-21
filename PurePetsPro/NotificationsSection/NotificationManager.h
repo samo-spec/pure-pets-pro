@@ -23,6 +23,10 @@ typedef void(^PPInboxObserverStateHandler)(NSArray<NotificationModel *> *items, 
 - (FIRCollectionReference *)inboxForUser:(NSString *)uid; // /users/{uid}/inbox
 
 // reads
+/// Resolve an inert V2 order tap from the active account's authoritative inbox.
+- (void)resolveOrderNotificationReference:(NSDictionary<NSString *, NSString *> *)reference
+                               completion:(void (^)(NotificationModel * _Nullable model, NSError * _Nullable error))completion;
+
 - (id<FIRListenerRegistration> _Nullable)observeInboxForUser:(NSString *)uid
                                                      handler:(void(^)(NSArray<NotificationModel *> *items))handler;
 

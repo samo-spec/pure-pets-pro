@@ -23,6 +23,7 @@ FOUNDATION_EXPORT NSString * const PPProNotificationPayloadTappedNotification;
 
 /// Plays the bundled Pro notification tone when foreground notification sound is allowed.
 - (void)playNotificationSound;
+- (void)playNotificationSoundForPayload:(nullable NSDictionary<NSString *, id> *)payload;
 
 // Show notification for order-related events
 - (void)showOrderNotificationWithOrderId:(NSString *)orderId

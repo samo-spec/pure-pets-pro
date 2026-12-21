@@ -1901,7 +1901,7 @@
 "Fulfillment_StartPreparing"     = "Start Preparing";
 "Fulfillment_MarkReady"          = "Mark Ready";
 "Fulfillment_RequestDelivery"    = "Request Delivery";
-"Fulfillment_ConfirmHandover"    = "Confirm Handover";
+"Fulfillment_ConfirmHandover"    = "Confirm store readiness";
 "Fulfillment_CancelRequest"      = "Cancel";
 
 /* Fulfillment Status */
@@ -1912,8 +1912,8 @@
 "Fulfillment_Status_ReadyForPickup"    = "Ready for Pickup";
 "Fulfillment_Status_DeliveryRequested" = "Delivery Requested";
 "Fulfillment_Status_DeliveryAssigned"  = "Delivery Partner Assigned";
-"Fulfillment_Status_AwaitingHandover"  = "Awaiting Handover";
-"Fulfillment_Status_HandedOver"        = "Handed Over";
+"Fulfillment_Status_AwaitingHandover"  = "Awaiting driver pickup";
+"Fulfillment_Status_HandedOver"        = "Picked up by driver";
 "Fulfillment_Status_Completed"         = "Completed";
 "Fulfillment_Status_Cancelled"         = "Cancelled";
 "Fulfillment_Status_Failed"            = "Failed";
@@ -4412,7 +4412,7 @@
 "DriverCockpit_Status_accepted_by_company" = "Accepted by the fleet";
 "DriverCockpit_Status_offered" = "Offered";
 "DriverCockpit_Status_delivery_assigned" = "Assigned";
-"DriverCockpit_Status_awaiting_handover" = "Waiting for store handover";
+"DriverCockpit_Status_awaiting_handover" = "Awaiting your pickup";
 "DriverCockpit_Status_assigned_to_driver" = "Assigned to you";
 "DriverCockpit_Status_handed_over" = "Handed over to you";
 "DriverCockpit_Status_picked_up" = "Picked up";
@@ -4461,13 +4461,13 @@
 "DriverCockpit_Idle_Offline_Body" = "Go online when you’re ready to receive deliveries.";
 "DriverCockpit_Idle_Paused_Title" = "Assignments paused";
 "DriverCockpit_Idle_Paused_Body" = "Your dispatcher paused new assignments for you. Contact them if you think this is a mistake.";
-"DriverCockpit_Wait_StoreHandover" = "Waiting for the store to hand over the order.";
+"DriverCockpit_Wait_StoreHandover" = "Waiting for the store to confirm readiness.";
 "DriverCockpit_Handover_Next" = "Next: confirm pickup";
-"DriverCockpit_Handover_Instructions" = "Ask the pickup team to confirm handover in the order. Then confirm pickup here after receiving it.";
+"DriverCockpit_Handover_Instructions" = "Ask the store to confirm the order is ready. Confirm pickup here once you receive it.";
 "DriverCockpit_Handover_Check" = "Check pickup readiness";
 "DriverCockpit_Handover_Checking" = "Checking pickup readiness…";
 "DriverCockpit_Handover_Check_Hint" = "Updates the pickup status for this delivery.";
-"DriverCockpit_Handover_Ready" = "Store handover confirmed. Confirm pickup after receiving the order.";
+"DriverCockpit_Handover_Ready" = "The store is ready. Confirm pickup once you receive the order.";
 "DriverCockpit_Wait_Dispatch" = "Your dispatcher will close this delivery.";
 "DriverCockpit_Wait_Generic" = "No action is needed from you right now.";
 "DriverCockpit_Blocked_Proof" = "This delivery needs a photo or signature, which this app can’t capture yet. Call your dispatcher to complete it.";
@@ -4655,7 +4655,7 @@
 "Fulfillment_AutoNote_start_preparing" = "Order preparation started at branch";
 "Fulfillment_AutoNote_mark_ready" = "Order prepared and ready for pickup";
 "Fulfillment_AutoNote_request_delivery" = "Delivery courier requested for shipment";
-"Fulfillment_AutoNote_confirm_handover" = "Order successfully handed over to courier";
+"Fulfillment_AutoNote_confirm_handover" = "Store ready · Awaiting driver pickup";
 "Fulfillment_AutoNote_accept" = "Order accepted and confirmed";
 "Fulfillment_AutoNote_reject" = "Order rejected due to fulfillment constraint";
 "Fulfillment_AutoNote_cancel_request" = "Order cancelled by store";
@@ -4681,7 +4681,7 @@
 "ProFulfillment_MoneyUnavailable" = "Financial details are unavailable";
 "ProFulfillment_Closed" = "This request has ended. View its recorded history.";
 "ProFulfillment_WaitingDriver" = "Delivery requested · waiting for driver assignment";
-"ProFulfillment_WaitingHandover" = "Waiting for the driver to acknowledge handover";
+"ProFulfillment_WaitingHandover" = "Waiting for the driver to confirm pickup";
 "ProFulfillment_ExternalProgress" = "Delivery and payment updates are managed by the responsible team.";
 "ProFulfillment_NoProviderAction" = "No provider action is available for this status.";
 "ProFulfillment_CheckingOrder" = "Checking the current order…";
@@ -4713,7 +4713,7 @@
 "ProFulfillment_StatusUpdate" = "Order updated";
 "ProFulfillment_StatusChange" = "From %@\nTo %@";
 "ProFulfillment_ReviewTransition" = "Current status: %@\nAfter confirmation: %@";
-"ProFulfillment_HandoverReview" = "This asks the driver to acknowledge receipt. The order remains awaiting handover until the driver confirms.";
+"ProFulfillment_HandoverReview" = "Confirm that the store is ready. Pickup is recorded when the driver receives the order and confirms.";
 "ProFulfillment_StateChanged" = "The order changed. Its latest status is being loaded; review it and choose an action again.";
 "ProFulfillment_ActionDenied" = "This action is not permitted for the current order or account. Refresh and review the available actions.";
 "ProFulfillment_ActionUncertain" = "The result is not confirmed yet. Check the server, or retry the same reviewed action without changing its note.";
@@ -4729,7 +4729,8 @@
 "ProFulfillment_RefreshHistory" = "Refresh order history";
 "ProFulfillment_RetryNeedsLive" = "Refresh the order result from the server before retrying this action.";
 "ProFulfillment_PaymentRequired" = "Payment must be confirmed before this action. Ask the payments team to review the order.";
-"ProFulfillment_DriverRequired" = "A driver must be assigned before confirming handover. Refresh after assignment.";
+"ProFulfillment_AssignedDriver" = "Assigned driver · %@";
+"ProFulfillment_DriverRequired" = "Waiting for a driver assignment. Refresh to check again.";
 "ProFulfillment_ReturnRequired" = "These items have already been handed over. Ask the operations team to use the return workflow.";
 "ProFulfillment_ReservationReview" = "This cancellation needs a review of the whole order reservation. Ask the operations team to review it.";
 "ProFulfillment_CancellationReview" = "Cancellation is blocked until the inventory allocation is reviewed. Ask the operations team to reconcile it.";
@@ -4764,7 +4765,7 @@
 "ProFulfillment_SlideStartPreparing" = "Slide to start preparing";
 "ProFulfillment_SlideMarkReady" = "Slide to mark ready";
 "ProFulfillment_SlideRequestDelivery" = "Slide to request delivery";
-"ProFulfillment_SlideConfirmHandover" = "Slide to confirm handover";
+"ProFulfillment_SlideConfirmHandover" = "Slide to confirm readiness";
 "ProFulfillment_SlideActionFormat" = "Slide to %@";
 "ProFulfillment_SlideRelease" = "Release to confirm";
 "ProFulfillment_SlideConfirming" = "Confirming…";

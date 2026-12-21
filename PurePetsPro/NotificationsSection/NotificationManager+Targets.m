@@ -13,6 +13,8 @@
 #import "PPDeliveryOrderDetailViewController.h"
 #import "PPDeliveryOrderModel.h"
 #import "PPFulfillmentDetailViewController.h"
+#import "PPFulfillmentManager.h"
+#import "PPAlertHelper.h"
 #import "PPFulfillmentModel.h"
 #import "PPHUD.h"
 #import "PPProInAppNotificationPresenter.h"
@@ -73,6 +75,32 @@ static NSString *PPProNotificationTargetsNormalizedString(id value)
     return clean;
 }
 
+static BOOL PPProNotificationDocumentIDIsValid(NSString *value)
+{
+    return value.length > 0 && value.length <= 500 && ![value containsString:@"/"] &&
+        ![value isEqualToString:@"."] && ![value isEqualToString:@".."] &&
+        !([value hasPrefix:@"__"] && [value hasSuffix:@"__"]);
+}
+
+// The Pro push adapter calls this fulfillmentId. The same staff.order.created
+// inbox row retains officialFulfillmentId and the parent's payments_order route.
+static BOOL PPProOfficialOrderNotification(NSDictionary *payload)
+{
+    NSString *event = PPProNotificationTargetsNormalizedString(payload[@"eventType"]);
+    NSString *route = PPProNotificationTargetsNormalizedString(payload[@"route"]);
+    return [event isEqualToString:@"staff_order_created"] ||
+        (!event.length && payload[@"officialFulfillmentId"] &&
+         ([route isEqualToString:@"payments_order"] || [route isEqualToString:@"fulfillment_order"]));
+}
+
+static NSString *PPProNotificationFulfillmentID(NSDictionary *payload)
+{
+    NSString *child = PPProNotificationTargetsFirstStringForKeys(payload, @[@"fulfillmentId", @"fulfillmentID"]);
+    if (!PPProOfficialOrderNotification(payload)) return child;
+    NSString *official = PPProNotificationTargetsTrimmedString(payload[@"officialFulfillmentId"]);
+    return official.length ? official : child;
+}
+
 static BOOL PPProNotificationTargetsIsCompanyDeliveryPayload(NSDictionary *payload)
 {
     NSDictionary *safePayload = PPProNotificationTargetsSafeDictionary(payload);
@@ -110,6 +138,7 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
         }
     }
     [payload addEntriesFromDictionary:meta];
+    if (model.targetUserID.length) payload[@"targetUserID"] = model.targetUserID;
 
     NSString *notificationID = PPProNotificationTargetsFirstStringForKeys(payload, @[@"notificationId", @"id"]);
     if (notificationID.length == 0) notificationID = PPProNotificationTargetsTrimmedString(model.nid);
@@ -121,8 +150,10 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
     NSString *threadID = PPProNotificationTargetsFirstStringForKeys(payload, @[@"conversationId", @"threadId", @"threadID"]);
     if (threadID.length > 0) payload[@"threadId"] = threadID;
 
-    NSString *fulfillmentID = PPProNotificationTargetsFirstStringForKeys(payload, @[@"fulfillmentId", @"fulfillmentID"]);
-    if (fulfillmentID.length > 0) payload[@"fulfillmentId"] = fulfillmentID;
+    NSString *fulfillmentID = PPProNotificationFulfillmentID(payload);
+    if (fulfillmentID.length && !PPProNotificationTargetsTrimmedString(payload[@"fulfillmentId"]).length) {
+        payload[@"fulfillmentId"] = fulfillmentID;
+    }
 
     NSString *type = PPProNotificationTargetsFirstStringForKeys(payload, @[@"notificationType", @"type", @"eventKey", @"threadType", @"conversationType", @"route"]);
     if (type.length > 0) {
@@ -165,9 +196,9 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
         return PPProNotificationTargetKindChat;
     }
 
-    NSString *fulfillmentID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"fulfillmentId", @"fulfillmentID"]);
+    NSString *fulfillmentID = PPProNotificationFulfillmentID(safePayload);
     NSString *status = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"status"]));
-    if (fulfillmentID.length > 0 ||
+    if (fulfillmentID.length > 0 || (PPProOfficialOrderNotification(safePayload) && safePayload[@"officialFulfillmentId"]) ||
         [type isEqualToString:@"provider_order_cancelled"] ||
         [type isEqualToString:@"provider_new_fulfillment"] ||
         [type isEqualToString:@"fulfillment_order"] ||
@@ -261,6 +292,35 @@ fromNavigationController:(UINavigationController *)navigationController
     }
 
     PPProNotificationTargetKind targetKind = [self targetKindForPayload:safePayload];
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+    UIViewController *origin = navigationController.topViewController;
+    BOOL (^orderRouteIsCurrent)(void) = ^BOOL{
+        return generation == PPProSessionCoordinator.shared.sessionGeneration &&
+            [PPProSessionCoordinator.shared.activeUID isEqualToString:routeUID] &&
+            PPProSessionCoordinator.shared.activeFirestore == db &&
+            !PPProSessionCoordinator.shared.isSuspendedOrLocked &&
+            [AppDelegate pp_isNotificationPayloadRoutable:safePayload] &&
+            navigationController.topViewController == origin;
+    };
+    // An unavailable child is a handled result. Never retry by parent ID or
+    // match a different notification from the same mixed basket.
+    void (^orderUnavailable)(NSError *) = ^(NSError *error) {
+        BOOL transient = [error.domain isEqualToString:FIRFirestoreErrorDomain] &&
+            (error.code == FIRFirestoreErrorCodeUnavailable || error.code == FIRFirestoreErrorCodeDeadlineExceeded);
+        if (transient && origin && !origin.presentedViewController) {
+            [PPAlertHelper showConfirmationIn:origin title:kLang(@"Notifications")
+                                    subtitle:kLang(@"ProFulfillment_OrderUnavailable") placeholder:nil
+                               confirmButton:kLang(@"Retry") cancelButton:kLang(@"Cancel")
+                                confirmBlock:^{
+                if (orderRouteIsCurrent()) {
+                    [self routePayload:safePayload fromNavigationController:navigationController presenter:origin completion:nil];
+                }
+            } cancelBlock:nil];
+        } else {
+            [PPHUD showError:kLang(@"ProFulfillment_OrderUnavailable")];
+        }
+        PPProNotificationTargetsComplete(YES, completion);
+    };
     switch (targetKind) {
         case PPProNotificationTargetKindCompanyDelivery: {
             NSString *requestID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"requestId"]);
@@ -283,34 +343,44 @@ fromNavigationController:(UINavigationController *)navigationController
         }
 
         case PPProNotificationTargetKindFulfillment: {
-            NSString *fulfillmentID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"fulfillmentId", @"fulfillmentID"]);
-            if (fulfillmentID.length == 0) {
-                NSLog(@"[NotificationRoute] Fulfillment payload missing fulfillmentId.");
-                PPProNotificationTargetsComplete(NO, completion);
+            NSString *fulfillmentID = PPProNotificationFulfillmentID(safePayload);
+            NSString *orderID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"orderId", @"orderID", @"parentOrderId", @"parentOrderID"]);
+            BOOL official = PPProOfficialOrderNotification(safePayload);
+            NSString *scope = PPProNotificationTargetsTrimmedString(safePayload[@"scope"]);
+            NSArray *apps = [safePayload[@"targetApps"] isKindOfClass:NSArray.class] ? safePayload[@"targetApps"] : nil;
+            NSString *canonical = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"fulfillmentId", @"fulfillmentID"]);
+            if (!PPProNotificationDocumentIDIsValid(fulfillmentID) ||
+                (canonical.length && ![canonical isEqualToString:fulfillmentID]) ||
+                (scope.length && ![scope isEqualToString:(official ? @"staff.orders" : @"provider.orders")]) ||
+                (safePayload[@"targetApps"] && ![apps containsObject:@"pro_ios"])) {
+                orderUnavailable(nil);
                 return;
             }
             FIRDocumentReference *reference = [[db collectionWithPath:@"FulfillmentOrders"] documentWithPath:fulfillmentID];
-            [reference getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+            [reference getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:routeUID]) {
-                        PPProNotificationTargetsComplete(NO, completion);
+                    if (!orderRouteIsCurrent()) {
+                        PPProNotificationTargetsComplete(YES, completion);
                         return;
                     }
-                    if (error || !snapshot.exists || !snapshot.data) {
-                        NSLog(@"[NotificationRoute] Fulfillment fetch failed for %@: %@", fulfillmentID, error.localizedDescription ?: @"missing document");
-                        [PPHUD showError:kLang(@"Notification_RequestSummaryUnavailable") ?: @"Request details unavailable"];
-                        PPProNotificationTargetsComplete(NO, completion);
+                    if (error || !snapshot.exists || !snapshot.data || snapshot.metadata.isFromCache ||
+                        snapshot.metadata.hasPendingWrites || ![snapshot.documentID isEqualToString:fulfillmentID]) {
+                        orderUnavailable(error);
                         return;
                     }
-
                     PPFulfillmentModel *model = [PPFulfillmentModel modelFromDictionary:snapshot.data fulfillmentID:snapshot.documentID];
-                    if (!model) {
-                        PPProNotificationTargetsComplete(NO, completion);
+                    BOOL legacyUnscoped = !scope.length && !PPProNotificationTargetsTrimmedString(safePayload[@"eventType"]).length;
+                    BOOL authorizedOfficial = (official || legacyUnscoped) &&
+                        [PPFulfillmentManager isOfficialPlatformFulfillment:model forUID:routeUID];
+                    BOOL authorizedPartner = !official && [model.ownerType isEqualToString:@"partner"] && [model.ownerID isEqualToString:routeUID];
+                    if ((!authorizedOfficial && !authorizedPartner) ||
+                        (orderID.length && ![model.parentOrderId isEqualToString:orderID])) {
+                        orderUnavailable(nil);
                         return;
                     }
                     PPFulfillmentDetailViewController *controller = [[PPFulfillmentDetailViewController alloc] initWithModel:model];
                     controller.hidesBottomBarWhenPushed = YES;
-                    [navigationController pushViewController:controller animated:YES];
+                    [navigationController pushViewController:controller animated:!UIAccessibilityIsReduceMotionEnabled()];
                     PPProNotificationTargetsComplete(YES, completion);
                 });
             }];
@@ -319,33 +389,30 @@ fromNavigationController:(UINavigationController *)navigationController
 
         case PPProNotificationTargetKindDeliveryOrder: {
             NSString *orderID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"orderId", @"orderID", @"parentOrderId", @"parentOrderID"]);
-            if (orderID.length == 0) {
-                NSLog(@"[NotificationRoute] Delivery payload missing orderId.");
-                PPProNotificationTargetsComplete(NO, completion);
+            if (!PPProNotificationDocumentIDIsValid(orderID)) {
+                orderUnavailable(nil);
                 return;
             }
             FIRDocumentReference *reference = [[db collectionWithPath:@"Orders"] documentWithPath:orderID];
-            [reference getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+            [reference getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:routeUID]) {
-                        PPProNotificationTargetsComplete(NO, completion);
+                    if (!orderRouteIsCurrent()) {
+                        PPProNotificationTargetsComplete(YES, completion);
                         return;
                     }
-                    if (error || !snapshot.exists || !snapshot.data) {
-                        NSLog(@"[NotificationRoute] Order fetch failed for %@: %@", orderID, error.localizedDescription ?: @"missing document");
-                        [PPHUD showError:kLang(@"order_support_unavailable_no_order") ?: @"Order unavailable"];
-                        PPProNotificationTargetsComplete(NO, completion);
+                    if (error || !snapshot.exists || !snapshot.data || snapshot.metadata.isFromCache ||
+                        snapshot.metadata.hasPendingWrites || ![snapshot.documentID isEqualToString:orderID]) {
+                        orderUnavailable(error);
                         return;
                     }
-
                     PPDeliveryOrderModel *order = [PPDeliveryOrderModel fromDictionary:snapshot.data withID:snapshot.documentID];
                     if (!order) {
-                        PPProNotificationTargetsComplete(NO, completion);
+                        orderUnavailable(nil);
                         return;
                     }
                     PPDeliveryOrderDetailViewController *controller = [[PPDeliveryOrderDetailViewController alloc] initWithOrder:order];
                     controller.hidesBottomBarWhenPushed = YES;
-                    [navigationController pushViewController:controller animated:YES];
+                    [navigationController pushViewController:controller animated:!UIAccessibilityIsReduceMotionEnabled()];
                     PPProNotificationTargetsComplete(YES, completion);
                 });
             }];

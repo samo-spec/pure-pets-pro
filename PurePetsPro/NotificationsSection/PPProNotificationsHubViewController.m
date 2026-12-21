@@ -766,6 +766,7 @@ static NSString *PPProHubInboxSymbolName(NSDictionary *payload)
     // (UsersCol/{uid}/inbox or staff_users/{uid}/inbox), so the inbox owner is
     // the recipient. Routing then applies the same account check as pushes.
     if (self.uid.length > 0) payload[@"targetUid"] = self.uid;
+    if (model.targetUserID.length) payload[@"targetUserID"] = model.targetUserID;
     NSString *notificationId = PPProHubFirstStringForKeys(meta, @[@"notificationId", @"id"]);
     if (notificationId.length == 0) {
         notificationId = PPProHubTrimmedString(model.nid);
@@ -906,7 +907,8 @@ static NSString *PPProHubInboxSymbolName(NSDictionary *payload)
         [[NotificationManager shared] markRead:inboxModel forUser:self.uid completion:nil];
     }
 
-    if ([type isEqualToString:@"provider_order_cancelled"]) {
+    if ([type isEqualToString:@"provider_order_cancelled"] ||
+        [NotificationManager targetKindForPayload:payload] == PPProNotificationTargetKindFulfillment) {
         __weak typeof(self) weakSelf = self;
         [NotificationManager routePayload:payload
                  fromNavigationController:self.navigationController

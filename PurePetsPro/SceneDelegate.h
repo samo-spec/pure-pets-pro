@@ -30,6 +30,8 @@ typedef NS_ENUM(NSInteger, AppRoot) {
 - (void)reloadRootViewControllerForLanguageChange;
 - (void)showDashboardWithDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile animated:(BOOL)animated;
 - (void)openNotificationsTabFromNotificationPayload:(nullable NSDictionary *)payload;
+@property (nonatomic, readonly) BOOL pp_waitingForLaunchSession;
+- (void)deferOrderNotificationReference:(nonnull NSDictionary<NSString *, NSString *> *)reference;
 /// Shows the dashboard for a server-resolved delivery workspace. When the
 /// profile's primary workspace is the driver cockpit (driver-only or
 /// restricted) and the account has no provider dashboard of its own, the

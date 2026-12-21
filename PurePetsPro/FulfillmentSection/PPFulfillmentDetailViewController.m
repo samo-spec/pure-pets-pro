@@ -303,6 +303,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, copy) NSString *pendingNote;
 @property (nonatomic, copy) NSString *pendingUID;
 @property (nonatomic, copy) NSString *pendingPickupBranchID;
+@property (nonatomic, copy) NSString *pendingDriverUID;
 @property (nonatomic, assign) BOOL submitting;
 @property (nonatomic, assign) BOOL commandAccepted;
 @property (nonatomic, assign) NSUInteger operationGeneration;
@@ -1078,9 +1079,16 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         UIStackView *content = [self verticalStackWithSpacing:8];
         [self.actionBar addSubview:content];
 
+        NSString *displayedDriverUID = [firstAction isEqualToString:@"confirm_handover"] ? self.model.deliveryUserId : nil;
         NSString *stateText = self.submitting
             ? kLang(@"ProFulfillment_VerifyingAction")
             : (self.operationMessage.length ? self.operationMessage : self.liveMessage);
+        if (displayedDriverUID.length && !self.submitting) {
+            NSString *driver = self.model.deliveryUserName.length
+                ? [NSString stringWithFormat:kLang(@"ProFulfillment_AssignedDriver"), [NSString stringWithFormat:@"\u2068%@\u2069", self.model.deliveryUserName]]
+                : kLang(@"DeliveryWorkspace_AssignedDriver");
+            stateText = self.operationMessage.length ? [NSString stringWithFormat:@"%@\n%@", self.operationMessage, driver] : driver;
+        }
         if (stateText.length > 0) {
             UIStackView *statusLine = [[UIStackView alloc] init];
             statusLine.axis = UILayoutConstraintAxisHorizontal;
@@ -1121,6 +1129,12 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                     onSlideComplete:^BOOL{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return NO;
+            // A listener update during a slide must never confirm a replacement driver.
+            if (displayedDriverUID && ![displayedDriverUID isEqualToString:strongSelf.model.deliveryUserId]) {
+                strongSelf.operationMessage = kLang(@"ProFulfillment_StateChanged");
+                [strongSelf observeFulfillment];
+                return NO;
+            }
             return [strongSelf confirmAction:activeAction];
         }
                       onMoreOptions:^{
@@ -1162,6 +1176,9 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     if (self.pendingAction.length && !self.commandAccepted && !self.submitting && !self.hasLiveFulfillmentState) {
         state.text = [NSString stringWithFormat:@"%@\n%@", state.text ?: @"", kLang(@"ProFulfillment_RetryNeedsLive")];
     }
+    BOOL needsAssignment = self.hasLiveFulfillmentState && !self.pendingAction.length &&
+        [self.model.status isEqualToString:@"delivery_assigned"] && !self.model.deliveryUserId.length;
+    if (needsAssignment) state.text = kLang(@"ProFulfillment_DriverRequired");
     state.accessibilityIdentifier = @"fulfillment.commandState";
     if (state.text.length) [content addArrangedSubview:state];
     if (self.pendingAction.length) {
@@ -1176,6 +1193,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
             }
         }
     } else if (self.hasLiveFulfillmentState) {
+        if (needsAssignment) [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_Refresh") selector:@selector(refreshOrder:)]];
         if (liveHasSecondary) {
             [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_OtherActions") selector:@selector(showOtherActions:)]];
         }
@@ -2164,6 +2182,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     self.pendingNote = note;
     self.pendingUID = uid;
     self.pendingPickupBranchID = pickupBranchID;
+    self.pendingDriverUID = [action isEqualToString:@"confirm_handover"] ? self.model.deliveryUserId : nil;
     self.commandAccepted = NO;
     [self executeAction:action note:note];
     return YES;
@@ -2225,6 +2244,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         @"FULFILLMENT_CANCELLATION_REVIEW_REQUIRED": @"ProFulfillment_CancellationReview",
         @"FULFILLMENT_CASH_RECONCILIATION_REQUIRED": @"ProFulfillment_CashReview",
         @"FULFILLMENT_DELIVERY_EVIDENCE_REQUIRED": @"ProFulfillment_DeliveryEvidenceRequired",
+        @"DRIVER_ASSIGNMENT_CHANGED": @"ProFulfillment_StateChanged",
         @"PICKUP_STORE_UNAVAILABLE": @"ProPickup_SelectionInvalid",
         @"PICKUP_STORE_OUT_OF_SCOPE": @"ProPickup_Denied",
         @"PICKUP_STORE_ADDRESS_REQUIRED": @"ProPickup_AddressRequired"
@@ -2244,6 +2264,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     self.pendingAction = nil; self.pendingFromStatus = nil; self.pendingTargetStatus = nil;
     self.pendingNote = nil; self.pendingUID = nil; self.commandAccepted = NO;
     self.pendingPickupBranchID = nil;
+    self.pendingDriverUID = nil;
 }
 
 - (void)verifyPendingIntent {
@@ -2272,7 +2293,10 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         self.model = model;
         self.mayDisplayDossier = YES;
         self.hasLiveFulfillmentState = YES;
-        if (self.commandAccepted && [model.status isEqualToString:self.pendingTargetStatus]) {
+        if (self.pendingDriverUID && ![model.deliveryUserId isEqualToString:self.pendingDriverUID]) {
+            [self clearPendingIntent];
+            self.operationMessage = kLang(@"ProFulfillment_StateChanged");
+        } else if (self.commandAccepted && [model.status isEqualToString:self.pendingTargetStatus]) {
             [self finishSuccessfulFulfillmentAction];
         } else if (![model.status isEqualToString:self.pendingFromStatus] && ![model.status isEqualToString:self.pendingTargetStatus]) {
             [self clearPendingIntent];
@@ -2476,15 +2500,17 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                                      note:(NSString *)note
                                completion:(void (^)(BOOL success, NSString *message, NSError *error))completion {
     NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (!self.hasLiveFulfillmentState || ![self.listenerUID isEqualToString:uid] || ![self isOwnedModel:self.model uid:uid] || ![self.pendingUID isEqualToString:uid] || ![self.pendingAction isEqualToString:action]) {
+    BOOL driverChanged = [action isEqualToString:@"confirm_handover"] &&
+        (!self.pendingDriverUID.length || ![self.model.deliveryUserId isEqualToString:self.pendingDriverUID]);
+    if (driverChanged || !self.hasLiveFulfillmentState || ![self.listenerUID isEqualToString:uid] || ![self isOwnedModel:self.model uid:uid] || ![self.pendingUID isEqualToString:uid] || ![self.pendingAction isEqualToString:action]) {
         NSError *error = [NSError errorWithDomain:@"PurePetsPro.Fulfillment" code:409 userInfo:@{NSLocalizedDescriptionKey:kLang(@"DeliveryStateChangedReload")}];
         if (completion) completion(NO, error.localizedDescription, error);
         return;
     }
     if ([PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid]) {
-        [[PPFulfillmentManager sharedManager] performOfficialPlatformTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus note:self.pendingNote pickupBranchID:self.pendingPickupBranchID completion:completion];
+        [[PPFulfillmentManager sharedManager] performOfficialPlatformTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     } else {
-        [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote completion:completion];
+        [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote expectedDriverUID:self.pendingDriverUID completion:completion];
     }
 }
 

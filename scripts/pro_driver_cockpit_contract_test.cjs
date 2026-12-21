@@ -205,9 +205,11 @@ check('Pro registers workforce drivers as hosted staff, never as providers', () 
   assert(registration.includes('if (profile.isOfficialDriverWorkspace) hostedStaff = YES;'));
   assert(registration.includes('discoverCompanyMembershipsWithCompletion:'));
   assert(registration.includes('? @[@"staff.delivery"]'));
-  assert(registration.includes('NSArray<NSString *> *providerIds = hostedStaff ? @[] : @[uid];'));
-  assert(registration.includes('@"provider": @(!hostedStaff)'));
-  assert(registration.includes('@"staff": @(hostedStaff)'));
+  assert(registration.includes('NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];'));
+  assert(registration.includes('@"provider": (!applicantOnly && !hostedStaff) ? @YES : @NO'));
+  assert(registration.includes('@"staff": (!applicantOnly && hostedStaff) ? @YES : @NO'));
+  assert(registration.includes('hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0)'));
+  assert(registration.includes('deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)'));
   assert(/pp_notificationV2RegistrationIsCurrentForUID:uid epoch:registrationEpoch\][\s\S]*BOOL hostedStaff/.test(registration),
     'the account check re-validates the registration epoch');
   assert(appDelegate.includes('isEqualToString:@"staff"]'));
@@ -216,7 +218,10 @@ check('Pro registers workforce drivers as hosted staff, never as providers', () 
 check('driver pushes refresh a visible cockpit and keep their route', () => {
   assert(appDelegate.includes('@"PPDriverCockpitShouldRefreshNotification"'));
   assert(models.includes('Notification.Name("PPDriverCockpitShouldRefreshNotification")'));
-  const banner = method(appDelegate, '- (BOOL)pp_showProInAppNotificationWithPayload:', '- (void)pp_showProInAppNotificationAfterActivationWithPayload:');
+  const banner = method(appDelegate, '- (PPProForegroundNotificationResult)pp_showProInAppNotificationWithPayload:', '- (void)pp_showProInAppNotificationAfterActivationWithPayload:');
+  assert(banner.includes('postNotificationName:kPPDriverCockpitShouldRefreshNotification'));
+  assert(banner.includes('notificationPreferencesAllowPayload:'));
+  assert(banner.includes('return PPProForegroundNotificationSuppressed;'));
   assert(banner.indexOf('postNotificationName:kPPDriverCockpitShouldRefreshNotification') <
     banner.indexOf('notificationPreferencesAllowPayload:'), 'refresh does not depend on banner preferences');
   assert(banner.indexOf('if (isDriverTask) {\n        // Shown with the generic presenter') <
@@ -300,12 +305,18 @@ check('cockpit copy is localized in Arabic and English with matching formats', (
     assert(match, `${language}: ${key}`);
     return match[1];
   };
-  const specifiers = text => (text.match(/%(\d+\$)?(ld|@|d)/g) || []).sort().join(',');
+  // Compare each argument's index and type. Arabic can explicitly reorder
+  // placeholders, while an implicit first %ld is equivalent to %1$ld.
+  const specifiers = text => [...text.matchAll(/%(?:(\d+)\$)?(ld|@|d)/g)]
+    .map(([, position, type], index) => (position || index + 1) + ':' + type)
+    .sort().join(',');
   for (const key of used) {
     const en = value('en', key);
     const ar = value('ar', key);
     assert.equal(specifiers(en), specifiers(ar), `format mismatch: ${key}`);
-    assert(/[\u0600-\u06FF]/.test(ar), `Arabic copy missing: ${key}`);
+    const neutral = value => value.replace(/%(?:\d+\$)?(?:ld|@|d)/g, '').trim();
+    if (/\p{L}/u.test(neutral(en))) assert(/[\u0600-\u06FF]/.test(ar), 'Arabic copy missing: ' + key);
+    else assert.equal(neutral(ar), neutral(en), 'Neutral format mismatch: ' + key);
   }
   assert(used.size > 100, `expected the full cockpit key set, saw ${used.size}`);
 });
@@ -501,7 +512,9 @@ check('member-only drivers register for delivery pushes without provider feature
   assert(registration.includes('profile.isOfficialDriverWorkspace'));
   assert(registration.includes('[profile.workspaceKinds containsObject:@"PARTNER_DRIVER"]'));
   assert(registration.includes('companyIDs.count < 10'));
-  assert(registration.includes('deliveryCompanyIDs.count > 0 ? @[@"provider.orders"]'));
+  // Infra authorizePartnerDriverRegistration permits onboarding alongside
+  // provider.orders and forbids all other operational scopes on this route.
+  assert(registration.includes('deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding"]'));
   assert(registration.includes('@"deliveryCompanyIds": deliveryCompanyIDs ?: @[]'));
   assert(registration.includes('pp_notificationV2RegistrationIsCurrentForUID:uid epoch:registrationEpoch'));
 });

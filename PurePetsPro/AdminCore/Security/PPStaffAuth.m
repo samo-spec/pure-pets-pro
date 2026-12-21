@@ -250,14 +250,25 @@ NSString * const kStaffPermVeterinariansManage = @"veterinarians.manage";
 
 - (void)refreshCurrentStaff:(PPStaffDocCompletion)completion {
     NSString *uid = PPProSessionCoordinator.shared.activeUID;
-    if (!uid.length) {
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+    FIRDocumentReference *reference = uid.length ? [self staffDoc:uid] : nil;
+    if (!reference) {
         self.cachedCurrentStaff = nil;
         if (completion) completion(nil, nil);
         return;
     }
-    [self fetchStaffDoc:uid completion:^(PPStaffDoc * _Nullable doc, NSError * _Nullable error) {
-        self.cachedCurrentStaff = doc;
-        if (completion) completion(doc, error);
+    [reference getDocumentWithSource:FIRFirestoreSourceServer completion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![uid isEqualToString:PPProSessionCoordinator.shared.activeUID]) {
+                if (completion) completion(nil, nil);
+                return;
+            }
+            BOOL confirmed = !error && snapshot.exists && [snapshot.documentID isEqualToString:uid] &&
+                !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites;
+            self.cachedCurrentStaff = confirmed ? [[PPStaffDoc alloc] initWithDictionary:snapshot.data uid:uid] : nil;
+            if (completion) completion(self.cachedCurrentStaff, error);
+        });
     }];
 }
 

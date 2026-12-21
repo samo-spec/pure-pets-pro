@@ -16,9 +16,6 @@
 #import "PPToast.h"
 #import "PPUserMessagesViewController.h"
 #import "PPProviderSupportChatsViewController.h"
-#import "PPFulfillmentDetailViewController.h"
-#import "PPFulfillmentModel.h"
-#import "PPDeliveryOrderDetailViewController.h"
 #import "PPDeliveryOrderModel.h"
 #import "PPDeliveryManager.h"
 #import "ChatThreadModel.h"
@@ -1029,7 +1026,9 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
     BOOL isProviderOrderCancellation = PPNotificationDetailIsProviderOrderCancellation(payload);
 
     // 1. Support / Chat Notification
-    if (targetKind == PPProNotificationTargetKindChat || [self.model.title containsString:@"support"] || [self.model.title containsString:@"دعم"]) {
+    if (targetKind == PPProNotificationTargetKindChat ||
+        (targetKind == PPProNotificationTargetKindUnknown && !isProviderOrderCancellation &&
+         ([self.model.title containsString:@"support"] || [self.model.title containsString:@"دعم"]))) {
         NSString *threadID = PPNotificationDetailFirstStringForKeys(payload, @[@"conversationId", @"threadId", @"threadID"]);
 
         if (threadID.length > 0) {
@@ -1063,69 +1062,7 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
         return;
     }
 
-    // 2. Fulfillment / Order Notification
-    if (targetKind == PPProNotificationTargetKindFulfillment || isProviderOrderCancellation) {
-        NSString *fulfillmentID = PPNotificationDetailFirstStringForKeys(payload, @[@"fulfillmentId", @"fulfillmentID"]);
-        if (fulfillmentID.length > 0) {
-            FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-            if (!db) return;
-            [PPHUD showIndeterminateIn:self.view title:kLang(@"Loading") subtitle:nil];
-            FIRDocumentReference *ref = [[db collectionWithPath:@"FulfillmentOrders"] documentWithPath:fulfillmentID];
-            __weak typeof(self) weakSelf = self;
-            [ref getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [PPHUD dismiss];
-                    __strong typeof(weakSelf) strongSelf = weakSelf;
-                    if (!strongSelf) return;
-
-                    if (!error && snapshot.exists && snapshot.data) {
-                        PPFulfillmentModel *model = [PPFulfillmentModel modelFromDictionary:snapshot.data fulfillmentID:snapshot.documentID];
-                        if (model) {
-                            PPFulfillmentDetailViewController *vc = [[PPFulfillmentDetailViewController alloc] initWithModel:model];
-                            vc.hidesBottomBarWhenPushed = YES;
-                            [strongSelf.navigationController pushViewController:vc animated:YES];
-                            return;
-                        }
-                    }
-                    [PPToast toast:kLang(@"Notification_RequestSummaryUnavailable") style:PPToastStyleInfo haptic:YES duration:2.0 position:PPToastPositionBottom inView:strongSelf.view];
-                });
-            }];
-            return;
-        }
-    }
-
-    // 3. Delivery Order
-    if (targetKind == PPProNotificationTargetKindDeliveryOrder) {
-        NSString *orderID = PPNotificationDetailFirstStringForKeys(payload, @[@"orderId", @"orderID", @"parentOrderId", @"parentOrderID"]);
-        if (orderID.length > 0) {
-            FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-            if (!db) return;
-            [PPHUD showIndeterminateIn:self.view title:kLang(@"Loading") subtitle:nil];
-            FIRDocumentReference *ref = [[db collectionWithPath:@"Orders"] documentWithPath:orderID];
-            __weak typeof(self) weakSelf = self;
-            [ref getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [PPHUD dismiss];
-                    __strong typeof(weakSelf) strongSelf = weakSelf;
-                    if (!strongSelf) return;
-
-                    if (!error && snapshot.exists && snapshot.data) {
-                        PPDeliveryOrderModel *order = [PPDeliveryOrderModel fromDictionary:snapshot.data withID:snapshot.documentID];
-                        if (order) {
-                            PPDeliveryOrderDetailViewController *vc = [[PPDeliveryOrderDetailViewController alloc] initWithOrder:order];
-                            vc.hidesBottomBarWhenPushed = YES;
-                            [strongSelf.navigationController pushViewController:vc animated:YES];
-                            return;
-                        }
-                    }
-                    [PPToast toast:kLang(@"Notification_RequestSummaryUnavailable") style:PPToastStyleInfo haptic:YES duration:2.0 position:PPToastPositionBottom inView:strongSelf.view];
-                });
-            }];
-            return;
-        }
-    }
-
-    // 4. Default Routing with fail-safe messaging
+    // The inbox, notification detail and push share server, ownership and session checks.
     __weak typeof(self) weakSelf = self;
     [NotificationManager routePayload:payload
              fromNavigationController:self.navigationController
@@ -1220,6 +1157,8 @@ static BOOL PPNotificationDetailIsProviderOrderCancellation(NSDictionary *payloa
 #pragma mark - Live Summary Listener
 
 - (void)startOrderSummaryListenerIfNeeded {
+    // An official child notification does not authorize a mixed-order parent summary.
+    if (self.routePayload[@"officialFulfillmentId"]) return;
     NSDictionary *meta = PPNotificationDetailSafeDictionary(self.model.meta);
     NSString *orderID = PPNotificationDetailFirstStringForKeys(meta, @[@"orderId", @"orderID", @"parentOrderId", @"parentOrderID"]);
     if (orderID.length == 0 || self.summaryOrderListener) return;

@@ -13,6 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *ownerType;
 @property (nonatomic, copy) NSString *fulfillmentMode;
 @property (nonatomic, copy) NSString *status;
+/// Pinned to the child assignment. The UID is a command precondition, never a display name.
+@property (nonatomic, copy) NSString *deliveryUserId;
+@property (nonatomic, copy) NSString *deliveryUserName;
 @property (nonatomic, assign) NSInteger itemCount;
 @property (nonatomic, assign) double subtotal;
 @property (nonatomic, assign) double platformCommission;

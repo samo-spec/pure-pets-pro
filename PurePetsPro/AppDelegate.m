@@ -25,6 +25,12 @@
 #import <Foundation/Foundation.h>
 #endif
 #import "FirebaseInstallations/FIRInstallations.h"
+typedef NS_ENUM(NSInteger, PPProForegroundNotificationResult) {
+    PPProForegroundNotificationUnhandled,
+    PPProForegroundNotificationSuppressed,
+    PPProForegroundNotificationShown
+};
+
 static NSString * const kPPProNotificationV2AppID = @"pro_ios";
 static NSString * const kPPProNotificationV2BindingDefaultsKey = @"PPNotificationV2ProBindingV1";
 static NSTimeInterval const kPPProNotificationLeaseRefreshLeadMillis = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -300,6 +306,9 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
 @property (nonatomic, strong) NSDate *notificationV2DriverCatchUpAt;
 @property (nonatomic, assign) BOOL notificationV2TokenRotationInFlight;
 @property (nonatomic, copy) NSString *notificationV2RotationPendingReason;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *pp_unclaimedOrderReference;
+@property (nonatomic, copy) NSString *pp_lastOrderResponseID;
+@property (nonatomic, copy) NSDate *pp_lastOrderResponseDate;
 
 - (void)pp_finishNotificationV2RegistrationCycle;
 - (void)pp_resolveNotificationRegistrationFCMTokenWithCompletion:(void (^)(NSString * _Nullable token))completion;
@@ -332,7 +341,9 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
              requiresRecipient:(BOOL)requiresRecipient
 {
     NSString *accountUID = PPAdminRouteTrimmedString(uid);
-    if (accountUID.length == 0) return NO;
+    if (![payload isKindOfClass:NSDictionary.class] || accountUID.length == 0) return NO;
+    NSString *inboxOwner = PPAdminRouteTrimmedString(payload[@"targetUserID"]);
+    if (inboxOwner.length && ![inboxOwner isEqualToString:accountUID]) return NO;
     NSString *recipientUID = PPProNotificationRecipientUID(payload);
     if (recipientUID.length == 0) return !requiresRecipient;
     return [recipientUID isEqualToString:accountUID];
@@ -691,6 +702,7 @@ extern BOOL PP_TouchDotsEnabled;
                                                                                     usingBlock:^(__unused NSNotification * _Nonnull note) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
+            strongSelf.pp_unclaimedOrderReference = nil;
             strongSelf.notificationV2DriverCatchUpUID = @"";
             strongSelf.notificationV2DriverCatchUpAt = nil;
             UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
@@ -1200,11 +1212,9 @@ extern BOOL PP_TouchDotsEnabled;
                         BOOL staffAccount = PPProUserDocIsStaffAccount(userDoc);
                         BOOL officialUID = [uid isEqualToString:PPFulfillmentOfficialOwnerUID];
                         PPStaffDoc *staff = [PPStaffAuth shared].cachedCurrentStaff;
-                        BOOL officialOrders = staffAccount && (officialUID ||
-                            ([staff.uid isEqualToString:uid] && staff.isActive &&
-                             [staff hasPermission:kStaffPermPaymentsManage] &&
-                             [staff hasPermission:kStaffPermNotificationsView]) ||
-                            [PPFulfillmentManager canObserveOfficialOrdersForUID:uid]);
+                        BOOL officialOrders = staffAccount && [staff.uid isEqualToString:uid] && staff.isActive &&
+                            [staff.permissions containsObject:kStaffPermPaymentsManage] &&
+                            [staff.permissions containsObject:kStaffPermNotificationsView];
                         BOOL sellerOnly = staffAccount && !officialUID && ([features[@"production"] isEqual:@YES] ||
                             [features[@"canAccessProviderMarketplace"] isEqual:@YES] ||
                             [features[@"pharmacy"] isEqual:@YES] || [features[@"canPharmacy"] isEqual:@YES]);
@@ -1445,7 +1455,7 @@ extern BOOL PP_TouchDotsEnabled;
     return self.fcmToken != nil && self.fcmToken.length > 0;
 }
 
-- (BOOL)pp_showProInAppNotificationWithPayload:(NSDictionary *)payload
+- (PPProForegroundNotificationResult)pp_showProInAppNotificationWithPayload:(NSDictionary *)payload
                                          title:(NSString *)title
                                           body:(NSString *)body {
     NSDictionary *safePayload = [payload isKindOfClass:NSDictionary.class] ? payload : @{};
@@ -1489,7 +1499,7 @@ extern BOOL PP_TouchDotsEnabled;
 
     if (![PPProInAppNotificationPresenter notificationPreferencesAllowPayload:safePayload]) {
         DLog(@"[Push] Pro foreground notification suppressed by local notification settings. type=%@", effectiveType);
-        return NO;
+        return PPProForegroundNotificationSuppressed;
     }
 
     if (isDriverTask) {
@@ -1500,14 +1510,14 @@ extern BOOL PP_TouchDotsEnabled;
                                                                               subtitle:subtitle
                                                                               iconName:@"truck.box.fill"
                                                                            accentColor:AppPrimaryClr];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
 
     if (PPAdminIsCompanyDeliveryPayload(safePayload) || (dataDict && PPAdminIsCompanyDeliveryPayload(dataDict))) {
         [[PPProInAppNotificationPresenter sharedPresenter] showCompanyDeliveryNotificationWithPayload:safePayload
                                                                                                 title:effectiveTitle
                                                                                              subtitle:subtitle];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
     if ([effectiveType hasPrefix:@"order"] || isProviderOrderCancellation) {
         [[PPProInAppNotificationPresenter sharedPresenter] showNotificationWithPayload:safePayload
@@ -1515,7 +1525,7 @@ extern BOOL PP_TouchDotsEnabled;
                                                                               subtitle:subtitle
                                                                               iconName:@"shippingbox.fill"
                                                                            accentColor:AppPrimaryClr];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
     if ([effectiveType isEqualToString:@"provider_new_fulfillment"]) {
         [[PPProInAppNotificationPresenter sharedPresenter] showNotificationWithPayload:safePayload
@@ -1523,7 +1533,7 @@ extern BOOL PP_TouchDotsEnabled;
                                                                               subtitle:effectiveBody
                                                                               iconName:@"shippingbox.fill"
                                                                            accentColor:AppPrimaryClr];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
     if ([effectiveType hasPrefix:@"delivery"] || [effectiveType containsString:@"delivery"] || [effectiveType hasPrefix:@"request"] || [effectiveType hasPrefix:@"drivers_delivery_requested"] || [effectiveType hasPrefix:@"customer_delivery_requested"]) {
         [[PPProInAppNotificationPresenter sharedPresenter] showNotificationWithPayload:safePayload
@@ -1531,7 +1541,7 @@ extern BOOL PP_TouchDotsEnabled;
                                                                               subtitle:effectiveBody
                                                                               iconName:@"bicycle"
                                                                            accentColor:[UIColor ppWarning]];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
     if (effectiveType.length > 0 || effectiveTitle.length > 0 || effectiveBody.length > 0) {
         [[PPProInAppNotificationPresenter sharedPresenter] showNotificationWithPayload:safePayload
@@ -1539,9 +1549,9 @@ extern BOOL PP_TouchDotsEnabled;
                                                                               subtitle:effectiveBody
                                                                               iconName:@"bell.badge.fill"
                                                                            accentColor:AppPrimaryClr];
-        return YES;
+        return PPProForegroundNotificationShown;
     }
-    return NO;
+    return PPProForegroundNotificationUnhandled;
 }
 
 - (void)pp_showProInAppNotificationAfterActivationWithPayload:(NSDictionary *)payload
@@ -1591,60 +1601,101 @@ extern BOOL PP_TouchDotsEnabled;
     
     NSString *title = PPAdminRouteTrimmedString(content.title);
     NSString *body = PPAdminRouteTrimmedString(content.body);
-    BOOL didShowLocalNotification = [self pp_showProInAppNotificationWithPayload:payload title:title body:body];
-
-    if (didShowLocalNotification) {
-        if ([PPProInAppNotificationPresenter notificationPreferencesAllowSoundForPayload:payload]) {
-            [[PPProInAppNotificationPresenter sharedPresenter] playNotificationSound];
-        }
+    PPProForegroundNotificationResult result = [self pp_showProInAppNotificationWithPayload:payload title:title body:body];
+    if (result == PPProForegroundNotificationSuppressed) {
+        completionHandler(UNNotificationPresentationOptionNone);
+        return;
+    }
+    BOOL allowsSound = [PPProInAppNotificationPresenter notificationPreferencesAllowSoundForPayload:payload];
+    if (result == PPProForegroundNotificationShown) {
+        if (allowsSound) [[PPProInAppNotificationPresenter sharedPresenter] playNotificationSoundForPayload:payload];
         completionHandler(UNNotificationPresentationOptionNone);
         return;
     }
 
+    UNNotificationPresentationOptions options;
     if (@available(iOS 14.0, *)) {
-        completionHandler(UNNotificationPresentationOptionBanner |
-                          UNNotificationPresentationOptionList |
-                          UNNotificationPresentationOptionSound);
-        return;
+        options = UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList;
+    } else {
+        options = UNNotificationPresentationOptionAlert;
     }
-    completionHandler(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
+    if (allowsSound) options |= UNNotificationPresentationOptionSound;
+    completionHandler(options);
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
  didReceiveNotificationResponse:(UNNotificationResponse *)response
           withCompletionHandler:(void (^)(void))completionHandler {
     (void)center;
-    NSDictionary *payload = [response.notification.request.content.userInfo isKindOfClass:NSDictionary.class]
-        ? response.notification.request.content.userInfo
-        : @{};
-    if ([[PPProSessionCoordinator shared] canHandleAuthNotification:payload]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self pp_routeNotificationResponse:response inScene:PPProActiveSceneDelegate()];
         if (completionHandler) completionHandler();
+    });
+}
+
++ (NSDictionary<NSString *, NSString *> *)pp_orderReferenceForPayload:(NSDictionary *)payload
+{
+    if (![payload isKindOfClass:NSDictionary.class] || !PPProPayloadHasSupportedSchema(payload) ||
+        ![PPAdminRouteTrimmedString(payload[@"targetApp"]) isEqualToString:kPPProNotificationV2AppID] ||
+        ![[payload[@"schemaVersion"] description] isEqualToString:@"2"]) return nil;
+    NSString *scope = PPAdminRouteTrimmedString(payload[@"scope"]);
+    NSString *notificationID = PPAdminRouteTrimmedString(payload[@"notificationId"]);
+    NSString *targetUID = PPAdminRouteTrimmedString(payload[@"targetUid"]);
+    if (![@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:scope] ||
+        !targetUID.length || targetUID.length > 128 ||
+        ![self pp_notificationPayload:payload isAddressedToUID:targetUID requiresRecipient:YES] ||
+        !notificationID.length || notificationID.length > 500 || [notificationID containsString:@"/"] ||
+        [notificationID isEqualToString:@"."] || [notificationID isEqualToString:@".."] ||
+        ([notificationID hasPrefix:@"__"] && [notificationID hasSuffix:@"__"])) return nil;
+    // No title, body, order data, route or claimed authorization.
+    return @{@"notificationId": notificationID, @"targetUid": targetUID, @"scope": scope};
+}
+
+- (void)pp_routeNotificationResponse:(UNNotificationResponse *)response inScene:(SceneDelegate *)scene
+{
+    // A delegate callback can arrive before the first UIWindowScene exists.
+    if (scene && self.pp_unclaimedOrderReference) {
+        NSDictionary *reference = self.pp_unclaimedOrderReference;
+        self.pp_unclaimedOrderReference = nil;
+        [scene deferOrderNotificationReference:reference];
+    }
+    if (!response || [response.actionIdentifier isEqualToString:UNNotificationDismissActionIdentifier]) return;
+    NSDictionary *payload = response.notification.request.content.userInfo;
+    if (![payload isKindOfClass:NSDictionary.class] ||
+        [PPProSessionCoordinator.shared canHandleAuthNotification:payload] ||
+        !PPProPayloadHasSupportedSchema(payload) || PPAdminPayloadTargetsOtherApp(payload)) return;
+
+    NSDictionary *reference = [AppDelegate pp_orderReferenceForPayload:payload];
+    if (reference) {
+        NSString *notificationID = reference[@"notificationId"];
+        // One iOS response can arrive through both entry points, even after a long restore.
+        if ([notificationID isEqualToString:self.pp_lastOrderResponseID] &&
+            [response.notification.date isEqualToDate:self.pp_lastOrderResponseDate]) return;
+        self.pp_lastOrderResponseID = notificationID;
+        self.pp_lastOrderResponseDate = response.notification.date;
+        NSString *uid = PPProSessionCoordinator.shared.activeUID;
+        if (!uid.length || !scene.window || scene.pp_waitingForLaunchSession) {
+            if (self.notificationV2LogoutBarrierActive || PPProSessionCoordinator.shared.isTransitionInProgress ||
+                (uid.length && ![uid isEqualToString:reference[@"targetUid"]])) return;
+            if (scene.window) [scene deferOrderNotificationReference:reference];
+            else self.pp_unclaimedOrderReference = reference;
+            return;
+        }
+    } else if ([[payload[@"schemaVersion"] description] isEqualToString:@"2"] &&
+               [@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:PPAdminRouteTrimmedString(payload[@"scope"])]) {
+        // A malformed targeted push must not fall back to broadcast handling.
         return;
     }
     if (!PPProPushIsForSignedInAccount(payload)) {
-        // A banner left by the previous login opens nothing for this account.
         NSString *identifier = PPAdminRouteTrimmedString(response.notification.request.identifier);
-        if (identifier.length > 0) {
+        if (identifier.length) {
             [[UNUserNotificationCenter currentNotificationCenter] removeDeliveredNotificationsWithIdentifiers:@[identifier]];
         }
-        if (completionHandler) completionHandler();
         return;
     }
-    if (![AppDelegate pp_isNotificationPayloadRoutable:payload]) {
-        if (completionHandler) completionHandler();
-        return;
+    if ([AppDelegate pp_isNotificationPayloadRoutable:payload]) {
+        [scene openNotificationsTabFromNotificationPayload:payload];
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        SceneDelegate *sceneDelegate = PPProActiveSceneDelegate();
-        if (sceneDelegate) {
-            [sceneDelegate openNotificationsTabFromNotificationPayload:payload];
-        } else {
-            DLog(@"[NotificationRoute] No active SceneDelegate available for notification response.");
-        }
-        if (completionHandler) {
-            completionHandler();
-        }
-    });
 }
 
 #pragma mark - Remote Notification (Data-Only Handling)
@@ -1662,6 +1713,16 @@ fetchCompletionHandler:(void (^)(UIBackgroundFetchResult))completionHandler {
         if (completionHandler) {
             completionHandler(UIBackgroundFetchResultNoData);
         }
+        return;
+    }
+    // Visible APNs deliveries can also trigger this background-fetch callback.
+    // Their sole presentation owner is willPresentNotification: (or iOS).
+    NSDictionary *aps = [userInfo[@"aps"] isKindOfClass:NSDictionary.class] ? userInfo[@"aps"] : nil;
+    if (aps[@"alert"] || aps[@"sound"]) {
+        if (PPProIsDriverTaskPayload(userInfo)) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:kPPDriverCockpitShouldRefreshNotification object:nil];
+        }
+        if (completionHandler) completionHandler(UIBackgroundFetchResultNoData);
         return;
     }
     NSString *type = [userInfo[@"type"] isKindOfClass:NSString.class] ? userInfo[@"type"] : @"";
@@ -1734,7 +1795,7 @@ fetchCompletionHandler:(void (^)(UIBackgroundFetchResult))completionHandler {
 
     if ((PPAdminIsCompanyDeliveryPayload(userInfo) || [effectiveType hasPrefix:@"delivery"] || [effectiveType hasPrefix:@"request"] || [effectiveType hasPrefix:@"drivers_delivery_requested"] || [effectiveType hasPrefix:@"customer_delivery_requested"] || [effectiveType isEqualToString:@"provider_new_fulfillment"] || [effectiveType hasPrefix:@"order"] || type.length > 0 || notificationType.length > 0) &&
         [PPProInAppNotificationPresenter notificationPreferencesAllowSoundForPayload:userInfo]) {
-        [[PPProInAppNotificationPresenter sharedPresenter] playNotificationSound];
+        [[PPProInAppNotificationPresenter sharedPresenter] playNotificationSoundForPayload:userInfo];
     }
     
     if (completionHandler) {

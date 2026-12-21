@@ -137,6 +137,9 @@ void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inP
 @property (nonatomic, copy, nullable) NSDictionary *pp_pendingCompanyDeliveryPayload;
 @property (nonatomic, copy, nullable) NSDictionary *pp_pendingNotificationRoutePayload;
 @property (nonatomic, strong, nullable) NSUUID *pp_pendingNotificationEpoch;
+@property (nonatomic, readwrite) BOOL pp_waitingForLaunchSession;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *pp_pendingOrderReference;
+@property (nonatomic, strong, nullable) NSUUID *pp_orderLookupID;
 @property (nonatomic, strong, nullable) NSUUID *pp_pendingCompanyDeliveryEpoch;
 @property (nonatomic, strong, nullable) NSUUID *pp_companyResolutionID;
 @property (nonatomic, copy, nullable) NSString *pp_lastNotificationRouteSignature;
@@ -342,6 +345,12 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      }
      PPProApplyThemeToWindow(self.window);
 
+     // Register the inert tap before recovery. A synchronous restore and a
+     // delayed delegate callback use the same response identity.
+     self.pp_waitingForLaunchSession = YES;
+     AppDelegate *app = (AppDelegate *)UIApplication.sharedApplication.delegate;
+     [app pp_routeNotificationResponse:connectionOptions.notificationResponse inScene:self];
+
      __weak typeof(self) weakSelf = self;
      [[PPProSessionCoordinator shared] performColdStartRecoveryCheckWithCompletion:^(BOOL recoveryRequired,
                                                                                      BOOL cleared,
@@ -352,6 +361,8 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
                if (recoveryRequired && !cleared) {
+                    strongSelf.pp_waitingForLaunchSession = NO;
+                    strongSelf.pp_pendingOrderReference = nil;
                     strongSelf.pp_isColdRestoreInProgress = NO;
                     [strongSelf pp_hideTransitionPrivacyCurtain];
                     [strongSelf pp_applyAdminRoutingForAuthUser:nil animated:NO];
@@ -371,9 +382,12 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                               __strong typeof(weakSelf) innerSelf = weakSelf;
                               if (!innerSelf) return;
                               innerSelf.pp_isColdRestoreInProgress = NO;
+                              innerSelf.pp_waitingForLaunchSession = NO;
+                              if (!restored) innerSelf.pp_pendingOrderReference = nil;
                               [innerSelf pp_hideTransitionPrivacyCurtain];
                               if (restored) {
                                    [innerSelf pp_applyAdminRoutingForAuthUser:[PPProSessionCoordinator.shared currentUser] animated:YES];
+                                   [innerSelf pp_consumePendingNotificationRouteIfPossible];
                               } else {
                                    if (requiresReauth && uid.length > 0) {
                                         innerSelf.pp_pendingReauthUID = uid;
@@ -382,6 +396,10 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                               }
                          }];
                     }];
+               } else {
+                    strongSelf.pp_waitingForLaunchSession = NO;
+                    if (!PPProSessionCoordinator.shared.activeUID.length) strongSelf.pp_pendingOrderReference = nil;
+                    [strongSelf pp_consumePendingNotificationRouteIfPossible];
                }
           }];
      }];
@@ -444,12 +462,6 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                               selector:@selector(pp_handlePartnerLifecycleRouteNotification:)
                                                   name:PPPartnerLifecycleRouteNotification
                                                 object:nil];
-     NSDictionary *notificationPayload = connectionOptions.notificationResponse.notification.request.content.userInfo;
-     if ([notificationPayload isKindOfClass:NSDictionary.class] &&
-         [AppDelegate pp_isNotificationPayloadRoutable:notificationPayload]) {
-          self.pp_pendingNotificationRoutePayload = [notificationPayload copy];
-          self.pp_pendingNotificationEpoch = [self pp_captureNotificationEpoch];
-     }
      self.pp_requiresForegroundUnlock = NO;
      self.pp_didAutoPromptForCurrentLockCycle = NO;
      self.pp_requiresManualUnlockRetry = NO;
@@ -699,7 +711,8 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                  animated:(BOOL)animated {
      // A tapped notification decides the first screen; a driver task route
      // opens the cockpit itself.
-     BOOL hasPendingRoute = self.pp_pendingNotificationRoutePayload.count > 0 ||
+     BOOL hasPendingRoute = self.pp_pendingOrderReference != nil || self.pp_orderLookupID != nil ||
+                            self.pp_pendingNotificationRoutePayload.count > 0 ||
                             self.pp_pendingCompanyDeliveryPayload.count > 0;
      [self showDashboardWithDeliveryCompanyProfile:profile animated:animated];
      if (hasPendingRoute || hasProviderDashboard || !profile.prefersDriverCockpit ||
@@ -970,10 +983,77 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      [self setRoot:AppRootProviderStatus animated:YES];
 }
 
+- (void)deferOrderNotificationReference:(NSDictionary<NSString *, NSString *> *)reference {
+     if (!self.pp_waitingForLaunchSession && !PPProSessionCoordinator.shared.activeUID.length) return;
+     self.pp_pendingNotificationRoutePayload = nil;
+     self.pp_pendingNotificationEpoch = nil;
+     self.pp_pendingOrderReference = reference;
+     self.pp_orderLookupID = nil;
+     [self pp_consumePendingNotificationRouteIfPossible];
+}
+
+- (void)pp_resolvePendingOrderReference {
+     if (!self.pp_pendingOrderReference || self.pp_waitingForLaunchSession || self.pp_orderLookupID ||
+         self.currentRoot != AppRootDashboard || !self.window.rootViewController ||
+         self.pp_requiresForegroundUnlock || PPProSessionCoordinator.shared.isSuspendedOrLocked) return;
+     NSString *uid = PPProSessionCoordinator.shared.activeUID;
+     if (!uid.length) return;
+     NSDictionary<NSString *, NSString *> *reference = self.pp_pendingOrderReference;
+     if (![AppDelegate pp_notificationPayload:reference isAddressedToUID:uid requiresRecipient:YES]) {
+          self.pp_pendingOrderReference = nil;
+          return;
+     }
+     NSUUID *epoch = [self pp_captureNotificationEpoch];
+     if (!epoch || ![self pp_notificationEpochIsCurrent:epoch]) return;
+     NSUUID *lookupID = [NSUUID UUID];
+     self.pp_orderLookupID = lookupID;
+     __weak typeof(self) weakSelf = self;
+     [[NotificationManager shared] resolveOrderNotificationReference:reference completion:^(NotificationModel *model, NSError *error) {
+          __strong typeof(weakSelf) self = weakSelf;
+          if (!self || ![self.pp_orderLookupID isEqual:lookupID]) return;
+          self.pp_orderLookupID = nil;
+          self.pp_pendingOrderReference = nil;
+          if (![self pp_notificationEpochIsCurrent:epoch] || self.currentRoot != AppRootDashboard ||
+              ![PPProSessionCoordinator.shared.activeUID isEqualToString:uid]) return;
+          NSMutableDictionary *payload = [[NotificationManager routingPayloadForNotificationModel:model] mutableCopy];
+          // The server inbox lookup validated the scope and event. Some rows omit scope in meta.
+          payload[@"scope"] = reference[@"scope"];
+          PPProNotificationTargetKind kind = [NotificationManager targetKindForPayload:payload];
+          BOOL validTarget = kind == PPProNotificationTargetKindFulfillment ||
+               kind == PPProNotificationTargetKindDeliveryOrder || kind == PPProNotificationTargetKindCompanyDelivery ||
+               PPSceneDriverTaskRoute(payload) != nil;
+          if ([reference[@"scope"] isEqualToString:@"staff.orders"]) validTarget = kind == PPProNotificationTargetKindFulfillment;
+          if ([reference[@"scope"] isEqualToString:@"staff.delivery"]) validTarget = PPSceneDriverTaskRoute(payload) != nil;
+          if (model && validTarget && [AppDelegate pp_notificationPayload:payload isAddressedToUID:uid requiresRecipient:YES] &&
+              [AppDelegate pp_isNotificationPayloadRoutable:payload]) {
+               [self openNotificationsTabFromNotificationPayload:payload];
+               return;
+          }
+          if ([error.domain isEqualToString:FIRFirestoreErrorDomain] &&
+              (error.code == FIRFirestoreErrorCodeUnavailable || error.code == FIRFirestoreErrorCodeDeadlineExceeded)) {
+               [PPAlertHelper showConfirmationIn:self.window.rootViewController title:kLang(@"Notifications")
+                                        subtitle:kLang(@"ProFulfillment_OrderUnavailable") placeholder:nil
+                                   confirmButton:kLang(@"Retry") cancelButton:kLang(@"Cancel")
+                                    confirmBlock:^{
+                    __strong typeof(weakSelf) scene = weakSelf;
+                    if (scene.currentRoot == AppRootDashboard && [scene pp_notificationEpochIsCurrent:epoch] &&
+                        !scene.pp_pendingOrderReference && !scene.pp_pendingNotificationRoutePayload) {
+                         [scene deferOrderNotificationReference:reference];
+                    }
+               } cancelBlock:nil];
+          } else {
+               [PPAlertHelper showErrorIn:self.window.rootViewController title:kLang(@"Notifications")
+                                 subtitle:kLang(@"ProFulfillment_OrderUnavailable")];
+          }
+     }];
+}
+
 - (void)openNotificationsTabFromNotificationPayload:(NSDictionary *)payload
 {
      NSDictionary *safePayload = [payload isKindOfClass:NSDictionary.class] ? [payload copy] : nil;
      if (![AppDelegate pp_isNotificationPayloadRoutable:safePayload]) return;
+     self.pp_pendingOrderReference = nil;
+     self.pp_orderLookupID = nil;
      if ([NotificationManager targetKindForPayload:safePayload] == PPProNotificationTargetKindPartnerLifecycle) {
           [self pp_handlePartnerLifecyclePayload:safePayload];
           return;
@@ -1000,6 +1080,10 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
 - (void)pp_consumePendingNotificationRouteIfPossible
 {
      [self pp_discardStaleNotificationRoutes];
+     if (self.pp_pendingOrderReference) {
+          [self pp_resolvePendingOrderReference];
+          return;
+     }
      if (self.pp_pendingNotificationRoutePayload.count == 0) {
           return;
      }
@@ -1009,6 +1093,11 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           return;
      }
 
+     if (![AppDelegate pp_isNotificationPayloadRoutable:self.pp_pendingNotificationRoutePayload]) {
+          self.pp_pendingNotificationRoutePayload = nil;
+          self.pp_pendingNotificationEpoch = nil;
+          return;
+     }
      NSDictionary<NSString *, NSString *> *driverRoute = PPSceneDriverTaskRoute(self.pp_pendingNotificationRoutePayload);
      if (driverRoute) {
           // Opened before the notifications tab is selected so the driver goes
@@ -1342,6 +1431,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           PPProApplyThemeToWindow(self.window);
           [self.window makeKeyAndVisible];
           [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+          [self pp_consumePendingNotificationRouteIfPossible];
           if (animated && old) {
                [UIView transitionWithView:self.window
                                  duration:0.25
@@ -1692,6 +1782,9 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
 - (void)pp_handleSessionDidSuspend:(NSNotification *)note {
      [self pp_runOnMainThreadNowOrAsync:^{
           self.pp_currentRootOwnershipKey = nil;
+          self.pp_waitingForLaunchSession = NO;
+          self.pp_pendingOrderReference = nil;
+          self.pp_orderLookupID = nil;
           self.pp_pendingNotificationRoutePayload = nil;
           self.pp_pendingNotificationEpoch = nil;
           self.pp_pendingCompanyDeliveryPayload = nil;

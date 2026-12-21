@@ -647,6 +647,17 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
             if (completion) completion(NO, nil, error);
             return;
         }
+        // Populate the canonical staff grant before dashboard visibility and V2
+        // registration are evaluated. Staff status never grants provider access.
+        if (!isStagedPending && [root[@"accountType"] isEqual:@"staff"] && !PPProAccountIsBlocked(root)) {
+            NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+            [[PPStaffAuth shared] refreshCurrentStaff:^(__unused PPStaffDoc *staff, __unused NSError *staffError) {
+                BOOL current = generation == PPProSessionCoordinator.shared.sessionGeneration &&
+                    [PPProSessionCoordinator.shared.activeUID isEqualToString:safeUID];
+                if (completion) completion(current && PPUserDocAllowsProAccess(root), current ? root : nil, nil);
+            }];
+            return;
+        }
         if (completion) completion(PPUserDocAllowsProAccess(root), root, nil);
     });
 }

@@ -137,8 +137,11 @@ static NSString *PPProNoticeCategoryPreferenceKeyForPayload(NSDictionary<NSStrin
         effectiveType = eventKey.length > 0 ? eventKey : key;
     }
 
+    NSString *eventType = PPProNoticeTrimmedString(payload[@"eventType"] ?: dataDict[@"eventType"]).lowercaseString;
     if ([route isEqualToString:@"fleet_partner"] ||
         [route isEqualToString:@"driver_task"] ||
+        [eventType hasPrefix:@"staff.delivery."] || [eventType hasPrefix:@"provider.delivery."] ||
+        [eventType hasPrefix:@"company.delivery."] ||
         [effectiveType hasPrefix:@"company_delivery"] ||
         [effectiveType hasPrefix:@"delivery"] ||
         [effectiveType hasPrefix:@"request"] ||
@@ -149,6 +152,8 @@ static NSString *PPProNoticeCategoryPreferenceKeyForPayload(NSDictionary<NSStrin
     }
 
     if ([route isEqualToString:@"fulfillment_order"] ||
+        [eventType hasPrefix:@"staff.order."] || [eventType hasPrefix:@"provider.order."] ||
+        [eventType hasPrefix:@"provider.fulfillment."] ||
         [effectiveType hasPrefix:@"order"] ||
         [effectiveType isEqualToString:@"provider_order_cancelled"] ||
         [effectiveType isEqualToString:@"provider.order.cancelled"] ||
@@ -863,6 +868,12 @@ static NSString *PPProNoticeCategoryPreferenceKeyForPayload(NSDictionary<NSStrin
 
 - (void)playNotificationSound
 {
+    [self playNotificationSoundForPayload:nil];
+}
+
+- (void)playNotificationSoundForPayload:(NSDictionary<NSString *, id> *)payload
+{
+    NSUInteger session = PPProSessionCoordinator.shared.sessionGeneration;
     if ([PPProSessionCoordinator.shared isSuspendedOrLocked] ||
         [PPProSessionCoordinator.shared requiresTransitionRecovery] ||
         [PPProSessionCoordinator.shared activeUID].length == 0) {
@@ -874,25 +885,30 @@ static NSString *PPProNoticeCategoryPreferenceKeyForPayload(NSDictionary<NSStrin
             [PPProSessionCoordinator.shared activeUID].length == 0) {
             return;
         }
-        if (!PPProNoticeBoolPreference(kPPProNotifMasterPreferenceKey, YES) ||
-            !PPProNoticeBoolPreference(kPPProNotifSoundPreferenceKey, YES)) {
+        if (session != PPProSessionCoordinator.shared.sessionGeneration ||
+            ![PPProInAppNotificationPresenter notificationPreferencesAllowSoundForPayload:payload]) {
             return;
         }
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-            [self pp_playSoundWithCategory:AVAudioSessionCategoryAmbient];
+            [self pp_playSoundWithCategory:AVAudioSessionCategoryAmbient payload:payload session:session];
         } else {
-            [self pp_playSoundWithCategory:AVAudioSessionCategoryPlayback];
+            [self pp_playSoundWithCategory:AVAudioSessionCategoryPlayback payload:payload session:session];
         }
     });
 }
 
 - (void)pp_playSoundWithCategory:(AVAudioSessionCategory)category
+                         payload:(NSDictionary<NSString *, id> *)payload
+                         session:(NSUInteger)session
 {
     NSUInteger generation = ++self.soundRequestGeneration;
     [[UNUserNotificationCenter currentNotificationCenter] getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings * _Nonnull settings) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self.soundRequestGeneration ||
-                settings.soundSetting == UNNotificationSettingDisabled) {
+                session != PPProSessionCoordinator.shared.sessionGeneration ||
+                settings.authorizationStatus != UNAuthorizationStatusAuthorized ||
+                settings.soundSetting != UNNotificationSettingEnabled ||
+                ![PPProInAppNotificationPresenter notificationPreferencesAllowSoundForPayload:payload]) {
                 return;
             }
 
@@ -1042,7 +1058,8 @@ static NSString *PPProNoticeCategoryPreferenceKeyForPayload(NSDictionary<NSStrin
         if ([PPProSessionCoordinator.shared isSuspendedOrLocked] ||
             [PPProSessionCoordinator.shared requiresTransitionRecovery] ||
             currentActiveUID.length == 0 ||
-            ![currentActiveUID isEqualToString:activeUID]) {
+            ![currentActiveUID isEqualToString:activeUID] ||
+            ![PPProInAppNotificationPresenter notificationPreferencesAllowPayload:payload]) {
             return;
         }
 

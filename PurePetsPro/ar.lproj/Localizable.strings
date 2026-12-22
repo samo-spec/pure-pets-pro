@@ -4529,6 +4529,36 @@
 "DriverCockpit_Status_return_required" = "الإرجاع مطلوب";
 "DriverCockpit_Status_returning" = "جارٍ الإرجاع إلى المرسل";
 "DriverCockpit_DispatchContactMissing" = "لم تُضف شركتك رقم هاتف للمنسق. ارجع وتواصل مع شركتك قبل المتابعة.";
+"DriverCockpit_Lane_Active" = "النشطة";
+"DriverCockpit_Lane_Completed" = "المكتملة";
+"DriverCockpit_Lane_Available" = "المتاحة";
+"DriverCockpit_Lane_Count_Format" = "%@ (%ld)";
+"DriverCockpit_Details" = "التفاصيل";
+"DriverCockpit_Details_Title" = "تفاصيل التوصيل";
+"DriverCockpit_ReturnToList" = "العودة إلى القائمة";
+"DriverCockpit_NextStop" = "المحطة التالية";
+"DriverCockpit_ClosedTrip" = "رحلة مغلقة";
+"DriverCockpit_AvailableOffer" = "عرض متاح";
+"DriverCockpit_CallStore" = "اتصال بالمتجر";
+"DriverCockpit_NoCash" = "مدفوع إلكترونياً";
+"DriverCockpit_CashRequired" = "تحصيل نقدي";
+"DriverCockpit_Status_ReadyToClose" = "جاهز للإغلاق";
+"DriverCockpit_Status_CashStep" = "تحصيل النقد";
+"DriverCockpit_Status_Available" = "متاح";
+"DriverCockpit_Review_Pickup" = "مراجعة وتأكيد الاستلام";
+"DriverCockpit_Review_Handover" = "مراجعة وتأكيد التسليم";
+"DriverCockpit_Review_Cash" = "مراجعة وتأكيد النقد";
+"DriverCockpit_Review_Close" = "مراجعة وإنهاء التوصيل";
+"DriverCockpit_Cash_Acknowledge" = "أؤكد أنني استلمت المبلغ النقدي كاملاً";
+"DriverCockpit_Copied" = "تم النسخ";
+"DriverCockpit_Empty_Active_Title" = "لا توجد توصيلات نشطة";
+"DriverCockpit_Empty_Active_Body" = "ستظهر التوصيلات المسندة إليك هنا فور إرسالها من المنسق.";
+"DriverCockpit_Empty_Completed_Title" = "لا توجد توصيلات مكتملة بعد";
+"DriverCockpit_Empty_Completed_Body" = "ستظهر رحلاتك المكتملة مؤخراً هنا.";
+"DriverCockpit_Empty_Available_Title" = "لا توجد عروض متاحة";
+"DriverCockpit_Empty_Available_Body" = "ستظهر عروض التوصيل المفتوحة هنا عندما تكون جاهزة للقبول.";
+"DriverCockpit_Unavailable_Title" = "لم يعد التوصيل متاحاً";
+"DriverCockpit_Unavailable_Body" = "تم إكمال هذا التوصيل أو إغلاقه أو إعادة إسناده. عد إلى القائمة لعرض أحدث المهام.";
 
 /* غرفة عمليات التوصيل — ملف المهمة (تفاصيل الطلب وإجراءاته) */
 "Deliv_Dossier_Details" = "التفاصيل";

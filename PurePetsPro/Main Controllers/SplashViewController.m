@@ -1009,7 +1009,7 @@ static const NSInteger PPSplashPhaseCount   = 3;
     self.brandLabel.text     = appName;
     self.subtitleLabel.text  = kLang(@"splash_product_promise");
     self.loadingTitleLabel.text = kLang(@"splash_loading_title");
-    self.footerLabel.text    = [NSString localizedStringWithFormat:kLang(@"splash_footer_format"), (long)currentYear];
+    self.footerLabel.text    = [NSString stringWithFormat:kLang(@"splash_footer_format"), (long)currentYear];
     self.currentLoadingDetail = kLang(@"splash_loading_boot");
 }
 

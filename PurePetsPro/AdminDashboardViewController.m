@@ -5100,7 +5100,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                                                 subtitle:kLang(@"Market_EmptySubtitle")
                                                               symbolName:@"bag.fill"
                                                                 routeTag:@"marketItems"
-                                                             actionCount:fulfillmentCount
+                                                             actionCount:0
                                                                 readOnly:NO]];
     }
     if (canManagePharmacy) {
@@ -5118,7 +5118,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                                                 subtitle:kLang(@"ProviderTypeServiceSubtitle")
                                                               symbolName:@"scissors"
                                                                 routeTag:@"manageServices"
-                                                             actionCount:fulfillmentCount
+                                                             actionCount:0
                                                                 readOnly:NO]];
     }
     if (canManageVets) {
@@ -5183,9 +5183,12 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
 
     if (fulfillmentCount > 0) {
         NSMutableArray<NSString *> *scope = [NSMutableArray array];
-        if (canManageFulfillment) [scope addObject:@"fulfillment"];
-        if (canManageMarketplace) [scope addObject:@"marketplace"];
-        if (canManageServices) [scope addObject:@"services"];
+        if (canManageFulfillment) {
+            [scope addObject:@"fulfillment"];
+        } else {
+            if (canManageMarketplace) [scope addObject:@"marketplace"];
+            if (canManageServices) [scope addObject:@"services"];
+        }
         PPProCommandSignalDescriptor *signal = [self pp_commandSignalWithIdentifier:@"fulfillment"
                                                                capabilityIdentifiers:scope.copy
                                                                               title:kLang(@"Fulfillment_Title")
@@ -5431,7 +5434,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     // Official root UITabBar badge sync
     NSInteger combinedBadge = self.inboxUnreadCount + (hasProviderWorkspace ? self.supportChatsUnreadThreadsCount : 0);
     NSInteger updatesBadge = operationalActionCount > 0 ? operationalActionCount : signals.count;
-    NSInteger workspacesBadge = lensCount;
+    NSInteger workspacesBadge = 0;
 
     PPProRootTabBarController *tabBar = [self pp_findRootTabBarController];
     if (tabBar) {

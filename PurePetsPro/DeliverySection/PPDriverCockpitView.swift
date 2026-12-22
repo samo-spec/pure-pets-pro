@@ -2,18 +2,26 @@
 //  PPDriverCockpitView.swift
 //  PurePetsPro
 //
-//  "Next-Step Instrument" driver cockpit (NextGen v7 selected direction):
-//  one owned delivery, a four-step rail and one attested action in a pinned
-//  dock. Success is shown only after the backend confirms the command.
+//  Two-surface delivery driver cockpit (Docket List <-> Stop-First Details +
+//  Compact Confirmation Sheet) matching Pure Pets Pro Android's exact
+//  accept-to-complete workflow and stage-tinted UI pattern, powered by the
+//  shared PPProSlideActionButton.
 //
 
 import SwiftUI
 import UIKit
 
-// MARK: - Labels
+// MARK: - Labels & Semantic Tints
 
 func ppActionTitle(_ code: String) -> String {
     ppDriverText("DriverCockpit_Action_\(code)")
+}
+
+func ppDriverActionButtonTitle(_ action: PPDriverTaskAction) -> String {
+    if let key = PPDriverTask.reviewButtonTitleKey(for: action.code) {
+        return ppDriverText(key)
+    }
+    return ppActionTitle(action.code)
 }
 
 func ppActionConsequence(_ action: PPDriverTaskAction, task: PPDriverTask) -> String {
@@ -32,10 +40,66 @@ func ppStatusText(_ status: String) -> String {
     return ppDriverText(known.contains(status) ? "DriverCockpit_Status_\(status)" : "DriverCockpit_Status_unknown")
 }
 
+func ppDriverStatusDisplay(_ task: PPDriverTask) -> String {
+    if let key = task.driverStatusKey {
+        return ppDriverText(key)
+    }
+    return ppStatusText(task.status)
+}
+
 func ppOrderTitle(_ task: PPDriverTask) -> String {
     task.orderNumber.isEmpty
         ? ppDriverText("DriverCockpit_Delivery_Generic")
         : ppDriverFormat("DriverCockpit_Order_Format", ppDriverIsolated("#\(task.orderNumber)"))
+}
+
+func ppDriverStageTint(actionCode: String, colorScheme: ColorScheme) -> Color {
+    let isDark = colorScheme == .dark
+    switch actionCode {
+    case "CLAIM":
+        return isDark
+            ? Color(red: 0xF1 / 255.0, green: 0x7A / 255.0, blue: 0x9B / 255.0)
+            : AdminSurface.primary
+    case "PICK_UP":
+        return isDark
+            ? Color(red: 0x6D / 255.0, green: 0xD1 / 255.0, blue: 0xCB / 255.0)
+            : Color(red: 0x09 / 255.0, green: 0x6B / 255.0, blue: 0x70 / 255.0)
+    case "START_TRANSIT":
+        return isDark
+            ? Color(red: 0x85 / 255.0, green: 0xB6 / 255.0, blue: 0xFF / 255.0)
+            : Color(red: 0x24 / 255.0, green: 0x5F / 255.0, blue: 0xC2 / 255.0)
+    case "DELIVER":
+        return isDark
+            ? Color(red: 0xF3 / 255.0, green: 0x9A / 255.0, blue: 0x79 / 255.0)
+            : Color(red: 0xAD / 255.0, green: 0x4D / 255.0, blue: 0x31 / 255.0)
+    case "CONFIRM_PAYMENT":
+        return isDark
+            ? Color(red: 0xD9 / 255.0, green: 0xC8 / 255.0, blue: 0x6B / 255.0)
+            : Color(red: 0x78 / 255.0, green: 0x63 / 255.0, blue: 0x0C / 255.0)
+    case "COMPLETE":
+        return isDark
+            ? Color(red: 0x7D / 255.0, green: 0xD9 / 255.0, blue: 0x92 / 255.0)
+            : Color(red: 0x22 / 255.0, green: 0x73 / 255.0, blue: 0x43 / 255.0)
+    case "HANDOVER_WAIT":
+        return isDark
+            ? Color(red: 0x9B / 255.0, green: 0xAF / 255.0, blue: 0xC8 / 255.0)
+            : Color(red: 0x55 / 255.0, green: 0x66 / 255.0, blue: 0x7C / 255.0)
+    default:
+        return AdminSurface.primary
+    }
+}
+
+func ppDriverTaskTint(_ task: PPDriverTask, colorScheme: ColorScheme) -> Color {
+    if task.tripClosed {
+        return AdminSurface.secondaryText
+    }
+    if task.awaitsStoreHandover {
+        return ppDriverStageTint(actionCode: "HANDOVER_WAIT", colorScheme: colorScheme)
+    }
+    if let code = task.primaryAction?.code {
+        return ppDriverStageTint(actionCode: code, colorScheme: colorScheme)
+    }
+    return AdminSurface.primary
 }
 
 private func ppReasonText(_ reason: String) -> String {
@@ -83,6 +147,7 @@ private func ppMapsURL(_ address: PPDriverAddress) -> URL? {
 
 struct PPDriverPrimaryButtonStyle: ButtonStyle {
     var enabled: Bool = true
+    var tint: Color = AdminSurface.primary
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -93,7 +158,7 @@ struct PPDriverPrimaryButtonStyle: ButtonStyle {
             .padding(.horizontal, AdminSpacing.base)
             .background(
                 RoundedRectangle(cornerRadius: AdminRadius.button, style: .continuous)
-                    .fill(enabled ? AdminSurface.primary : AdminSurface.control)
+                    .fill(enabled ? tint : AdminSurface.control)
             )
             .opacity(configuration.isPressed ? 0.86 : 1)
             .contentShape(RoundedRectangle(cornerRadius: AdminRadius.button, style: .continuous))
@@ -101,15 +166,17 @@ struct PPDriverPrimaryButtonStyle: ButtonStyle {
 }
 
 private struct PPDriverSecondaryButtonStyle: ButtonStyle {
+    var tint: Color = AdminSurface.primary
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(AdminType.calloutBold)
-            .foregroundStyle(AdminSurface.primary)
+            .foregroundStyle(tint)
             .frame(maxWidth: .infinity, minHeight: AdminTouchTarget.comfortable)
             .padding(.horizontal, AdminSpacing.md)
             .background(
                 RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .fill(AdminSurface.primary.opacity(configuration.isPressed ? 0.16 : 0.09))
+                    .fill(tint.opacity(configuration.isPressed ? 0.16 : 0.09))
             )
             .contentShape(RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
     }
@@ -243,24 +310,54 @@ struct PPDriverCockpitView: View {
     @ObservedObject var store: PPDriverCockpitStore
     let onClose: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selectedLane: PPDriverLane = .active
+    @State private var selectedTaskKey: String?
     @State private var confirmation: PPDriverConfirmation?
     @State private var showsContextChooser = false
-    @State private var showsHistory = false
     @State private var activeRouteTask: PPDriverTask?
 
     private var layoutDirection: LayoutDirection { Language.isRTL() ? .rightToLeft : .leftToRight }
 
+    private var selectedTask: PPDriverTask? {
+        guard let key = selectedTaskKey else { return nil }
+        return store.activeTasks.first(where: { $0.id == key })
+            ?? store.offers.first(where: { $0.id == key })
+            ?? store.history.first(where: { $0.id == key })
+    }
+
+    private var detailTargetTask: PPDriverTask? {
+        selectedTaskKey != nil ? selectedTask : store.focusedTask
+    }
+
+    private var isShowingDetails: Bool {
+        store.phase == .ready && selectedTaskKey != nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if isShowingDetails {
+                detailsHeader
+            } else {
+                header
+            }
             Rectangle().fill(AdminSurface.hairline).frame(height: 0.5)
             content
         }
         .background(AdminSurface.background.ignoresSafeArea())
         .environment(\.layoutDirection, layoutDirection)
         .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
+        .onChange(of: store.canSelfAcceptOrders) { _, allowed in
+            if !allowed && selectedLane == .available {
+                selectedLane = .active
+            }
+        }
+        .onChange(of: store.selectedContext?.id) { _, _ in
+            selectedTaskKey = nil
+            selectedLane = .active
+        }
         .sheet(item: $confirmation) { request in
             PPDriverConfirmSheet(task: request.task, action: request.action) { inputs in
                 store.perform(request.action, on: request.task, inputs: inputs, contextID: request.contextID)
@@ -279,7 +376,7 @@ struct PPDriverCockpitView: View {
         }
     }
 
-    // MARK: Header
+    // MARK: Headers
 
     private var header: some View {
         HStack(spacing: AdminSpacing.sm) {
@@ -317,25 +414,67 @@ struct PPDriverCockpitView: View {
                 .accessibilityLabel(ppDriverText("DriverCockpit_SwitchWorkspace"))
             }
 
-            Button { store.refresh() } label: {
-                Group {
-                    if store.isRefreshing {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 17, weight: .semibold))
-                    }
-                }
-                .frame(width: AdminTouchTarget.minimum, height: AdminTouchTarget.minimum)
-                .contentShape(Rectangle())
-            }
-            .disabled(store.isRefreshing || store.phase != .ready)
-            .accessibilityLabel(ppDriverText("DriverCockpit_Refresh"))
+            refreshButton
         }
         .foregroundStyle(AdminSurface.primary)
         .padding(.horizontal, AdminSpacing.sm)
         .padding(.vertical, AdminSpacing.xs)
         .background(AdminSurface.surface)
+    }
+
+    private var detailsHeader: some View {
+        HStack(spacing: AdminSpacing.sm) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    selectedTaskKey = nil
+                }
+            } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: AdminTouchTarget.minimum, height: AdminTouchTarget.minimum)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(AdminSurface.primaryText)
+            .accessibilityLabel(ppDriverText("DriverCockpit_ReturnToList"))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ppDriverText("DriverCockpit_Details_Title"))
+                    .font(AdminType.headline)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                if let task = selectedTask {
+                    Text(task.shortOrderCode)
+                        .font(AdminType.caption1Bold)
+                        .monospacedDigit()
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            refreshButton
+        }
+        .foregroundStyle(AdminSurface.primary)
+        .padding(.horizontal, AdminSpacing.sm)
+        .padding(.vertical, AdminSpacing.xs)
+        .background(AdminSurface.surface)
+    }
+
+    private var refreshButton: some View {
+        Button { store.refresh() } label: {
+            Group {
+                if store.isRefreshing {
+                    ProgressView()
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+            }
+            .frame(width: AdminTouchTarget.minimum, height: AdminTouchTarget.minimum)
+            .contentShape(Rectangle())
+        }
+        .disabled(store.isRefreshing || store.phase != .ready)
+        .accessibilityLabel(ppDriverText("DriverCockpit_Refresh"))
     }
 
     // MARK: Content
@@ -375,14 +514,18 @@ struct PPDriverCockpitView: View {
                 case .choosingContext:
                     contextChoices
                 case .ready:
-                    readyContent
+                    if isShowingDetails {
+                        detailsContent
+                    } else {
+                        docketContent
+                    }
                 }
             }
             .padding(.horizontal, AdminSpacing.screenMargin)
             .padding(.vertical, AdminSpacing.base)
         }
         .safeAreaInset(edge: .bottom) {
-            if store.phase == .ready && hasDockContent {
+            if isShowingDetails && hasDockContent {
                 dock
                     .transition(.asymmetric(
                         insertion: .move(edge: .bottom).combined(with: .opacity),
@@ -390,58 +533,337 @@ struct PPDriverCockpitView: View {
                     ))
             }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.84), value: hasDockContent)
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: isShowingDetails)
     }
 
+    // MARK: Surface 1 — Docket List
+
     @ViewBuilder
-    private var readyContent: some View {
+    private var docketContent: some View {
         if let notice = store.notice {
             noticeBanner(notice)
         }
         syncLine
-        if let task = store.focusedTask {
-            PPDriverMissionCard(task: task) { routeTask in
-                activeRouteTask = routeTask
-            }
-                .id("\(task.id)|\(task.status)|\(task.revision)")
-                .transition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: task.status)
-        } else {
-            idleCard
+        if store.uncertainCommand != nil {
+            uncertainRecoveryCard
         }
-        if !store.otherActiveTasks.isEmpty {
-            sectionTitle(ppDriverText("DriverCockpit_Section_AlsoAssigned"))
-            ForEach(store.otherActiveTasks) { task in
-                taskRow(task, subtitle: ppStatusText(task.status))
-            }
-        }
-        if !store.visibleOffers.isEmpty {
-            sectionTitle(ppDriverText("DriverCockpit_Section_Offers"))
-            ForEach(store.visibleOffers) { task in
-                taskRow(task, subtitle: !task.dropoff.secondary.isEmpty
-                        ? ppDriverFormat("DriverCockpit_Offer_Area_Format", task.dropoff.secondary)
-                        : (!task.dropoff.primary.isEmpty ? task.dropoff.primary : ppDriverText("DriverCockpit_Offer_Review")))
-            }
-        }
-        if store.canLoadMoreActive {
-            Button { store.loadMoreActive() } label: {
-                HStack {
-                    if store.isLoadingMoreActive { ProgressView() }
-                    Text(ppDriverText("DriverCockpit_LoadMoreAssigned"))
+        PPDriverAvailabilityControl(store: store)
+        laneSelector
+
+        switch selectedLane {
+        case .active:
+            if store.activeTasks.isEmpty {
+                idleCard
+            } else {
+                ForEach(store.activeTasks) { task in
+                    taskTicketCard(task)
+                }
+                if store.canLoadMoreActive {
+                    Button { store.loadMoreActive() } label: {
+                        HStack {
+                            if store.isLoadingMoreActive { ProgressView() }
+                            Text(ppDriverText("DriverCockpit_LoadMoreAssigned"))
+                        }
+                    }
+                    .buttonStyle(PPDriverSecondaryButtonStyle())
+                    .disabled(store.isLoadingMoreActive || store.isRefreshing || !store.canSwitchContext)
                 }
             }
-            .buttonStyle(PPDriverSecondaryButtonStyle())
-            .disabled(store.isLoadingMoreActive || store.isRefreshing || !store.canSwitchContext)
+        case .completed:
+            if !store.historyLoaded {
+                loadingCard
+            } else if store.history.isEmpty {
+                messageCard(symbol: "checkmark.seal",
+                            title: ppDriverText("DriverCockpit_Empty_Completed_Title"),
+                            body: ppDriverText("DriverCockpit_Empty_Completed_Body"),
+                            action: nil)
+            } else {
+                ForEach(store.history) { task in
+                    taskTicketCard(task)
+                }
+            }
+        case .available:
+            if store.offers.isEmpty {
+                messageCard(symbol: "tray",
+                            title: ppDriverText("DriverCockpit_Empty_Available_Title"),
+                            body: ppDriverText("DriverCockpit_Empty_Available_Body"),
+                            action: nil)
+            } else {
+                ForEach(store.offers) { task in
+                    taskTicketCard(task)
+                }
+            }
         }
-        historySection
-        presenceCard
     }
 
-    // MARK: Presence
-
-    private var presenceCard: some View {
-        PPDriverAvailabilityControl(store: store)
+    private var visibleLanes: [PPDriverLane] {
+        store.canSelfAcceptOrders ? [.active, .completed, .available] : [.active, .completed]
     }
+
+    private func laneCount(for lane: PPDriverLane) -> Int {
+        switch lane {
+        case .active: return store.activeTasks.count
+        case .completed: return store.history.count
+        case .available: return store.offers.count
+        }
+    }
+
+    private var laneSelector: some View {
+        HStack(spacing: AdminSpacing.xs) {
+            ForEach(visibleLanes) { lane in
+                let isSelected = selectedLane == lane
+                let count = laneCount(for: lane)
+                let labelText = (lane == .completed && !store.historyLoaded)
+                    ? ppDriverText(lane.titleKey)
+                    : ppDriverFormat("DriverCockpit_Lane_Count_Format", ppDriverText(lane.titleKey), count)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    selectedLane = lane
+                    if lane == .completed && !store.historyLoaded {
+                        store.loadHistory()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(labelText)
+                            .font(isSelected ? AdminType.footnoteBold : AdminType.footnote)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if lane == .available && !store.offers.isEmpty {
+                            Circle()
+                                .fill(isSelected ? Color.white : AdminSurface.primary)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .foregroundStyle(isSelected ? Color.white : AdminSurface.primaryText)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .padding(.horizontal, AdminSpacing.sm)
+                    .background(
+                        RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                            .fill(isSelected ? AdminSurface.primary : AdminSurface.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                            .stroke(isSelected ? Color.clear : AdminSurface.hairline, lineWidth: 0.6)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+    }
+
+    private var uncertainRecoveryCard: some View {
+        VStack(alignment: .leading, spacing: AdminSpacing.sm) {
+            Label(ppDriverText("DriverCockpit_Notice_Unconfirmed"), systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .font(AdminType.subheadlineBold)
+                .foregroundStyle(AdminSurface.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { store.retryUncertainCommand() } label: {
+                Text(ppDriverText("DriverCockpit_RetrySafely"))
+            }
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isSubmitting && !store.isVerifying))
+            .disabled(store.isSubmitting || store.isVerifying)
+            Button(ppDriverText("DriverCockpit_CheckLatest")) { store.checkUncertainCommandStatus() }
+                .buttonStyle(PPDriverSecondaryButtonStyle())
+                .disabled(store.isSubmitting || store.isVerifying || store.isRefreshing)
+        }
+        .padding(AdminSpacing.base)
+        .background(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card))
+        .overlay(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).stroke(AdminSurface.amber.opacity(0.45), lineWidth: 1))
+    }
+
+    private func taskTicketCard(_ task: PPDriverTask) -> some View {
+        let stageTint = ppDriverTaskTint(task, colorScheme: colorScheme)
+        return VStack(alignment: .leading, spacing: AdminSpacing.md) {
+            // Top bar: Order code + Status badge
+            HStack(alignment: .center, spacing: AdminSpacing.sm) {
+                Text(task.shortOrderCode)
+                    .font(AdminType.caption1Bold)
+                    .monospacedDigit()
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(AdminSurface.backgroundSecondary))
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(stageTint)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(ppDriverStatusDisplay(task))
+                        .font(AdminType.caption1Bold)
+                        .foregroundStyle(stageTint)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(stageTint.opacity(0.12)))
+            }
+
+            // Stop anchor block
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.activeStopHeadline)
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(task.ticketMetaLine)
+                    .font(AdminType.footnote)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 4-step static connected journey rail
+            PPDriverCellJourney(phases: task.visiblePhases, accentTint: stageTint)
+
+            // Details trigger
+            Button {
+                openTaskDetails(task)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(ppDriverText("DriverCockpit_Details"))
+                        .font(AdminType.calloutBold)
+                    Spacer()
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 12, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(AdminSurface.primary)
+                .padding(.horizontal, AdminSpacing.md)
+                .frame(minHeight: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                        .fill(AdminSurface.primary.opacity(0.08))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(ppDriverText("DriverCockpit_Row_Hint"))
+
+            // Inline next-step control (slide for CLAIM/START_TRANSIT, tap->confirm for PICK_UP/DELIVER/CONFIRM_PAYMENT/COMPLETE)
+            if !task.tripClosed {
+                inlineNextControl(for: task)
+            }
+        }
+        .padding(AdminSpacing.base)
+        .background(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card))
+        .overlay(
+            RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
+                .stroke(AdminSurface.hairline, lineWidth: 0.6)
+        )
+    }
+
+    @ViewBuilder
+    private func inlineNextControl(for task: PPDriverTask) -> some View {
+        if store.isSubmitting || store.isVerifying {
+            Button {} label: {
+                HStack(spacing: AdminSpacing.sm) {
+                    ProgressView().tint(.white)
+                    Text(ppDriverText("DriverCockpit_Notice_Waiting"))
+                }
+            }
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: false))
+            .disabled(true)
+        } else if task.awaitsStoreHandover {
+            let slateTint = ppDriverStageTint(actionCode: "HANDOVER_WAIT", colorScheme: colorScheme)
+            Button { store.refresh() } label: {
+                HStack(spacing: AdminSpacing.sm) {
+                    if store.isRefreshing {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Text(ppDriverText(store.isRefreshing
+                                      ? "DriverCockpit_Handover_Checking"
+                                      : "DriverCockpit_Handover_Check"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isRefreshing, tint: slateTint))
+            .disabled(store.isRefreshing)
+        } else if let action = task.primaryAction {
+            if let blockKey = ppDriverActionBlockKey(action, task: task, canSelfAcceptOrders: store.canSelfAcceptOrders) {
+                Label(ppDriverText(blockKey), systemImage: "info.circle")
+                    .font(AdminType.footnote)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AdminSpacing.sm)
+                    .background(RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous).fill(AdminSurface.backgroundSecondary))
+            } else if PPDriverTask.usesSlideForAction(action.code) {
+                let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
+                PPProSlideActionButton(
+                    actionID: "\(task.id)-\(action.code)-\(task.revision)",
+                    title: ppActionTitle(action.code),
+                    tint: stageTint,
+                    isBusy: store.isSubmitting || store.isVerifying,
+                    isEnabled: store.canPerformCurrentAction(action, on: task),
+                    onSlideComplete: {
+                        guard store.canPerformCurrentAction(action, on: task) else { return false }
+                        store.focus(on: task)
+                        store.perform(action, on: task)
+                        return true
+                    }
+                )
+            } else {
+                let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
+                let canPerform = store.canPerformCurrentAction(action, on: task)
+                Button {
+                    store.focus(on: task)
+                    confirmation = PPDriverConfirmation(task: task, action: action, contextID: store.selectedContext?.id)
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(ppDriverActionButtonTitle(action))
+                        Text(ppActionConsequence(action, task: task))
+                            .font(AdminType.caption1)
+                            .opacity(0.9)
+                            .lineLimit(2)
+                    }
+                    .padding(.vertical, AdminSpacing.xs)
+                }
+                .buttonStyle(PPDriverPrimaryButtonStyle(enabled: canPerform, tint: stageTint))
+                .disabled(!canPerform)
+                .accessibilityLabel(ppDriverActionButtonTitle(action))
+                .accessibilityHint(ppActionConsequence(action, task: task))
+            }
+        }
+    }
+
+    private func openTaskDetails(_ task: PPDriverTask) {
+        store.focus(on: task)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            selectedTaskKey = task.id
+        }
+    }
+
+    // MARK: Surface 2 — Stop-First Delivery Details
+
+    @ViewBuilder
+    private var detailsContent: some View {
+        if let notice = store.notice {
+            noticeBanner(notice)
+        }
+        syncLine
+        if let task = selectedTask {
+            PPDriverMissionCard(task: task, dispatchPhone: store.dispatchPhone) { routeTask in
+                activeRouteTask = routeTask
+            }
+            .id("\(task.id)|\(task.status)|\(task.revision)")
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: task.status)
+        } else {
+            messageCard(symbol: "checkmark.circle",
+                        title: ppDriverText("DriverCockpit_Unavailable_Title"),
+                        body: ppDriverText("DriverCockpit_Unavailable_Body"),
+                        action: (ppDriverText("DriverCockpit_ReturnToList"), { selectedTaskKey = nil }))
+        }
+    }
+
+    // MARK: Sync & States
 
     private var syncLine: some View {
         let text: String
@@ -455,8 +877,6 @@ struct PPDriverCockpitView: View {
             .foregroundStyle(store.isStale ? AdminSurface.amber : AdminSurface.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    // MARK: States
 
     private var loadingCard: some View {
         HStack(spacing: AdminSpacing.md) {
@@ -473,8 +893,8 @@ struct PPDriverCockpitView: View {
         let availability = store.availability
         let paused = availability?.assignmentsPaused ?? false
         let online = availability?.online ?? false
-        let titleKey = paused ? "DriverCockpit_Idle_Paused_Title" : (online ? "DriverCockpit_Idle_Ready_Title" : "DriverCockpit_Idle_Offline_Title")
-        let bodyKey = paused ? "DriverCockpit_Idle_Paused_Body" : (online ? "DriverCockpit_Idle_Ready_Body" : "DriverCockpit_Idle_Offline_Body")
+        let titleKey = paused ? "DriverCockpit_Idle_Paused_Title" : (online ? "DriverCockpit_Empty_Active_Title" : "DriverCockpit_Idle_Offline_Title")
+        let bodyKey = paused ? "DriverCockpit_Idle_Paused_Body" : (online ? "DriverCockpit_Empty_Active_Body" : "DriverCockpit_Idle_Offline_Body")
         return VStack(alignment: .leading, spacing: AdminSpacing.sm) {
             Image(systemName: paused ? "pause.circle" : (online ? "checkmark.seal" : "moon.zzz"))
                 .font(.system(size: 30, weight: .semibold))
@@ -554,86 +974,6 @@ struct PPDriverCockpitView: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: Lists
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(AdminType.footnoteBold)
-            .foregroundStyle(AdminSurface.secondaryText)
-            .padding(.top, AdminSpacing.sm)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private func taskRow(_ task: PPDriverTask, subtitle: String) -> some View {
-        Button { store.focus(on: task) } label: {
-            HStack(spacing: AdminSpacing.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ppOrderTitle(task))
-                        .font(AdminType.headline)
-                        .foregroundStyle(AdminSurface.primaryText)
-                    Text(subtitle)
-                        .font(AdminType.footnote)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .accessibilityHidden(true)
-            }
-            .padding(AdminSpacing.base)
-            .frame(minHeight: AdminTouchTarget.comfortable)
-            .background(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card))
-            .contentShape(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(ppDriverText("DriverCockpit_Row_Hint"))
-    }
-
-    @ViewBuilder
-    private var historySection: some View {
-        Button {
-            showsHistory.toggle()
-            if showsHistory && !store.historyLoaded { store.loadHistory() }
-        } label: {
-            HStack {
-                Text(ppDriverText("DriverCockpit_Section_History"))
-                    .font(AdminType.footnoteBold)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                Spacer()
-                Image(systemName: showsHistory ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: AdminTouchTarget.minimum)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(ppDriverText(showsHistory ? "DriverCockpit_Expanded" : "DriverCockpit_Collapsed"))
-        if showsHistory {
-            if !store.historyLoaded {
-                ProgressView().frame(maxWidth: .infinity)
-            } else if store.history.isEmpty {
-                Text(ppDriverText("DriverCockpit_History_Empty"))
-                    .font(AdminType.footnote)
-                    .foregroundStyle(AdminSurface.secondaryText)
-            } else {
-                ForEach(store.history) { task in
-                    HStack {
-                        Text(ppOrderTitle(task)).font(AdminType.subheadline).foregroundStyle(AdminSurface.primaryText)
-                        Spacer()
-                        Text(ppStatusText(task.status)).font(AdminType.caption1Bold).foregroundStyle(AdminSurface.secondaryText)
-                    }
-                    .padding(.vertical, AdminSpacing.xs)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-
     // MARK: Contexts
 
     private var contextChoices: some View {
@@ -711,20 +1051,10 @@ struct PPDriverCockpitView: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
     }
 
-    // MARK: Dock
-
-    private var hasDockSecondaryContent: Bool {
-        guard let task = store.focusedTask else { return false }
-        let target = task.stage <= .toPickup ? task.pickup : task.dropoff
-        let mapsURL = task.stage == .unknown ? nil : ppMapsURL(target)
-        let customerURL = task.mine && task.stage >= .collected && task.stage != .unknown ? ppPhoneURL(task.customerPhone) : nil
-        let dispatchURL = store.dispatchPhone.flatMap(ppPhoneURL)
-        return mapsURL != nil || customerURL != nil || dispatchURL != nil
-    }
+    // MARK: Dock (Surface 2 Pinned Bottom Bar)
 
     private var hasDockContent: Bool {
-        if dockState != .none { return true }
-        return hasDockSecondaryContent
+        dockState != .none
     }
 
     private enum DockState: Equatable {
@@ -735,18 +1065,20 @@ struct PPDriverCockpitView: View {
         case blocked(PPDriverTask, String)
         case informational(PPDriverTask, String)
         case awaitingStoreHandover
+        case closedTrip
         case goOnline
     }
 
     private var dockState: DockState {
         if store.isSubmitting || store.isVerifying { return .waiting }
         if store.uncertainCommand != nil { return .uncertain }
-        guard let task = store.focusedTask else {
+        guard let task = detailTargetTask else {
             if let availability = store.availability, !availability.online, !availability.assignmentsPaused {
                 return .goOnline
             }
             return .none
         }
+        if task.tripClosed { return .closedTrip }
         if task.awaitsStoreHandover { return .awaitingStoreHandover }
         guard let action = task.primaryAction else {
             let key: String
@@ -766,7 +1098,6 @@ struct PPDriverCockpitView: View {
     private var dock: some View {
         VStack(spacing: AdminSpacing.sm) {
             dockPrimary
-            dockSecondary
         }
         .padding(.horizontal, AdminSpacing.screenMargin)
         .padding(.top, AdminSpacing.md)
@@ -801,25 +1132,40 @@ struct PPDriverCockpitView: View {
             Button(ppDriverText("DriverCockpit_CheckLatest")) { store.checkUncertainCommandStatus() }
                 .buttonStyle(PPDriverSecondaryButtonStyle())
         case .action(let task, let action):
-            Button {
-                if ["CLAIM", "DELIVER", "CONFIRM_PAYMENT", "COMPLETE"].contains(action.code) {
+            let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
+            if PPDriverTask.usesSlideForAction(action.code) {
+                PPProSlideActionButton(
+                    actionID: "\(task.id)-\(action.code)-\(task.revision)",
+                    title: ppActionTitle(action.code),
+                    tint: stageTint,
+                    isBusy: store.isSubmitting || store.isVerifying,
+                    isEnabled: store.canPerformCurrentAction(action, on: task),
+                    onSlideComplete: {
+                        guard store.canPerformCurrentAction(action, on: task) else { return false }
+                        store.perform(action, on: task)
+                        return true
+                    }
+                )
+            } else {
+                let canPerform = store.canPerformCurrentAction(action, on: task)
+                Button {
                     confirmation = PPDriverConfirmation(task: task, action: action, contextID: store.selectedContext?.id)
-                } else {
-                    store.perform(action, on: task)
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(ppDriverActionButtonTitle(action))
+                        Text(ppActionConsequence(action, task: task))
+                            .font(AdminType.caption1)
+                            .opacity(0.88)
+                    }
+                    .padding(.vertical, AdminSpacing.xs)
                 }
-            } label: {
-                VStack(spacing: 2) {
-                    Text(ppActionTitle(action.code))
-                    Text(ppActionConsequence(action, task: task))
-                        .font(AdminType.caption1)
-                        .opacity(0.88)
-                }
-                .padding(.vertical, AdminSpacing.xs)
+                .buttonStyle(PPDriverPrimaryButtonStyle(enabled: canPerform, tint: stageTint))
+                .disabled(!canPerform)
+                .accessibilityLabel(ppDriverActionButtonTitle(action))
+                .accessibilityHint(ppActionConsequence(action, task: task))
             }
-            .buttonStyle(PPDriverPrimaryButtonStyle())
-            .accessibilityLabel(ppActionTitle(action.code))
-            .accessibilityHint(ppActionConsequence(action, task: task))
         case .awaitingStoreHandover:
+            let slateTint = ppDriverStageTint(actionCode: "HANDOVER_WAIT", colorScheme: colorScheme)
             Button { store.refresh() } label: {
                 VStack(spacing: 4) {
                     HStack(spacing: AdminSpacing.sm) {
@@ -840,7 +1186,7 @@ struct PPDriverCockpitView: View {
                 }
                 .padding(.vertical, AdminSpacing.xs)
             }
-            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isRefreshing))
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isRefreshing, tint: slateTint))
             .disabled(store.isRefreshing)
             .accessibilityLabel(ppDriverText("DriverCockpit_Handover_Check"))
             .accessibilityValue(ppDriverText(store.isRefreshing
@@ -863,6 +1209,11 @@ struct PPDriverCockpitView: View {
                 Button(ppDriverText("DriverCockpit_Back"), action: onClose)
                     .buttonStyle(PPDriverSecondaryButtonStyle())
             }
+        case .closedTrip:
+            Button(ppDriverText("DriverCockpit_ReturnToList")) {
+                selectedTaskKey = nil
+            }
+            .buttonStyle(PPDriverSecondaryButtonStyle())
         case .goOnline:
             Button { store.setOnline(true) } label: {
                 Text(ppDriverText("DriverCockpit_Presence_GoOnline"))
@@ -870,43 +1221,65 @@ struct PPDriverCockpitView: View {
             .buttonStyle(PPDriverPrimaryButtonStyle())
         }
     }
+}
 
-    @ViewBuilder
-    private var dockSecondary: some View {
-        if let task = store.focusedTask {
-            let target = task.stage <= .toPickup ? task.pickup : task.dropoff
-            let mapsURL = task.stage == .unknown ? nil : ppMapsURL(target)
-            let customerURL = task.mine && task.stage >= .collected && task.stage != .unknown ? ppPhoneURL(task.customerPhone) : nil
-            let dispatchURL = store.dispatchPhone.flatMap(ppPhoneURL)
-            if mapsURL != nil || customerURL != nil || dispatchURL != nil {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(spacing: AdminSpacing.sm))
-                    : AnyLayout(HStackLayout(spacing: AdminSpacing.sm))
-                layout {
-                    if let mapsURL {
-                        Button {
-                            activeRouteTask = task
-                        } label: {
-                            Label(ppDriverText("DriverCockpit_Navigate"), systemImage: "location.fill")
+// MARK: - 4-Step Connected Journey Rail (Static for Ticket Cards)
+
+private struct PPDriverCellJourney: View {
+    let phases: [PPDriverCellPhase]
+    let accentTint: Color
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 4) {
+            ForEach(phases) { phase in
+                let isDone = phase.state == .done
+                let isActive = phase.state == .active
+                let nodeColor: Color = isDone ? AdminSurface.emerald : (isActive ? accentTint : AdminSurface.secondaryText.opacity(0.45))
+
+                VStack(spacing: 5) {
+                    HStack(spacing: 0) {
+                        if phase.id > 0 {
+                            Rectangle()
+                                .fill(isDone || isActive ? AdminSurface.emerald.opacity(0.65) : AdminSurface.hairline)
+                                .frame(height: 2)
+                        } else {
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(PPDriverSecondaryButtonStyle())
-                        .accessibilityHint(ppDriverText(task.stage <= .toPickup ? "DriverCockpit_Pickup" : "DriverCockpit_Dropoff"))
-                    }
-                    if let customerURL {
-                        Button { UIApplication.shared.open(customerURL) } label: {
-                            Label(ppDriverText("DriverCockpit_CallCustomer"), systemImage: "phone.fill")
+
+                        ZStack {
+                            Circle()
+                                .fill(isDone ? AdminSurface.emerald : (isActive ? accentTint : AdminSurface.backgroundSecondary))
+                                .frame(width: 24, height: 24)
+                            if !isDone && !isActive {
+                                Circle()
+                                    .stroke(AdminSurface.hairline, lineWidth: 1)
+                                    .frame(width: 24, height: 24)
+                            }
+                            Image(systemName: isDone ? "checkmark" : phase.symbol)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(isDone || isActive ? Color.white : AdminSurface.secondaryText)
                         }
-                        .buttonStyle(PPDriverSecondaryButtonStyle())
-                    }
-                    if let dispatchURL {
-                        Button { UIApplication.shared.open(dispatchURL) } label: {
-                            Label(ppDriverText("DriverCockpit_CallDispatch"), systemImage: "headset")
+
+                        if phase.id < phases.count - 1 {
+                            Rectangle()
+                                .fill(isDone ? AdminSurface.emerald.opacity(0.65) : AdminSurface.hairline)
+                                .frame(height: 2)
+                        } else {
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(PPDriverSecondaryButtonStyle())
                     }
+
+                    Text(ppDriverText(phase.titleKey))
+                        .font(isActive ? AdminType.caption2Bold : AdminType.caption2)
+                        .foregroundStyle(isActive ? nodeColor : (isDone ? AdminSurface.primaryText : AdminSurface.secondaryText))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
+        .accessibilityElement(children: .ignore)
     }
 }
 
@@ -983,7 +1356,6 @@ private struct PPDriverDeliveryItemsPill: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header / Collapsed Tactile Pill Trigger
             Button {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                     isExpanded.toggle()
@@ -1034,7 +1406,6 @@ private struct PPDriverDeliveryItemsPill: View {
             .accessibilityLabel(ppDriverFormat("DriverCockpit_Items_Pill_Format", countText, priceText))
             .accessibilityHint(isExpanded ? ppDriverText("DriverCockpit_Items_Collapse_Hint") : ppDriverText("DriverCockpit_Items_Expand_Hint"))
 
-            // Expanded Product Manifest Details
             if isExpanded {
                 VStack(spacing: AdminSpacing.sm) {
                     Divider()
@@ -1043,10 +1414,8 @@ private struct PPDriverDeliveryItemsPill: View {
 
                     ForEach(effectiveItems) { item in
                         HStack(alignment: .center, spacing: AdminSpacing.sm) {
-                            // Product Image Thumbnail
                             itemImage(url: item.imageURL)
 
-                            // Title, Variant, Quantity
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.name)
                                     .font(AdminType.footnoteBold)
@@ -1073,7 +1442,6 @@ private struct PPDriverDeliveryItemsPill: View {
 
                             Spacer(minLength: 4)
 
-                            // Price
                             let itemTotal = item.price * Double(item.quantity)
                             let effectiveItemPrice = itemTotal > 0 ? itemTotal : (effectiveTotal / Double(max(1, effectiveItems.count)))
                             Text(ppDriverMoney(effectiveItemPrice, currency: effectiveCurrency))
@@ -1083,13 +1451,11 @@ private struct PPDriverDeliveryItemsPill: View {
                         .padding(.horizontal, AdminSpacing.sm)
                     }
 
-                    // Total Summary Breakdown
                     Divider()
                         .overlay(AdminSurface.hairline)
                         .padding(.horizontal, AdminSpacing.sm)
 
                     VStack(spacing: AdminSpacing.xs) {
-                        // 1. Items Total Row
                         HStack {
                             Text(ppDriverText("DriverCockpit_Items_Total_Label"))
                                 .font(AdminType.caption1)
@@ -1100,7 +1466,6 @@ private struct PPDriverDeliveryItemsPill: View {
                                 .foregroundStyle(AdminSurface.primaryText)
                         }
 
-                        // 2. Delivery Fee Row (Below Items Total)
                         HStack {
                             Text(ppDriverText("DeliveryWorkspace_Fee"))
                                 .font(AdminType.caption1)
@@ -1117,7 +1482,6 @@ private struct PPDriverDeliveryItemsPill: View {
                             }
                         }
 
-                        // 3. Order Total Row (if breakdown is distinct)
                         if effectiveDeliveryFee > 0 || (effectiveItemsTotal > 0 && effectiveTotal > effectiveItemsTotal) {
                             Divider()
                                 .overlay(AdminSurface.hairline.opacity(0.5))
@@ -1189,29 +1553,103 @@ private struct PPDriverDeliveryItemsPill: View {
     }
 }
 
-// MARK: - Mission card
+// MARK: - Stop-First Mission Card (Surface 2)
 
 private struct PPDriverMissionCard: View {
     let task: PPDriverTask
+    var dispatchPhone: String? = nil
     var onOpenRoute: ((PPDriverTask) -> Void)? = nil
 
-    private var emphasizesPickup: Bool { task.stage <= .toPickup }
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var emphasizesPickup: Bool { !task.isDropoffActive }
+
+    private var eyebrowKey: String {
+        if task.tripClosed { return "DriverCockpit_ClosedTrip" }
+        if !task.mine { return "DriverCockpit_AvailableOffer" }
+        return "DriverCockpit_NextStop"
+    }
+
+    private var activeStopPhoneURL: URL? {
+        if task.isDropoffActive {
+            return ppPhoneURL(task.customerPhone)
+        }
+        return ppPhoneURL(task.pickup.phone)
+    }
+
+    private var showsQuickRouteAndCall: Bool {
+        !task.tripClosed && task.primaryAction?.code != "COMPLETE"
+    }
 
     var body: some View {
+        let stageTint = ppDriverTaskTint(task, colorScheme: colorScheme)
+        let activeAddress = task.isDropoffActive ? task.dropoff : task.pickup
+        let hasMapRoute = task.stage != .unknown && ppMapsURL(activeAddress) != nil
+        let dispatchURL = dispatchPhone.flatMap(ppPhoneURL)
+
         VStack(alignment: .leading, spacing: AdminSpacing.base) {
+            // Stop-first hero header
             HStack(alignment: .firstTextBaseline, spacing: AdminSpacing.sm) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(ppOrderTitle(task))
+                    Text(ppDriverText(eyebrowKey))
+                        .font(AdminType.caption1Bold)
+                        .foregroundStyle(stageTint)
+                    Text(task.activeStopHeadline)
                         .font(AdminType.title3)
                         .foregroundStyle(AdminSurface.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    Text(ppStatusText(task.status))
-                        .font(AdminType.subheadlineBold)
-                        .foregroundStyle(task.mine ? AdminSurface.primary : AdminSurface.amber)
+                    Text(task.activeStopAddressLine)
+                        .font(AdminType.footnote)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let cash = task.cash, cash.required {
-                    cashBadge(cash)
+
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(ppDriverStatusDisplay(task))
+                        .font(AdminType.caption1Bold)
+                        .foregroundStyle(stageTint)
+                        .padding(.horizontal, AdminSpacing.sm)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(stageTint.opacity(0.12)))
+                    if let cash = task.cash, cash.required {
+                        cashBadge(cash)
+                    }
+                }
+            }
+
+            if let action = task.primaryAction, !task.tripClosed {
+                Text(ppActionConsequence(action, task: task))
+                    .font(AdminType.subheadline)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Side-by-side Directions & Call active stop
+            if showsQuickRouteAndCall && (hasMapRoute || activeStopPhoneURL != nil) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: AdminSpacing.sm))
+                    : AnyLayout(HStackLayout(spacing: AdminSpacing.sm))
+                layout {
+                    if hasMapRoute {
+                        Button {
+                            onOpenRoute?(task)
+                        } label: {
+                            Label(ppDriverText("DriverCockpit_Navigate"), systemImage: "location.fill")
+                        }
+                        .buttonStyle(PPDriverSecondaryButtonStyle(tint: stageTint))
+                    }
+                    if let callURL = activeStopPhoneURL {
+                        Button {
+                            UIApplication.shared.open(callURL)
+                        } label: {
+                            Label(ppDriverText(task.isDropoffActive ? "DriverCockpit_CallCustomer" : "DriverCockpit_CallStore"),
+                                  systemImage: "phone.fill")
+                        }
+                        .buttonStyle(PPDriverSecondaryButtonStyle(tint: stageTint))
+                    }
                 }
             }
 
@@ -1237,13 +1675,14 @@ private struct PPDriverMissionCard: View {
                 .accessibilityElement(children: .combine)
             }
 
-            // Delivery Items Summary Pill (NextGen V10 living architecture)
+            // Collapsible delivery items manifest
             PPDriverDeliveryItemsPill(task: task)
 
+            // Full itinerary (Pickup & Dropoff)
             addressBlock(title: ppDriverText("DriverCockpit_Pickup"), symbol: "shippingbox",
-                         address: task.pickup, emphasized: emphasizesPickup)
+                         address: task.pickup, emphasized: emphasizesPickup, accent: stageTint)
             addressBlock(title: ppDriverText("DriverCockpit_Dropoff"), symbol: "house",
-                         address: task.dropoff, emphasized: !emphasizesPickup)
+                         address: task.dropoff, emphasized: !emphasizesPickup, accent: stageTint)
 
             if task.mine && !task.customerName.isEmpty {
                 Label(ppDriverIsolated(task.customerName), systemImage: "person.fill")
@@ -1254,6 +1693,15 @@ private struct PPDriverMissionCard: View {
 
             if task.mine && !task.proof.isEmpty && task.authority != .fulfillmentV1 {
                 proofRow
+            }
+
+            if let dispatchURL {
+                Button {
+                    UIApplication.shared.open(dispatchURL)
+                } label: {
+                    Label(ppDriverText("DriverCockpit_CallDispatch"), systemImage: "headset")
+                }
+                .buttonStyle(PPDriverSecondaryButtonStyle())
             }
         }
         .padding(AdminSpacing.cardPadding)
@@ -1280,7 +1728,7 @@ private struct PPDriverMissionCard: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func addressBlock(title: String, symbol: String, address: PPDriverAddress, emphasized: Bool) -> some View {
+    private func addressBlock(title: String, symbol: String, address: PPDriverAddress, emphasized: Bool, accent: Color) -> some View {
         let primaryText: String = {
             if !address.primary.isEmpty { return address.primary }
             if !address.secondary.isEmpty { return address.secondary }
@@ -1299,11 +1747,11 @@ private struct PPDriverMissionCard: View {
                 HStack {
                     Label(title, systemImage: symbol)
                         .font(AdminType.footnoteBold)
-                        .foregroundStyle(emphasized ? AdminSurface.primary : AdminSurface.secondaryText)
+                        .foregroundStyle(emphasized ? accent : AdminSurface.secondaryText)
                     Spacer()
                     Image(systemName: "map.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(emphasized ? AdminSurface.primary : AdminSurface.secondaryText.opacity(0.6))
+                        .foregroundStyle(emphasized ? accent : AdminSurface.secondaryText.opacity(0.6))
                 }
                 Text(primaryText)
                     .font(emphasized ? AdminType.bodyBold : AdminType.body)
@@ -1319,7 +1767,7 @@ private struct PPDriverMissionCard: View {
             .padding(AdminSpacing.md)
             .background(
                 RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .fill(emphasized ? AdminSurface.primary.opacity(0.07) : AdminSurface.backgroundSecondary)
+                    .fill(emphasized ? accent.opacity(0.08) : AdminSurface.backgroundSecondary)
             )
         }
         .buttonStyle(.plain)
@@ -1405,7 +1853,7 @@ private struct PPDriverStepRail: View {
     }
 }
 
-// MARK: - Confirmation
+// MARK: - Confirmation Sheet (Android-Parity Compact Mission Confirmation)
 
 struct PPDriverConfirmation: Identifiable {
     let id = UUID()
@@ -1420,9 +1868,12 @@ struct PPDriverConfirmSheet: View {
     let onConfirm: (PPDriverCommandInputs) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var receiverName = ""
     @State private var otp = ""
+    @State private var cashAcknowledged = false
+    @State private var copiedOrderCode = false
     @State private var isSubmitting = false
 
     private var needsName: Bool {
@@ -1440,48 +1891,28 @@ struct PPDriverConfirmSheet: View {
         return collectsCash ? ppDriverMoney(amount, currency: cash.currency) : nil
     }
 
+    private var needsCashAck: Bool { cashText != nil }
+
     private var trimmedName: String { receiverName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var normalizedOTP: String { ppDriverASCIIDigits(otp) }
-    private var canConfirm: Bool { (!needsName || !trimmedName.isEmpty) && (!needsOTP || normalizedOTP.count >= 4) }
 
-    private var actionIcon: String {
-        switch action.code {
-        case "CLAIM": return "sparkles"
-        case "PICK_UP": return "shippingbox.and.arrow.backward.fill"
-        case "START_TRANSIT": return "car.fill"
-        case "DELIVER": return "house.and.flag.fill"
-        case "CONFIRM_PAYMENT": return "banknote.fill"
-        case "COMPLETE": return "flag.checkered"
-        default: return "checkmark.circle.fill"
-        }
+    private var canConfirm: Bool {
+        (!needsName || !trimmedName.isEmpty) &&
+        (!needsOTP || normalizedOTP.count >= 4) &&
+        (!needsCashAck || cashAcknowledged)
     }
 
-    private var actionColor: Color {
-        switch action.code {
-        case "CLAIM": return AdminSurface.primary
-        case "PICK_UP": return AdminSurface.amber
-        case "START_TRANSIT": return Color.blue
-        case "DELIVER": return AdminSurface.emerald
-        case "CONFIRM_PAYMENT": return AdminSurface.amber
-        case "COMPLETE": return AdminSurface.emerald
-        default: return AdminSurface.primary
-        }
+    private var stageTint: Color {
+        ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
     }
 
-    private var actionStageSubtitle: String {
-        switch action.code {
-        case "CLAIM": return ppDriverText("DriverCockpit_Section_Offers")
-        case "PICK_UP": return ppDriverText("DriverCockpit_Step_Collect")
-        case "START_TRANSIT": return ppDriverText("DriverCockpit_Step_Transit")
-        case "DELIVER": return ppDriverText("DriverCockpit_Step_Deliver")
-        case "CONFIRM_PAYMENT": return ppDriverText("DriverCockpit_Cash_Collect_Title")
-        case "COMPLETE": return ppDriverText("DriverCockpit_Step_Close")
-        default: return ppActionTitle(action.code)
-        }
-    }
-
-    private var hasRouteInfo: Bool {
-        !task.pickup.primary.isEmpty || !task.dropoff.primary.isEmpty
+    private var stopContextLabel: String {
+        let isPickup = action.code == "PICK_UP"
+        let title = ppDriverText(isPickup ? "DriverCockpit_Pickup" : "DriverCockpit_Dropoff")
+        let stop = isPickup ? task.pickup : task.dropoff
+        let detail = !stop.primary.isEmpty ? ppDriverIsolated(stop.primary)
+            : (!stop.secondary.isEmpty ? ppDriverIsolated(stop.secondary) : ppDriverText("DriverCockpit_Address_Pending"))
+        return "\(title) · \(detail)"
     }
 
     var body: some View {
@@ -1489,73 +1920,98 @@ struct PPDriverConfirmSheet: View {
             sheetTopBar
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    heroOrderPanel
+                VStack(alignment: .leading, spacing: AdminSpacing.base) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(ppActionTitle(action.code))
+                            .font(AdminType.title2)
+                            .foregroundStyle(AdminSurface.primaryText)
+                            .multilineTextAlignment(.leading)
 
-                    if hasRouteInfo {
-                        flightPathCard
+                        Text(stopContextLabel)
+                            .font(AdminType.footnote)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let cashText {
                         cashVaultPlate(cashText)
                     }
 
+                    Text(ppActionConsequence(action, task: task))
+                        .font(AdminType.callout)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AdminSpacing.md)
+                        .background(
+                            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                                .fill(AdminSurface.cardElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                                .stroke(AdminSurface.hairline, lineWidth: 0.7)
+                        )
+
+                    PPDriverDeliveryItemsPill(task: task)
+
                     if needsName || needsOTP {
                         verificationSection
                     }
                 }
                 .padding(.horizontal, AdminSpacing.screenMargin)
-                .padding(.top, 10)
-                .padding(.bottom, 24)
+                .padding(.top, AdminSpacing.sm)
+                .padding(.bottom, AdminSpacing.lg)
             }
 
             dockCommitmentBar
         }
         .background(AdminSurface.background.ignoresSafeArea())
+        .interactiveDismissDisabled(isSubmitting)
         .presentationDetents([.fraction(0.72), .large])
         .presentationDragIndicator(.visible)
     }
 
-    // MARK: - Subviews
-
     private var sheetTopBar: some View {
-        HStack {
-            HStack(spacing: 5) {
-                Image(systemName: actionIcon)
-                    .font(.system(size: 11, weight: .bold))
-                Text(actionStageSubtitle)
-                    .font(AdminType.caption2Bold)
+        HStack(spacing: AdminSpacing.sm) {
+            Button {
+                UIPasteboard.general.string = task.orderNumber.isEmpty ? task.taskID : task.orderNumber
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copiedOrderCode = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    copiedOrderCode = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: copiedOrderCode ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .bold))
+                    Text(copiedOrderCode ? ppDriverText("DriverCockpit_Copied") : task.shortOrderCode)
+                        .font(AdminType.caption1Bold)
+                        .monospacedDigit()
+                }
+                .foregroundStyle(stageTint)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(stageTint.opacity(0.12)))
             }
-            .foregroundStyle(actionColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Capsule()
-                    .fill(actionColor.opacity(0.12))
-            )
-            .overlay(
-                Capsule()
-                    .stroke(actionColor.opacity(0.25), lineWidth: 0.6)
-            )
+            .buttonStyle(.plain)
+            .disabled(isSubmitting)
 
             Spacer()
 
-            Button(action: {
+            Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 dismiss()
-            }) {
+            } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(AdminSurface.secondaryText)
                     .frame(width: 32, height: 32)
-                    .background(
-                        Circle().fill(AdminSurface.control)
-                    )
-                    .overlay(
-                        Circle().stroke(AdminSurface.hairline, lineWidth: 0.8)
-                    )
+                    .background(Circle().fill(AdminSurface.control))
+                    .overlay(Circle().stroke(AdminSurface.hairline, lineWidth: 0.8))
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(.plain)
+            .disabled(isSubmitting)
             .accessibilityLabel(ppDriverText("DriverCockpit_Cancel"))
         }
         .padding(.horizontal, AdminSpacing.screenMargin)
@@ -1563,178 +2019,22 @@ struct PPDriverConfirmSheet: View {
         .padding(.bottom, 8)
     }
 
-    private var heroOrderPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "barcode.viewfinder")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AdminSurface.primary)
-
-                Text(ppOrderTitle(task))
-                    .font(AdminType.caption1Bold)
-                    .monospacedDigit()
-                    .foregroundStyle(AdminSurface.primary)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                Capsule().fill(AdminSurface.primary.opacity(0.08))
-            )
-
-            Text(ppActionTitle(action.code))
-                .font(AdminType.title2)
-                .foregroundStyle(AdminSurface.primaryText)
-                .multilineTextAlignment(.leading)
-
-            HStack(alignment: .top, spacing: 9) {
-                Circle()
-                    .fill(actionColor)
-                    .frame(width: 6, height: 6)
-                    .offset(y: 6)
-
-                Text(ppActionConsequence(action, task: task))
-                    .font(AdminType.callout)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .fill(AdminSurface.cardElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .stroke(AdminSurface.hairline, lineWidth: 0.8)
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var flightPathCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(ppDriverText("DriverCockpit_Navigate"))
-                .font(AdminType.footnoteBold)
-                .foregroundStyle(AdminSurface.secondaryText)
-
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AdminSurface.primary.opacity(0.12))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "shippingbox.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AdminSurface.primary)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ppDriverText("DriverCockpit_Pickup"))
-                            .font(AdminType.caption2Bold)
-                            .foregroundStyle(AdminSurface.primary)
-
-                        Text(!task.pickup.primary.isEmpty ? task.pickup.primary : (!task.pickup.secondary.isEmpty ? task.pickup.secondary : ppDriverText("DriverCockpit_Address_Pending")))
-                            .font(AdminType.calloutBold)
-                            .foregroundStyle(AdminSurface.primaryText)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-
-                        if !task.pickup.secondary.isEmpty {
-                            Text(task.pickup.secondary)
-                                .font(AdminType.caption)
-                                .foregroundStyle(AdminSurface.secondaryText)
-                                .lineLimit(1)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                HStack(spacing: 0) {
-                    VStack(spacing: 3) {
-                        Circle().fill(AdminSurface.hairline).frame(width: 2.5, height: 2.5)
-                        Circle().fill(AdminSurface.hairline).frame(width: 2.5, height: 2.5)
-                        Circle().fill(AdminSurface.hairline).frame(width: 2.5, height: 2.5)
-                    }
-                    .frame(width: 36, alignment: .center)
-
-                    Spacer()
-                }
-                .padding(.vertical, 2)
-
-                HStack(alignment: .top, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AdminSurface.emerald.opacity(0.14))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(AdminSurface.emerald)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ppDriverText("DriverCockpit_Dropoff"))
-                            .font(AdminType.caption2Bold)
-                            .foregroundStyle(AdminSurface.emerald)
-
-                        Text(!task.dropoff.primary.isEmpty ? task.dropoff.primary : (!task.dropoff.secondary.isEmpty ? task.dropoff.secondary : ppDriverText("DriverCockpit_Address_Pending")))
-                            .font(AdminType.calloutBold)
-                            .foregroundStyle(AdminSurface.primaryText)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-
-                        if !task.dropoff.secondary.isEmpty {
-                            Text(task.dropoff.secondary)
-                                .font(AdminType.caption)
-                                .foregroundStyle(AdminSurface.secondaryText)
-                                .lineLimit(1)
-                                .multilineTextAlignment(.leading)
-                        }
-
-                        if !task.customerName.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "person.circle.fill")
-                                    .font(.system(size: 11, weight: .medium))
-                                Text(task.customerName)
-                                    .font(AdminType.caption2Bold)
-                            }
-                            .foregroundStyle(AdminSurface.secondaryText)
-                            .padding(.top, 2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
-                    .fill(AdminSurface.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
-                    .stroke(AdminSurface.hairline, lineWidth: 0.8)
-            )
-        }
-    }
-
     private func cashVaultPlate(_ cashAmountString: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AdminSpacing.md) {
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill(AdminSurface.amber.opacity(0.18))
+                        .fill(stageTint.opacity(0.16))
                         .frame(width: 44, height: 44)
                     Image(systemName: "banknote.fill")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(AdminSurface.amber)
+                        .foregroundStyle(stageTint)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(ppDriverText("DriverCockpit_Cash_Collect_Title"))
                         .font(AdminType.footnoteBold)
-                        .foregroundStyle(AdminSurface.amber)
-
+                        .foregroundStyle(stageTint)
                     Text(cashAmountString)
                         .font(AdminType.title)
                         .monospacedDigit()
@@ -1742,16 +2042,46 @@ struct PPDriverConfirmSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                cashAcknowledged.toggle()
+            } label: {
+                HStack(spacing: AdminSpacing.sm) {
+                    Image(systemName: cashAcknowledged ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(cashAcknowledged ? stageTint : AdminSurface.secondaryText)
+                    Text(ppDriverText("DriverCockpit_Cash_Acknowledge"))
+                        .font(AdminType.subheadlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(AdminSpacing.md)
+                .frame(minHeight: AdminTouchTarget.comfortable)
+                .background(
+                    RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                        .fill(AdminSurface.card)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                        .stroke(cashAcknowledged ? stageTint : AdminSurface.hairline, lineWidth: cashAcknowledged ? 1.2 : 0.8)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSubmitting)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
-                .fill(AdminSurface.amber.opacity(0.09))
+                .fill(stageTint.opacity(0.09))
         )
         .overlay(
             RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
-                .stroke(AdminSurface.amber.opacity(0.35), lineWidth: 1.0)
+                .stroke(stageTint.opacity(0.35), lineWidth: 1.0)
         )
     }
 
@@ -1767,9 +2097,7 @@ struct PPDriverConfirmSheet: View {
                         Label(ppDriverText("DriverCockpit_ReceiverName"), systemImage: "person.fill")
                             .font(AdminType.footnoteBold)
                             .foregroundStyle(AdminSurface.secondaryText)
-
                         Spacer()
-
                         if !trimmedName.isEmpty {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 13, weight: .bold))
@@ -1782,9 +2110,10 @@ struct PPDriverConfirmSheet: View {
                             .font(AdminType.body)
                             .textContentType(.name)
                             .submitLabel(.done)
+                            .disabled(isSubmitting)
 
-                        if !receiverName.isEmpty {
-                            Button(action: { receiverName = "" }) {
+                        if !receiverName.isEmpty && !isSubmitting {
+                            Button { receiverName = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.system(size: 14))
                                     .foregroundStyle(AdminSurface.secondaryText)
@@ -1805,23 +2134,17 @@ struct PPDriverConfirmSheet: View {
             }
 
             if needsOTP {
-                let otpCountDisplay = String(
-                    format: "%ld/4",
-                    normalizedOTP.count
-                )
+                let otpCountDisplay = String(format: "%ld/4", normalizedOTP.count)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Label(ppDriverText("DriverCockpit_OTP"), systemImage: "lock.shield.fill")
                             .font(AdminType.footnoteBold)
                             .foregroundStyle(AdminSurface.secondaryText)
-
                         Spacer()
-
                         Text(otpCountDisplay)
                             .font(AdminType.caption2Bold)
                             .monospacedDigit()
                             .foregroundStyle(normalizedOTP.count >= 4 ? AdminSurface.emerald : AdminSurface.secondaryText)
-
                         if normalizedOTP.count >= 4 {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 13, weight: .bold))
@@ -1834,6 +2157,7 @@ struct PPDriverConfirmSheet: View {
                         .monospacedDigit()
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
+                        .disabled(isSubmitting)
                         .padding(AdminSpacing.md)
                         .frame(minHeight: AdminTouchTarget.inputField)
                         .background(
@@ -1865,42 +2189,25 @@ struct PPDriverConfirmSheet: View {
                     } else {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 16, weight: .bold))
-
                         Text(cashText.map { ppDriverFormat("DriverCockpit_Confirm_Cash_Format", $0) } ?? ppActionTitle(action.code))
                             .font(AdminType.headlineBold)
                     }
                 }
-                .foregroundStyle(Color.white)
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .background(
-                    RoundedRectangle(cornerRadius: AdminRadius.button, style: .continuous)
-                        .fill(
-                            canConfirm
-                                ? LinearGradient(colors: [AdminSurface.primary, AdminSurface.primaryPressed], startPoint: .top, endPoint: .bottom)
-                                : LinearGradient(colors: [AdminSurface.control, AdminSurface.control], startPoint: .top, endPoint: .bottom)
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: AdminRadius.button, style: .continuous)
-                        .stroke(canConfirm ? Color.white.opacity(0.18) : Color.clear, lineWidth: 1.0)
-                )
-                .shadow(color: canConfirm ? AdminSurface.primary.opacity(0.35) : Color.clear, radius: 8, y: 3)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: canConfirm && !isSubmitting, tint: stageTint))
             .disabled(!canConfirm || isSubmitting)
-            .scaleEffect(canConfirm ? 1.0 : 0.98)
-            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: canConfirm)
 
-            Button(action: {
+            Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 dismiss()
-            }) {
+            } label: {
                 Text(ppDriverText("DriverCockpit_Cancel"))
                     .font(AdminType.calloutBold)
                     .foregroundStyle(AdminSurface.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 38)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(.plain)
+            .disabled(isSubmitting)
         }
         .padding(.horizontal, AdminSpacing.screenMargin)
         .padding(.top, 10)

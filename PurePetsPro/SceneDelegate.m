@@ -156,6 +156,8 @@ void PPAdminSetLoginInProgress(BOOL inProgress) { _pp_adminLoginInProgress = inP
 @property (nonatomic, assign) BOOL pp_isColdRestoreInProgress;
 @property (nonatomic, assign) NSUInteger pp_activeManualCurtainCount;
 @property (nonatomic, assign) NSUInteger pp_transitionCurtainGeneration;
+@property (nonatomic, assign) BOOL pp_holdTransitionCurtainUntilRootInstall;
+@property (nonatomic, assign) NSUInteger pp_curtainHoldGeneration;
 - (void)setRoot:(AppRoot)target animated:(BOOL)animated completion:(void (^ _Nullable)(void))completion;
 - (void)pp_installRoot:(AppRoot)target animated:(BOOL)animated generation:(NSUInteger)generation completion:(void (^ _Nullable)(void))completion;
 - (void)pp_routeAfterDeliveryCompanyPreflightForUID:(NSString *)uid
@@ -671,6 +673,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      if (self.currentRoot == AppRootDashboard &&
          [self.pp_currentRootOwnershipKey isEqualToString:ownershipKey] &&
          self.window.rootViewController) {
+          [self pp_releaseTransitionCurtainAfterRootInstall];
           return;
      }
      self.pp_currentRootOwnershipKey = ownershipKey;
@@ -694,6 +697,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     [self pp_releaseTransitionCurtainAfterRootInstall];
 
      if (animated && oldRoot) {
           [UIView transitionWithView:self.window
@@ -1240,6 +1244,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           PPProApplyThemeToWindow(self.window);
           [self.window makeKeyAndVisible];
           [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+          [self pp_releaseTransitionCurtainAfterRootInstall];
           [self pp_consumePendingNotificationRouteIfPossible];
           return;
      }
@@ -1276,6 +1281,9 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     if (target != AppRootSplash) {
+          [self pp_releaseTransitionCurtainAfterRootInstall];
+     }
      if (target == AppRootLogin) {
           [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
      }
@@ -1301,6 +1309,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     [self pp_releaseTransitionCurtainAfterRootInstall];
      if (animated && old) {
           [UIView transitionWithView:self.window duration:0.25
                              options:UIViewAnimationOptionTransitionCrossDissolve|UIViewAnimationOptionAllowAnimatedContent
@@ -1398,12 +1407,16 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      if (target == self.currentRoot &&
          [self.pp_currentRootOwnershipKey isEqualToString:ownershipKey] &&
          self.window.rootViewController) {
+          if (target != AppRootSplash) {
+               [self pp_releaseTransitionCurtainAfterRootInstall];
+          }
           if (completion) completion();
           return;
      }
 
-     // If transitioning away from splash, respect minimum display time
-     if (self.currentRoot == AppRootSplash && target != AppRootSplash && self.pp_splashAppearDate) {
+     // If transitioning away from splash, respect minimum display time unless
+     // the opaque transition privacy curtain is covering an account switch.
+     if (self.currentRoot == AppRootSplash && target != AppRootSplash && self.pp_splashAppearDate && !self.pp_holdTransitionCurtainUntilRootInstall) {
           NSTimeInterval elapsed = -[self.pp_splashAppearDate timeIntervalSinceNow];
           NSTimeInterval remaining = kPPSplashMinDisplayTime - elapsed;
           if (remaining > 0.05) {
@@ -1431,6 +1444,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           PPProApplyThemeToWindow(self.window);
           [self.window makeKeyAndVisible];
           [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+          [self pp_releaseTransitionCurtainAfterRootInstall];
           [self pp_consumePendingNotificationRouteIfPossible];
           if (animated && old) {
                [UIView transitionWithView:self.window
@@ -1478,6 +1492,9 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      PPProApplyThemeToWindow(self.window);
      [self.window makeKeyAndVisible];
      [self pp_bringTransitionPrivacyCurtainToFrontIfVisible];
+     if (target != AppRootSplash) {
+          [self pp_releaseTransitionCurtainAfterRootInstall];
+     }
      if (target == AppRootLogin) {
           [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
      }
@@ -1593,6 +1610,8 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
 
 - (void)pp_handleTransitionRecoveryRequired {
      [self pp_runOnMainThreadNowOrAsync:^{
+          self.pp_holdTransitionCurtainUntilRootInstall = NO;
+          self.pp_curtainHoldGeneration += 1;
           [self pp_hideTransitionPrivacyCurtain];
           [self pp_applyAdminRoutingForAuthUser:nil animated:YES];
      }];
@@ -1705,9 +1724,46 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
      }
 }
 
+- (void)pp_armTransitionCurtainUntilRootInstallWithStatusKey:(nullable NSString *)statusKey {
+     self.pp_holdTransitionCurtainUntilRootInstall = YES;
+     NSUInteger holdGeneration = ++self.pp_curtainHoldGeneration;
+     [self pp_showTransitionPrivacyCurtainWithStatusKey:statusKey];
+     __weak typeof(self) weakSelf = self;
+     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) strongSelf = weakSelf;
+          if (!strongSelf) return;
+          if (strongSelf.pp_holdTransitionCurtainUntilRootInstall &&
+              strongSelf.pp_curtainHoldGeneration == holdGeneration) {
+               strongSelf.pp_holdTransitionCurtainUntilRootInstall = NO;
+               [strongSelf pp_reconcileTransitionPrivacyCurtainForCurrentState];
+          }
+     });
+}
+
+- (void)pp_releaseTransitionCurtainAfterRootInstall {
+     if (!self.pp_holdTransitionCurtainUntilRootInstall) return;
+     self.pp_holdTransitionCurtainUntilRootInstall = NO;
+     self.pp_curtainHoldGeneration += 1;
+     if (self.pp_isColdRestoreInProgress || self.pp_activeManualCurtainCount > 0) {
+          return;
+     }
+     __weak typeof(self) weakSelf = self;
+     dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weakSelf) strongSelf = weakSelf;
+          if (!strongSelf) return;
+          if (!strongSelf.pp_holdTransitionCurtainUntilRootInstall &&
+              !strongSelf.pp_isColdRestoreInProgress &&
+              strongSelf.pp_activeManualCurtainCount == 0) {
+               [strongSelf pp_hideTransitionPrivacyCurtain];
+          }
+     });
+}
+
 - (void)pp_reconcileTransitionPrivacyCurtainForCurrentState {
      if (!self.pp_transitionPrivacyCurtain) return;
-     if (self.pp_isColdRestoreInProgress || self.pp_activeManualCurtainCount > 0) {
+     if (self.pp_isColdRestoreInProgress ||
+         self.pp_activeManualCurtainCount > 0 ||
+         self.pp_holdTransitionCurtainUntilRootInstall) {
           return;
      }
      PPProTransitionPhase phase = [PPProSessionCoordinator shared].transitionPhase;
@@ -1769,7 +1825,8 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           if ((phase == PPProTransitionIdle || phase == PPProTransitionRecoveryRequired) &&
               ![statusKey isEqualToString:@"installed"] &&
               !self.pp_isColdRestoreInProgress &&
-              self.pp_activeManualCurtainCount == 0) {
+              self.pp_activeManualCurtainCount == 0 &&
+              !self.pp_holdTransitionCurtainUntilRootInstall) {
                [self pp_hideTransitionPrivacyCurtain];
                return;
           }
@@ -1812,6 +1869,11 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
 
 - (void)pp_handleSessionDidCommitOrRollback:(__unused NSNotification *)note {
      [self pp_runOnMainThreadNowOrAsync:^{
+          if (self.pp_activeManualCurtainCount > 0 ||
+              self.pp_holdTransitionCurtainUntilRootInstall ||
+              self.pp_isColdRestoreInProgress) {
+               return;
+          }
           [self pp_hideTransitionPrivacyCurtain];
      }];
 }
@@ -1831,9 +1893,9 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
-               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
-               [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!allowed) {
+                    if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
+                    [strongSelf pp_hideTransitionPrivacyCurtain];
                     if (PPProSessionTransitionWasCancelled(error)) return;
                     UIViewController *presenter = [strongSelf pp_topViewController];
                     if (presenter) {
@@ -1843,6 +1905,8 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
                     }
                     return;
                }
+               [strongSelf pp_armTransitionCurtainUntilRootInstallWithStatusKey:@"add_account"];
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                strongSelf.pp_pendingAddAccountMode = YES;
                strongSelf.pp_pendingReauthUID = nil;
                strongSelf.pp_currentRootOwnershipKey = nil;
@@ -1870,20 +1934,24 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
-               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
-               [strongSelf pp_hideTransitionPrivacyCurtain];
                if (switched) {
+                    [strongSelf pp_armTransitionCurtainUntilRootInstallWithStatusKey:@"installed"];
+                    if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                     strongSelf.pp_currentRootOwnershipKey = nil;
                     [strongSelf pp_applyAdminRoutingForAuthUser:[PPProSessionCoordinator.shared currentUser] animated:animated];
                     return;
                }
                if (requiresReauth) {
+                    [strongSelf pp_armTransitionCurtainUntilRootInstallWithStatusKey:@"authenticating"];
+                    if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                     strongSelf.pp_pendingReauthUID = safeUID;
                     strongSelf.pp_pendingAddAccountMode = NO;
                     strongSelf.pp_currentRootOwnershipKey = nil;
                     [strongSelf setRoot:AppRootLogin animated:animated];
                     return;
                }
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
+               [strongSelf pp_hideTransitionPrivacyCurtain];
                if (PPProSessionTransitionWasCancelled(error)) return;
                UIViewController *presenter = [strongSelf pp_topViewController];
                if (presenter) {
@@ -1906,9 +1974,9 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
           [outerSelf pp_runOnMainThreadNowOrAsync:^{
                __strong typeof(weakSelf) strongSelf = weakSelf;
                if (!strongSelf) return;
-               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
-               [strongSelf pp_hideTransitionPrivacyCurtain];
                if (!signedOutAll) {
+                    if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
+                    [strongSelf pp_hideTransitionPrivacyCurtain];
                     if (PPProSessionTransitionWasCancelled(error)) return;
                     UIViewController *presenter = [strongSelf pp_topViewController];
                     if (presenter) {
@@ -1918,6 +1986,8 @@ static NSInteger const kPPTransitionPrivacyCurtainTag = 909412;
                     }
                     return;
                }
+               [strongSelf pp_armTransitionCurtainUntilRootInstallWithStatusKey:@"sign_out_all"];
+               if (strongSelf.pp_activeManualCurtainCount > 0) strongSelf.pp_activeManualCurtainCount -= 1;
                strongSelf.pp_pendingReauthUID = nil;
                strongSelf.pp_pendingAddAccountMode = NO;
                strongSelf.pp_currentRootOwnershipKey = nil;

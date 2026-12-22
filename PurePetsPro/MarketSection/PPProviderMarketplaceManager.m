@@ -94,8 +94,11 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
 
     NSString *flatAr = PPSafeString(dictionary[@"nameAr"]);
     NSString *flatEn = PPSafeString(dictionary[@"nameEn"]);
-    branch.nameAr = flatAr.length > 0 ? flatAr : PPSafeString(name[@"ar"]);
-    branch.nameEn = flatEn.length > 0 ? flatEn : PPSafeString(name[@"en"]);
+    NSString *plainName = [dictionary[@"name"] isKindOfClass:NSString.class]
+        ? PPSafeString(dictionary[@"name"])
+        : PPSafeString(dictionary[@"displayName"]);
+    branch.nameAr = flatAr.length > 0 ? flatAr : (PPSafeString(name[@"ar"]).length > 0 ? PPSafeString(name[@"ar"]) : plainName);
+    branch.nameEn = flatEn.length > 0 ? flatEn : (PPSafeString(name[@"en"]).length > 0 ? PPSafeString(name[@"en"]) : plainName);
     branch.address = PPSafeString(dictionary[@"address"]);
     branch.city = PPSafeString(dictionary[@"city"]);
     branch.zoneNumber = PPSafeString(dictionary[@"zoneNumber"]);
@@ -161,7 +164,20 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
     NSString *fallback = Language.isRTL ? self.nameEn : self.nameAr;
     if (localized.length > 0) return localized;
     if (fallback.length > 0) return fallback;
-    return self.code.length > 0 ? self.code : (self.branchID ?: @"");
+    NSString *raw = self.code.length > 0 ? self.code : (self.branchID ?: @"");
+    if (!raw.length) return @"";
+    if ([raw containsString:@"-"] || [raw containsString:@"_"]) {
+        NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"-_"];
+        NSArray<NSString *> *parts = [raw componentsSeparatedByCharactersInSet:separators];
+        NSMutableArray<NSString *> *words = [NSMutableArray arrayWithCapacity:parts.count];
+        for (NSString *part in parts) {
+            NSString *trimmed = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!trimmed.length) continue;
+            [words addObject:trimmed.capitalizedString];
+        }
+        if (words.count > 0) return [words componentsJoinedByString:@" "];
+    }
+    return raw;
 }
 
 - (NSDictionary *)pickupAddressPayload {

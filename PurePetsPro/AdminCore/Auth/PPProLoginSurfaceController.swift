@@ -2041,7 +2041,7 @@ public final class PPProCommandCenterSurfaceController: UIViewController {
         }
         let unread = value.inboxUnreadCount + value.supportUnreadCount
         let updates = value.actionCount > 0 ? value.actionCount : value.signals.count
-        let workspaces = value.workspaceCount
+        let workspaces = 0
         DispatchQueue.main.async { [weak self] in
             let tabBar = (self?.tabBarController as? PPProRootTabBarController)
                 ?? (self?.navigationController?.tabBarController as? PPProRootTabBarController)
@@ -4531,10 +4531,20 @@ private struct PPProAttentionStage: View {
         )
     }
 
+    private var fulfillmentTargetPreview: String {
+        guard isAct else { return "" }
+        let rows = signal.actionTarget.detailRows
+        let orderValue = rows.first(where: { $0.id == "order" })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let itemsAmount = rows.first(where: { $0.id == "itemsAmount" })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let formattedOrder = orderValue.isEmpty ? "" : (orderValue.hasPrefix("#") ? orderValue : "#\(orderValue)")
+        return [formattedOrder, itemsAmount].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     // MARK: Fulfillment — compact dispatch ticket
     // Presentation-only: keep the two original controls and their descriptor routing.
     private var fulfillmentStage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let preview = fulfillmentTargetPreview
+        return VStack(alignment: .leading, spacing: 12) {
             Button(action: onFocus) {
                 VStack(alignment: .leading, spacing: 7) {
                     if isAccessibilitySize {
@@ -4558,13 +4568,40 @@ private struct PPProAttentionStage: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+
+                    if !preview.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.accentText)
+                                .accessibilityHidden(true)
+                            Text(preview)
+                                .font(PPProType.medium(12, relativeTo: .caption))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.text)
+                                .lineLimit(isAccessibilitySize ? 3 : 1)
+                                .minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            palette.canvas,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(palette.hairline.opacity(0.65), lineWidth: 0.7)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PPProCommandPressStyle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([signal.title, signal.subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityLabel([signal.title, signal.subtitle, preview].filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityValue([eyebrow, signal.badgeCount > 0
                 ? String(format: localized("PulseCommand_CountFormat"), String(signal.badgeCount))
                 : ""].filter { !$0.isEmpty }.joined(separator: ", "))
@@ -5511,7 +5548,7 @@ private struct PPProWorkspaceBand: View {
     private var columns: [GridItem] {
         if isPad {
             return [GridItem(.adaptive(minimum: 220), spacing: 14)]
-        } else if isAccessibilitySize {
+        } else if isAccessibilitySize || idleCapabilities.count <= 1 {
             return [GridItem(.flexible())]
         } else {
             return [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -6252,9 +6289,10 @@ struct PPProPulseView: View {
             navBarSeparatorShimmer = false
             driverHomeStore?.setVisible(false)
         }
-        .onChange(of: scope.signals.count) { _, _ in syncRootTabBarBadges() }
-        .onChange(of: scope.workspaceCount) { _, _ in syncRootTabBarBadges() }
-        .onChange(of: scope.unreadCount) { _, _ in syncRootTabBarBadges() }
+        .onChange(of: snapshot.actionCount) { _, _ in syncRootTabBarBadges() }
+        .onChange(of: snapshot.signals.count) { _, _ in syncRootTabBarBadges() }
+        .onChange(of: snapshot.inboxUnreadCount) { _, _ in syncRootTabBarBadges() }
+        .onChange(of: snapshot.supportUnreadCount) { _, _ in syncRootTabBarBadges() }
         .onChange(of: hasDeliveryCapability) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: driverWorkspaceRoute) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in reconcileDriverHomeStore() }
@@ -6995,6 +7033,14 @@ struct PPProPulseView: View {
         snapshot.greeting.isEmpty ? snapshot.workspaceEyebrow : snapshot.greeting
     }
 
+    private var formattedRoleSummary: String {
+        snapshot.roleSummary
+            .components(separatedBy: " & ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
     private var accountIdentity: some View {
         VStack(alignment: .leading, spacing: 3) {
             if !headerGreeting.isEmpty {
@@ -7013,10 +7059,11 @@ struct PPProPulseView: View {
                     .foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !snapshot.roleSummary.isEmpty {
-                Text(snapshot.roleSummary)
+            if !formattedRoleSummary.isEmpty {
+                Text(formattedRoleSummary)
                     .font(PPProType.medium(12, relativeTo: .caption))
                     .foregroundStyle(palette.secondary)
+                    .lineLimit(isAccessibilitySize ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -7101,9 +7148,9 @@ struct PPProPulseView: View {
     }
 
     private func syncRootTabBarBadges() {
-        let updates = scope.signals.count
-        let workspaces = scope.workspaceCount
-        let unread = scope.unreadCount
+        let updates = snapshot.actionCount > 0 ? snapshot.actionCount : snapshot.signals.count
+        let workspaces = 0
+        let unread = snapshot.inboxUnreadCount + snapshot.supportUnreadCount
         DispatchQueue.main.async {
             guard let window = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
@@ -7458,6 +7505,11 @@ struct PPProPulseView: View {
 
     private func focusSignal(_ signal: PPProCommandSignal) {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        if signal.id == "notifications" {
+            let route = signal.routeTag.isEmpty ? "notificationsInbox" : signal.routeTag
+            activate(route)
+            return
+        }
         withAnimation(reduceMotion ? nil : PPProMotion.stageChange) {
             store.focusedSignalID = signal.id
         }
@@ -7586,7 +7638,7 @@ private struct PPProMoreView: View {
     private var roleTags: [String] {
         guard !roleSummary.isEmpty else { return [] }
         return roleSummary
-            .components(separatedBy: CharacterSet(charactersIn: "&,•|"))
+            .components(separatedBy: CharacterSet(charactersIn: "&,•·|"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
     }
@@ -8485,58 +8537,59 @@ private struct PPProMenuMapView: View {
         }
     }
 
+    private var formattedRoleSummary: String {
+        roleSummary
+            .components(separatedBy: " & ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(localized("MenuMap_Eyebrow"))
-                        .font(PPProType.bold(10, relativeTo: .caption2))
-                        .tracking(isRTL ? 0 : 0.6)
-                        .foregroundStyle(palette.accentText)
-                        .lineLimit(1)
-                    Text(localized("MenuMap_Title"))
-                        .font(PPProType.bold(22, relativeTo: .title2))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(localized("MenuMap_Eyebrow"))
+                    .font(PPProType.bold(10, relativeTo: .caption2))
+                    .tracking(isRTL ? 0 : 0.6)
+                    .foregroundStyle(palette.accentText)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                // Quiet vitals pill: how many doors across how many families.
+                HStack(spacing: 5) {
+                    Text("\(totalEntries)")
+                        .font(PPProType.bold(12, relativeTo: .caption))
+                        .monospacedDigit()
                         .foregroundStyle(palette.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if !displayName.isEmpty || !roleSummary.isEmpty {
-                        Text(roleSummary.isEmpty ? displayName : roleSummary)
-                            .font(PPProType.regular(11, relativeTo: .caption))
-                            .foregroundStyle(palette.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(localized("MenuMap_ActiveEntries"))
+                        .font(PPProType.regular(11, relativeTo: .caption))
+                        .foregroundStyle(palette.secondary)
+                    Text("·")
+                        .foregroundStyle(palette.secondary.opacity(0.6))
+                    Text("\(sections.count)")
+                        .font(PPProType.bold(12, relativeTo: .caption))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.text)
+                    Text(localized("MenuMap_Families"))
+                        .font(PPProType.regular(11, relativeTo: .caption))
+                        .foregroundStyle(palette.secondary)
                 }
-
-                Spacer(minLength: 0)
+                .accessibilityElement(children: .combine)
             }
 
-            // Quiet vitals line: how many doors, across how many families.
-            HStack(spacing: 6) {
-                Text("\(totalEntries)")
-                    .font(PPProType.bold(12, relativeTo: .caption))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.text)
-                Text(localized("MenuMap_ActiveEntries"))
-                    .font(PPProType.regular(11, relativeTo: .caption))
+            if !displayName.isEmpty || !formattedRoleSummary.isEmpty {
+                Text(formattedRoleSummary.isEmpty ? displayName : formattedRoleSummary)
+                    .font(PPProType.regular(12, relativeTo: .caption))
                     .foregroundStyle(palette.secondary)
-                Text("·")
-                    .foregroundStyle(palette.secondary.opacity(0.6))
-                Text("\(sections.count)")
-                    .font(PPProType.bold(12, relativeTo: .caption))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.text)
-                Text(localized("MenuMap_Families"))
-                    .font(PPProType.regular(11, relativeTo: .caption))
-                    .foregroundStyle(palette.secondary)
-                Spacer(minLength: 0)
+                    .lineLimit(isAccessibilitySize ? 3 : 1)
             }
-            .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, PPProPulseRhythm.screenMargin)
-        .padding(.top, PPProPulseRhythm.spineGap)
-        .padding(.bottom, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
         .background(
             palette.surface
                 .ignoresSafeArea(edges: .top)
@@ -8555,41 +8608,146 @@ private struct PPProMenuMapView: View {
         let accentSoft = Color(uiColor: section.domain.accentUIColor
             .withAlphaComponent(palette.isDark ? 0.24 : 0.12))
 
-        return VStack(alignment: .leading, spacing: PPProPulseRhythm.stackGap) {
-            sectionHeader(section, accent: accent, accentSoft: accentSoft)
+        return Group {
+            if section.entries.count == 1, let entry = section.entries.first {
+                singleEntrySectionCard(section: section, entry: entry, accent: accent, accentSoft: accentSoft)
+            } else {
+                VStack(alignment: .leading, spacing: PPProPulseRhythm.stackGap) {
+                    sectionHeader(section, accent: accent, accentSoft: accentSoft)
 
-            VStack(spacing: 8) {
-                ForEach(section.entries) { entry in
-                    entryRow(entry, accent: accent, accentSoft: accentSoft)
+                    VStack(spacing: 8) {
+                        ForEach(section.entries) { entry in
+                            entryRow(entry, accent: accent, accentSoft: accentSoft)
+                        }
+                    }
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
+                        .fill(palette.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
+                        .stroke(accent.opacity(palette.isDark ? 0.32 : 0.22), lineWidth: 1)
+                )
+                .overlay(alignment: isRTL ? .trailing : .leading) {
+                    // Domain identity spine: a soft vertical accent edge.
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(accent)
+                        .frame(width: 3)
+                        .padding(.vertical, 18)
+                        .opacity(0.9)
+                }
+                .shadow(color: palette.shadow, radius: 12, x: 0, y: 6)
+                .accessibilityElement(children: .contain)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
-                .fill(palette.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
-                .stroke(accent.opacity(palette.isDark ? 0.32 : 0.22), lineWidth: 1)
-        )
-        .overlay(alignment: isRTL ? .trailing : .leading) {
-            // Domain identity spine: a soft vertical accent edge.
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(accent)
-                .frame(width: 3)
-                .padding(.vertical, 18)
-                .opacity(0.9)
-        }
-        .shadow(color: palette.shadow, radius: 12, x: 0, y: 6)
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 14)
         .animation(
             reduceMotion ? nil : PPProMotion.entrance.delay(PPProMotion.entranceDelay(index)),
             value: appeared
         )
-        .accessibilityElement(children: .contain)
+    }
+
+    private func singleEntrySectionCard(
+        section: PPProMenuSection,
+        entry: PPProMenuEntry,
+        accent: Color,
+        accentSoft: Color
+    ) -> some View {
+        let isDisabled = entry.routeTag.isEmpty
+
+        return Button {
+            guard !isDisabled else { return }
+            onRoute(entry.routeTag)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous)
+                        .fill(accent)
+                    Image(systemName: entry.symbolName)
+                        .font(.system(size: PPProGlyph.medium, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+                .frame(width: PPProGlyph.plateLarge, height: PPProGlyph.plateLarge)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localized(section.domain.eyebrowKey))
+                        .font(PPProType.bold(9, relativeTo: .caption2))
+                        .tracking(isRTL ? 0 : 0.55)
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                    Text(entry.title)
+                        .font(PPProType.bold(16, relativeTo: .headline))
+                        .foregroundStyle(palette.text)
+                        .lineLimit(isAccessibilitySize ? 3 : 1)
+                        .multilineTextAlignment(.leading)
+                    if !entry.subtitle.isEmpty {
+                        Text(entry.subtitle)
+                            .font(PPProType.regular(11, relativeTo: .caption))
+                            .foregroundStyle(palette.secondary)
+                            .lineLimit(isAccessibilitySize ? 4 : 2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                if entry.isReadOnly {
+                    Image(systemName: "eye.fill")
+                        .font(.system(size: PPProGlyph.small, weight: .bold))
+                        .foregroundStyle(palette.secondary)
+                        .accessibilityHidden(true)
+                } else if entry.badgeCount > 0 {
+                    Text(entry.badgeCount > 99 ? "99+" : "\(entry.badgeCount)")
+                        .font(PPProType.bold(11, relativeTo: .caption))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 22)
+                        .background(Capsule().fill(accent))
+                        .accessibilityHidden(true)
+                }
+
+                Image(systemName: isRTL ? "chevron.left" : "chevron.right")
+                    .font(.system(size: PPProGlyph.small, weight: .bold))
+                    .foregroundStyle(accent.opacity(0.8))
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: isAccessibilitySize ? 80 : 68, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
+                    .fill(palette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
+                    .stroke(accent.opacity(palette.isDark ? 0.32 : 0.22), lineWidth: 1)
+            )
+            .overlay(alignment: isRTL ? .trailing : .leading) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(accent)
+                    .frame(width: 3)
+                    .padding(.vertical, 16)
+                    .opacity(0.9)
+            }
+            .shadow(color: palette.shadow, radius: 12, x: 0, y: 6)
+        }
+        .buttonStyle(PPProCommandPressStyle())
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.5 : 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(entry.title)
+        .accessibilityValue(
+            entry.isReadOnly
+                ? localized("MenuMap_ReadOnly")
+                : (entry.badgeCount > 0 ? "\(entry.badgeCount)" : "")
+        )
+        .accessibilityHint(entry.subtitle)
     }
 
     private func sectionHeader(

@@ -319,6 +319,180 @@ struct PPDriverTask: Sendable, Identifiable, Equatable {
     static func key(authority: String, taskID: String) -> String { "\(authority):\(taskID)" }
 }
 
+// MARK: - Android-parity workflow & presentation helpers
+
+enum PPDriverLane: String, CaseIterable, Identifiable {
+    case active
+    case completed
+    case available
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .active: return "DriverCockpit_Lane_Active"
+        case .completed: return "DriverCockpit_Lane_Completed"
+        case .available: return "DriverCockpit_Lane_Available"
+        }
+    }
+}
+
+enum PPDriverCellPhaseState: Equatable {
+    case done
+    case active
+    case upcoming
+}
+
+struct PPDriverCellPhase: Identifiable, Equatable {
+    let id: Int
+    let titleKey: String
+    let symbol: String
+    let state: PPDriverCellPhaseState
+}
+
+extension PPDriverTask {
+    /// Closed/terminal trip state matching Android Pro's `tripClosed`.
+    var tripClosed: Bool {
+        isTerminal || status == "completed" || status == "cancelled" || status == "failed" ||
+        status == "returned" || status == "rejected" || status == "expired"
+    }
+
+    /// Immediate slide-to-confirm actions (`CLAIM`, `START_TRANSIT`) vs
+    /// review-sheet actions (`PICK_UP`, `DELIVER`, `CONFIRM_PAYMENT`, `COMPLETE`).
+    static func usesSlideForAction(_ code: String) -> Bool {
+        code == "CLAIM" || code == "START_TRANSIT"
+    }
+
+    var usesSlideNextStep: Bool {
+        guard let code = primaryAction?.code else { return false }
+        return Self.usesSlideForAction(code)
+    }
+
+    /// True when the active stop is the customer dropoff rather than store pickup.
+    var isDropoffActive: Bool {
+        guard mine else { return false }
+        return stage >= .collected && stage != .unknown
+    }
+
+    /// Short monospaced order code used in ticket cards and confirmation header.
+    var shortOrderCode: String {
+        if !orderNumber.isEmpty {
+            return ppDriverIsolated("#\(orderNumber)")
+        }
+        return ppDriverIsolated("#\(String(taskID.prefix(8)).uppercased())")
+    }
+
+    /// Status label key matching Android Pro's stage-specific status labels.
+    var driverStatusKey: String? {
+        if !mine && primaryAction?.code == "CLAIM" {
+            return "DriverCockpit_Status_Available"
+        }
+        if primaryAction?.code == "COMPLETE" {
+            return "DriverCockpit_Status_ReadyToClose"
+        }
+        if primaryAction?.code == "CONFIRM_PAYMENT" {
+            return "DriverCockpit_Status_CashStep"
+        }
+        return nil
+    }
+
+    /// Button label key for review-sheet actions (`PICK_UP`, `DELIVER`, `CONFIRM_PAYMENT`, `COMPLETE`).
+    static func reviewButtonTitleKey(for actionCode: String) -> String? {
+        switch actionCode {
+        case "PICK_UP": return "DriverCockpit_Review_Pickup"
+        case "DELIVER": return "DriverCockpit_Review_Handover"
+        case "CONFIRM_PAYMENT": return "DriverCockpit_Review_Cash"
+        case "COMPLETE": return "DriverCockpit_Review_Close"
+        default: return nil
+        }
+    }
+
+    /// Exact cash string if cash is due and amount is known.
+    var exactCashDueText: String? {
+        guard let cash, cash.required, !cash.collected, let amount = cash.amount, amount > 0 else { return nil }
+        return ppDriverMoney(amount, currency: cash.currency)
+    }
+
+    /// Compact secondary line for ticket cards (`N items · Cash due / Paid online`).
+    var ticketMetaLine: String {
+        var parts: [String] = []
+        let count = itemCount > 0 ? itemCount : items.reduce(0) { $0 + $1.quantity }
+        if count == 1 {
+            parts.append(ppDriverText("DriverCockpit_Items_Count_One"))
+        } else if count > 1 {
+            parts.append(ppDriverFormat("DriverCockpit_Items_Count_Format", count))
+        }
+        if let cash, cash.required {
+            if cash.collected {
+                parts.append(ppDriverText("DriverCockpit_CashCollected"))
+            } else if let amount = cash.amount, amount > 0 {
+                parts.append(ppDriverFormat("DriverCockpit_CashDue_Format", ppDriverMoney(amount, currency: cash.currency)))
+            } else {
+                parts.append(ppDriverText("DriverCockpit_CashRequired"))
+            }
+        } else {
+            parts.append(ppDriverText("DriverCockpit_NoCash"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Active stop headline for ticket cards and stop-first details.
+    var activeStopHeadline: String {
+        if isDropoffActive {
+            if !customerName.isEmpty { return ppDriverIsolated(customerName) }
+            if !dropoff.primary.isEmpty { return ppDriverIsolated(dropoff.primary) }
+            if !dropoff.secondary.isEmpty { return ppDriverIsolated(dropoff.secondary) }
+            return ppDriverText("DriverCockpit_Address_Pending")
+        } else {
+            if !pickup.primary.isEmpty { return ppDriverIsolated(pickup.primary) }
+            if !pickup.secondary.isEmpty { return ppDriverIsolated(pickup.secondary) }
+            return ppDriverText("DriverCockpit_Address_Pending")
+        }
+    }
+
+    /// Active stop address line for stop-first details.
+    var activeStopAddressLine: String {
+        let stop = isDropoffActive ? dropoff : pickup
+        if !stop.primary.isEmpty && !stop.secondary.isEmpty && stop.primary != stop.secondary {
+            return "\(ppDriverIsolated(stop.primary)) · \(ppDriverIsolated(stop.secondary))"
+        }
+        if !stop.primary.isEmpty { return ppDriverIsolated(stop.primary) }
+        if !stop.secondary.isEmpty { return ppDriverIsolated(stop.secondary) }
+        return ppDriverText("DriverCockpit_Address_Pending")
+    }
+
+    /// Four-step journey phases matching Android Pro's `DriverCellJourney`.
+    var visiblePhases: [PPDriverCellPhase] {
+        let definitions: [(String, String)] = [
+            ("DriverCockpit_Step_Collect", "shippingbox"),
+            ("DriverCockpit_Step_Transit", "truck.box"),
+            ("DriverCockpit_Step_Deliver", "mappin.and.ellipse"),
+            ("DriverCockpit_Step_Close", "checkmark")
+        ]
+        let activeIndex: Int
+        if tripClosed {
+            activeIndex = 4
+        } else if primaryAction?.code == "COMPLETE" {
+            activeIndex = 3
+        } else if primaryAction?.code == "CONFIRM_PAYMENT" {
+            activeIndex = 2
+        } else {
+            activeIndex = min(stage.railIndex, 3)
+        }
+        return definitions.enumerated().map { idx, def in
+            let state: PPDriverCellPhaseState
+            if activeIndex >= 4 || idx < activeIndex {
+                state = .done
+            } else if idx == activeIndex {
+                state = .active
+            } else {
+                state = .upcoming
+            }
+            return PPDriverCellPhase(id: idx, titleKey: def.0, symbol: def.1, state: state)
+        }
+    }
+}
+
 /// Shared presentation safety for Home and the cockpit. The backend remains
 /// authoritative; unsupported proof and unknown cash amounts cannot be skipped
 /// by choosing the more compact Home surface.

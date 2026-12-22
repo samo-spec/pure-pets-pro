@@ -4500,6 +4500,36 @@
 "DriverCockpit_Status_return_required" = "Return required";
 "DriverCockpit_Status_returning" = "Returning to sender";
 "DriverCockpit_DispatchContactMissing" = "Your company has not added a dispatcher phone number. Go back and contact your company before continuing.";
+"DriverCockpit_Lane_Active" = "Active";
+"DriverCockpit_Lane_Completed" = "Completed";
+"DriverCockpit_Lane_Available" = "Available";
+"DriverCockpit_Lane_Count_Format" = "%@ (%ld)";
+"DriverCockpit_Details" = "Details";
+"DriverCockpit_Details_Title" = "Delivery details";
+"DriverCockpit_ReturnToList" = "Return to list";
+"DriverCockpit_NextStop" = "Next stop";
+"DriverCockpit_ClosedTrip" = "Closed trip";
+"DriverCockpit_AvailableOffer" = "Available offer";
+"DriverCockpit_CallStore" = "Call store";
+"DriverCockpit_NoCash" = "Paid online";
+"DriverCockpit_CashRequired" = "Cash due";
+"DriverCockpit_Status_ReadyToClose" = "Ready to close";
+"DriverCockpit_Status_CashStep" = "Collect cash";
+"DriverCockpit_Status_Available" = "Available";
+"DriverCockpit_Review_Pickup" = "Review & confirm pickup";
+"DriverCockpit_Review_Handover" = "Review & confirm delivery";
+"DriverCockpit_Review_Cash" = "Review & confirm cash";
+"DriverCockpit_Review_Close" = "Review & complete delivery";
+"DriverCockpit_Cash_Acknowledge" = "I have collected the exact cash amount";
+"DriverCockpit_Copied" = "Copied";
+"DriverCockpit_Empty_Active_Title" = "No active deliveries";
+"DriverCockpit_Empty_Active_Body" = "Assigned deliveries will appear here as soon as dispatch sends them.";
+"DriverCockpit_Empty_Completed_Title" = "No completed deliveries yet";
+"DriverCockpit_Empty_Completed_Body" = "Your recently completed trips will appear here.";
+"DriverCockpit_Empty_Available_Title" = "No available offers";
+"DriverCockpit_Empty_Available_Body" = "New open delivery offers will appear here when ready to claim.";
+"DriverCockpit_Unavailable_Title" = "Delivery no longer available";
+"DriverCockpit_Unavailable_Body" = "This delivery was completed, closed, or reassigned. Return to your list for the latest tasks.";
 
 /* Delivery operations cockpit — Mission Dossier (order details and actions) */
 "Deliv_Dossier_Details" = "Details";

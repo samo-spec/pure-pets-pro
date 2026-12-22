@@ -91,6 +91,7 @@ struct PPDriverHomeAvailabilitySection: View {
     @State private var isExpanded = false
     @State private var confirmation: PPDriverConfirmation?
     @State private var isOnScreen = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -343,11 +344,27 @@ struct PPDriverHomeAvailabilitySection: View {
         } else if let action = task.primaryAction {
             if let key = ppDriverActionBlockKey(action, task: task, canSelfAcceptOrders: store.canSelfAcceptOrders) {
                 statusNote(key, symbol: "lock.shield")
+            } else if PPDriverTask.usesSlideForAction(action.code) {
+                let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
+                PPProSlideActionButton(
+                    actionID: "\(task.id)-\(action.code)-\(task.revision)",
+                    title: ppActionTitle(action.code),
+                    tint: stageTint,
+                    isBusy: store.isSubmitting || store.isVerifying,
+                    isEnabled: store.canPerformCurrentAction(action, on: task),
+                    onSlideComplete: {
+                        guard store.canPerformCurrentAction(action, on: task) else { return false }
+                        store.perform(action, on: task)
+                        return true
+                    }
+                )
+                .accessibilityIdentifier("driver.home.active.nextStep")
             } else {
+                let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
                 Button { execute(action, on: task) } label: {
                     HStack(spacing: AdminSpacing.md) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(ppActionTitle(action.code))
+                            Text(ppDriverActionButtonTitle(action))
                                 .font(AdminType.headlineBold)
                             Text(ppActionConsequence(action, task: task))
                                 .font(AdminType.caption1)
@@ -361,9 +378,9 @@ struct PPDriverHomeAvailabilitySection: View {
                     }
                     .padding(.vertical, AdminSpacing.xs)
                 }
-                .buttonStyle(PPDriverPrimaryButtonStyle(enabled: store.canPerformCurrentAction(action, on: task)))
+                .buttonStyle(PPDriverPrimaryButtonStyle(enabled: store.canPerformCurrentAction(action, on: task), tint: stageTint))
                 .disabled(!store.canPerformCurrentAction(action, on: task))
-                .accessibilityLabel(ppActionTitle(action.code))
+                .accessibilityLabel(ppDriverActionButtonTitle(action))
                 .accessibilityHint(ppActionConsequence(action, task: task))
                 .accessibilityIdentifier("driver.home.active.nextStep")
             }
@@ -415,7 +432,7 @@ struct PPDriverHomeAvailabilitySection: View {
 
     private func execute(_ action: PPDriverTaskAction, on task: PPDriverTask) {
         guard store.canPerformCurrentAction(action, on: task) else { return }
-        if ["DELIVER", "CONFIRM_PAYMENT", "COMPLETE"].contains(action.code) {
+        if ["DELIVER", "CONFIRM_PAYMENT", "COMPLETE"].contains(action.code) || action.code == "PICK_UP" {
             confirmation = PPDriverConfirmation(task: task, action: action, contextID: store.selectedContext?.id)
         } else {
             store.perform(action, on: task)

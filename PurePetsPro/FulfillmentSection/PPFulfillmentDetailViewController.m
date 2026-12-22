@@ -286,6 +286,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, copy) NSString *lastPresentedJourneyStatus;
 @property (nonatomic, assign) BOOL phasesExpanded;
 @property (nonatomic, assign) BOOL itemsExpanded;
+@property (nonatomic, assign) BOOL technicalIDsExpanded;
 @property (nonatomic, assign) BOOL mayDisplayDossier;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *catalogItemMetaCache;
 @property (nonatomic, strong) NSMutableSet<NSString *> *catalogItemFetchingIDs;
@@ -520,13 +521,17 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     UIStackView *headerRow = [[UIStackView alloc] init];
     headerRow.axis = accessibleSize ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     headerRow.spacing = 10;
-    headerRow.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    headerRow.alignment = accessibleSize ? UIStackViewAlignmentLeading : UIStackViewAlignmentTop;
     headerRow.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
     UIStackView *titleStack = [self verticalStackWithSpacing:3];
-    UILabel *reference = [self labelWithFont:[Styling fontBold:20] color:[UIColor ppTextPrimary] lines:0];
+    [titleStack setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *reference = [self labelWithFont:[Styling fontBold:19] color:[UIColor ppTextPrimary] lines:0];
     reference.text = [self primaryOrderTitle];
+    reference.lineBreakMode = NSLineBreakByWordWrapping;
     reference.accessibilityTraits = UIAccessibilityTraitHeader;
+    [reference setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [reference setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
     [titleStack addArrangedSubview:reference];
 
     NSString *manifestSummary = [self manifestSummarySubtitle];
@@ -541,7 +546,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     statusCapsule.axis = UILayoutConstraintAxisHorizontal;
     statusCapsule.alignment = UIStackViewAlignmentCenter;
     statusCapsule.spacing = 6;
-    statusCapsule.layoutMargins = UIEdgeInsetsMake(7, 12, 7, 12);
+    statusCapsule.layoutMargins = UIEdgeInsetsMake(6, 11, 6, 11);
     statusCapsule.layoutMarginsRelativeArrangement = YES;
     statusCapsule.backgroundColor = [self.model.statusColor colorWithAlphaComponent:0.12];
     statusCapsule.layer.cornerRadius = 12;
@@ -559,9 +564,11 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     statusDot.isAccessibilityElement = NO;
     [statusCapsule addArrangedSubview:statusDot];
 
-    UILabel *status = [self labelWithFont:[Styling fontBold:14] color:[UIColor ppTextPrimary] lines:0];
+    UILabel *status = [self labelWithFont:[Styling fontBold:13.5] color:[UIColor ppTextPrimary] lines:1];
+    status.numberOfLines = accessibleSize ? 0 : 1;
     status.text = self.model.statusDisplayName;
     status.accessibilityIdentifier = @"fulfillment.exactStatus";
+    [status setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [status setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [statusCapsule addArrangedSubview:status];
     [headerRow addArrangedSubview:statusCapsule];
@@ -605,7 +612,13 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 
     UILabel *title = [self sectionTitle:kLang(@"ProFulfillment_ManifestTitle")];
     title.accessibilityTraits = UIAccessibilityTraitHeader;
+    [title setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [heading addArrangedSubview:title];
+
+    UIView *headingSpacer = [[UIView alloc] init];
+    [headingSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+    [headingSpacer setContentCompressionResistancePriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+    [heading addArrangedSubview:headingSpacer];
 
     UIStackView *countPill = [[UIStackView alloc] init];
     countPill.layoutMargins = UIEdgeInsetsMake(4, 10, 4, 10);
@@ -614,9 +627,13 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     countPill.layer.cornerRadius = 10;
     countPill.layer.cornerCurve = kCACornerCurveContinuous;
     [countPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UILabel *count = [self labelWithFont:[Styling fontBold:13] color:[UIColor ppTextSecondary] lines:0];
+    [countPill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *count = [self labelWithFont:[Styling fontBold:13] color:[UIColor ppTextSecondary] lines:1];
+    count.numberOfLines = 1;
     count.text = [[self manifestNumberFormatter] stringFromNumber:@(self.model.items.count)];
     count.accessibilityLabel = [NSString localizedStringWithFormat:kLang(@"ProFulfillment_ManifestCount"), (long)self.model.items.count];
+    [count setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [count setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [countPill addArrangedSubview:count];
     [heading addArrangedSubview:countPill];
     [manifest addArrangedSubview:heading];
@@ -738,8 +755,14 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     heading.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     UILabel *sectionHeading = [self sectionTitle:kLang(@"ProFulfillment_SummaryAndContext")];
     sectionHeading.accessibilityTraits = UIAccessibilityTraitHeader;
+    [sectionHeading setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [heading addArrangedSubview:sectionHeading];
     if (self.model.currency.length > 0) {
+        UIView *currencySpacer = [[UIView alloc] init];
+        [currencySpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        [currencySpacer setContentCompressionResistancePriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        [heading addArrangedSubview:currencySpacer];
+
         UIStackView *currencyPill = [[UIStackView alloc] init];
         currencyPill.layoutMargins = UIEdgeInsetsMake(4, 10, 4, 10);
         currencyPill.layoutMarginsRelativeArrangement = YES;
@@ -747,9 +770,13 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         currencyPill.layer.cornerRadius = 10;
         currencyPill.layer.cornerCurve = kCACornerCurveContinuous;
         [currencyPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [currencyPill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UILabel *curLabel = [self labelWithFont:[Styling fontBold:12] color:[UIColor ppTextSecondary] lines:1];
+        curLabel.numberOfLines = 1;
         curLabel.text = self.model.currency;
         curLabel.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        [curLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [curLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [currencyPill addArrangedSubview:curLabel];
         [heading addArrangedSubview:currencyPill];
     }
@@ -822,21 +849,42 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     contextSubhead.accessibilityTraits = UIAccessibilityTraitHeader;
     [content addArrangedSubview:contextSubhead];
 
-    // Interactive Order ID Copy Row
+    // Interactive Order Reference Copy Row (human-readable order number preferred)
     [content addArrangedSubview:[self copyableOrderIDRow]];
-
-    // Compact 2-Column Metadata Grid (collapses to 1-col at AX1–AX5)
-    UIView *customerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_CustomerID") value:[self shortID:self.model.parentUserId length:12] forceLTR:YES];
-    if (self.model.ownerID.length > 0) {
-        UIView *ownerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_OwnerID") value:[self shortID:self.model.ownerID length:12] forceLTR:YES];
-        [content addArrangedSubview:[self adaptiveMetaPairRowLeading:customerCell trailing:ownerCell]];
-    } else {
-        [content addArrangedSubview:customerCell];
-    }
 
     UIView *createdCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_CreatedAt") value:[self mediumDateString:self.model.createdAt] forceLTR:NO];
     UIView *updatedCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_UpdatedAt") value:[self mediumDateString:self.model.updatedAt] forceLTR:NO];
     [content addArrangedSubview:[self adaptiveMetaPairRowLeading:createdCell trailing:updatedCell]];
+
+    // Keep raw internal system identifiers tucked behind an optional disclosure
+    // so merchant screens stay clean while support references remain accessible.
+    NSString *disclosureTitle = self.technicalIDsExpanded
+        ? (Language.isRTL ? @"إخفاء المعرفات الفنية" : @"Hide technical references")
+        : (Language.isRTL ? @"المعرفات الفنية للدعم" : @"Technical support references");
+    UIButton *techToggle = [UIButton buttonWithType:UIButtonTypeSystem];
+    [techToggle setTitle:disclosureTitle forState:UIControlStateNormal];
+    techToggle.titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote] scaledFontForFont:[Styling fontMedium:13]];
+    techToggle.titleLabel.adjustsFontForContentSizeCategory = YES;
+    [techToggle setTitleColor:[UIColor ppTextSecondary] forState:UIControlStateNormal];
+    techToggle.contentHorizontalAlignment = Language.isRTL ? UIControlContentHorizontalAlignmentRight : UIControlContentHorizontalAlignmentLeft;
+    techToggle.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+    [techToggle.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
+    [techToggle addTarget:self action:@selector(toggleTechnicalIDs:) forControlEvents:UIControlEventTouchUpInside];
+    [content addArrangedSubview:techToggle];
+
+    if (self.technicalIDsExpanded) {
+        UIView *customerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_CustomerID") value:[self shortID:self.model.parentUserId length:12] forceLTR:YES];
+        if (self.model.ownerID.length > 0) {
+            UIView *ownerCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_OwnerID") value:[self shortID:self.model.ownerID length:12] forceLTR:YES];
+            [content addArrangedSubview:[self adaptiveMetaPairRowLeading:customerCell trailing:ownerCell]];
+        } else {
+            [content addArrangedSubview:customerCell];
+        }
+        if (self.model.parentOrderId.length > 0 && self.model.parentOrderNumber.length > 0 &&
+            ![self.model.parentOrderId isEqualToString:self.model.parentOrderNumber]) {
+            [content addArrangedSubview:[self compactMetaCellWithTitle:kLang(@"Fulfillment_OrderID") value:self.model.parentOrderId forceLTR:YES]];
+        }
+    }
 
     if (self.model.adminOverrideReason.length > 0) {
         UIView *overrideBox = [[UIView alloc] init];
@@ -889,7 +937,19 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     return row;
 }
 
+- (void)toggleTechnicalIDs:(id)sender {
+    self.technicalIDsExpanded = !self.technicalIDsExpanded;
+    [self renderDossier];
+}
+
+- (NSString *)displayOrderReference {
+    if (self.model.parentOrderNumber.length > 0) return self.model.parentOrderNumber;
+    if (self.model.parentOrderId.length > 0) return self.model.parentOrderId;
+    return @"";
+}
+
 - (UIView *)copyableOrderIDRow {
+    NSString *orderRef = [self displayOrderReference];
     UIControl *container = [[UIControl alloc] init];
     container.backgroundColor = [UIColor ppBackground];
     container.layer.cornerRadius = 12;
@@ -900,7 +960,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     [container addTarget:self action:@selector(copyParentOrderID:) forControlEvents:UIControlEventTouchUpInside];
     container.isAccessibilityElement = YES;
     container.accessibilityTraits = UIAccessibilityTraitButton;
-    container.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", kLang(@"Fulfillment_OrderID"), self.model.parentOrderId ?: @"—"];
+    container.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", kLang(@"Fulfillment_OrderID"), orderRef.length ? orderRef : @"—"];
     container.accessibilityHint = kLang(@"ProFulfillment_CopyOrderIDHint");
 
     UIStackView *row = [[UIStackView alloc] init];
@@ -915,7 +975,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     UILabel *titleLabel = [self labelWithFont:[Styling fontMedium:12] color:[UIColor ppTextSecondary] lines:0];
     titleLabel.text = kLang(@"Fulfillment_OrderID");
     UILabel *valueLabel = [self labelWithFont:[Styling fontBold:14.5] color:[UIColor ppTextPrimary] lines:0];
-    valueLabel.text = self.model.parentOrderId.length ? self.model.parentOrderId : @"—";
+    valueLabel.text = orderRef.length ? orderRef : @"—";
     valueLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
     [textStack addArrangedSubview:titleLabel];
     [textStack addArrangedSubview:valueLabel];
@@ -942,8 +1002,9 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 }
 
 - (void)copyParentOrderID:(id)sender {
-    if (!self.model.parentOrderId.length) return;
-    UIPasteboard.generalPasteboard.string = self.model.parentOrderId;
+    NSString *orderRef = [self displayOrderReference];
+    if (!orderRef.length) return;
+    UIPasteboard.generalPasteboard.string = orderRef;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [PPToast toast:kLang(@"ProFulfillment_CopiedOrderID")];
 }
@@ -1094,9 +1155,18 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
             statusLine.axis = UILayoutConstraintAxisHorizontal;
             statusLine.alignment = UIStackViewAlignmentCenter;
             statusLine.spacing = 6;
+            statusLine.layoutMargins = UIEdgeInsetsMake(0, 6, 0, 6);
+            statusLine.layoutMarginsRelativeArrangement = YES;
             statusLine.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
 
-            if (!self.submitting && self.hasLiveFulfillmentState && !self.operationMessage.length) {
+            if (self.submitting) {
+                UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+                spinner.color = [UIColor ppPrimary];
+                spinner.transform = CGAffineTransformMakeScale(0.72, 0.72);
+                [spinner startAnimating];
+                spinner.isAccessibilityElement = NO;
+                [statusLine addArrangedSubview:spinner];
+            } else if (self.hasLiveFulfillmentState && !self.operationMessage.length) {
                 UIImageSymbolConfiguration *dotCfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold];
                 UIImageView *checkIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:dotCfg]];
                 checkIcon.tintColor = [UIColor ppSuccess];
@@ -1729,15 +1799,17 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 
     NSString *sku = PPSafeString(item[@"sku"]);
     if (!sku.length) sku = PPSafeString(cachedMeta[@"sku"]);
+    NSString *barcode = PPSafeString(item[@"barcode"]);
+    if (!barcode.length) barcode = PPSafeString(cachedMeta[@"barcode"]);
+    BOOL barcodeEqualsSKU = (sku.length > 0 && barcode.length > 0 &&
+                             [barcode.lowercaseString isEqualToString:sku.lowercaseString]);
     if (sku.length > 0) {
         NSString *skuText = [NSString stringWithFormat:@"SKU %@", sku];
-        [chips addObject:[self metadataChipWithText:skuText symbol:@"tag" swatchHex:nil forceLTR:YES tinted:NO]];
+        [chips addObject:[self metadataChipWithText:skuText symbol:(barcodeEqualsSKU ? @"barcode" : @"tag") swatchHex:nil forceLTR:YES tinted:NO]];
         [a11yMetaParts addObject:skuText];
     }
 
-    NSString *barcode = PPSafeString(item[@"barcode"]);
-    if (!barcode.length) barcode = PPSafeString(cachedMeta[@"barcode"]);
-    if (barcode.length > 0) {
+    if (barcode.length > 0 && !barcodeEqualsSKU) {
         [chips addObject:[self metadataChipWithText:barcode symbol:@"barcode" swatchHex:nil forceLTR:YES tinted:NO]];
         [a11yMetaParts addObject:barcode];
     }
@@ -1961,6 +2033,15 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         if (!error && owns && [model.fulfillmentID isEqualToString:fulfillmentID]) {
             self.model = model;
             self.mayDisplayDossier = YES;
+            if (self.hasLiveFulfillmentState &&
+                self.pendingAction.length > 0 &&
+                self.pendingTargetStatus.length > 0 &&
+                [model.status isEqualToString:self.pendingTargetStatus] &&
+                (!self.pendingDriverUID.length || [self.pendingDriverUID isEqualToString:model.deliveryUserId])) {
+                self.submitting = NO;
+                self.operationGeneration += 1;
+                [self finishSuccessfulFulfillmentAction];
+            }
             [self renderDossier];
         } else {
             self.mayDisplayDossier = NO;

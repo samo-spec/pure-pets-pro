@@ -364,6 +364,8 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     @Published private(set) var isLoadingFleetProfiles = false
     @Published private(set) var fleetDiscoveryErrorKey: String?
     @Published private(set) var requiresFleetSelection = false
+    @Published private(set) var updatingOrderAcceptanceCompanyID: String?
+    @Published private(set) var orderAcceptanceErrorText: String?
     @Published private(set) var isExecuting = false
     @Published private(set) var incident: DeliveryIncident?
     @Published private(set) var dossierIncident: DeliveryIncident?
@@ -416,6 +418,61 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     var exceptions: [PPDeliveryExceptionRecord] { snapshot?.exceptions ?? [] }
     var officialCompanyID: String { deliveryDictionary(snapshot?.carrier)["id"] as? String ?? "" }
     var members: [PPDeliveryCompanyMemberRecord] { companyMembers }
+
+    var currentFleetProfile: PPDeliveryCompanyProfile? {
+        let id = activeFleetCompanyID
+        guard !id.isEmpty else { return PPDeliveryCompanyService.shared().verifiedProfile }
+        if let discovered = authorizedFleetProfiles.first(where: { $0.companyID == id }) {
+            return discovered
+        }
+        if let verified = PPDeliveryCompanyService.shared().verifiedProfile, verified.companyID == id {
+            return verified
+        }
+        return nil
+    }
+
+    var currentFleetIsOwner: Bool {
+        currentFleetProfile?.isOwner() == true
+    }
+
+    var currentFleetAcceptingOrders: Bool {
+        let carrier = deliveryDictionary(snapshot?.carrier)
+        if let raw = carrier["acceptingOrders"] as? Bool {
+            return raw
+        }
+        return currentFleetProfile?.acceptingOrders ?? true
+    }
+
+    func setOrderAcceptance(_ accepting: Bool, for companyID: String) {
+        let cleanID = companyID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, updatingOrderAcceptanceCompanyID == nil else { return }
+        updatingOrderAcceptanceCompanyID = cleanID
+        orderAcceptanceErrorText = nil
+        let requestedUID = PPDeliveryCompanyService.currentAccountUID()
+        PPDeliveryCompanyService.shared().setOrderAcceptance(accepting, forCompanyID: cleanID) { [weak self] result, error in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard PPDeliveryCompanyService.currentAccountUID() == requestedUID else {
+                    self.updatingOrderAcceptanceCompanyID = nil
+                    return
+                }
+                self.updatingOrderAcceptanceCompanyID = nil
+                if let error {
+                    self.orderAcceptanceErrorText = error.localizedDescription.isEmpty
+                        ? deliveryText("DeliveryCompany_OrderAcceptance_UpdateFailed")
+                        : error.localizedDescription
+                    return
+                }
+                let confirmed = (result?["acceptingOrders"] as? Bool) ?? accepting
+                for profile in self.authorizedFleetProfiles where profile.companyID == cleanID {
+                    profile.acceptingOrders = confirmed
+                }
+                if self.activeFleetCompanyID == cleanID {
+                    self.load(refresh: true)
+                }
+            }
+        }
+    }
     var driverMembers: [PPDeliveryCompanyMemberRecord] {
         companyMembers.filter { $0.role.lowercased() == "driver" }
     }
@@ -1096,6 +1153,53 @@ public struct PPDeliveryListView: View {
             .accessibilityLabel(companyDisplayName)
             .accessibilityValue(companySubheadline)
             .accessibilityHint(deliveryText("DeliveryCompany_FleetPicker_AccessibilityHint"))
+            if viewModel.currentFleetIsOwner, let activeID = viewModel.currentFleetProfile?.companyID, !activeID.isEmpty {
+                let isAccepting = viewModel.currentFleetAcceptingOrders
+                let isUpdating = viewModel.updatingOrderAcceptanceCompanyID == activeID
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: isAccepting ? "checkmark.circle.fill" : "pause.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isAccepting ? Color.green : Color.orange)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(deliveryText("DeliveryCompany_OrderAcceptance_Title"))
+                                .font(AdminType.subheadlineBold)
+                                .foregroundStyle(AdminSurface.primaryText)
+                            Text(deliveryText(isAccepting ? "DeliveryCompany_OrderAcceptance_ActiveHint" : "DeliveryCompany_OrderAcceptance_PausedHint"))
+                                .font(AdminType.caption1)
+                                .foregroundStyle(AdminSurface.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if isUpdating {
+                            ProgressView()
+                                .tint(AdminSurface.primary)
+                                .frame(width: 44, height: 31)
+                        } else {
+                            Toggle("", isOn: Binding(
+                                get: { isAccepting },
+                                set: { viewModel.setOrderAcceptance($0, for: activeID) }
+                            ))
+                            .labelsHidden()
+                            .tint(AdminSurface.primary)
+                            .disabled(viewModel.updatingOrderAcceptanceCompanyID != nil)
+                            .accessibilityLabel(deliveryText("DeliveryCompany_OrderAcceptance_Title"))
+                        }
+                    }
+                    if let errorText = viewModel.orderAcceptanceErrorText, !errorText.isEmpty {
+                        Text(errorText)
+                            .font(AdminType.caption1)
+                            .foregroundStyle(Color.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(isAccepting ? Color.green.opacity(0.28) : Color.orange.opacity(0.32), lineWidth: 0.8))
+            }
             adaptiveRow(spacing: 12) {
                 if viewModel.availableTabs.contains(.drivers) {
                     Button { selectTab(.drivers) } label: {
@@ -1313,51 +1417,78 @@ public struct PPDeliveryListView: View {
             ? deliveryText("DeliveryCompany_Title") : profile.name
         let roleName = PPDeliveryCompanyRoleDisplayName(profile.role.rawValue)
 
-        return Button {
-            viewModel.selectAuthorizedFleet(profile)
-            selectedDriver = nil
-            presentsInviteDriver = false
-            presentsFleetPicker = false
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "truck.box.fill")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(AdminSurface.primary)
-                    .frame(width: 42, height: 42)
-                    .background(AdminSurface.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(displayName)
-                        .font(AdminType.subheadlineBold)
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(isCurrent
-                         ? "\(roleName) · \(deliveryText("DeliveryCompany_FleetPicker_Current"))"
-                         : roleName)
-                        .font(AdminType.caption1)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if isCurrent {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 20, weight: .semibold))
+        let acceptanceLabel = deliveryText(profile.acceptingOrders ? "DeliveryCompany_OrderAcceptance_Active" : "DeliveryCompany_OrderAcceptance_Paused")
+        let isUpdatingThisFleet = viewModel.updatingOrderAcceptanceCompanyID == profile.companyID
+
+        return HStack(spacing: 10) {
+            Button {
+                viewModel.selectAuthorizedFleet(profile)
+                selectedDriver = nil
+                presentsInviteDriver = false
+                presentsFleetPicker = false
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "truck.box.fill")
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(AdminSurface.primary)
+                        .frame(width: 42, height: 42)
+                        .background(AdminSurface.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(displayName)
+                            .font(AdminType.subheadlineBold)
+                            .foregroundStyle(AdminSurface.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(isCurrent
+                             ? "\(roleName) · \(deliveryText("DeliveryCompany_FleetPicker_Current"))"
+                             : roleName)
+                            .font(AdminType.caption1)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if profile.isOwner() {
+                            Text(acceptanceLabel)
+                                .font(AdminType.caption1)
+                                .foregroundStyle(profile.acceptingOrders ? Color.green : Color.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if isCurrent && !profile.isOwner() {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(AdminSurface.primary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(displayName), \(roleName)")
+            .accessibilityValue(isCurrent ? deliveryText("DeliveryCompany_FleetPicker_Current") : "")
+
+            if profile.isOwner() {
+                if isUpdatingThisFleet {
+                    ProgressView()
+                        .tint(AdminSurface.primary)
+                        .frame(width: 44, height: 31)
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { profile.acceptingOrders },
+                        set: { viewModel.setOrderAcceptance($0, for: profile.companyID) }
+                    ))
+                    .labelsHidden()
+                    .tint(AdminSurface.primary)
+                    .disabled(viewModel.updatingOrderAcceptanceCompanyID != nil)
+                    .accessibilityLabel("\(displayName) · \(deliveryText("DeliveryCompany_OrderAcceptance_Title"))")
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-            .background(isCurrent ? AdminSurface.primary.opacity(0.055) : AdminSurface.background,
-                        in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .strokeBorder(isCurrent ? AdminSurface.primary.opacity(0.24) : AdminSurface.hairline, lineWidth: 0.7))
-            .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
         }
-        .buttonStyle(DeliveryCompanyCardButtonStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(displayName), \(roleName)")
-        .accessibilityValue(isCurrent ? deliveryText("DeliveryCompany_FleetPicker_Current") : "")
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .background(isCurrent ? AdminSurface.primary.opacity(0.055) : AdminSurface.background,
+                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
+            .strokeBorder(isCurrent ? AdminSurface.primary.opacity(0.24) : AdminSurface.hairline, lineWidth: 0.7))
         .accessibilityHint(deliveryText("DeliveryCompany_FleetPicker_SelectHint"))
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }

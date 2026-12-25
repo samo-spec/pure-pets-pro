@@ -256,14 +256,18 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 @property (nonatomic, strong) UIButton *audioPlayButton;
 @property (nonatomic, strong) PPMessageVoiceWaveformView *audioWaveformView;
 @property (nonatomic, strong) UILabel *audioDurationLabel;
+@property (nonatomic, strong) UIImageView *mediaImageView;
 @property (nonatomic, strong) NSLayoutConstraint *bubbleLeadingConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *bubbleTrailingConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *bubbleMaxWidthConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *timeTopToMessageConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *timeTopToAudioConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *timeTopToMediaConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *mediaHeightConstraint;
 @property (nonatomic, copy) NSString *audioMessageID;
 @property (nonatomic, copy) NSString *audioFileURL;
 @property (nonatomic, copy) void (^audioTapHandler)(NSString *messageID, NSString *fileURL);
+@property (nonatomic, copy) void (^mediaTapHandler)(NSString *fileURL);
 - (void)configureWithMessage:(NSDictionary *)message currentUserID:(NSString *)currentUserID senderParticipantType:(NSString *)senderParticipantType formatter:(NSDateFormatter *)formatter playingAudioMessageID:(NSString *)playingAudioMessageID loadingAudioMessageID:(NSString *)loadingAudioMessageID;
 @end
 
@@ -310,6 +314,18 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.messageLabel.numberOfLines = 0;
     self.messageLabel.textAlignment = Language.alignmentForCurrentLanguage;
     [self.bubbleView addSubview:self.messageLabel];
+
+    self.mediaImageView = [[UIImageView alloc] init];
+    self.mediaImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.mediaImageView.contentMode = UIViewContentModeScaleAspectFill;
+    self.mediaImageView.clipsToBounds = YES;
+    self.mediaImageView.hidden = YES;
+    self.mediaImageView.userInteractionEnabled = YES;
+    self.mediaImageView.layer.cornerRadius = 16.0;
+    self.mediaImageView.layer.cornerCurve = kCACornerCurveContinuous;
+    UITapGestureRecognizer *mediaTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pp_mediaImageTapped)];
+    [self.mediaImageView addGestureRecognizer:mediaTap];
+    [self.bubbleView addSubview:self.mediaImageView];
 
     self.audioContainerView = [[UIView alloc] init];
     self.audioContainerView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -358,6 +374,8 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.bubbleMaxWidthConstraint = [self.bubbleView.widthAnchor constraintLessThanOrEqualToAnchor:self.contentView.widthAnchor multiplier:0.80];
     self.timeTopToMessageConstraint = [self.timeLabel.topAnchor constraintEqualToAnchor:self.messageLabel.bottomAnchor constant:8.0];
     self.timeTopToAudioConstraint = [self.timeLabel.topAnchor constraintEqualToAnchor:self.audioContainerView.bottomAnchor constant:8.0];
+    self.timeTopToMediaConstraint = [self.timeLabel.topAnchor constraintEqualToAnchor:self.mediaImageView.bottomAnchor constant:8.0];
+    self.mediaHeightConstraint = [self.mediaImageView.heightAnchor constraintEqualToConstant:196.0];
 
     [NSLayoutConstraint activateConstraints:@[
         [self.bubbleView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5.0],
@@ -367,6 +385,12 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [self.roleLabel.topAnchor constraintEqualToAnchor:self.bubbleView.topAnchor constant:10.0],
         [self.roleLabel.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:14.0],
         [self.roleLabel.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-14.0],
+
+        [self.mediaImageView.topAnchor constraintEqualToAnchor:self.roleLabel.bottomAnchor constant:7.0],
+        [self.mediaImageView.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:10.0],
+        [self.mediaImageView.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-10.0],
+        [self.mediaImageView.widthAnchor constraintGreaterThanOrEqualToConstant:180.0],
+        self.mediaHeightConstraint,
 
         [self.messageLabel.topAnchor constraintEqualToAnchor:self.roleLabel.bottomAnchor constant:7.0],
         [self.messageLabel.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:14.0],
@@ -402,6 +426,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     ]];
     self.timeTopToMessageConstraint.active = YES;
     self.timeTopToAudioConstraint.active = NO;
+    self.timeTopToMediaConstraint.active = NO;
 }
 
 - (void)prepareForReuse
@@ -413,7 +438,11 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.messageLabel.hidden = NO;
     self.roleLabel.text = nil;
     self.audioContainerView.hidden = YES;
+    [self.mediaImageView sd_cancelCurrentImageLoad];
+    self.mediaImageView.image = nil;
+    self.mediaImageView.hidden = YES;
     self.audioTapHandler = nil;
+    self.mediaTapHandler = nil;
     self.audioMessageID = @"";
     self.audioFileURL = @"";
     self.audioPlayButton.enabled = YES;
@@ -427,18 +456,37 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     NSString *text = PPMessageTrimmedString(message[@"text"]);
     NSString *senderID = PPMessageTrimmedString(message[@"senderID"]);
     BOOL isOutgoing = senderID.length > 0 && [senderID isEqualToString:currentUserID];
-    BOOL isAudio = PPMessageIsAudioMessage(message);
+    id deletedVal = message[@"isDeleted"] ?: message[@"is_deleted"];
+    BOOL isDeleted = [deletedVal respondsToSelector:@selector(boolValue)] && [deletedVal boolValue];
+    NSInteger msgType = PPMessageTypeValue(message[@"type"]);
+    BOOL isAudio = !isDeleted && PPMessageIsAudioMessage(message);
     NSString *messageID = PPMessageTrimmedString(message[@"ID"] ?: message[@"id"]);
-    NSString *fileURL = PPMessageFileURLString(message);
+    NSString *fileURL = isDeleted ? @"" : PPMessageFileURLString(message);
+    BOOL isImageOrSticker = !isDeleted && !isAudio && fileURL.length > 0 && (msgType == 1 || msgType == 10 || [PPMessageTrimmedString(message[@"kind"]).lowercaseString isEqualToString:@"sticker"]);
     self.audioMessageID = messageID;
     self.audioFileURL = fileURL;
     self.roleLabel.text = PPMessageLocalizedParticipantType(senderParticipantType);
 
-    self.messageLabel.hidden = isAudio;
+    self.messageLabel.hidden = isAudio || isImageOrSticker;
     self.audioContainerView.hidden = !isAudio;
-    self.timeTopToMessageConstraint.active = !isAudio;
+    self.mediaImageView.hidden = !isImageOrSticker;
+    self.timeTopToMessageConstraint.active = !isAudio && !isImageOrSticker;
     self.timeTopToAudioConstraint.active = isAudio;
-    self.messageLabel.text = isAudio ? @"" : text;
+    self.timeTopToMediaConstraint.active = isImageOrSticker;
+    if (isImageOrSticker) {
+        self.mediaImageView.contentMode = (msgType == 10) ? UIViewContentModeScaleAspectFit : UIViewContentModeScaleAspectFill;
+        self.mediaHeightConstraint.constant = (msgType == 10) ? 136.0 : 196.0;
+        [self.mediaImageView sd_setImageWithURL:[NSURL URLWithString:fileURL] placeholderImage:nil];
+        self.messageLabel.text = @"";
+    } else if (isDeleted) {
+        self.messageLabel.text = Language.isRTL ? @"تم سحب الرسالة" : @"Message unsent";
+    } else if (!isAudio && text.length == 0) {
+        if (msgType == 3) self.messageLabel.text = Language.isRTL ? @"رسالة فيديو" : @"Video message";
+        else if (msgType == 4) self.messageLabel.text = Language.isRTL ? @"ملف مرفق" : @"File attachment";
+        else self.messageLabel.text = text;
+    } else {
+        self.messageLabel.text = isAudio ? @"" : text;
+    }
 
     if (isAudio) {
         BOOL isPlaying = messageID.length > 0 && [messageID isEqualToString:playingAudioMessageID];
@@ -513,9 +561,17 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     }
 }
 
+- (void)pp_mediaImageTapped
+{
+    if (self.mediaTapHandler && self.audioFileURL.length > 0) {
+        self.mediaTapHandler(self.audioFileURL);
+    }
+}
+
 @end
 
-@interface PPUserMessagesViewController () <UITableViewDataSource, UITableViewDelegate, PPChatInputBarDelegate, AVAudioPlayerDelegate>
+@interface PPUserMessagesViewController () <UITableViewDataSource, UITableViewDelegate, PPChatInputBarDelegate, AVAudioPlayerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@property (nonatomic, strong) UIButton *attachPhotoButton;
 @property (nonatomic, strong) ChatThreadModel *chatThread;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *messages;
@@ -938,15 +994,35 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [self.conversationTypeLabel.leadingAnchor constraintEqualToAnchor:avatarSurface.trailingAnchor constant:14.0],
         [self.conversationTypeLabel.heightAnchor constraintEqualToConstant:18.0],
         [self.conversationTypeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:56.0],
-        [self.conversationTypeLabel.trailingAnchor constraintLessThanOrEqualToAnchor:surface.trailingAnchor constant:-18.0],
+        [self.conversationTypeLabel.trailingAnchor constraintLessThanOrEqualToAnchor:surface.trailingAnchor constant:-68.0],
 
         [self.conversationTitleLabel.topAnchor constraintEqualToAnchor:self.conversationTypeLabel.bottomAnchor constant:5.0],
         [self.conversationTitleLabel.leadingAnchor constraintEqualToAnchor:self.conversationTypeLabel.leadingAnchor],
-        [self.conversationTitleLabel.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-18.0],
+        [self.conversationTitleLabel.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-68.0],
 
         [self.conversationSubtitleLabel.topAnchor constraintEqualToAnchor:self.conversationTitleLabel.bottomAnchor constant:4.0],
         [self.conversationSubtitleLabel.leadingAnchor constraintEqualToAnchor:self.conversationTypeLabel.leadingAnchor],
-        [self.conversationSubtitleLabel.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-18.0],
+        [self.conversationSubtitleLabel.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-68.0],
+    ]];
+
+    self.attachPhotoButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.attachPhotoButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.attachPhotoButton.backgroundColor = [PPMessageMatteColor() colorWithAlphaComponent:0.94];
+    self.attachPhotoButton.tintColor = AppPrimaryClr;
+    self.attachPhotoButton.layer.cornerRadius = 21.0;
+    self.attachPhotoButton.layer.cornerCurve = kCACornerCurveContinuous;
+    self.attachPhotoButton.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    self.attachPhotoButton.layer.borderColor = [AppPrimaryClr colorWithAlphaComponent:0.16].CGColor;
+    UIImageSymbolConfiguration *photoCfg = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightSemibold];
+    [self.attachPhotoButton setImage:[UIImage systemImageNamed:@"photo.on.rectangle.angled" withConfiguration:photoCfg] forState:UIControlStateNormal];
+    self.attachPhotoButton.accessibilityLabel = Language.isRTL ? @"إرسال صورة" : @"Send photo";
+    [self.attachPhotoButton addTarget:self action:@selector(pp_presentImageAttachmentPicker) forControlEvents:UIControlEventTouchUpInside];
+    [surface addSubview:self.attachPhotoButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.attachPhotoButton.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-14.0],
+        [self.attachPhotoButton.centerYAnchor constraintEqualToAnchor:surface.centerYAnchor],
+        [self.attachPhotoButton.widthAnchor constraintEqualToConstant:42.0],
+        [self.attachPhotoButton.heightAnchor constraintEqualToConstant:42.0],
     ]];
 
     [self pp_updateConversationIdentityUI];
@@ -1290,7 +1366,11 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         NSDictionary *typingStatus = [data[@"typingStatus"] isKindOfClass:NSDictionary.class] ? data[@"typingStatus"] : nil;
         NSDictionary *typing = [data[@"typing"] isKindOfClass:NSDictionary.class] ? data[@"typing"] : nil;
         if (otherUID.length > 0) {
-            isTyping = [typingStatus[otherUID] boolValue] || [typing[otherUID] boolValue];
+            id tsVal = typingStatus[otherUID];
+            id tVal = typing[otherUID];
+            BOOL tsBool = [tsVal respondsToSelector:@selector(boolValue)] ? [tsVal boolValue] : NO;
+            BOOL tBool = [tVal respondsToSelector:@selector(boolValue)] ? [tVal boolValue] : NO;
+            isTyping = tsBool || tBool;
         }
         NSString *subtitleText = isTyping ? kLang(@"ch_provider_typing_hint") : kLang(@"ch_provider_reply_hint");
         if (!isTyping && [strongSelf pp_isPartnerSupportThread]) {
@@ -1333,16 +1413,15 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         return;
     }
 
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) return;
-    NSString *typingStatusPath = [NSString stringWithFormat:@"typingStatus.%@", currentUID];
-    NSString *typingPath = [NSString stringWithFormat:@"typing.%@", currentUID];
-    FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:self.chatThread.ID];
-    [threadRef updateData:@{
-        typingStatusPath: @(isTyping),
-        typingPath: @(isTyping),
-        @"updatedAt": [FIRFieldValue fieldValueForServerTimestamp]
-    }];
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (!functions) return;
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    [callable callWithObject:@{
+        @"action": @"set_typing",
+        @"threadId": self.chatThread.ID,
+        @"isTyping": @(isTyping)
+    } completion:nil];
 }
 
 - (void)pp_typingDebounceDidFire:(NSTimer *)timer
@@ -1604,8 +1683,10 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_scrollToBottomAnimated:(BOOL)animated
 {
-    if (self.messages.count == 0) return;
-    NSIndexPath *last = [NSIndexPath indexPathForRow:self.messages.count - 1 inSection:0];
+    NSInteger rows = [self.tableView numberOfRowsInSection:0];
+    if (rows <= 0 || self.messages.count == 0) return;
+    NSInteger targetRow = MIN(rows, (NSInteger)self.messages.count) - 1;
+    NSIndexPath *last = [NSIndexPath indexPathForRow:targetRow inSection:0];
     [self.tableView scrollToRowAtIndexPath:last atScrollPosition:UITableViewScrollPositionBottom animated:animated];
 }
 
@@ -1866,9 +1947,160 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     return self.messages.count;
 }
 
+- (void)pp_presentImageAttachmentPicker
+{
+    if (self.isSendingMessage) return;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:(Language.isRTL ? @"اختيار صورة من المعرض" : @"Photo Library") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf pp_openImagePickerWithSource:UIImagePickerControllerSourceTypePhotoLibrary];
+    }]];
+    if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:(Language.isRTL ? @"التقاط صورة بالكاميرا" : @"Camera") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf pp_openImagePickerWithSource:UIImagePickerControllerSourceTypeCamera];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:kLang(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.attachPhotoButton;
+    sheet.popoverPresentationController.sourceRect = self.attachPhotoButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)pp_openImagePickerWithSource:(UIImagePickerControllerSourceType)source
+{
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = [UIImagePickerController isSourceTypeAvailable:source] ? source : UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker
+{
+    [picker dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info
+{
+    UIImage *image = info[UIImagePickerControllerEditedImage] ?: info[UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (image) [self pp_sendImageAttachment:image];
+    }];
+}
+
+- (void)pp_sendImageAttachment:(UIImage *)image
+{
+    BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
+    NSString *senderID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    NSString *receiverID = [self pp_receiverIDForCurrentSender:senderID];
+    FIRStorage *storage = [PPProSessionCoordinator.shared activeStorage];
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !storage || !functions || self.chatThread.ID.length == 0) return;
+
+    NSData *jpegData = UIImageJPEGRepresentation(image, 0.82);
+    if (jpegData.length == 0) return;
+
+    [self pp_setSendInFlight:YES];
+    NSString *messageID = [[NSUUID UUID] UUIDString];
+    NSString *storagePath = [NSString stringWithFormat:@"Chats/%@/media/images/%@.jpg", self.chatThread.ID, messageID];
+    FIRStorageReference *ref = [[storage reference] child:storagePath];
+    FIRStorageMetadata *metadata = [FIRStorageMetadata new];
+    metadata.contentType = @"image/jpeg";
+    metadata.customMetadata = @{
+        @"uploaded_by": senderID,
+        @"thread_id": self.chatThread.ID ?: @"",
+        @"message_id": messageID,
+        @"media_type": @"image"
+    };
+
+    __weak typeof(self) weakSelf = self;
+    [ref putData:jpegData metadata:metadata completion:^(__unused FIRStorageMetadata *meta, NSError *uploadError) {
+        if (uploadError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf pp_setSendInFlight:NO];
+                [PPToast toast:(Language.isRTL ? @"تعذر رفع الصورة" : @"Could not upload photo")];
+            });
+            return;
+        }
+        [ref downloadURLWithCompletion:^(NSURL *downloadURL, NSError *urlError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (!downloadURL || urlError) {
+                    [strongSelf pp_setSendInFlight:NO];
+                    [PPToast toast:(Language.isRTL ? @"تعذر رفع الصورة" : @"Could not upload photo")];
+                    return;
+                }
+                NSMutableDictionary *msgPayload = [@{
+                    @"text": @"",
+                    @"type": @1,
+                    @"fileURL": downloadURL.absoluteString,
+                    @"mimeType": @"image/jpeg",
+                    @"fileSize": @(jpegData.length),
+                    @"mediaWidth": @((NSInteger)(image.size.width * image.scale)),
+                    @"mediaHeight": @((NSInteger)(image.size.height * image.scale)),
+                    @"sourceApp": @"pro_ios",
+                    @"sourcePlatform": @"ios"
+                } mutableCopy];
+                if (isPartnerSupport) msgPayload[@"mediaThreadId"] = strongSelf.chatThread.ID ?: @"";
+                NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
+                NSDictionary *payload = isPartnerSupport
+                    ? @{
+                        @"action": @"send_customer_message",
+                        @"threadId": strongSelf.chatThread.ID,
+                        @"messageId": messageID,
+                        @"sourceApp": @"pro_ios",
+                        @"sourcePlatform": @"ios",
+                        @"message": msgPayload
+                    }
+                    : @{
+                        @"action": @"send",
+                        @"threadId": strongSelf.chatThread.ID,
+                        @"messageId": messageID,
+                        @"receiverID": receiverID,
+                        @"text": @"",
+                        @"message": msgPayload
+                    };
+                FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
+                callable.timeoutInterval = 30.0;
+                [callable callWithObject:payload completion:^(__unused FIRHTTPSCallableResult *res, NSError *sendError) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [weakSelf pp_setSendInFlight:NO];
+                        if (sendError) {
+                            [PPToast toast:(Language.isRTL ? @"تعذر إرسال الصورة" : @"Could not send photo")];
+                        }
+                    });
+                }];
+            });
+        }];
+    }];
+}
+
+- (void)pp_presentMediaPreviewForURLString:(NSString *)urlString
+{
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) return;
+    UIViewController *viewer = [[UIViewController alloc] init];
+    viewer.view.backgroundColor = UIColor.blackColor;
+    UIImageView *iv = [[UIImageView alloc] initWithFrame:viewer.view.bounds];
+    iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    [iv sd_setImageWithURL:url];
+    [viewer.view addSubview:iv];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    viewer.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(pp_dismissMediaPreview)];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)pp_dismissMediaPreview
+{
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     PPUserMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PPUserMessageCell" forIndexPath:indexPath];
+    if (indexPath.row >= (NSInteger)self.messages.count) return cell;
     NSDictionary *message = self.messages[indexPath.row];
     [cell configureWithMessage:message
                  currentUserID:[PPProSessionCoordinator.shared activeUID] ?: @""
@@ -1881,6 +2113,11 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf pp_handleAudioTapForMessageID:messageID fileURL:fileURL];
+    };
+    cell.mediaTapHandler = ^(NSString *fileURL) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf pp_presentMediaPreviewForURLString:fileURL];
     };
     return cell;
 }

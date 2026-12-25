@@ -75,6 +75,15 @@ FOUNDATION_EXPORT NSString * const PPFulfillmentOfficialOwnerUID;
               expectedDriverUID:(nullable NSString *)expectedDriverUID
                      completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
 
+- (void)performTransitionAction:(NSString *)action
+                  fulfillmentID:(NSString *)fulfillmentID
+                 expectedStatus:(nullable NSString *)expectedStatus
+                      commandID:(nullable NSString *)commandID
+                           note:(nullable NSString *)note
+                 pickupBranchID:(nullable NSString *)pickupBranchID
+              expectedDriverUID:(nullable NSString *)expectedDriverUID
+                     completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+
 /// Platform fulfillments: Infra `staffTransitionOfficialFulfillment`, which
 /// re-checks staff authority and requires a note of at least 3 characters.
 - (void)performOfficialPlatformTransitionAction:(NSString *)action

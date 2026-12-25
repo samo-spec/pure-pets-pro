@@ -126,7 +126,8 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
     return PPSafeString(payload[@"chatId"]);
 }
 
-@interface AdminDashboardViewController ()<TOCropViewControllerDelegate, PPProCommandCenterSurfaceControllerDelegate, UINavigationControllerDelegate>
+@interface AdminDashboardViewController ()<TOCropViewControllerDelegate, PPProCommandCenterSurfaceControllerDelegate, PPProCommandCenterDashboardHost, UINavigationControllerDelegate>
+@property (nonatomic, weak, nullable) UINavigationController *pp_activeRouteNavigationController;
 @property (nonatomic, strong) UIButton *addPhotoButton;
 @property (nonatomic, strong) PPProPriorityNotificationCard *priorityNotificationCard;
 @property (nonatomic, strong) PPProPriorityFulfillmentCard *priorityFulfillmentCard;
@@ -1110,18 +1111,30 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     }];
 }
 
+- (void)pp_pushRouteViewController:(UIViewController *)controller {
+    if (!controller) {
+        return;
+    }
+    UINavigationController *targetNav = self.pp_activeRouteNavigationController ?: self.navigationController;
+    if (!targetNav) {
+        return;
+    }
+    controller.hidesBottomBarWhenPushed = YES;
+    [targetNav pushViewController:controller animated:YES];
+}
+
 - (void)pp_openDeliveryCompanyDashboard {
     if (!self.isDeliveryCompanyMode) {
         return;
     }
     [PPFunc pp_playTapEffect];
     if (self.deliveryCompanyContext.prefersDriverCockpit) {
-        [self.navigationController pushViewController:[[PPDriverCockpitHostController alloc] init] animated:YES];
+        [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
         return;
     }
     Class hostClass = NSClassFromString(@"PurePetsPro.PPDeliveryListHostController");
     UIViewController *controller = hostClass ? [[hostClass alloc] init] : [[PPDeliveryCompanyDashboardViewController alloc] init];
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 - (void)pp_openDeliveryCompanyMembers {
@@ -1131,7 +1144,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     [PPFunc pp_playTapEffect];
     PPDeliveryCompanyMembersViewController *controller =
         [[PPDeliveryCompanyMembersViewController alloc] initWithProfile:self.deliveryCompanyContext];
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 - (void)pp_openProfileSettings {
@@ -1140,19 +1153,19 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     }
     [PPFunc pp_playTapEffect];
     PPProProfileSettingsViewController *controller = [[PPProProfileSettingsViewController alloc] init];
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 - (void)pp_openProviderProfileEditor {
     [PPFunc pp_playTapEffect];
     PPProviderProfileEditorViewController *controller = [[PPProviderProfileEditorViewController alloc] init];
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 - (void)pp_openSupportChats {
     [PPFunc pp_playTapEffect];
     PPProviderSupportChatsViewController *controller = [[PPProviderSupportChatsViewController alloc] init];
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 - (PPDeliveryCompanyRequest *)pp_activeDeliveryCompanyRequest {
@@ -1419,9 +1432,8 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     row.action.formBlock = ^(XLFormRowDescriptor *rowDescriptor) {
         if (vcClass) {
             [PPFunc pp_playTapEffect];
-            NSLog(@"rowDescriptor");
             UIViewController *vc = [[vcClass alloc] init];
-            [weakSelf.navigationController pushViewController:vc animated:YES];
+            [weakSelf pp_pushRouteViewController:vc];
         }
     };
 
@@ -1926,10 +1938,8 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     [self pp_updateSupportChatsRowBadge];
 
     FIRQuery *threadsQuery =
-    [[[[[chatDB collectionWithPath:@"Chats"]
-        queryWhereField:@"members" arrayContains:providerUID]
-       queryWhereField:@"conversationType" isEqualTo:@"provider_chat"]
-      queryWhereField:@"supportUserId" isEqualTo:providerUID]
+    [[[chatDB collectionWithPath:@"Chats"]
+      queryWhereField:@"members" arrayContains:providerUID]
      queryOrderedByField:@"timestamp" descending:YES];
 
     __weak typeof(self) weakSelf = self;
@@ -1951,7 +1961,15 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
             if (!fromCache || !strongSelf.hasConfirmedSupportThreadsCommandData) {
                 NSMutableSet<NSString *> *threadIDs = [NSMutableSet set];
                 for (FIRDocumentSnapshot *doc in snapshot.documents) {
-                    if (doc.exists && doc.documentID.length > 0) [threadIDs addObject:doc.documentID];
+                    if (!doc.exists || doc.documentID.length == 0) continue;
+                    NSDictionary *data = doc.data ?: @{};
+                    NSString *convType = [data[@"conversationType"] isKindOfClass:NSString.class]
+                        ? [(NSString *)data[@"conversationType"] lowercaseString]
+                        : @"";
+                    if ([convType isEqualToString:@"user_support"] || [convType isEqualToString:@"support"]) continue;
+                    NSArray *binnedBy = [data[@"binnedBy"] isKindOfClass:NSArray.class] ? data[@"binnedBy"] : nil;
+                    if ([binnedBy containsObject:providerUID]) continue;
+                    [threadIDs addObject:doc.documentID];
                 }
                 strongSelf.supportChatThreadIDs = threadIDs;
                 [strongSelf pp_recomputeSupportChatsUnreadCount];
@@ -2258,7 +2276,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     PPProviderSubscriptionManagmetVC *controller = [[PPProviderSubscriptionManagmetVC alloc] init];
     controller.prefersAutoPresentBecomeProvider = NO;
     controller.suppressAutoDashboardTransition = YES;
-    [self.navigationController pushViewController:controller animated:YES];
+    [self pp_pushRouteViewController:controller];
 }
 
 #pragma mark - Ambient Background Glows
@@ -5434,11 +5452,13 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     // Official root UITabBar badge sync
     NSInteger combinedBadge = self.inboxUnreadCount + (hasProviderWorkspace ? self.supportChatsUnreadThreadsCount : 0);
     NSInteger updatesBadge = operationalActionCount > 0 ? operationalActionCount : signals.count;
-    NSInteger workspacesBadge = 0;
+    NSInteger workspacesBadge = operationalActionCount;
+    NSInteger businessBadge = snapshot.subscriptionCard.attentionCount + snapshot.subscriptionCard.pendingCount + (NSInteger)expiringDocs.count;
 
     PPProRootTabBarController *tabBar = [self pp_findRootTabBarController];
     if (tabBar) {
         [tabBar updateAllTabBadgesWithUpdates:updatesBadge workspaces:workspacesBadge unread:combinedBadge];
+        [tabBar updateBusinessBadge:businessBadge];
     }
 }
 
@@ -5485,6 +5505,21 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     [self pp_syncDockSelectionWithTopViewController];
 }
 
+- (nullable PPProCommandCenterSurfaceController *)pp_commandCenterSurfaceController {
+    return self.commandCenterSurfaceController;
+}
+
+- (void)pp_routeCommandCenterRoute:(NSString *)route
+            inNavigationController:(nullable UINavigationController *)navigationController {
+    UINavigationController *previousNav = self.pp_activeRouteNavigationController;
+    self.pp_activeRouteNavigationController = navigationController;
+    @try {
+        [self pp_routeCommandCenterRoute:route];
+    } @finally {
+        self.pp_activeRouteNavigationController = previousNav;
+    }
+}
+
 - (void)pp_routeCommandCenterRoute:(NSString *)route {
     if (route.length == 0 || ![self pp_activeDashboardUser]) {
         return;
@@ -5498,7 +5533,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     if ([route isEqualToString:@"__vet"]) {
         [PPFunc pp_playTapEffect];
         PPVetsListViewController *controller = [[PPVetsListViewController alloc] init];
-        [self.navigationController pushViewController:controller animated:YES];
+        [self pp_pushRouteViewController:controller];
         return;
     }
 
@@ -5521,7 +5556,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         PPProviderApplicationStatusViewController *controller = [[PPProviderApplicationStatusViewController alloc] init];
         controller.prefersAutoPresentBecomeProvider = YES;
         controller.suppressAutoDashboardTransition = YES;
-        [self.navigationController pushViewController:controller animated:YES];
+        [self pp_pushRouteViewController:controller];
         return;
     }
 
@@ -5533,7 +5568,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         PPProviderApplicationStatusViewController *controller = [[PPProviderApplicationStatusViewController alloc] init];
         controller.prefersAutoPresentBecomeProvider = NO;
         controller.suppressAutoDashboardTransition = YES;
-        [self.navigationController pushViewController:controller animated:YES];
+        [self pp_pushRouteViewController:controller];
         return;
     }
 
@@ -5581,27 +5616,30 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     if ([route isEqualToString:@"delivery"] || [route isEqualToString:@"deliveryCockpit"]) {
         [PPFunc pp_playTapEffect];
         PPDeliveryDriverDashboardHostController *controller = [[PPDeliveryDriverDashboardHostController alloc] init];
-        [self.navigationController pushViewController:controller animated:YES];
+        [self pp_pushRouteViewController:controller];
         return;
     } else if ([route isEqualToString:@"driverCockpit"]) {
         [PPFunc pp_playTapEffect];
-        [self.navigationController pushViewController:[[PPDriverCockpitHostController alloc] init] animated:YES];
+        [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
         return;
     } else if ([route isEqualToString:@"deliveryCompany"]) {
         [PPFunc pp_playTapEffect];
         if (self.isDeliveryCompanyMode) {
             if (self.deliveryCompanyContext.prefersDriverCockpit) {
-                [self.navigationController pushViewController:[[PPDriverCockpitHostController alloc] init] animated:YES];
+                [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
             } else if (self.deliveryCompanyContext.isDriver) {
                 PPDeliveryDriverDashboardHostController *controller = [[PPDeliveryDriverDashboardHostController alloc] init];
-                [self.navigationController pushViewController:controller animated:YES];
+                [self pp_pushRouteViewController:controller];
             } else {
                 [self pp_openDeliveryCompanyDashboard];
             }
         } else {
             PPDeliveryCompanySetupViewController *vc = [[PPDeliveryCompanySetupViewController alloc] init];
-            [self.navigationController pushViewController:vc animated:YES];
+            [self pp_pushRouteViewController:vc];
         }
+        return;
+    } else if ([route isEqualToString:@"deliveryCompanyMembers"]) {
+        [self pp_openDeliveryCompanyMembers];
         return;
     } else if ([route isEqualToString:@"fulfillmentOrders"]) {
         if (![self pp_canManageFulfillment]) {
@@ -5609,13 +5647,23 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         }
         [PPFunc pp_playTapEffect];
         PPFulfillmentListViewController *vc = [[PPFulfillmentListViewController alloc] init];
-        [self.navigationController pushViewController:vc animated:YES];
+        [self pp_pushRouteViewController:vc];
         return;
     } else if ([route isEqualToString:@"profileSettings"]) {
         [self pp_openProfileSettings];
         return;
     } else if ([route isEqualToString:@"providerSupportChats"]) {
         [self pp_openSupportChats];
+        return;
+    } else if ([route isEqualToString:@"notificationSettings"]) {
+        [PPFunc pp_playTapEffect];
+        NotificationSettingsViewController *vc = [[NotificationSettingsViewController alloc] init];
+        [self pp_pushRouteViewController:vc];
+        return;
+    } else if ([route isEqualToString:@"notificationsInbox"]) {
+        [PPFunc pp_playTapEffect];
+        NotificationsListViewController *vc = [[NotificationsListViewController alloc] init];
+        [self pp_pushRouteViewController:vc];
         return;
     }
 }

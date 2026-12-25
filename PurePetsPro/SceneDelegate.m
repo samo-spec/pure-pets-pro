@@ -1144,7 +1144,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      UIViewController *root = self.window.rootViewController;
      if ([root isKindOfClass:UITabBarController.class]) {
           UITabBarController *tabBarController = (UITabBarController *)root;
-          // Prefer the Notifications tab specifically when using official root tab bar
+          // Prefer the Connect tab (or any tab hosting NotificationsListViewController)
           for (UIViewController *vc in tabBarController.viewControllers) {
                if ([vc isKindOfClass:UINavigationController.class]) {
                     UINavigationController *nav = (UINavigationController *)vc;
@@ -1157,8 +1157,9 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                               return nav;
                          }
                     }
-                    // Fallback: check if nav's root is NotificationsListViewController
-                    if ([nav.viewControllers.firstObject isKindOfClass:NotificationsListViewController.class]) {
+                    // Route push notifications into the Connect tab's navigation stack
+                    if ([nav.viewControllers.firstObject isKindOfClass:NotificationsListViewController.class] ||
+                        [nav.viewControllers.firstObject.restorationIdentifier isEqualToString:@"PPProConnectTabRoot"]) {
                          if (tabBarController.selectedViewController != nav) {
                               tabBarController.selectedViewController = nav;
                          }

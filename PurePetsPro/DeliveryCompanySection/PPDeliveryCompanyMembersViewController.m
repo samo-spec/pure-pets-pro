@@ -2,6 +2,7 @@
 #import "PPDeliveryCompanyService.h"
 #import "PPDeliveryService.h"
 #import "PPFirebaseCompat.h"
+@import FirebaseFunctions;
 #import "PPUserMessagesViewController.h"
 #import "ChatThreadModel.h"
 #import <SDWebImage/UIImageView+WebCache.h>
@@ -2145,18 +2146,27 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         return;
     }
 
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) {
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (!functions) {
         [PPToast toast:kLang(@"DeliveryCompany_Members_Sheet_ChatUnavailable")];
         return;
     }
-    NSString *threadID = ([currentUID compare:member.uid] == NSOrderedAscending)
+    NSString *canonicalThreadID = ([currentUID compare:member.uid] == NSOrderedAscending)
         ? [NSString stringWithFormat:@"%@_%@", currentUID, member.uid]
         : [NSString stringWithFormat:@"%@_%@", member.uid, currentUID];
-    FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:threadID];
+
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"receiverID": member.uid,
+        @"threadId": canonicalThreadID,
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
 
     __weak typeof(self) weakSelf = self;
-    [threadRef getDocumentWithCompletion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
@@ -2164,82 +2174,12 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
                 [PPToast toast:kLang(@"DeliveryCompany_Members_Sheet_ChatUnavailable")];
                 return;
             }
-
-            FIRUser *authenticatedUser = [PPProSessionCoordinator.shared currentUser];
-            UserModel *currentUser = [UserManager shared].currentUser;
-            BOOL sessionMatchesCurrentUser =
-                ([currentUser.uid isEqualToString:currentUID] || [currentUser.ID isEqualToString:currentUID]);
-            NSString *currentName = sessionMatchesCurrentUser && currentUser.PPBestDisplayName.length
-                ? currentUser.PPBestDisplayName
-                : (authenticatedUser.displayName.length ? authenticatedUser.displayName : currentUID);
-            NSString *currentPhotoURL = sessionMatchesCurrentUser && currentUser.UserImageUrl.absoluteString.length
-                ? currentUser.UserImageUrl.absoluteString
-                : (authenticatedUser.photoURL.absoluteString ?: @"");
-
-            NSDictionary *metadata = @{
-                @"conversationType": @"provider_chat",
-                @"threadType": @"provider_chat",
-                @"supportThread": @(NO),
-                @"supportUserId": member.uid,
-                @"customerId": currentUID,
-                @"supportDisplayName": currentName,
-                @"supportPhotoUrl": currentPhotoURL,
-                @"supportStatus": @"active",
-                @"sourcePlatform": @"pro_ios",
-                @"sourceScreen": @"delivery_company_members",
-                @"sourceType": @"company_member",
-                @"sourceEntityId": self.profile.companyID ?: @""
-            };
-
-            void (^openChat)(void) = ^{
-                [presentedController dismissViewControllerAnimated:YES completion:^{
-                    [self openMemberChatThreadWithID:threadID member:member];
-                }];
-            };
-
-            if (snapshot.exists) {
-                NSDictionary *existingData = snapshot.data ?: @{};
-                NSArray *members = existingData[@"members"];
-                if (![members isKindOfClass:NSArray.class] ||
-                    ![members containsObject:currentUID] ||
-                    ![members containsObject:member.uid]) {
-                    [PPToast toast:kLang(@"DeliveryCompany_Members_Sheet_ChatUnavailable")];
-                    return;
-                }
-                [threadRef setData:metadata merge:YES completion:^(NSError * _Nullable mergeError) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (mergeError) {
-                            [PPToast toast:kLang(@"DeliveryCompany_Members_Sheet_ChatUnavailable")];
-                            return;
-                        }
-                        openChat();
-                    });
-                }];
-                return;
-            }
-
-            NSMutableDictionary *payload = [@{
-                @"members": @[currentUID, member.uid],
-                @"createdAt": [FIRFieldValue fieldValueForServerTimestamp],
-                @"lastMessage": @"",
-                @"lastUpdated": [FIRFieldValue fieldValueForServerTimestamp],
-                @"timestamp": [FIRFieldValue fieldValueForServerTimestamp],
-                @"mutedBy": @[],
-                @"binnedBy": @[],
-                @"reportedBy": @[],
-                @"reportCount": @0,
-                @"messagesCount": @0
-            } mutableCopy];
-            [payload addEntriesFromDictionary:metadata];
-
-            [threadRef setData:payload completion:^(NSError * _Nullable createError) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (createError) {
-                        [PPToast toast:kLang(@"DeliveryCompany_Members_Sheet_ChatUnavailable")];
-                        return;
-                    }
-                    openChat();
-                });
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *resolvedThreadID = [data[@"threadID"] isKindOfClass:NSString.class] && ((NSString *)data[@"threadID"]).length > 0
+                ? (NSString *)data[@"threadID"]
+                : canonicalThreadID;
+            [presentedController dismissViewControllerAnimated:YES completion:^{
+                [self openMemberChatThreadWithID:resolvedThreadID member:member];
             }];
         });
     }];

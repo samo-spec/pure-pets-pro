@@ -5,6 +5,10 @@
 #import "PPFulfillmentManager.h"
 #import "PPFulfillmentPickupStoreViewController.h"
 #import "PPFirebaseCompat.h"
+@import FirebaseFunctions;
+#import "ChatThreadModel.h"
+#import "PPUserMessagesViewController.h"
+#import "UserModel.h"
 #import "UIImageView+WebCache.h"
 #import "PPToast.h"
 #import "PurePetsPro-Swift.h"
@@ -856,6 +860,27 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     UIView *updatedCell = [self compactMetaCellWithTitle:kLang(@"Fulfillment_UpdatedAt") value:[self mediumDateString:self.model.updatedAt] forceLTR:NO];
     [content addArrangedSubview:[self adaptiveMetaPairRowLeading:createdCell trailing:updatedCell]];
 
+    if (self.model.parentUserId.length > 0) {
+        UIButton *chatCustomerBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        chatCustomerBtn.translatesAutoresizingMaskIntoConstraints = NO;
+        NSString *chatTitle = Language.isRTL ? @"محادثة العميل" : @"Chat with Customer";
+        [chatCustomerBtn setTitle:chatTitle forState:UIControlStateNormal];
+        UIImageSymbolConfiguration *iconCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+        [chatCustomerBtn setImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill" withConfiguration:iconCfg] forState:UIControlStateNormal];
+        chatCustomerBtn.titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[Styling fontBold:15.0]];
+        chatCustomerBtn.titleLabel.adjustsFontForContentSizeCategory = YES;
+        chatCustomerBtn.tintColor = AppPrimaryClr;
+        chatCustomerBtn.backgroundColor = AppPrimaryClrWithAlpha(0.10);
+        chatCustomerBtn.layer.cornerRadius = 14.0;
+        chatCustomerBtn.layer.cornerCurve = kCACornerCurveContinuous;
+        chatCustomerBtn.contentEdgeInsets = UIEdgeInsetsMake(12.0, 14.0, 12.0, 14.0);
+        chatCustomerBtn.imageEdgeInsets = Language.isRTL ? UIEdgeInsetsMake(0, 8.0, 0, 0) : UIEdgeInsetsMake(0, 0, 0, 8.0);
+        chatCustomerBtn.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
+        [chatCustomerBtn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0].active = YES;
+        [chatCustomerBtn addTarget:self action:@selector(pp_chatWithCustomerTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [content addArrangedSubview:chatCustomerBtn];
+    }
+
     // Keep raw internal system identifiers tucked behind an optional disclosure
     // so merchant screens stay clean while support references remain accessible.
     NSString *disclosureTitle = self.technicalIDsExpanded
@@ -912,6 +937,58 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 
     [self pinContent:content toSurface:surface];
     [self.stack addArrangedSubview:surface];
+}
+
+- (void)pp_chatWithCustomerTapped:(UIButton *)sender {
+    NSString *customerUID = [self.model.parentUserId stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (customerUID.length == 0 || currentUID.length == 0 || [customerUID isEqualToString:currentUID] || !functions) {
+        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+        return;
+    }
+    sender.enabled = NO;
+    NSString *canonicalThreadID = ([currentUID compare:customerUID] == NSOrderedAscending)
+        ? [NSString stringWithFormat:@"%@_%@", currentUID, customerUID]
+        : [NSString stringWithFormat:@"%@_%@", customerUID, currentUID];
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"receiverID": customerUID,
+        @"threadId": canonicalThreadID,
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
+    __weak typeof(self) weakSelf = self;
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sender.enabled = YES;
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (error) {
+                [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+                return;
+            }
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *resolvedThreadID = [data[@"threadID"] isKindOfClass:NSString.class] && ((NSString *)data[@"threadID"]).length > 0
+                ? (NSString *)data[@"threadID"]
+                : canonicalThreadID;
+            ChatThreadModel *thread = [[ChatThreadModel alloc] init];
+            thread.ID = resolvedThreadID;
+            thread.conversationType = @"provider_chat";
+            thread.supportUserID = currentUID;
+            thread.customerId = customerUID;
+            thread.memberIDs = @[currentUID, customerUID];
+            UserModel *customerUser = [UserModel new];
+            customerUser.ID = customerUID;
+            customerUser.UserName = kLang(@"ch_provider_customer_fallback");
+            thread.otherUser = customerUser;
+            PPUserMessagesViewController *messagesVC = [[PPUserMessagesViewController alloc] initWithChatThread:thread];
+            messagesVC.hidesBottomBarWhenPushed = YES;
+            [strongSelf.navigationController pushViewController:messagesVC animated:YES];
+        });
+    }];
 }
 
 - (UIView *)financialLedgerRowWithTitle:(NSString *)title value:(NSString *)value muted:(BOOL)muted {
@@ -2188,6 +2265,38 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         navigation.sheetPresentationController.prefersGrabberVisible = YES;
         [self presentViewController:navigation animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
         return NO;
+    } else if (!official && [action isEqualToString:@"request_delivery"] && !pickupSelectionResolved) {
+        __weak typeof(self) weakSelf = self;
+        PPMarketplaceBranchesViewController *picker =
+            [[PPMarketplaceBranchesViewController alloc] initForSelectionWithCompletion:^(PPMarketplaceBranch *branch) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            NSString *branchID = [branch.branchID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+            if (self.submitting || self.pendingAction.length ||
+                ![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid] ||
+                !self.hasLiveFulfillmentState || ![self.model.fulfillmentID isEqualToString:fulfillmentID] ||
+                ![self.model.status isEqualToString:source] || ![self.model.availableActions containsObject:action] ||
+                ![self isOwnedModel:self.model uid:uid] || [PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid] ||
+                branchID.length == 0) {
+                self.operationMessage = kLang(@"ProFulfillment_StateChanged");
+                [self observeFulfillment];
+                return;
+            }
+            [self submitFulfillmentAction:action
+                               fromStatus:source
+                             targetStatus:target
+                            fulfillmentID:fulfillmentID
+                                      uid:uid
+                                 official:NO
+                           pickupBranchID:branchID
+                                     note:nil];
+        }];
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:picker];
+        navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+        navigation.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent largeDetent]];
+        navigation.sheetPresentationController.prefersGrabberVisible = YES;
+        [self presentViewController:navigation animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+        return NO;
     }
 
     // Positive forward transitions are already confirmed by the slide action dock
@@ -2328,7 +2437,8 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         @"DRIVER_ASSIGNMENT_CHANGED": @"ProFulfillment_StateChanged",
         @"PICKUP_STORE_UNAVAILABLE": @"ProPickup_SelectionInvalid",
         @"PICKUP_STORE_OUT_OF_SCOPE": @"ProPickup_Denied",
-        @"PICKUP_STORE_ADDRESS_REQUIRED": @"ProPickup_AddressRequired"
+        @"PICKUP_STORE_ADDRESS_REQUIRED": @"ProPickup_AddressRequired",
+        @"PARTNER_NO_ACTIVE_DELIVERY_FLEET": @"ProFulfillment_Error_NoActiveDeliveryFleet"
     };
     NSString *key = reasons[domainCode];
     if (key.length) return kLang(key);
@@ -2591,7 +2701,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     if ([PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid]) {
         [[PPFulfillmentManager sharedManager] performOfficialPlatformTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     } else {
-        [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote expectedDriverUID:self.pendingDriverUID completion:completion];
+        [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     }
 }
 

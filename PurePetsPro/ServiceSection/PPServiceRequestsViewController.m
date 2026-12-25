@@ -11,6 +11,10 @@
 #import "PPServiceModel.h"
 #import "PPServiceManager.h"
 #import "PPFirebaseCompat.h"
+@import FirebaseFunctions;
+#import "ChatThreadModel.h"
+#import "PPUserMessagesViewController.h"
+#import "UserModel.h"
 #import "Language.h"
 #import "Styling.h"
 #import "PPDesignTokens.h"
@@ -525,7 +529,24 @@
     ]];
     [stack addArrangedSubview:custCard];
 
-    // Direct Call Action in sheet
+    // Direct Chat & Call Actions in sheet
+    if (self.item.customerID.length > 0) {
+        UIButton *chatBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        chatBtn.translatesAutoresizingMaskIntoConstraints = NO;
+        chatBtn.backgroundColor = AppPrimaryClr;
+        chatBtn.tintColor = UIColor.whiteColor;
+        [chatBtn setTitle:isRTL ? @"محادثة العميل" : @"Chat with Client" forState:UIControlStateNormal];
+        UIImageSymbolConfiguration *chatIconCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+        [chatBtn setImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill" withConfiguration:chatIconCfg] forState:UIControlStateNormal];
+        chatBtn.titleLabel.font = [Styling fontBold:14.5];
+        PPEnableDynamicType(chatBtn.titleLabel, UIFontTextStyleSubheadline);
+        chatBtn.imageEdgeInsets = isRTL ? UIEdgeInsetsMake(0, 8.0, 0, 0) : UIEdgeInsetsMake(0, 0, 0, 8.0);
+        PPApplyContinuousCorners(chatBtn, PPCornerMedium);
+        [chatBtn addTarget:self action:@selector(chatWithClient:) forControlEvents:UIControlEventTouchUpInside];
+        [NSLayoutConstraint activateConstraints:@[[chatBtn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0]]];
+        [stack addArrangedSubview:chatBtn];
+    }
+
     UIButton *callBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     callBtn.translatesAutoresizingMaskIntoConstraints = NO;
     callBtn.backgroundColor = [UIColor ppSuccess];
@@ -546,6 +567,71 @@
     v.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
     v.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
     return v;
+}
+
+- (void)chatWithClient:(UIButton *)sender {
+    [PPFunc pp_playTapEffect];
+    NSString *customerUID = [self.item.customerID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (customerUID.length == 0 || currentUID.length == 0 || [customerUID isEqualToString:currentUID] || !functions) {
+        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+        return;
+    }
+    sender.enabled = NO;
+    NSString *canonicalThreadID = ([currentUID compare:customerUID] == NSOrderedAscending)
+        ? [NSString stringWithFormat:@"%@_%@", currentUID, customerUID]
+        : [NSString stringWithFormat:@"%@_%@", customerUID, currentUID];
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"receiverID": customerUID,
+        @"threadId": canonicalThreadID,
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
+    __weak typeof(self) weakSelf = self;
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sender.enabled = YES;
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (error) {
+                [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+                return;
+            }
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *resolvedThreadID = [data[@"threadID"] isKindOfClass:NSString.class] && ((NSString *)data[@"threadID"]).length > 0
+                ? (NSString *)data[@"threadID"]
+                : canonicalThreadID;
+            ChatThreadModel *thread = [[ChatThreadModel alloc] init];
+            thread.ID = resolvedThreadID;
+            thread.conversationType = @"provider_chat";
+            thread.supportUserID = currentUID;
+            thread.customerId = customerUID;
+            thread.memberIDs = @[currentUID, customerUID];
+            UserModel *customerUser = [UserModel new];
+            customerUser.ID = customerUID;
+            customerUser.UserName = strongSelf.item.customerName.length > 0 ? strongSelf.item.customerName : kLang(@"ch_provider_customer_fallback");
+            thread.otherUser = customerUser;
+            PPUserMessagesViewController *messagesVC = [[PPUserMessagesViewController alloc] initWithChatThread:thread];
+            messagesVC.hidesBottomBarWhenPushed = YES;
+            UINavigationController *presentingNav = strongSelf.presentingViewController.navigationController
+                ?: ([strongSelf.presentingViewController isKindOfClass:UINavigationController.class] ? (UINavigationController *)strongSelf.presentingViewController : nil);
+            if (presentingNav) {
+                [strongSelf dismissViewControllerAnimated:YES completion:^{
+                    [presentingNav pushViewController:messagesVC animated:YES];
+                }];
+            } else if (strongSelf.navigationController) {
+                [strongSelf.navigationController pushViewController:messagesVC animated:YES];
+            } else {
+                UINavigationController *modalNav = [[UINavigationController alloc] initWithRootViewController:messagesVC];
+                modalNav.modalPresentationStyle = UIModalPresentationFullScreen;
+                [strongSelf presentViewController:modalNav animated:YES completion:nil];
+            }
+        });
+    }];
 }
 
 - (void)callClient {

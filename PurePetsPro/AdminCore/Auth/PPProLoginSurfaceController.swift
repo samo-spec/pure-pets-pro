@@ -2041,12 +2041,16 @@ public final class PPProCommandCenterSurfaceController: UIViewController {
         }
         let unread = value.inboxUnreadCount + value.supportUnreadCount
         let updates = value.actionCount > 0 ? value.actionCount : value.signals.count
-        let workspaces = 0
+        let workspaces = value.actionCount
+        let expiringDocsCount = value.signals.first(where: { $0.id == "expiringDocs" })?.badgeCount ?? 0
+        let businessAttention = (value.subscriptionCard?.attentionCount ?? 0)
+            + (value.subscriptionCard?.pendingCount ?? 0)
+            + expiringDocsCount
         DispatchQueue.main.async { [weak self] in
             let tabBar = (self?.tabBarController as? PPProRootTabBarController)
                 ?? (self?.navigationController?.tabBarController as? PPProRootTabBarController)
                 ?? (self?.view.window?.rootViewController as? PPProRootTabBarController)
-            tabBar?.updateAllTabBadges(updates: updates, workspaces: workspaces, unread: unread)
+            tabBar?.updateAllTabBadges(updates: updates, workspaces: workspaces, unread: unread, business: businessAttention)
         }
     }
 
@@ -2094,40 +2098,72 @@ public final class PPProCommandCenterSurfaceController: UIViewController {
     /// Same `store`, therefore the same Objective-C-gated capability set. Only
     /// the route sink differs. This exists so the Menu tab can render the
     /// permission-derived map instead of a hand-written list.
-    func makeMenuMapViewController(onRoute: @escaping (String) -> Void) -> UIViewController {
-        let root = PPProMenuMapDestinationView(store: store, onRoute: onRoute)
+    /// Tab 1 (Manage) — Live Operations & Authorized Workspaces Studio.
+    func makeOperationsStudioViewController(onRoute: @escaping (String) -> Void) -> UIViewController {
+        let root = PPProOperationsStudioDestinationView(store: store, onRoute: onRoute)
         let controller = UIHostingController(rootView: root)
         controller.view.backgroundColor = .clear
         return controller
     }
 
+    /// Tab 2 (Connect) — Unified Client Chats, Live Alerts & Priority Triage Hub.
+    func makeConnectHubViewController(onRoute: @escaping (String) -> Void) -> UIViewController {
+        let root = PPProConnectHubDestinationView(store: store, onRoute: onRoute)
+        let controller = UIHostingController(rootView: root)
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    /// Tab 3 (Business) — Facility Identity, Plan & Account Governance Hub.
+    func makeBusinessHubViewController(
+        onRoute: @escaping (String) -> Void,
+        onProfile: @escaping () -> Void
+    ) -> UIViewController {
+        let root = PPProBusinessHubDestinationView(
+            store: store,
+            onRoute: onRoute,
+            onProfile: onProfile,
+            onLanguageChange: { [weak self] in
+                guard let self else { return }
+                self.delegate?.commandCenterSurfaceDidRequestLanguageChange?(self)
+            },
+            onLogout: { [weak self] in
+                guard let self else { return }
+                self.delegate?.commandCenterSurfaceDidRequestLogout?(self)
+            }
+        )
+        let controller = UIHostingController(rootView: root)
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func makeMenuMapViewController(onRoute: @escaping (String) -> Void) -> UIViewController {
+        makeOperationsStudioViewController(onRoute: onRoute)
+    }
+
     public func makeCommandCenterMenuMapViewController() -> UIViewController {
-        let controller = makeMenuMapViewController { [weak self] route in
+        let controller = makeOperationsStudioViewController { [weak self] route in
             guard let self else { return }
             self.delegate?.commandCenterSurface(self, didActivateRoute: route)
         }
         configurePushedDestination(
             controller,
-            titleKey: "PulseCommand_Dock_MenuMap",
+            titleKey: "ProDock_Tab_Manage",
             restorationIdentifier: "PPProCommandCenterMenuMap"
         )
         return controller
     }
 
-    /// More surface for a host that owns its own navigation stack. Same `store`,
-    /// so the same Objective-C-gated capability set decides which entries exist.
+    /// Compatibility bridge retained for existing ObjC push callers.
     func makeMoreViewController(
         onRoute: @escaping (String) -> Void,
         onProfile: @escaping () -> Void
     ) -> UIViewController {
-        let root = PPProMoreDestinationView(store: store, onRoute: onRoute, onProfile: onProfile)
-        let controller = UIHostingController(rootView: root)
-        controller.view.backgroundColor = .clear
-        return controller
+        makeBusinessHubViewController(onRoute: onRoute, onProfile: onProfile)
     }
 
     public func makeCommandCenterMoreViewController() -> UIViewController {
-        let controller = makeMoreViewController(
+        let controller = makeBusinessHubViewController(
             onRoute: { [weak self] route in
                 guard let self else { return }
                 self.delegate?.commandCenterSurface(self, didActivateRoute: route)
@@ -2139,7 +2175,7 @@ public final class PPProCommandCenterSurfaceController: UIViewController {
         )
         configurePushedDestination(
             controller,
-            titleKey: "PulseCommand_Dock_More",
+            titleKey: "ProDock_Tab_Business",
             restorationIdentifier: "PPProCommandCenterMore"
         )
         return controller
@@ -4194,35 +4230,29 @@ enum PPProCapabilityTheme {
     static func resolve(for capability: PPProCommandCapability, isDark: Bool) -> (accent: Color, soft: Color, gradient: [Color]) {
         let key = (capability.id + " " + capability.title).lowercased()
         let symbol = capability.symbolName.lowercased()
+        let softAlpha: Double = isDark ? 0.22 : 0.12
 
         if key.contains("pharmacy") || key.contains("صيدلي") || symbol.contains("cross") || symbol.contains("pills") {
-            // Pharmacy: Mint / Emerald
-            let c = Color(red: 0.14, green: 0.72, blue: 0.54)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.08, green: 0.56, blue: 0.42)])
+            let c = Color(uiColor: UIColor.ppSuccess)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else if key.contains("deliver") || key.contains("توصيل") || symbol.contains("box") || symbol.contains("shipping") || symbol.contains("truck") {
-            // Deliveries: Amber / Tangerine
-            let c = Color(red: 0.96, green: 0.58, blue: 0.16)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.88, green: 0.44, blue: 0.10)])
+            let c = Color(uiColor: UIColor.ppWarning)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else if key.contains("vet") || key.contains("بيطري") || symbol.contains("stethoscope") {
-            // Veterinarian: Cobalt / Royal Blue
-            let c = Color(red: 0.24, green: 0.52, blue: 0.95)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.15, green: 0.38, blue: 0.85)])
+            let c = Color(uiColor: UIColor.ppInfo)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else if key.contains("service") || key.contains("خدم") || symbol.contains("scissors") || symbol.contains("wrench") {
-            // Services: Cyan / Sky
-            let c = Color(red: 0.12, green: 0.68, blue: 0.86)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.08, green: 0.52, blue: 0.72)])
+            let c = Color(uiColor: UIColor.ppQuickActionServices)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else if key.contains("adopt") || key.contains("تبني") || symbol.contains("paw") || symbol.contains("heart") {
-            // Adoption: Coral / Rose
-            let c = Color(red: 0.94, green: 0.36, blue: 0.52)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.84, green: 0.24, blue: 0.40)])
+            let c = Color(uiColor: UIColor.ppAdoptionAccent)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else if key.contains("product") || key.contains("منتج") || symbol.contains("bag") || symbol.contains("cart") {
-            // Products: Violet / Lavender
-            let c = Color(red: 0.60, green: 0.36, blue: 0.94)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(red: 0.48, green: 0.25, blue: 0.84)])
+            let c = Color(uiColor: UIColor.ppQuickActionShopping)
+            return (c, c.opacity(softAlpha), [c, c.opacity(isDark ? 0.78 : 0.86)])
         } else {
-            // Fallback: Primary Brand Accent
             let c = Color(uiColor: UIColor.ppPrimary)
-            return (c, c.opacity(isDark ? 0.22 : 0.12), [c, Color(uiColor: UIColor.ppPressedAction)])
+            return (c, c.opacity(softAlpha), [c, Color(uiColor: UIColor.ppPressedAction)])
         }
     }
 }
@@ -6149,7 +6179,6 @@ struct PPProPulseView: View {
     /// Set once the first-paint spinner has been up long enough that leaving it
     /// there would be dishonest. See `phase`.
     @State private var bootStalled = false
-    @State private var navBarSeparatorShimmer = false
 
     @Namespace private var pulseNamespace
     @Namespace private var sectionNamespace
@@ -6274,21 +6303,20 @@ struct PPProPulseView: View {
             isOnScreen = true
             reconcileDriverHomeStore()
             appeared = true
-            syncRootTabBarBadges()
-            guard !bootStalled else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootPatience) {
-                bootStalled = true
+        }
+        .task(id: phase == .booting) {
+            guard phase == .booting else {
+                bootStalled = false
+                return
             }
+            try? await Task.sleep(nanoseconds: UInt64(Self.bootPatience * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            bootStalled = true
         }
         .onDisappear {
             isOnScreen = false
-            navBarSeparatorShimmer = false
             driverHomeStore?.setVisible(false)
         }
-        .onChange(of: snapshot.actionCount) { _, _ in syncRootTabBarBadges() }
-        .onChange(of: snapshot.signals.count) { _, _ in syncRootTabBarBadges() }
-        .onChange(of: snapshot.inboxUnreadCount) { _, _ in syncRootTabBarBadges() }
-        .onChange(of: snapshot.supportUnreadCount) { _, _ in syncRootTabBarBadges() }
         .onChange(of: hasDeliveryCapability) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: driverWorkspaceRoute) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in reconcileDriverHomeStore() }
@@ -7105,15 +7133,15 @@ struct PPProPulseView: View {
             GeometryReader { geo in
                 let width = geo.size.width
                 ZStack(alignment: isRTL ? .trailing : .leading) {
-                    // Base hairline: feathered edge-to-edge rule
+                    // Base hairline: crisp architectural rule
                     Rectangle()
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    palette.hairline.opacity(0.12),
-                                    palette.hairline.opacity(palette.isDark ? 0.78 : 0.62),
-                                    palette.hairline.opacity(palette.isDark ? 0.78 : 0.62),
-                                    palette.hairline.opacity(0.12)
+                                    palette.hairline.opacity(0.14),
+                                    palette.hairline.opacity(palette.isDark ? 0.72 : 0.56),
+                                    palette.hairline.opacity(palette.isDark ? 0.72 : 0.56),
+                                    palette.hairline.opacity(0.14)
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
@@ -7121,19 +7149,18 @@ struct PPProPulseView: View {
                         )
                         .frame(height: 1)
 
-                    // NextGen V10 Living Accent Core — breathing luminous beam anchored at the leading edge
+                    // Static brand anchor tick at the leading edge (zero non-causal shimmer)
                     LinearGradient(
                         colors: [
                             Color.clear,
-                            palette.accent.opacity(palette.isDark ? (navBarSeparatorShimmer ? 0.75 : 0.50) : (navBarSeparatorShimmer ? 0.60 : 0.38)),
-                            palette.accent.opacity(palette.isDark ? (navBarSeparatorShimmer ? 0.40 : 0.22) : (navBarSeparatorShimmer ? 0.28 : 0.14)),
+                            palette.accent.opacity(palette.isDark ? 0.52 : 0.40),
+                            palette.accent.opacity(palette.isDark ? 0.22 : 0.14),
                             Color.clear
                         ],
                         startPoint: isRTL ? .trailing : .leading,
                         endPoint: isRTL ? .leading : .trailing
                     )
-                    .frame(width: min(max(width * 0.42, 120), 220), height: 1.5)
-                    .offset(x: isRTL ? 0 : (navBarSeparatorShimmer && allowsWorkspaceMotion ? 12 : 0))
+                    .frame(width: min(max(width * 0.34, 96), 180), height: 1.5)
                 }
             }
             .frame(height: 1.5)
@@ -7141,26 +7168,6 @@ struct PPProPulseView: View {
         .frame(height: 6)
         .padding(.top, 4)
         .accessibilityHidden(true)
-    }
-
-    private func syncRootTabBarBadges() {
-        let updates = snapshot.actionCount > 0 ? snapshot.actionCount : snapshot.signals.count
-        let workspaces = 0
-        let unread = snapshot.inboxUnreadCount + snapshot.supportUnreadCount
-        DispatchQueue.main.async {
-            guard let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow),
-                let rootTabBar = window.rootViewController as? PPProRootTabBarController else {
-                return
-            }
-            rootTabBar.updateAllTabBadges(
-                updates: updates,
-                workspaces: workspaces,
-                unread: unread
-            )
-        }
     }
 
     private var avatarInitials: String {
@@ -7483,6 +7490,7 @@ struct PPProPulseView: View {
             insertion: .scale(scale: 0.97).combined(with: .opacity),
             removal: .opacity
         ))
+        .accessibilityAddTraits(.isModal)
         .zIndex(2)
     }
 

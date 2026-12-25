@@ -19,6 +19,7 @@ FOUNDATION_EXPORT NSString *PPChatParticipantTypeForProfile(NSDictionary * _Null
 
 @property (nonatomic, strong) NSString *ID;
 @property (nonatomic, strong) NSArray<NSString *> *memberIDs;
+@property (nonatomic, strong) NSDictionary<NSString *, NSString *> *memberNames;
 @property (nonatomic, strong) NSString *lastMessage;
 @property (nonatomic, strong) NSString *lastSenderID;
 @property (nonatomic, strong) NSDate *lastMessageAt;

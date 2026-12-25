@@ -11,6 +11,7 @@
 #import "PPDeliveryManager.h"
 #import "PPDeliveryStatusTimelineView.h"
 #import "PPFirebaseCompat.h"
+@import FirebaseFunctions;
 #import "ChatThreadModel.h"
 #import "PPUserMessagesViewController.h"
 #import "UserManager.h"
@@ -932,113 +933,48 @@ static NSString * const PPDeliveryOfficialSupportUserID = @"PUIDPOFFICILAL202622
         [providerID isEqualToString:PPDeliveryOfficialSupportUserID]) return;
 
     NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (currentUID.length == 0 || !db || [providerID isEqualToString:currentUID]) {
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (currentUID.length == 0 || !functions || [providerID isEqualToString:currentUID]) {
         [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
         return;
     }
 
-    NSString *threadID = ([currentUID compare:providerID] == NSOrderedAscending)
+    NSString *canonicalThreadID = ([currentUID compare:providerID] == NSOrderedAscending)
         ? [NSString stringWithFormat:@"%@_%@", currentUID, providerID]
         : [NSString stringWithFormat:@"%@_%@", providerID, currentUID];
-    FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:threadID];
+    NSString *providerName = self.marketplaceProviderUser.PPBestDisplayName.length
+        ? self.marketplaceProviderUser.PPBestDisplayName
+        : (self.order.marketplaceProviderName.length
+            ? self.order.marketplaceProviderName
+            : providerID);
+
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"receiverID": providerID,
+        @"threadId": canonicalThreadID,
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
 
     __weak typeof(self) weakSelf = self;
-    [threadRef getDocumentWithCompletion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
-
             if (error) {
-                DLog(@"[DeliveryChat] Could not read provider thread %@: %@", threadID, error.localizedDescription);
+                DLog(@"[DeliveryChat] chatMessageCommand(create_or_get) failed for %@: %@", canonicalThreadID, error.localizedDescription);
                 [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
                 return;
             }
-
-            NSString *providerName = strongSelf.marketplaceProviderUser.PPBestDisplayName.length
-                ? strongSelf.marketplaceProviderUser.PPBestDisplayName
-                : (strongSelf.order.marketplaceProviderName.length
-                    ? strongSelf.order.marketplaceProviderName
-                    : providerID);
-
-            FIRUser *authenticatedUser = [PPProSessionCoordinator.shared currentUser];
-            UserModel *deliveryUser = [UserManager shared].currentUser;
-            BOOL deliveryUserMatchesSession =
-                ([deliveryUser.uid isEqualToString:currentUID] ||
-                 [deliveryUser.ID isEqualToString:currentUID]);
-            NSString *deliveryName = deliveryUserMatchesSession && deliveryUser.PPBestDisplayName.length
-                ? deliveryUser.PPBestDisplayName
-                : (authenticatedUser.displayName.length ? authenticatedUser.displayName : currentUID);
-            NSString *deliveryPhotoURL = deliveryUserMatchesSession && deliveryUser.UserImageUrl.absoluteString.length
-                ? deliveryUser.UserImageUrl.absoluteString
-                : (authenticatedUser.photoURL.absoluteString ?: @"");
-            NSDictionary *providerMetadata = @{
-                @"conversationType": @"provider_chat",
-                @"threadType": @"provider_chat",
-                @"supportThread": @(NO),
-                // The marketplace provider owns this provider-chat inbox;
-                // the delivery provider is the contacting participant.
-                @"supportUserId": providerID,
-                @"customerId": currentUID,
-                @"supportDisplayName": deliveryName,
-                @"supportPhotoUrl": deliveryPhotoURL,
-                @"supportStatus": @"waiting_for_provider",
-                @"sourcePlatform": @"pro_ios",
-                @"sourceScreen": @"delivery_order_detail",
-                @"sourceType": @"order",
-                @"sourceEntityId": strongSelf.order.orderId ?: @""
-            };
-
-            if (snapshot.exists) {
-                NSDictionary *existingData = snapshot.data ?: @{};
-                NSArray *members = existingData[@"members"];
-                if (![members isKindOfClass:NSArray.class] ||
-                    ![members containsObject:currentUID] ||
-                    ![members containsObject:providerID]) {
-                    [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
-                    return;
-                }
-                [threadRef setData:providerMetadata merge:YES completion:^(NSError * _Nullable mergeError) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (mergeError) {
-                            DLog(@"[DeliveryChat] Could not canonicalize provider thread %@: %@", threadID, mergeError.localizedDescription);
-                            [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
-                            return;
-                        }
-                        [strongSelf openProviderChatThreadWithID:threadID
-                                                      providerID:providerID
-                                                     displayName:providerName];
-                    });
-                }];
-                return;
-            }
-
-            NSMutableDictionary *payload = [@{
-                @"members": @[currentUID, providerID],
-                @"createdAt": [FIRFieldValue fieldValueForServerTimestamp],
-                @"lastMessage": @"",
-                @"lastUpdated": [FIRFieldValue fieldValueForServerTimestamp],
-                @"timestamp": [FIRFieldValue fieldValueForServerTimestamp],
-                @"mutedBy": @[],
-                @"binnedBy": @[],
-                @"reportedBy": @[],
-                @"reportCount": @0,
-                @"messagesCount": @0
-            } mutableCopy];
-            [payload addEntriesFromDictionary:providerMetadata];
-
-            [threadRef setData:payload completion:^(NSError * _Nullable createError) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (createError) {
-                        DLog(@"[DeliveryChat] Could not create provider thread %@: %@", threadID, createError.localizedDescription);
-                        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
-                        return;
-                    }
-                    [strongSelf openProviderChatThreadWithID:threadID
-                                                  providerID:providerID
-                                                 displayName:providerName];
-                });
-            }];
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *resolvedThreadID = [data[@"threadID"] isKindOfClass:NSString.class] && ((NSString *)data[@"threadID"]).length > 0
+                ? (NSString *)data[@"threadID"]
+                : canonicalThreadID;
+            [strongSelf openProviderChatThreadWithID:resolvedThreadID
+                                          providerID:providerID
+                                         displayName:providerName];
         });
     }];
 }
@@ -1607,83 +1543,43 @@ static NSString *PPDeliveryDisplayPaymentStatus(PPDeliveryOrderModel *order, UIC
         return;
     }
 
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) return;
-    NSString *threadID = ([currentUID compare:customerUID] == NSOrderedAscending)
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (!functions) {
+        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+        return;
+    }
+    NSString *canonicalThreadID = ([currentUID compare:customerUID] == NSOrderedAscending)
         ? [NSString stringWithFormat:@"%@_%@", currentUID, customerUID]
         : [NSString stringWithFormat:@"%@_%@", customerUID, currentUID];
-    FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:threadID];
+    NSString *customerName = self.order.customerName.length ? self.order.customerName : customerUID;
+
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
+    callable.timeoutInterval = 30.0;
+    NSDictionary *payload = @{
+        @"action": @"create_or_get",
+        @"receiverID": customerUID,
+        @"threadId": canonicalThreadID,
+        @"sourceApp": @"pro_ios",
+        @"sourcePlatform": @"ios"
+    };
 
     __weak typeof(self) weakSelf = self;
-    [threadRef getDocumentWithCompletion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
-
             if (error) {
-                DLog(@"[OfficialChat] Could not read customer thread %@: %@", threadID, error.localizedDescription);
+                DLog(@"[DeliveryChat] chatMessageCommand(create_or_get) failed for customer %@: %@", canonicalThreadID, error.localizedDescription);
                 [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
                 return;
             }
-
-            NSString *customerName = strongSelf.order.customerName.length ? strongSelf.order.customerName : customerUID;
-            if (snapshot.exists) {
-                NSDictionary *existingData = snapshot.data ?: @{};
-                NSArray *members = existingData[@"members"];
-                if (![members isKindOfClass:NSArray.class] ||
-                    ![members containsObject:currentUID] ||
-                    ![members containsObject:customerUID]) {
-                    [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
-                    return;
-                }
-                [strongSelf openCustomerChatThreadWithID:threadID
-                                             customerID:customerUID
-                                            displayName:customerName];
-                return;
-            }
-
-            UserModel *officialUser = [UserManager shared].currentUser;
-            NSString *officialName = officialUser.PPBestDisplayName.length
-                ? officialUser.PPBestDisplayName
-                : currentUID;
-            NSString *officialPhotoURL = officialUser.UserImageUrl.absoluteString ?: @"";
-            NSDictionary *payload = @{
-                @"members": @[currentUID, customerUID],
-                @"createdAt": [FIRFieldValue fieldValueForServerTimestamp],
-                @"lastMessage": @"",
-                @"lastUpdated": [FIRFieldValue fieldValueForServerTimestamp],
-                @"timestamp": [FIRFieldValue fieldValueForServerTimestamp],
-                @"mutedBy": @[],
-                @"binnedBy": @[],
-                @"reportedBy": @[],
-                @"reportCount": @0,
-                @"messagesCount": @0,
-                @"conversationType": @"support_chat",
-                @"threadType": @"support_chat",
-                @"supportThread": @(YES),
-                @"supportUserId": currentUID,
-                @"customerId": customerUID,
-                @"supportDisplayName": officialName,
-                @"supportPhotoUrl": officialPhotoURL,
-                @"supportStatus": @"active",
-                @"sourcePlatform": @"pro_ios",
-                @"sourceScreen": @"delivery_order_detail",
-                @"sourceType": @"order",
-                @"sourceEntityId": strongSelf.order.orderId ?: @""
-            };
-
-            [threadRef setData:payload completion:^(NSError * _Nullable createError) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (createError) {
-                        DLog(@"[OfficialChat] Could not create customer thread %@: %@", threadID, createError.localizedDescription);
-                        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
-                        return;
-                    }
-                    [strongSelf openCustomerChatThreadWithID:threadID
-                                                 customerID:customerUID
-                                                displayName:customerName];
-                });
-            }];
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? (NSDictionary *)result.data : @{};
+            NSString *resolvedThreadID = [data[@"threadID"] isKindOfClass:NSString.class] && ((NSString *)data[@"threadID"]).length > 0
+                ? (NSString *)data[@"threadID"]
+                : canonicalThreadID;
+            [strongSelf openCustomerChatThreadWithID:resolvedThreadID
+                                         customerID:customerUID
+                                        displayName:customerName];
         });
     }];
 }
@@ -1692,7 +1588,7 @@ static NSString *PPDeliveryDisplayPaymentStatus(PPDeliveryOrderModel *order, UIC
 - (void)openCustomerChatThreadWithID:(NSString *)threadID customerID:(NSString *)customerID displayName:(NSString *)displayName {
     ChatThreadModel *thread = [[ChatThreadModel alloc] init];
     thread.ID = threadID;
-    thread.conversationType = @"support_chat";
+    thread.conversationType = @"provider_chat";
     thread.supportUserID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     thread.customerId = customerID;
     thread.supportDisplayName = displayName;
@@ -1702,6 +1598,7 @@ static NSString *PPDeliveryDisplayPaymentStatus(PPDeliveryOrderModel *order, UIC
     customerUser.UserName = displayName;
     thread.otherUser = customerUser;
     PPUserMessagesViewController *messagesVC = [[PPUserMessagesViewController alloc] initWithChatThread:thread];
+    messagesVC.hidesBottomBarWhenPushed = YES;
     [self.navigationController pushViewController:messagesVC animated:YES];
 }
 

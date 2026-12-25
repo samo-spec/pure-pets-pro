@@ -96,6 +96,7 @@ NSString *PPChatParticipantTypeForProfile(NSDictionary *profile, NSString *sourc
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.ID forKey:@"ID"];
     [coder encodeObject:self.memberIDs forKey:@"memberIDs"];
+    [coder encodeObject:self.memberNames forKey:@"memberNames"];
     [coder encodeObject:self.lastMessage forKey:@"lastMessage"];
     [coder encodeObject:self.lastSenderID forKey:@"lastSenderID"];
     [coder encodeObject:self.lastMessageAt forKey:@"lastMessageAt"];
@@ -126,8 +127,10 @@ NSString *PPChatParticipantTypeForProfile(NSDictionary *profile, NSString *sourc
     if (!self) return nil;
 
     NSSet<Class> *stringArrayClasses = [NSSet setWithObjects:NSArray.class, NSString.class, nil];
+    NSSet<Class> *stringDictClasses = [NSSet setWithObjects:NSDictionary.class, NSString.class, nil];
     self.ID = [coder decodeObjectOfClass:NSString.class forKey:@"ID"] ?: @"";
     self.memberIDs = [coder decodeObjectOfClasses:stringArrayClasses forKey:@"memberIDs"] ?: @[];
+    self.memberNames = [coder decodeObjectOfClasses:stringDictClasses forKey:@"memberNames"] ?: @{};
     self.lastMessage = [coder decodeObjectOfClass:NSString.class forKey:@"lastMessage"] ?: @"";
     self.lastSenderID = [coder decodeObjectOfClass:NSString.class forKey:@"lastSenderID"] ?: @"";
     self.lastMessageAt = [coder decodeObjectOfClass:NSDate.class forKey:@"lastMessageAt"];
@@ -212,6 +215,16 @@ static NSInteger PPChatSafeIntegerValue(id value, NSString * _Nullable preferred
         }
         self.memberIDs = cleanMembers.copy;
     }
+    id rawMemberNames = dict[@"memberNames"];
+    if ([rawMemberNames isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary<NSString *, NSString *> *cleanNames = [NSMutableDictionary dictionary];
+        [(NSDictionary *)rawMemberNames enumerateKeysAndObjectsUsingBlock:^(id key, id obj, __unused BOOL *stop) {
+            NSString *uidKey = PPChatTrimmedString(key);
+            NSString *nameVal = PPChatTrimmedString(obj);
+            if (uidKey.length > 0 && nameVal.length > 0) cleanNames[uidKey] = nameVal;
+        }];
+        self.memberNames = cleanNames.copy;
+    }
     
     self.lastMessage = PPChatTrimmedString(dict[@"lastMessage"]);
     NSString *lastSender = PPChatTrimmedString(dict[@"lastSenderID"]);
@@ -256,25 +269,36 @@ static NSInteger PPChatSafeIntegerValue(id value, NSString * _Nullable preferred
         return _otherUser;
     }
 
-    NSString *customerID = self.customerId.length > 0 ? self.customerId : @"";
-    if (customerID.length == 0) {
-        for (NSString *memberID in self.memberIDs) {
-            NSString *candidate = PPChatTrimmedString(memberID);
-            if (candidate.length > 0 && ![candidate isEqualToString:self.supportUserID]) {
-                customerID = candidate;
-                break;
-            }
+    NSString *currentUID = PPChatTrimmedString([PPProSessionCoordinator.shared activeUID]);
+    NSString *peerID = @"";
+    for (NSString *memberID in self.memberIDs) {
+        NSString *candidate = PPChatTrimmedString(memberID);
+        if (candidate.length > 0 && (currentUID.length == 0 || ![candidate isEqualToString:currentUID])) {
+            peerID = candidate;
+            break;
         }
     }
-
-    if (customerID.length == 0) {
+    if (peerID.length == 0 && self.customerId.length > 0 && ![self.customerId isEqualToString:currentUID]) {
+        peerID = self.customerId;
+    }
+    if (peerID.length == 0 && self.supportUserID.length > 0 && ![self.supportUserID isEqualToString:currentUID]) {
+        peerID = self.supportUserID;
+    }
+    if (peerID.length == 0) {
         return nil;
     }
 
     UserModel *user = [UserModel new];
-    user.ID = customerID;
-    user.UserName = self.supportDisplayName.length > 0 ? self.supportDisplayName : customerID;
-    if (self.supportPhotoURLString.length > 0) {
+    user.ID = peerID;
+    NSString *mappedName = PPChatTrimmedString(self.memberNames[peerID]);
+    if (mappedName.length > 0) {
+        user.UserName = mappedName;
+    } else if (self.supportDisplayName.length > 0 && [peerID isEqualToString:self.customerId]) {
+        user.UserName = self.supportDisplayName;
+    } else {
+        user.UserName = peerID;
+    }
+    if (self.supportPhotoURLString.length > 0 && [peerID isEqualToString:self.customerId]) {
         user.UserImageUrl = [NSURL URLWithString:self.supportPhotoURLString];
     }
     _otherUser = user;

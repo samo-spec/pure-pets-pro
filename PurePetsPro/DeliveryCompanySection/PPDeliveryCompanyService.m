@@ -25,6 +25,7 @@ static NSString * const PPDCFunctionComplete = @"completeCompanyDeliveryRequest"
 static NSString * const PPDCFunctionCancel = @"cancelCompanyDeliveryRequest";
 static NSString * const PPDCFunctionInviteMember = @"inviteDeliveryCompanyMember";
 static NSString * const PPDCFunctionDisableMember = @"disableDeliveryCompanyMember";
+static NSString * const PPDCFunctionSetOrderAcceptance = @"setDeliveryCompanyOrderAcceptance";
 static NSString * const PPDCFunctionGetMyCompanies = @"getMyDeliveryCompanies";
 static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompanyConfiguredID";
 
@@ -541,6 +542,25 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
 }
 - (void)disableMemberUID:(NSString *)targetUID companyID:(NSString *)companyID completion:(PPDeliveryCompanyActionCompletion)completion {
     [self callFunction:PPDCFunctionDisableMember payload:@{@"companyId": companyID ?: @"", @"targetUid": targetUID ?: @""} completion:completion];
+}
+- (void)setOrderAcceptance:(BOOL)acceptingOrders forCompanyID:(NSString *)companyID completion:(PPDeliveryCompanyActionCompletion)completion {
+    NSString *cleanID = [companyID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    [self callFunction:PPDCFunctionSetOrderAcceptance
+               payload:@{@"companyId": cleanID, @"acceptingOrders": @(acceptingOrders)}
+            completion:^(NSDictionary * _Nullable result, NSError * _Nullable error) {
+        if (!error) {
+            BOOL confirmed = result[@"acceptingOrders"] != nil ? [result[@"acceptingOrders"] boolValue] : acceptingOrders;
+            if ([self.verifiedProfile.companyID isEqualToString:cleanID]) {
+                self.verifiedProfile.acceptingOrders = confirmed;
+            }
+            for (PPDeliveryCompanyProfile *profile in self.discoveredProfiles ?: @[]) {
+                if ([profile.companyID isEqualToString:cleanID]) {
+                    profile.acceptingOrders = confirmed;
+                }
+            }
+        }
+        if (completion) completion(result, error);
+    }];
 }
 
 #pragma mark - Driver cockpit

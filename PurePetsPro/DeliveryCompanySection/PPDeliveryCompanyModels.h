@@ -56,6 +56,7 @@ FOUNDATION_EXPORT NSString *PPDeliveryCompanyFilterTitle(PPDeliveryCompanyDashbo
 @property (nonatomic, copy) NSString *legalName;
 @property (nonatomic, copy) NSString *status;
 @property (nonatomic, assign) BOOL available;
+@property (nonatomic, assign) BOOL acceptingOrders;
 @property (nonatomic, copy) PPDeliveryCompanyRole role;
 @property (nonatomic, strong, nullable) NSDate *createdAt;
 @property (nonatomic, strong, nullable) NSDate *updatedAt;

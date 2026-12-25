@@ -833,11 +833,12 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
         return;
     }
 
+    // Uses deployed composite index (members ARRAY_CONTAINS, timestamp DESCENDING)
+    // so both sides of Partner <-> Partner, Partner <-> Customer, and Partner <-> Support
+    // threads appear reliably in the Pro inbox.
     FIRQuery *query =
-    [[[[[db collectionWithPath:@"Chats"]
-        queryWhereField:@"members" arrayContains:providerUID]
-       queryWhereField:@"conversationType" isEqualTo:kPPConversationTypeProviderChat]
-      queryWhereField:@"supportUserId" isEqualTo:providerUID]
+    [[[db collectionWithPath:@"Chats"]
+      queryWhereField:@"members" arrayContains:providerUID]
      queryOrderedByField:@"timestamp" descending:YES];
 
     __weak typeof(self) weakSelf = self;
@@ -860,8 +861,23 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
             NSMutableArray<ChatThreadModel *> *threads = [NSMutableArray array];
             for (FIRDocumentSnapshot *doc in snapshot.documents) {
                 if (!doc.exists) continue;
-                ChatThreadModel *thread = [[ChatThreadModel alloc] initWithDictionary:doc.data];
+                NSDictionary *data = doc.data ?: @{};
+                NSString *convType = [PPChatTrimmedString(data[@"conversationType"]) lowercaseString];
+                if ([convType isEqualToString:@"user_support"] || [convType isEqualToString:@"support"]) {
+                    continue;
+                }
+                ChatThreadModel *thread = [[ChatThreadModel alloc] initWithDictionary:data];
                 thread.ID = doc.documentID;
+                if ([thread.binnedBy containsObject:providerUID]) continue;
+                if ([convType isEqualToString:@"provider_support"] || [doc.documentID hasPrefix:@"provider_support_"]) {
+                    thread.conversationType = @"provider_support";
+                    thread.supportThread = YES;
+                    thread.participantType = PPChatParticipantTypeConsole;
+                    UserModel *official = thread.otherUser ?: [UserModel new];
+                    if (official.ID.length == 0) official.ID = @"PUIDPOFFICILAL20262214";
+                    official.UserName = kLang(@"ch_partner_support_title");
+                    thread.otherUser = official;
+                }
                 [threads addObject:thread];
             }
             strongSelf.supportThreads = threads.copy;

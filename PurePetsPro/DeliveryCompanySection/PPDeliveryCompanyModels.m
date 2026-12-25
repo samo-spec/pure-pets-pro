@@ -186,6 +186,7 @@ static NSString *PPDCAddressSummary(NSDictionary *address) {
     model.legalName = PPDCString(company[@"legalName"]);
     model.status = PPDCString(company[@"status"]).lowercaseString;
     model.available = company[@"isAvailable"] == nil ? YES : [company[@"isAvailable"] boolValue];
+    model.acceptingOrders = company[@"acceptingOrders"] == nil ? YES : [company[@"acceptingOrders"] boolValue];
     model.role = PPDCString(response[@"myRole"]).lowercaseString;
     model.createdAt = PPDeliveryCompanyDateFromValue(company[@"createdAt"]);
     model.updatedAt = PPDeliveryCompanyDateFromValue(company[@"updatedAt"]);

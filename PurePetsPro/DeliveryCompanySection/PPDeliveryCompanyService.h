@@ -57,6 +57,7 @@ typedef void (^PPDriverCockpitCompletion)(NSDictionary<NSString *, id> * _Nullab
 - (void)cancelRequestID:(NSString *)requestID reason:(nullable NSString *)reason completion:(PPDeliveryCompanyActionCompletion)completion;
 - (void)inviteMemberIdentifier:(NSString *)targetIdentifier role:(NSString *)role companyID:(NSString *)companyID completion:(PPDeliveryCompanyActionCompletion)completion;
 - (void)disableMemberUID:(NSString *)targetUID companyID:(NSString *)companyID completion:(PPDeliveryCompanyActionCompletion)completion;
+- (void)setOrderAcceptance:(BOOL)acceptingOrders forCompanyID:(NSString *)companyID completion:(PPDeliveryCompanyActionCompletion)completion;
 
 #pragma mark - Driver cockpit
 

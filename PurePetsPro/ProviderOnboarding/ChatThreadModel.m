@@ -164,28 +164,59 @@ NSString *PPChatParticipantTypeForProfile(NSDictionary *profile, NSString *sourc
     return self;
 }
 
+static NSInteger PPChatSafeIntegerValue(id value, NSString * _Nullable preferredUID)
+{
+    if ([value isKindOfClass:NSNumber.class]) {
+        return [(NSNumber *)value integerValue];
+    }
+    if ([value isKindOfClass:NSString.class]) {
+        return [(NSString *)value integerValue];
+    }
+    if ([value isKindOfClass:NSDictionary.class] && preferredUID.length > 0) {
+        id nested = ((NSDictionary *)value)[preferredUID];
+        if ([nested isKindOfClass:NSNumber.class] || [nested isKindOfClass:NSString.class]) {
+            return [nested integerValue];
+        }
+    }
+    return 0;
+}
+
 - (instancetype)initWithDictionary:(NSDictionary *)dict {
     self = [self init];
     if (!self) return nil;
+    if (![dict isKindOfClass:NSDictionary.class]) return self;
     
-    self.ID = dict[@"id"] ?: dict[@"threadID"] ?: @"";
+    NSString *resolvedID = PPChatTrimmedString(dict[@"id"]);
+    if (resolvedID.length == 0) resolvedID = PPChatTrimmedString(dict[@"threadID"]);
+    self.ID = resolvedID;
     self.conversationType = PPChatTrimmedString(dict[@"conversationType"]);
     self.threadType = PPChatTrimmedString(dict[@"threadType"]);
     self.supportThread = PPChatIdentityFlagEnabled(dict[@"supportThread"]);
-    self.supportUserID = PPChatTrimmedString(dict[@"supportUserId"]) ?: PPChatTrimmedString(dict[@"supportUserID"]);
+    NSString *supportUID = PPChatTrimmedString(dict[@"supportUserId"]);
+    if (supportUID.length == 0) supportUID = PPChatTrimmedString(dict[@"supportUserID"]);
+    self.supportUserID = supportUID;
     self.customerId = PPChatTrimmedString(dict[@"customerId"]);
     self.supportDisplayName = PPChatTrimmedString(dict[@"supportDisplayName"]);
-    self.supportPhotoURLString = PPChatTrimmedString(dict[@"supportPhotoUrl"]) ?: PPChatTrimmedString(dict[@"supportPhotoURLString"]);
+    NSString *photoURL = PPChatTrimmedString(dict[@"supportPhotoUrl"]);
+    if (photoURL.length == 0) photoURL = PPChatTrimmedString(dict[@"supportPhotoURLString"]);
+    self.supportPhotoURLString = photoURL;
     self.sourcePlatform = PPChatTrimmedString(dict[@"sourcePlatform"]);
     self.participantType = PPChatParticipantTypeForProfile(nil, self.sourcePlatform);
     
     id members = dict[@"members"];
     if ([members isKindOfClass:[NSArray class]]) {
-        self.memberIDs = members;
+        NSMutableArray<NSString *> *cleanMembers = [NSMutableArray array];
+        for (id entry in (NSArray *)members) {
+            NSString *trimmed = PPChatTrimmedString(entry);
+            if (trimmed.length > 0) [cleanMembers addObject:trimmed];
+        }
+        self.memberIDs = cleanMembers.copy;
     }
     
-    self.lastMessage = dict[@"lastMessage"] ?: @"";
-    self.lastSenderID = PPChatTrimmedString(dict[@"lastSenderID"]) ?: PPChatTrimmedString(dict[@"lastSenderId"]);
+    self.lastMessage = PPChatTrimmedString(dict[@"lastMessage"]);
+    NSString *lastSender = PPChatTrimmedString(dict[@"lastSenderID"]);
+    if (lastSender.length == 0) lastSender = PPChatTrimmedString(dict[@"lastSenderId"]);
+    self.lastSenderID = lastSender;
     
     self.lastMessageAt = PPChatThreadDateFromValue(dict[@"lastMessageAt"]);
     self.lastReadAt = PPChatThreadDateFromValue(dict[@"lastReadAt"]);
@@ -209,12 +240,12 @@ NSString *PPChatParticipantTypeForProfile(NSDictionary *profile, NSString *sourc
     
     // Check if current user reported this thread
     NSString *currentUserID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if ([self.reportedBy containsObject:currentUserID]) {
+    if (currentUserID.length > 0 && [self.reportedBy containsObject:currentUserID]) {
         self.isReportedByMe = YES;
     }
     
-    self.unreadCount = [dict[@"unreadCount"] integerValue] ?: 0;
-    self.messagesCount = [dict[@"messagesCount"] integerValue] ?: 0;
+    self.unreadCount = PPChatSafeIntegerValue(dict[@"unreadCount"], currentUserID);
+    self.messagesCount = PPChatSafeIntegerValue(dict[@"messagesCount"], nil);
     
     return self;
 }

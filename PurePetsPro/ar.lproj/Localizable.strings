@@ -4512,7 +4512,7 @@
 "DriverCockpit_Cash_Collect_Title" = "النقد المطلوب تحصيله";
 "DriverCockpit_ReceiverName" = "اسم المستلم";
 "DriverCockpit_OTP" = "رمز العميل";
-"DriverCockpit_Confirm_Cash_Format" = "استلمت %@ · تأكيد";
+"DriverCockpit_Confirm_Cash_Format" = "تأكيد استلام %@";
 "DriverCockpit_LoadMoreAssigned" = "عرض المزيد من التوصيلات المسندة";
 "DriverCockpit_Status_customer_unavailable" = "العميل غير متاح";
 "DriverCockpit_Items_Title" = "محتويات الشحنة";

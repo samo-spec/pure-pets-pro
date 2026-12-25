@@ -614,15 +614,20 @@ static NSString *PPChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDictionar
     if (!header) return;
 
     CGFloat width = self.view.bounds.size.width > 0.0 ? self.view.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+    if (width <= 0.0) return;
+
     CGSize fitting = [header systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
                           withHorizontalFittingPriority:UILayoutPriorityRequired
                                 verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
     CGFloat height = MAX(kPPProviderSupportHeaderMinHeight, ceil(fitting.height));
-    if (self.tableView.tableFooterView == self.emptyStateView) {
-        CGSize fit = [self.emptyStateView systemLayoutSizeFittingSize:CGSizeMake(width, 0)
-            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-        if (fabs(self.emptyStateView.frame.size.width - width) > 0.5 || fabs(self.emptyStateView.frame.size.height - fit.height) > 0.5) {
-            self.emptyStateView.frame = CGRectMake(0, 0, width, ceil(fit.height));
+    if (self.emptyStateView && self.tableView.tableFooterView == self.emptyStateView) {
+        CGSize fit = [self.emptyStateView systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
+                                        withHorizontalFittingPriority:UILayoutPriorityRequired
+                                              verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        CGFloat footerHeight = ceil(fit.height);
+        if (fabs(self.emptyStateView.frame.size.width - width) > 0.5 ||
+            fabs(self.emptyStateView.frame.size.height - footerHeight) > 0.5) {
+            self.emptyStateView.frame = CGRectMake(0.0, 0.0, width, footerHeight);
             self.tableView.tableFooterView = self.emptyStateView;
         }
     }

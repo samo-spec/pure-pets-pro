@@ -4423,10 +4423,6 @@ private struct PPProLensRail: View {
                 if selected {
                     RoundedRectangle(cornerRadius: PPProRadius.chip, style: .continuous)
                         .fill(palette.accentSoft)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(palette.accent).frame(height: 2)
-                                .padding(.horizontal, 10)
-                        }
                         .matchedGeometryEffect(id: "workspaceSelection", in: selectionNamespace)
                         .accessibilityHidden(true)
                 }

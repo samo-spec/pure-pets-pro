@@ -119,7 +119,9 @@ struct PPDriverHomeAvailabilitySection: View {
                             .padding(.top, AdminSpacing.base)
                         nextStep(for: task)
                             .padding(.top, AdminSpacing.base)
-                        if let notice = store.notice, store.uncertainCommand == nil {
+                        if let notice = store.notice,
+                           store.uncertainCommand == nil,
+                           notice.taskKey == nil || notice.taskKey == task.id {
                             recoveryCallout(notice)
                                 .padding(.top, AdminSpacing.md)
                         }
@@ -324,7 +326,7 @@ struct PPDriverHomeAvailabilitySection: View {
 
     @ViewBuilder
     private func nextStep(for task: PPDriverTask) -> some View {
-        if store.isSubmitting || store.isVerifying {
+        if store.isCommandInFlight {
             Button {} label: {
                 HStack(spacing: AdminSpacing.sm) {
                     ProgressView().tint(.white)
@@ -632,7 +634,7 @@ struct PPDriverHomeAvailabilitySection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(store.isSubmitting || store.isVerifying)
+        .disabled(store.isCommandInFlight)
         .accessibilityIdentifier("driver.availability.openDashboard")
     }
 
@@ -722,7 +724,7 @@ struct PPDriverHomeAvailabilitySection: View {
 
     private func noticeColor(_ tone: PPDriverNotice.Tone) -> Color {
         switch tone {
-        case .info: return AdminSurface.primary
+        case .info: return AdminSurface.secondaryText
         case .success: return AdminSurface.emerald
         case .warning: return AdminSurface.amber
         case .error: return AdminSurface.danger
@@ -859,6 +861,7 @@ private struct PPDriverHomeMissionSummary: View {
     private func milestone(_ index: Int) -> some View {
         let isCurrent = index == task.stage.railIndex
         let isPast = index < task.stage.railIndex
+        let isLast = index == steps.count - 1
         let color = isCurrent ? AdminSurface.primary : (isPast ? AdminSurface.emerald : AdminSurface.secondaryText)
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(HStackLayout(spacing: AdminSpacing.sm))
@@ -891,19 +894,10 @@ private struct PPDriverHomeMissionSummary: View {
                         .frame(width: 13, height: 13)
                         .frame(width: 20, height: 20)
                 }
-                if !dynamicTypeSize.isAccessibilitySize {
+                if !dynamicTypeSize.isAccessibilitySize && !isLast {
                     Capsule()
-                        .fill(
-                            isCurrent
-                                ? LinearGradient(
-                                    colors: [AdminSurface.primary, AdminSurface.primary.opacity(0.35)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                  )
-                                : (isPast ? LinearGradient(colors: [AdminSurface.emerald], startPoint: .leading, endPoint: .trailing)
-                                          : LinearGradient(colors: [AdminSurface.secondaryText.opacity(0.18)], startPoint: .leading, endPoint: .trailing))
-                        )
-                        .frame(height: isCurrent ? 3.5 : 3)
+                        .fill(isPast ? AdminSurface.emerald : AdminSurface.secondaryText.opacity(0.18))
+                        .frame(height: 3)
                         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.80), value: task.stage)
                 }
             }
@@ -911,9 +905,9 @@ private struct PPDriverHomeMissionSummary: View {
             Text(ppDriverText(steps[index]))
                 .font(isCurrent ? AdminType.caption1Bold : AdminType.caption1)
                 .foregroundStyle(isCurrent ? AdminSurface.primary : (isPast ? AdminSurface.primaryText : AdminSurface.secondaryText))
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize && isLast, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: (!dynamicTypeSize.isAccessibilitySize && isLast) ? nil : .infinity, alignment: .leading)
     }
 
     private func routeStop(_ address: PPDriverAddress, title: String, symbol: String, current: Bool) -> some View {

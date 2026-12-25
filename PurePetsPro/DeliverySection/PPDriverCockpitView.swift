@@ -56,30 +56,10 @@ func ppOrderTitle(_ task: PPDriverTask) -> String {
 func ppDriverStageTint(actionCode: String, colorScheme: ColorScheme) -> Color {
     let isDark = colorScheme == .dark
     switch actionCode {
-    case "CLAIM":
-        return isDark
-            ? Color(red: 0xF1 / 255.0, green: 0x7A / 255.0, blue: 0x9B / 255.0)
-            : AdminSurface.primary
-    case "PICK_UP":
-        return isDark
-            ? Color(red: 0x6D / 255.0, green: 0xD1 / 255.0, blue: 0xCB / 255.0)
-            : Color(red: 0x09 / 255.0, green: 0x6B / 255.0, blue: 0x70 / 255.0)
-    case "START_TRANSIT":
-        return isDark
-            ? Color(red: 0x85 / 255.0, green: 0xB6 / 255.0, blue: 0xFF / 255.0)
-            : Color(red: 0x24 / 255.0, green: 0x5F / 255.0, blue: 0xC2 / 255.0)
-    case "DELIVER":
-        return isDark
-            ? Color(red: 0xF3 / 255.0, green: 0x9A / 255.0, blue: 0x79 / 255.0)
-            : Color(red: 0xAD / 255.0, green: 0x4D / 255.0, blue: 0x31 / 255.0)
-    case "CONFIRM_PAYMENT":
-        return isDark
-            ? Color(red: 0xD9 / 255.0, green: 0xC8 / 255.0, blue: 0x6B / 255.0)
-            : Color(red: 0x78 / 255.0, green: 0x63 / 255.0, blue: 0x0C / 255.0)
     case "COMPLETE":
         return isDark
-            ? Color(red: 0x7D / 255.0, green: 0xD9 / 255.0, blue: 0x92 / 255.0)
-            : Color(red: 0x22 / 255.0, green: 0x73 / 255.0, blue: 0x43 / 255.0)
+            ? Color(red: 0x56 / 255.0, green: 0xC8 / 255.0, blue: 0x7D / 255.0)
+            : AdminSurface.emerald
     case "HANDOVER_WAIT":
         return isDark
             ? Color(red: 0x9B / 255.0, green: 0xAF / 255.0, blue: 0xC8 / 255.0)
@@ -759,7 +739,7 @@ struct PPDriverCockpitView: View {
 
     @ViewBuilder
     private func inlineNextControl(for task: PPDriverTask) -> some View {
-        if store.isSubmitting || store.isVerifying {
+        if store.isCommandInFlight {
             Button {} label: {
                 HStack(spacing: AdminSpacing.sm) {
                     ProgressView().tint(.white)
@@ -1932,26 +1912,17 @@ struct PPDriverConfirmSheet: View {
                             .foregroundStyle(AdminSurface.secondaryText)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
+
+                        Text(ppActionConsequence(action, task: task))
+                            .font(AdminType.footnote)
+                            .foregroundStyle(AdminSurface.secondaryText.opacity(0.88))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
                     }
 
                     if let cashText {
                         cashVaultPlate(cashText)
                     }
-
-                    Text(ppActionConsequence(action, task: task))
-                        .font(AdminType.callout)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AdminSpacing.md)
-                        .background(
-                            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                                .fill(AdminSurface.cardElevated)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                                .stroke(AdminSurface.hairline, lineWidth: 0.7)
-                        )
 
                     PPDriverDeliveryItemsPill(task: task)
 
@@ -2196,18 +2167,6 @@ struct PPDriverConfirmSheet: View {
             }
             .buttonStyle(PPDriverPrimaryButtonStyle(enabled: canConfirm && !isSubmitting, tint: stageTint))
             .disabled(!canConfirm || isSubmitting)
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                dismiss()
-            } label: {
-                Text(ppDriverText("DriverCockpit_Cancel"))
-                    .font(AdminType.calloutBold)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .frame(maxWidth: .infinity, minHeight: 38)
-            }
-            .buttonStyle(.plain)
-            .disabled(isSubmitting)
         }
         .padding(.horizontal, AdminSpacing.screenMargin)
         .padding(.top, 10)

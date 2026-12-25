@@ -554,6 +554,13 @@ struct PPDriverNotice: Sendable, Equatable, Identifiable {
     let id = UUID()
     let tone: Tone
     let text: String
+    let taskKey: String?
+
+    init(tone: Tone, text: String, taskKey: String? = nil) {
+        self.tone = tone
+        self.text = text
+        self.taskKey = taskKey
+    }
 }
 
 // MARK: - Parsing
@@ -575,14 +582,14 @@ func ppParseDriverAddress(_ value: Any?) -> PPDriverAddress {
             let part = cpString(source[key])
             if !part.isEmpty && !parts.contains(part) { parts.append(part) }
         }
-        primary = parts.joined(separator: " · ")
+        primary = parts.map { ppDriverIsolated($0) }.joined(separator: " · ")
     }
     var areaParts: [String] = []
     for key in ["area", "city", "country"] {
         let part = cpString(source[key])
         if !part.isEmpty && !areaParts.contains(part) && !primary.contains(part) { areaParts.append(part) }
     }
-    var secondary = areaParts.joined(separator: " · ")
+    var secondary = areaParts.map { ppDriverIsolated($0) }.joined(separator: " · ")
     if primary.isEmpty && !secondary.isEmpty {
         primary = secondary
         secondary = ""
@@ -603,7 +610,7 @@ func ppParseDriverAddress(_ value: Any?) -> PPDriverAddress {
             primary = branchName
         } else if branchName != primary {
             return PPDriverAddress(primary: branchName,
-                                   secondary: [primary, secondary].filter { !$0.isEmpty }.joined(separator: " · "),
+                                   secondary: [primary, secondary].filter { !$0.isEmpty }.map { ppDriverIsolated($0) }.joined(separator: " · "),
                                    mapQuery: mapQuery.isEmpty ? branchName : mapQuery,
                                    phone: phone.contains("*") ? "" : phone)
         }
@@ -1059,12 +1066,18 @@ final class PPDriverCockpitStore: ObservableObject {
     @Published private(set) var isResolvingContexts = false
     @Published private(set) var isSubmitting = false
     @Published private(set) var isVerifying = false
+    @Published private(set) var isAwaitingPostSubmitRefresh = false
     @Published private(set) var canLoadMoreActive = false
     @Published private(set) var isLoadingMoreActive = false
     @Published private(set) var uncertainCommand: PPDriverCommand?
     @Published private(set) var lastConfirmedAt: Date?
     @Published private(set) var isStale = false
     @Published var notice: PPDriverNotice?
+    private var noticeDismissTask: Task<Void, Never>?
+
+    var isCommandInFlight: Bool {
+        isSubmitting || isVerifying || isAwaitingPostSubmitRefresh
+    }
 
     let boundUID: String
     private let loadsTaskQueue: Bool
@@ -1250,6 +1263,7 @@ final class PPDriverCockpitStore: ObservableObject {
             case .success(let resolution):
                 self.applyContexts(resolution)
             case .failure(let error):
+                self.isAwaitingPostSubmitRefresh = false
                 if error.failure == .denied {
                     self.endAccess()
                 } else if self.selectedContext == nil {
@@ -1540,6 +1554,7 @@ final class PPDriverCockpitStore: ObservableObject {
     private func finishRefresh(failure: PPDriverCallError?) {
         isRefreshing = false
         isLoadingMoreActive = false
+        isAwaitingPostSubmitRefresh = false
         if let failure {
             retainUnconfirmedVerification()
             switch failure.failure {
@@ -1595,11 +1610,20 @@ final class PPDriverCockpitStore: ObservableObject {
         } else {
             focusedTaskKey = sortedActive.first?.id
         }
+        // Never let a previous delivery's success confirmation bleed onto the next order.
+        if let activeNotice = notice,
+           activeNotice.tone == .success,
+           let scopedTaskKey = activeNotice.taskKey,
+           scopedTaskKey != focusedTaskKey {
+            noticeDismissTask?.cancel()
+            noticeDismissTask = nil
+            notice = nil
+        }
         if let focused = focusedTask,
            previousTasks.first(where: { $0.id == focused.id })?.awaitsStoreHandover == true,
            focused.actions.contains(where: { $0.code == "PICK_UP" }) {
             let text = ppDriverText("DriverCockpit_Handover_Ready")
-            notice = PPDriverNotice(tone: .info, text: text)
+            notice = PPDriverNotice(tone: .info, text: text, taskKey: focused.id)
             UIAccessibility.post(notification: .announcement, argument: text)
         }
         verifyPendingCommand()
@@ -1772,7 +1796,21 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     func dismissNotice() {
+        noticeDismissTask?.cancel()
+        noticeDismissTask = nil
         notice = nil
+    }
+
+    private func setTransientSuccessNotice(_ text: String, taskKey: String?) {
+        noticeDismissTask?.cancel()
+        let next = PPDriverNotice(tone: .success, text: text, taskKey: taskKey)
+        notice = next
+        let noticeID = next.id
+        noticeDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled, let self, self.notice?.id == noticeID else { return }
+            self.notice = nil
+        }
     }
 
     private func refreshAll() {
@@ -1781,11 +1819,14 @@ final class PPDriverCockpitStore: ObservableObject {
 
     private func send(_ command: PPDriverCommand, isRetry: Bool) {
         isSubmitting = true
-        notice = PPDriverNotice(tone: .info, text: ppDriverText("DriverCockpit_Notice_Waiting"))
+        if notice?.tone == .success || notice?.tone == .info {
+            dismissNotice()
+        }
         call(command.functionName, command.payload, parse: { _ in true }) { [weak self] outcome in
             guard let self else { return }
             guard self.isSameAccount() else {
                 self.isSubmitting = false
+                self.isAwaitingPostSubmitRefresh = false
                 self.phase = .signedOut
                 self.clearTasks()
                 return
@@ -1797,8 +1838,12 @@ final class PPDriverCockpitStore: ObservableObject {
                 if !command.taskKey.isEmpty { self.selfResolvedAt[command.taskKey] = Date() }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 let text = command.successText
-                self.notice = PPDriverNotice(tone: .success, text: text)
+                let scopedTaskKey = command.taskKey.isEmpty ? nil : command.taskKey
+                self.setTransientSuccessNotice(text, taskKey: scopedTaskKey)
                 UIAccessibility.post(notification: .announcement, argument: text)
+                // Hold the primary button in its loading state until the post-submit
+                // refresh settles so the previous step's CTA never flashes back.
+                self.isAwaitingPostSubmitRefresh = true
                 // Partner membership carries the workload count. Refresh that
                 // projection after task completion too, so Home does not keep
                 // the previous workload after its last assigned task closes.
@@ -1808,6 +1853,7 @@ final class PPDriverCockpitStore: ObservableObject {
                     self.refresh()
                 }
             case .failure(let error):
+                self.isAwaitingPostSubmitRefresh = false
                 self.handleCommandFailure(error.failure, command: command, isRetry: isRetry)
             }
             // A focus request deferred by this command applies now (or after

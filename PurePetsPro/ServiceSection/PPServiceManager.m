@@ -417,7 +417,8 @@ static NSString * const kBookingsStoragePrefix = @"pp_provider_service_bookings_
             item.inclusionsText = string(@"resolutionNote");
             if (!item.inclusionsText.length) item.inclusionsText = string(@"disputeReason");
             if (!item.inclusionsText.length) item.inclusionsText = string(@"statusReason");
-            item.petBreed = item.petPhotoURL = item.locationText = item.petAge = @"";
+            item.locationText = string(@"locationText");
+            item.petBreed = item.petPhotoURL = item.petAge = @"";
             item.price = [d[@"quotedPrice"] isKindOfClass:NSNumber.class] ? [d[@"quotedPrice"] doubleValue] : 0;
             item.currency = string(@"currency").length ? string(@"currency") : @"QAR";
             item.bookingDateText = @"";

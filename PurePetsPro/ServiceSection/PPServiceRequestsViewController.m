@@ -287,7 +287,8 @@
     _callClientBtn.hidden = item.customerPhone.length == 0;
     _customerInfoLabel.text = item.customerName.length ? item.customerName : kLang(@"svc_customer");
     _dateTimeLabel.text = [NSString stringWithFormat:@"🗓️ %@", item.bookingDateText ?: @""];
-    _locationLabel.text = [NSString stringWithFormat:@"📍 %@", item.locationText ?: (isRTL ? @"الدوحة، قطر" : @"Doha, Qatar")];
+    _locationLabel.hidden = !item.locationText.length;
+    _locationLabel.text = item.locationText.length ? [NSString stringWithFormat:@"📍 %@", item.locationText] : nil;
     _pricePill.text = [NSString stringWithFormat:@"  %.2f %@  ", item.price, item.currency ?: @"QAR"];
 
     if (item.inclusionsText.length > 0) {
@@ -332,9 +333,26 @@
         [_secondaryActionBtn setTitle:kLang(@"svc_detail") forState:UIControlStateNormal];
     }
 
+    [_petImageView sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:_petImageView];
     if (item.petPhotoURL.length > 0) {
+        _petImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _petImageView.image = nil;
+        [PPPeekabooOverlay showPetOn:_petImageView];
+        __weak UIImageView *weakPetImageView = _petImageView;
         [_petImageView sd_setImageWithURL:[NSURL URLWithString:item.petPhotoURL]
-                         placeholderImage:[UIImage systemImageNamed:@"pawprint.fill"]];
+                         placeholderImage:nil
+                                completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+            UIImageView *strongPetView = weakPetImageView;
+            if (!strongPetView) return;
+            [PPPeekabooOverlay hideFrom:strongPetView];
+            if (!image || error) {
+                strongPetView.image = [UIImage systemImageNamed:@"pawprint.fill"
+                                              withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightRegular]];
+                strongPetView.tintColor = AppPrimaryClr;
+                strongPetView.contentMode = UIViewContentModeCenter;
+            }
+        }];
     } else {
         _petImageView.image = [UIImage systemImageNamed:@"pawprint.fill"
                                  withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightRegular]];

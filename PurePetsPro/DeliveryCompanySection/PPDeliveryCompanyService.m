@@ -114,6 +114,8 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
         message = kLang(@"DriverRegistration_AccountInactive");
     } else if ([domainCode isEqualToString:@"DELIVERY_DRIVER_TARGET_REGISTRATION_REQUIRED"]) {
         message = kLang(@"DriverRegistration_AccountRequired");
+    } else if ([domainCode isEqualToString:@"DELIVERY_DRIVER_AMBIGUOUS_IDENTIFIER"]) {
+        message = kLang(@"Delivery_Driver_Error_Ambiguous_Identifier");
     } else if (error.code == FIRFunctionsErrorCodeUnauthenticated ||
         [lower containsString:@"unauthenticated"] ||
         [lower containsString:@"authentication is required"] ||

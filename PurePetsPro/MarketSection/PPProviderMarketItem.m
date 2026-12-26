@@ -106,6 +106,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     if (dict[@"discountPercent"]) item.discountPercent = PPSafeNumber(dict[@"discountPercent"]);
     if (dict[@"discountAmount"]) item.discountAmount = PPSafeNumber(dict[@"discountAmount"]);
     item.revision = PPSafeNumber(dict[@"revision"]).integerValue;
+    if ([dict[@"branchStockConfirmed"] isEqual:@YES]) item.inventoryBranchID = PPSafeString(dict[@"branchId"]);
 
     return item;
 }
@@ -323,6 +324,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     acc.discountPercent = self.discountPercent;
     acc.discountAmount = self.discountAmount;
     acc.revision = self.revision;
+    acc.branchID = self.inventoryBranchID;
 
     [acc normalizeInventoryState];
     return acc;
@@ -372,6 +374,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     item.discountPercent = accessory.discountPercent;
     item.discountAmount = accessory.discountAmount;
     item.revision = accessory.revision;
+    item.inventoryBranchID = accessory.branchID;
 
     return item;
 }

@@ -151,19 +151,37 @@ import FirebaseFunctions
     private func loadProducts(ids: [String]) async throws -> [String: PetAccessory] {
         guard !ids.isEmpty else { return [:] }
         let activeUID = try requireActiveUID()
-        let db = try activeDB()
+        let generation = PPProSessionCoordinator.shared().sessionGeneration
+        guard let branchID = PPProviderMarketplaceManager.shared().activeInventoryBranchID, !branchID.isEmpty else {
+            throw Self.unavailableProducts(ids)
+        }
+        let callable = try activeFunctions().httpsCallable("providerListInventoryV1")
         var result: [String: PetAccessory] = [:]
-        for chunk in stride(from: 0, to: ids.count, by: 30).map({ Array(ids[$0..<min($0 + 30, ids.count)]) }) {
-            let snapshot = try await db.collection("petAccessories")
-                .whereField(FieldPath.documentID(), in: chunk)
-                .getDocuments(source: .server)
-            for document in snapshot.documents {
-                let data = document.data()
-                guard validateOwnerMatches(data["ownerID"], activeUID: activeUID) else { continue }
-                result[document.documentID] = PetAccessory(
-                    dictionary: data,
-                    documentID: document.documentID
-                )
+        for start in stride(from: 0, to: ids.count, by: 30) {
+            let chunk = Array(ids[start..<min(start + 30, ids.count)])
+            let request = PPVariantSendableDictionary(dict: ["branchId": branchID, "itemIDs": chunk])
+            let response = try await callable.call(request.dict)
+            guard try requireActiveUID() == activeUID, generation == PPProSessionCoordinator.shared().sessionGeneration,
+                  PPProviderMarketplaceManager.shared().activeInventoryBranchID == branchID,
+                  let payload = response.data as? [String: Any], payload["ok"] as? Bool == true,
+                  payload["schemaVersion"] as? Int == 1, payload["branchStockVersion"] as? Int == 1,
+                  payload["branchId"] as? String == branchID, let records = payload["items"] as? [[String: Any]] else {
+                throw PPAccessoryVariantServiceError.invalidResponse
+            }
+            for var data in records {
+                guard let id = data["itemID"] as? String, chunk.contains(id),
+                      data["ownerID"] as? String == activeUID, data["branchId"] as? String == branchID,
+                      data["branchStockConfirmed"] as? Bool == true, let units = data["quantity"] as? Int, units >= 0 else {
+                    throw PPAccessoryVariantServiceError.invalidResponse
+                }
+                for key in ["createdAt", "updatedAt", "expiryDate"] {
+                    if let millis = data[key + "Millis"] as? NSNumber {
+                        data[key] = Date(timeIntervalSince1970: millis.doubleValue / 1000)
+                    }
+                }
+                let product = PetAccessory(dictionary: data, documentID: id)
+                product.branchID = branchID
+                result[id] = product
             }
         }
         return result
@@ -172,15 +190,9 @@ import FirebaseFunctions
     public func loadProduct(productId: String) async throws -> PetAccessory {
         let trimmed = productId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PPAccessoryVariantServiceError.invalidFamilyIdentifier }
-        let activeUID = try requireActiveUID()
-        let db = try activeDB()
-        let snapshot = try await db.collection("petAccessories").document(trimmed).getDocument(source: .server)
-        guard snapshot.exists, let data = snapshot.data(),
-              validateOwnerMatches(data["ownerID"], activeUID: activeUID) else {
+        guard let product = try await loadProducts(ids: [trimmed])[trimmed], !product.isDeleted else {
             throw Self.unavailableProducts([trimmed])
         }
-        let product = PetAccessory(dictionary: data, documentID: trimmed)
-        guard !product.isDeleted else { throw Self.unavailableProducts([trimmed]) }
         return product
     }
 
@@ -260,7 +272,11 @@ import FirebaseFunctions
         created.imageMeta = []
         created.normalizeInventoryState()
 
+        guard let branchID = template.branchID, !branchID.isEmpty,
+              branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID,
+              template.ownerID == (try requireActiveUID()) else { throw PPAccessoryVariantServiceError.notAuthenticated }
         var payload = created.toFirestoreDictionary()
+        payload["branchId"] = branchID
         payload["commandId"] = commandId
 
         let confirmedId: String = try await withCheckedThrowingContinuation { continuation in

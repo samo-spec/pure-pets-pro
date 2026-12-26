@@ -176,13 +176,8 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         return;
     }
     PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
-    if (item.usesBranchStock) {
-        [market adjustOfficialPharmacyStock:item.medicineID branchID:market.activeOfficialBranchID
-                            fromAvailable:item.stockQuantity toAvailable:quantity completion:completion];
-    } else {
-        [market updateMarketStock:item.medicineID quantity:quantity expectedRevision:item.revision
-                        commandID:NSUUID.UUID.UUIDString completion:completion];
-    }
+    [market updateMarketStock:item.medicineID branchID:item.inventoryBranch previousQuantity:item.stockQuantity
+                     quantity:quantity expectedRevision:item.revision commandID:NSUUID.UUID.UUIDString completion:completion];
 }
 
 
@@ -573,7 +568,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
             self.medicine.stockQuantity = targetQuantity;
             self.medicine.stockPaused = NO;
             self.medicine.isAvailable = (targetQuantity > 0 && self.medicine.isPublished && !self.medicine.isDisabled);
-            if (!self.medicine.usesBranchStock) self.medicine.revision += 1;
+            if (!self.medicine.usesOfficialCatalog) self.medicine.revision += 1;
             [PPHUD showSuccess:kLang(@"Updated") subtitle:nil];
             if (self.onUpdated) {
                 self.onUpdated();
@@ -1142,7 +1137,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 86;
     self.tableView.allowsSelection = NO;
-    if (self.item.usesBranchStock) {
+    if (self.item.usesOfficialCatalog) {
         self.refreshControl = [UIRefreshControl new];
         [self.refreshControl addTarget:self action:@selector(loadLots) forControlEvents:UIControlEventValueChanged];
     }
@@ -1153,7 +1148,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 
 - (void)loadLots {
     if (!self.item.pharmacyScopeIsCurrent) { [self closeLots]; return; }
-    if (!self.item.usesBranchStock) {
+    if (!self.item.usesOfficialCatalog) {
         self.records = (self.item.expiryDate || self.item.batchNumber.length) ?
             @[@{@"lotNumber":self.item.batchNumber ?: @"", @"expiryDate":self.item.expiryDate ?: NSNull.null}] : @[];
         self.status = kLang(@"Rx_NoBatch");
@@ -1213,7 +1208,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         if ([row[@"availableQuantity"] isKindOfClass:NSNumber.class]) {
             [lines addObject:[NSString stringWithFormat:@"%@  %@", PPPharmacyNumber([row[@"availableQuantity"] integerValue]), kLang(@"PharmacyAdmin_AvailableUnits")]];
         }
-        if ([row[@"isExpired"] isEqual:@YES] || (date && !self.item.usesBranchStock && [date timeIntervalSinceNow] < 0))
+        if ([row[@"isExpired"] isEqual:@YES] || (date && !self.item.usesOfficialCatalog && [date timeIntervalSinceNow] < 0))
             [lines addObject:kLang(@"Rx_Expired")];
         content.secondaryText = [lines componentsJoinedByString:@"\n"];
     }
@@ -1519,8 +1514,8 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 - (BOOL)hasCurrentInventory {
     return self.loaded && !self.loading && [self.loadedOwner isEqualToString:self.pp_currentPartnerUID] &&
         self.loadedGeneration == PPProSessionCoordinator.shared.sessionGeneration &&
-        (!self.pp_isOfficialCatalog || (self.selectedOfficialBranchID.length &&
-            [self.selectedOfficialBranchID isEqualToString:PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID]));
+        self.selectedOfficialBranchID.length &&
+        [self.selectedOfficialBranchID isEqualToString:PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID];
 }
 
 - (void)setupNavigation {
@@ -1540,7 +1535,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         PPPharmacyAction(kLang(@"PharmacyAdmin_SearchAction"), @"magnifyingglass", ^{ [ws focusSearchField]; }),
         PPPharmacyAction(kLang(@"Rx_Refresh"), @"arrow.clockwise", ^{ [ws pp_reloadMedicines]; })
     ] mutableCopy];
-    if (self.pp_isOfficialCatalog) [actions addObject:PPPharmacyAction(kLang(@"PharmacyAdmin_ChangeBranch"), @"building.2", ^{ [ws presentOfficialBranchPicker]; })];
+    [actions addObject:PPPharmacyAction(kLang(@"PharmacyAdmin_ChangeBranch"), @"building.2", ^{ [ws presentOfficialBranchPicker]; })];
     tools.menu = [UIMenu menuWithChildren:actions];
     tools.showsMenuAsPrimaryAction = YES;
     for (UIButton *button in @[tools,self.addButton]) {
@@ -1771,20 +1766,19 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     self.totalCountLabel.text = self.loaded ? PPPharmacyNumber(self.allMedicines.count) : @"—";
     self.availableCountLabel.text = self.loaded ? PPPharmacyNumber(available) : @"—";
     self.valuationLabel.text = self.loaded ? PPPharmacyMoney(value, @"QAR") : @"—";
-    BOOL official = self.pp_isOfficialCatalog;
     NSString *branchName = nil;
     for (PPMarketplaceBranch *branch in self.officialBranches) {
         if ([branch.branchID isEqualToString:self.selectedOfficialBranchID]) branchName = branch.displayName;
     }
     UIButtonConfiguration *scope = self.scopeButton.configuration;
-    scope.title = official ? (branchName.length ? branchName : kLang(@"PharmacyAdmin_ChooseBranch")) : (self.pharmacyCompanyName.length ? self.pharmacyCompanyName : kLang(@"Rx_MyPharmacy"));
-    scope.subtitle = official ? kLang(@"PharmacyAdmin_SelectedBranch") : kLang(@"Rx_Owner");
-    scope.image = official ? [UIImage systemImageNamed:@"building.2"] : (self.pharmacyCompanyLogo ?: [UIImage systemImageNamed:@"cross.case"]);
-    scope.baseForegroundColor = official ? UIColor.ppPrimary : UIColor.ppTextPrimary;
+    scope.title = branchName.length ? branchName : kLang(@"PharmacyAdmin_ChooseBranch");
+    scope.subtitle = kLang(@"PharmacyAdmin_SelectedBranch");
+    scope.image = [UIImage systemImageNamed:@"building.2"];
+    scope.baseForegroundColor = UIColor.ppPrimary;
     scope.contentInsets = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
     self.scopeButton.configuration = scope;
-    self.scopeButton.userInteractionEnabled = official && !self.writing && !self.loading;
-    self.scopeButton.accessibilityTraits = official ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    self.scopeButton.enabled = !self.writing && !self.loading;
+    self.scopeButton.accessibilityTraits = UIAccessibilityTraitButton;
     for (UIView *v in self.attention.arrangedSubviews) [v removeFromSuperview];
     self.attention.hidden = !self.loaded || !self.allMedicines.count;
     if (low || missing) {
@@ -1928,50 +1922,43 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     if (!uid.length) { [self showLoadError:kLang(@"Rx_ScopeChanged")]; return; }
 
 
-    BOOL isOfficial = [self pp_isOfficialCatalog];
-    if (isOfficial) {
-        __weak typeof(self) weakSelf = self;
-        [[PPProviderMarketplaceManager sharedManager] listMarketplaceBranchesWithCompletion:^(NSArray<PPMarketplaceBranch *> * _Nullable branches, NSError * _Nullable branchError) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                __strong typeof(weakSelf) self = weakSelf;
-                if (!self || self.inventoryRequestGeneration != requestGeneration ||
-                    sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
-                    ![[self pp_currentPartnerUID] isEqualToString:uid]) return;
-                if (branchError || branches.count == 0) {
-                    [self showLoadError:branchError.localizedDescription ?: kLang(@"Rx_NoBranch")];
-                    return;
+    __weak typeof(self) weakSelf = self;
+    [[PPProviderMarketplaceManager sharedManager] listMarketplaceBranchesWithCompletion:^(NSArray<PPMarketplaceBranch *> * _Nullable branches, NSError * _Nullable branchError) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || self.inventoryRequestGeneration != requestGeneration ||
+                sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![[self pp_currentPartnerUID] isEqualToString:uid]) return;
+            if (branchError || branches.count == 0) {
+                [self showLoadError:branchError.localizedDescription ?: kLang(@"Rx_NoBranch")];
+                return;
+            }
+            self.officialBranches = [branches filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PPMarketplaceBranch *b, NSDictionary *bindings) {
+                return b.active && !b.deletedBranch && b.branchID.length;
+            }]];
+            PPMarketplaceBranch *selected = nil;
+            for (PPMarketplaceBranch *b in self.officialBranches) {
+                if (b.active && [b.branchID isEqualToString:self.selectedOfficialBranchID]) { selected = b; break; }
+            }
+            if (!selected) {
+                for (PPMarketplaceBranch *b in self.officialBranches) {
+                    if (b.active && b.defaultBranch) { selected = b; break; }
                 }
-                self.officialBranches = branches;
-                PPMarketplaceBranch *selected = nil;
-                for (PPMarketplaceBranch *b in branches) {
-                    if (b.active && [b.branchID isEqualToString:self.selectedOfficialBranchID]) { selected = b; break; }
+            }
+            if (!selected) {
+                for (PPMarketplaceBranch *b in self.officialBranches) {
+                    if (b.active) { selected = b; break; }
                 }
-                if (!selected) {
-                    for (PPMarketplaceBranch *b in branches) {
-                        if (b.active && b.defaultBranch) { selected = b; break; }
-                    }
-                }
-                if (!selected) {
-                    for (PPMarketplaceBranch *b in branches) {
-                        if (b.active) { selected = b; break; }
-                    }
-                }
-                if (!selected.branchID.length) {
-                    [self showLoadError:kLang(@"Rx_NoBranch")];
-                    return;
-                }
-                self.selectedOfficialBranchID = selected.branchID;
-                PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = selected.branchID;
-                [self pp_fetchMedicinesForUID:uid branchID:selected.branchID requestGeneration:requestGeneration sessionGeneration:sessionGeneration];
-            });
-        }];
-        return;
-    }
-
-    self.officialBranches = @[];
-    self.selectedOfficialBranchID = nil;
-    PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = nil;
-    [self pp_fetchMedicinesForUID:uid branchID:nil requestGeneration:requestGeneration sessionGeneration:sessionGeneration];
+            }
+            if (!selected.branchID.length) {
+                [self showLoadError:kLang(@"Rx_NoBranch")];
+                return;
+            }
+            self.selectedOfficialBranchID = selected.branchID;
+            PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID = selected.branchID;
+            [self pp_fetchMedicinesForUID:uid branchID:selected.branchID requestGeneration:requestGeneration sessionGeneration:sessionGeneration];
+        });
+    }];
 }
 
 - (void)pp_fetchMedicinesForUID:(NSString *)uid
@@ -1986,7 +1973,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
                 sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
                 ![[self pp_currentPartnerUID] isEqualToString:uid]) return;
             [self.tableView.refreshControl endRefreshing];
-            if (error || (branchID.length && ![branchID isEqualToString:PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID])) {
+            if (error || (branchID.length && ![branchID isEqualToString:PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID])) {
                 [self showLoadError:error.localizedDescription ?: kLang(@"Rx_ScopeChanged")];
                 return;
             }
@@ -2005,7 +1992,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 }
 
 - (void)presentOfficialBranchPicker {
-    if (!self.pp_isOfficialCatalog || self.writing || self.loading) return;
+    if (self.writing || self.loading) return;
     if (!self.officialBranches.count) { [self pp_reloadMedicines]; return; }
     NSUInteger generation = self.inventoryRequestGeneration;
     UIAlertController *picker = [UIAlertController alertControllerWithTitle:kLang(@"PharmacyAdmin_ChooseBranch")
@@ -2018,9 +2005,9 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
             title = [NSString stringWithFormat:@"✓ %@", title];
         }
         [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            if (generation != self.inventoryRequestGeneration || !self.pp_isOfficialCatalog || !branch.branchID.length || [branch.branchID isEqualToString:self.selectedOfficialBranchID]) return;
+            if (generation != self.inventoryRequestGeneration || self.writing || !branch.branchID.length || [branch.branchID isEqualToString:self.selectedOfficialBranchID]) return;
             self.selectedOfficialBranchID = branch.branchID;
-            PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = branch.branchID;
+            PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID = branch.branchID;
             [self pp_reloadMedicines];
         }]];
     }
@@ -2138,6 +2125,10 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         PPPharmacyAction(kLang(@"Pharmacy_Edit_Title"), @"pencil", ^{ [ws editMedicine:medicine]; }), nil];
     if (!medicine.usesTrackedStock) {
         [menu addObject:PPPharmacyAction(kLang(@"Rx_Adjust"), @"shippingbox", ^{ [ws openQuickStockForMedicine:medicine]; })];
+        if (!medicine.usesOfficialCatalog && medicine.stockQuantity > 0 && self.officialBranches.count > 1) {
+            [menu addObject:PPPharmacyAction([Language isRTL] ? @"نقل إلى فرع آخر" : @"Transfer to another branch",
+                @"arrow.left.arrow.right", ^{ [ws transferMedicine:medicine]; })];
+        }
         [menu addObject:PPPharmacyAction(kLang(@"Rx_PlusOne"), @"plus", ^{ [ws quickAdjustStockForMedicine:medicine delta:1]; })];
         UIAction *minus = PPPharmacyAction(kLang(@"Rx_MinusOne"), @"minus", ^{ [ws quickAdjustStockForMedicine:medicine delta:-1]; });
         if (medicine.stockQuantity <= 0) minus.attributes = UIMenuElementAttributesDisabled;
@@ -2183,6 +2174,29 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     });
 }
 
+- (void)transferMedicine:(PPVetMedicineModel *)medicine {
+    if (![self canActOn:medicine stock:YES] || medicine.usesOfficialCatalog) return;
+    NSUInteger generation = self.inventoryRequestGeneration;
+    NSInteger revision = medicine.revision;
+    __weak typeof(self) ws = self;
+    [PPProviderTransferSheet presentFrom:self name:medicine.title sourceID:medicine.inventoryBranch available:medicine.stockQuantity
+        branches:self.officialBranches submit:^(NSString *destination, NSInteger quantity, NSString *commandID) {
+            __strong typeof(ws) self = ws;
+            if (generation != self.inventoryRequestGeneration || ![self canActOn:medicine stock:YES] ||
+                medicine.revision != revision || quantity <= 0 || quantity > medicine.stockQuantity) return;
+            [self performWrite:medicine command:^(void (^done)(BOOL, NSString *, NSError *)) {
+                [PPProviderMarketplaceManager.sharedManager transferStock:medicine.medicineID branchID:medicine.inventoryBranch
+                    destination:destination quantity:quantity expectedRevision:revision commandID:commandID
+                    completion:^(BOOL ok, NSString *message, NSError *error) {
+                        done(ok, message, error);
+                        if (ok && medicine.pharmacyScopeIsCurrent) {
+                            [PPHUD showSuccess:[Language isRTL] ? @"تم نقل المخزون." : @"Stock transferred." subtitle:nil];
+                        }
+                    }];
+            }];
+        }];
+}
+
 - (void)quickAdjustStockForMedicine:(PPVetMedicineModel *)medicine delta:(NSInteger)delta {
     if (![self canActOn:medicine stock:YES] || (delta > 0 && medicine.stockQuantity == NSIntegerMax)) return;
     NSInteger quantity = MAX(0, medicine.stockQuantity + delta);
@@ -2201,7 +2215,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         cancelButton:kLang(@"Cancel") confirmBlock:^{
             [ws performWrite:medicine command:^(void (^done)(BOOL, NSString *, NSError *)) {
                 PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
-                if (medicine.usesBranchStock) {
+                if (medicine.usesOfficialCatalog) {
                     // Deactivating an official product would remove it from the staff catalog entirely.
                     [market updateMarketItem:medicine.medicineID
                                     fields:@{@"showInAppMarket":@(!listed), @"expectedRevision":@(medicine.revision)}

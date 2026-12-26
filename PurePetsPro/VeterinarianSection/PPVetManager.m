@@ -125,7 +125,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 // properties are local provenance and never form part of the write payload.
 @property (nonatomic, copy) NSString *inventoryOwner;
 @property (nonatomic, copy) NSString *inventoryItemID;
-@property (nonatomic, copy) NSString *inventoryBranch;
+@property (nonatomic, copy, readwrite) NSString *inventoryBranch;
 @property (nonatomic) NSUInteger inventoryGeneration;
 @property (nonatomic, readwrite) BOOL usesTrackedStock;
 @property (nonatomic, readwrite) BOOL targetsAllSpecies;
@@ -145,7 +145,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     draft.inventoryOwner = draft.userId;
     draft.inventoryItemID = @"";
     draft.inventoryGeneration = session.sessionGeneration;
-    draft.inventoryBranch = market.isOfficialSuperAdminSession ? (market.activeOfficialBranchID ?: @"") : @"";
+    draft.inventoryBranch = market.activeInventoryBranchID ?: @"";
     draft.creationCommandID = NSUUID.UUID.UUIDString;
     return draft.pharmacyScopeIsCurrent ? draft : nil;
 }
@@ -158,9 +158,11 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         ![self.inventoryOwner isEqualToString:self.userId] ||
         ![self.inventoryItemID isEqualToString:self.medicineID]) return NO;
     PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
-    return market.isOfficialSuperAdminSession
-        ? self.inventoryBranch.length > 0 && [self.inventoryBranch isEqualToString:market.activeOfficialBranchID]
-        : self.inventoryBranch.length == 0;
+    return self.inventoryBranch.length > 0 && [self.inventoryBranch isEqualToString:market.activeInventoryBranchID];
+}
+
+- (BOOL)usesOfficialCatalog {
+    return [self.inventoryOwner isEqualToString:@"PUIDPOFFICILAL20262214"];
 }
 
 - (BOOL)usesBranchStock {
@@ -481,6 +483,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     acc.imageURLsArray = [self toDictionary][@"imageURLsArray"];
     acc.imageMeta = self.imageMeta;
     acc.revision = self.revision;
+    acc.branchID = self.inventoryBranch;
     acc.variantColorDictionary = self.variantColorDictionary;
     acc.price = @(self.price);
     acc.quantity = self.stockQuantity;
@@ -1042,9 +1045,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(@[], nil);
         return;
     }
-    NSString *branchID = [activeUID isEqualToString:@"PUIDPOFFICILAL20262214"]
-        ? PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID
-        : nil;
+    NSString *branchID = PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID;
     [self fetchMedicinesForUserID:activeUID branchID:branchID completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
         if (!completion) return;
         if (error) { completion(nil, error); return; }
@@ -1059,7 +1060,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 }
 
 - (void)fetchMedicinesForUserID:(NSString *)userID completion:(void (^)(NSArray<PPVetMedicineModel *> * _Nullable, NSError * _Nullable))completion {
-    [self fetchMedicinesForUserID:userID branchID:nil completion:completion];
+    [self fetchMedicinesForUserID:userID branchID:PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID completion:completion];
 }
 
 - (void)fetchMedicinesForUserID:(NSString *)userID
@@ -1105,7 +1106,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
             item.usesTrackedStock = [@[@"unit", @"lot"] containsObject:data[@"inventoryTrackingPolicy"] ?: @""];
             item.targetsAllSpecies = [data[@"isAllCategories"] boolValue];
             // Official inventory uses catalog taxonomy. Older partner medicines use animalTypes.
-            if (branch.length || !item.animalTypes.count) {
+            if (item.usesOfficialCatalog || !item.animalTypes.count) {
                 NSArray *ids = PPVetManagerStringArray(data[@"petMainCategoryIDs"]);
                 if (!ids.count && [data[@"petMainCategoryID"] integerValue] > 0) ids = @[PPVetManagerSafeString(data[@"petMainCategoryID"])];
                 if (ids.count) item.animalTypes = ids;
@@ -1116,9 +1117,9 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
                 item.targetBreedIDs = breeds;
             }
             if ([data[@"showInAppMarket"] isKindOfClass:NSNumber.class] &&
-                (branch.length || !item.productFamilyId.length || item.isDefaultVariant)) {
+                (item.usesOfficialCatalog || !item.productFamilyId.length || item.isDefaultVariant)) {
                 item.isPublished = [data[@"showInAppMarket"] boolValue] && !item.isDisabled &&
-                    (branch.length || !data[@"isPublished"] || [data[@"isPublished"] boolValue]);
+                    (item.usesOfficialCatalog || !data[@"isPublished"] || [data[@"isPublished"] boolValue]);
             }
             if (branch.length) item.isAvailable = item.stockQuantity > 0 && item.isPublished;
             [items addObject:item];
@@ -1161,6 +1162,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         }
         NSMutableDictionary *fields = [[self marketFieldsForMedicine:medicine] mutableCopy];
         fields[@"commandId"] = medicine.creationCommandID;
+        fields[@"branchId"] = medicine.inventoryBranch;
         fields[@"accessKindType"] = @4;
         fields[@"showInAppMarket"] = @(medicine.isPublished && !medicine.isDisabled);
         [[PPProviderMarketplaceManager sharedManager] createMarketItem:fields completion:^(BOOL success, NSString *itemID, NSString *message, NSError *error) {
@@ -1259,8 +1261,9 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         [fields removeObjectForKey:@"vetId"];
         // A branch balance or a tracked lot is never a catalog quantity.
         if (medicine.usesBranchStock || medicine.usesTrackedStock || medicine.stockPaused) [fields removeObjectForKey:@"quantity"];
+        if (medicine.usesBranchStock) [fields removeObjectForKey:@"isAvailable"];
     }
-    if (medicine.usesBranchStock) {
+    if (medicine.usesOfficialCatalog) {
         fields[@"showInAppMarket"] = @(medicine.isPublished && !medicine.isDisabled);
     }
     if (!medicine.medicineID.length || medicine.targetingChanged) {

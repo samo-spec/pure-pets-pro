@@ -212,6 +212,7 @@ public struct AdminRemoteImage<Placeholder: View>: View {
     public let contentMode: SwiftUI.ContentMode
     public let targetSize: CGSize?
     private let placeholder: Placeholder
+    private let loadingPlaceholder: AnyView
 
     public init(
         url: URL?,
@@ -223,6 +224,21 @@ public struct AdminRemoteImage<Placeholder: View>: View {
         self.contentMode = contentMode
         self.targetSize = targetSize
         self.placeholder = placeholder()
+        self.loadingPlaceholder = AnyView(PPPeekabooMedia(kind: .photo))
+    }
+
+    public init<Loading: View>(
+        url: URL?,
+        contentMode: SwiftUI.ContentMode = .fill,
+        targetSize: CGSize? = nil,
+        @ViewBuilder loading: () -> Loading,
+        @ViewBuilder placeholder: () -> Placeholder
+    ) {
+        self.url = url
+        self.contentMode = contentMode
+        self.targetSize = targetSize
+        self.placeholder = placeholder()
+        self.loadingPlaceholder = AnyView(loading())
     }
 
     public init(
@@ -239,6 +255,25 @@ public struct AdminRemoteImage<Placeholder: View>: View {
         self.contentMode = contentMode
         self.targetSize = targetSize
         self.placeholder = placeholder()
+        self.loadingPlaceholder = AnyView(PPPeekabooMedia(kind: .photo))
+    }
+
+    public init<Loading: View>(
+        urlString: String?,
+        contentMode: SwiftUI.ContentMode = .fill,
+        targetSize: CGSize? = nil,
+        @ViewBuilder loading: () -> Loading,
+        @ViewBuilder placeholder: () -> Placeholder
+    ) {
+        if let s = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            self.url = URL(string: s)
+        } else {
+            self.url = nil
+        }
+        self.contentMode = contentMode
+        self.targetSize = targetSize
+        self.placeholder = placeholder()
+        self.loadingPlaceholder = AnyView(loading())
     }
 
     public var body: some View {
@@ -253,7 +288,7 @@ public struct AdminRemoteImage<Placeholder: View>: View {
                     case .failure:
                         placeholder
                     case .empty:
-                        placeholder
+                        loadingPlaceholder
                     @unknown default:
                         placeholder
                     }

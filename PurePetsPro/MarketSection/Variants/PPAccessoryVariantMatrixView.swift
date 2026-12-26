@@ -2879,6 +2879,8 @@ struct PPProviderVariantStockSheet: View {
                             .shared()
                             .updateMarketStock(
                                 item.accessoryID,
+                                branchID: item.branchID,
+                                previousQuantity: item.quantity,
                                 quantity: quantity,
                                 expectedRevision: item.revision,
                                 commandID: pendingCommandID

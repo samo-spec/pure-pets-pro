@@ -49,6 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSNumber *discountPercent;
 @property (nonatomic, strong, nullable) NSNumber *discountAmount;
 @property (nonatomic, assign) NSInteger revision;
+@property (nonatomic, copy, nullable) NSString *inventoryBranchID;
 
 + (instancetype)fromDictionary:(NSDictionary<NSString *, id> *)dict itemID:(nullable NSString *)itemID;
 - (NSDictionary<NSString *, id> *)toFirestoreDictionary;

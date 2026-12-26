@@ -267,6 +267,7 @@
 		F4B10020000000000000000C /* PPProviderServicesReinventionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000C /* PPProviderServicesReinventionView.swift */; };
 		F4B10020000000000000000D /* PPAddEditVetStudioScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000D /* PPAddEditVetStudioScreen.swift */; };
 		F4B100300000000000000001 /* PPAdminDesignCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000001 /* PPAdminDesignCompat.swift */; };
+		F4B100300000000000000090 /* PPPeekabooLoading.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000090 /* PPPeekabooLoading.swift */; };
 		F4B100300000000000000002 /* PPAccessoryVariantError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000002 /* PPAccessoryVariantError.swift */; };
 		F4B100300000000000000003 /* PPAccessoryVariantMediaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000003 /* PPAccessoryVariantMediaService.swift */; };
 		F4B100300000000000000004 /* PPAccessoryVariantModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000004 /* PPAccessoryVariantModels.swift */; };
@@ -814,6 +815,7 @@
 		F4B20020000000000000000C /* PPProviderServicesReinventionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderServicesReinventionView.swift; sourceTree = "<group>"; };
 		F4B20020000000000000000D /* PPAddEditVetStudioScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAddEditVetStudioScreen.swift; sourceTree = "<group>"; };
 		F4B200300000000000000001 /* PPAdminDesignCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdminDesignCompat.swift; sourceTree = "<group>"; };
+		F4B200300000000000000090 /* PPPeekabooLoading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPPeekabooLoading.swift; sourceTree = "<group>"; };
 		F4B200300000000000000002 /* PPAccessoryVariantError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAccessoryVariantError.swift; sourceTree = "<group>"; };
 		F4B200300000000000000003 /* PPAccessoryVariantMediaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAccessoryVariantMediaService.swift; sourceTree = "<group>"; };
 		F4B200300000000000000004 /* PPAccessoryVariantModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAccessoryVariantModels.swift; sourceTree = "<group>"; };
@@ -1847,6 +1849,7 @@
 			isa = PBXGroup;
 			children = (
 				F4B200300000000000000001 /* PPAdminDesignCompat.swift */,
+				F4B200300000000000000090 /* PPPeekabooLoading.swift */,
 				F4B200300000000000000002 /* PPAccessoryVariantError.swift */,
 				F4B200300000000000000003 /* PPAccessoryVariantMediaService.swift */,
 				F4B200300000000000000004 /* PPAccessoryVariantModels.swift */,
@@ -2187,6 +2190,7 @@
 				F4B100400000000000000002 /* PPProviderApplicationStatusStudioView.swift in Sources */,
 				F4B100400000000000000003 /* PPProviderSubscriptionStudioView.swift in Sources */,
 				F4B100300000000000000001 /* PPAdminDesignCompat.swift in Sources */,
+				F4B100300000000000000090 /* PPPeekabooLoading.swift in Sources */,
 				F4B100300000000000000002 /* PPAccessoryVariantError.swift in Sources */,
 				F4B100300000000000000003 /* PPAccessoryVariantMediaService.swift in Sources */,
 				F4B100300000000000000004 /* PPAccessoryVariantModels.swift in Sources */,

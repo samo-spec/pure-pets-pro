@@ -30,6 +30,8 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 + (nullable instancetype)pharmacyDraft;
 @property (nonatomic, readonly) BOOL pharmacyScopeIsCurrent;
 @property (nonatomic, readonly) BOOL usesBranchStock;
+@property (nonatomic, readonly) BOOL usesOfficialCatalog;
+@property (nonatomic, copy, readonly) NSString *inventoryBranch;
 @property (nonatomic, readonly) BOOL usesTrackedStock;
 @property (nonatomic) BOOL stockPaused;
 @property (nonatomic, readonly) BOOL targetsAllSpecies;

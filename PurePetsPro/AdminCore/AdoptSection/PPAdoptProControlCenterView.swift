@@ -475,7 +475,9 @@ public struct PPAdoptProCardView: View {
                             image
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                        case .failure, .empty:
+                        case .empty:
+                            PPPeekabooPet()
+                        case .failure:
                             mediaPlaceholder
                         @unknown default:
                             mediaPlaceholder

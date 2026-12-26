@@ -1504,7 +1504,9 @@ private struct PPDriverDeliveryItemsPill: View {
                         image
                             .resizable()
                             .scaledToFill()
-                    case .failure, .empty:
+                    case .empty:
+                        PPPeekabooMedia(kind: .photo)
+                    case .failure:
                         fallbackIcon
                     @unknown default:
                         fallbackIcon

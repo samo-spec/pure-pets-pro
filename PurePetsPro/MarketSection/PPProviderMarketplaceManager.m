@@ -199,7 +199,28 @@ static BOOL PPMarketplaceBranchFlag(id value, BOOL missingDefault) {
 
 @end
 
+@interface PPProviderMarketplaceManager ()
+@property (nonatomic, copy) NSString *selectedBranch;
+@property (nonatomic, copy) NSString *branchOwner;
+@property (nonatomic) NSUInteger branchGeneration;
+@end
+
 @implementation PPProviderMarketplaceManager
+
+- (void)setActiveInventoryBranchID:(NSString *)branchID {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    self.branchOwner = session.activeUID;
+    self.branchGeneration = session.sessionGeneration;
+    self.selectedBranch = branchID;
+    self.activeOfficialBranchID = self.isOfficialSuperAdminSession ? branchID : nil;
+}
+
+- (NSString *)activeInventoryBranchID {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    if (session.isTransitionInProgress || session.isSuspendedOrLocked ||
+        self.branchGeneration != session.sessionGeneration || ![self.branchOwner isEqualToString:session.activeUID]) return nil;
+    return self.selectedBranch;
+}
 
 + (instancetype)sharedManager {
     static PPProviderMarketplaceManager *shared = nil;
@@ -439,6 +460,10 @@ static NSString * const PPOfficialSuperAdminUID = @"PUIDPOFFICILAL20262214";
             if (completion) completion(nil, error ?: [NSError errorWithDomain:@"PurePetsPro.Inventory" code:502 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Market_LoadError")}]);
         };
         if (error || ![result[@"schemaVersion"] isEqual:@1] || ![result[@"items"] isKindOfClass:NSArray.class]) { fail(); return; }
+        if (branchID.length && ![uid isEqualToString:PPOfficialSuperAdminUID] &&
+            (![result[@"branchStockVersion"] isEqual:@1] || ![result[@"branchId"] isEqual:branchID])) {
+            fail(); return;
+        }
         for (id raw in result[@"items"]) {
             if (![raw isKindOfClass:NSDictionary.class]) { fail(); return; }
             NSMutableDictionary *data = [raw mutableCopy];
@@ -446,6 +471,9 @@ static NSString * const PPOfficialSuperAdminUID = @"PUIDPOFFICILAL20262214";
             NSInteger kind = [PPSafeNumber(data[@"accessKindType"]) integerValue];
             if (!itemID.length || ![PPSafeString(data[@"ownerID"]) isEqualToString:uid] ||
                 (kind != 1 && kind != 2 && kind != 4)) { fail(); return; }
+            if (branchID.length && (![data[@"branchStockConfirmed"] isEqual:@YES] ||
+                ![data[@"branchId"] isEqual:branchID] || ![data[@"quantity"] isKindOfClass:NSNumber.class] ||
+                [data[@"quantity"] integerValue] < 0)) { fail(); return; }
             for (NSString *key in @[@"createdAt",@"updatedAt",@"expiryDate"]) {
                 id millis = data[[key stringByAppendingString:@"Millis"]];
                 if ([millis isKindOfClass:NSNumber.class]) data[key] = [NSDate dateWithTimeIntervalSince1970:[millis doubleValue]/1000.0];
@@ -488,13 +516,20 @@ static NSString * const PPOfficialSuperAdminUID = @"PUIDPOFFICILAL20262214";
         }];
         return;
     }
+    NSString *branch = self.activeInventoryBranchID;
+    if (!branch.length || ![fields[@"branchId"] isEqual:branch] || !PPSafeString(fields[@"commandId"]).length) {
+        NSError *error = [NSError errorWithDomain:@"PurePetsPro.Inventory" code:409 userInfo:@{NSLocalizedDescriptionKey:kLang(@"Rx_ScopeChanged")}];
+        if (completion) completion(NO, nil, error.localizedDescription, error);
+        return;
+    }
     [self callFunctionResult:@"providerCreateMarketItem" payload:fields completion:^(NSDictionary *result, NSError *err) {
         if (err) {
             if (completion) completion(NO, nil, err.localizedDescription, err);
             return;
         }
-        BOOL ok = result[@"ok"] ? [result[@"ok"] boolValue] : YES;
-        NSString *itemID = [result[@"itemID"] isKindOfClass:NSString.class] ? result[@"itemID"] : nil;
+        BOOL ok = [result[@"ok"] isEqual:@YES] && [result[@"branchStockVersion"] isEqual:@1] &&
+            [result[@"branchId"] isEqual:branch] && [branch isEqualToString:self.activeInventoryBranchID];
+        NSString *itemID = ok && [result[@"itemID"] isKindOfClass:NSString.class] ? result[@"itemID"] : nil;
         NSString *msg = [result[@"message"] isKindOfClass:NSString.class] ? result[@"message"] : nil;
         if (completion) completion(ok, itemID, msg, nil);
     }];
@@ -522,7 +557,11 @@ static NSString * const PPOfficialSuperAdminUID = @"PUIDPOFFICILAL20262214";
         return;
     }
     NSMutableDictionary *p = [NSMutableDictionary dictionaryWithDictionary:fields];
-    [p removeObjectForKey:@"accessKindType"];
+    [p removeObjectsForKeys:@[@"accessKindType", @"quantity", @"noStock", @"branchID", @"branchId", @"storeID"]];
+    if (p[@"showInAppMarket"]) {
+        p[@"isPublished"] = p[@"showInAppMarket"];
+        [p removeObjectForKey:@"showInAppMarket"];
+    }
     p[@"itemID"] = itemID ?: @"";
     [self callFunction:@"providerUpdateMarketItem" payload:p completion:completion];
 }
@@ -592,43 +631,42 @@ static NSString * const PPOfficialSuperAdminUID = @"PUIDPOFFICILAL20262214";
 
 
 - (void)updateMarketStock:(NSString *)itemID
-                  quantity:(NSInteger)quantity
-           expectedRevision:(NSInteger)expectedRevision
-                 commandID:(NSString *)commandID
-                completion:(void (^)(BOOL, NSString *, NSError *))completion {
-    NSString *cmdID = commandID.length ? commandID : NSUUID.UUID.UUIDString;
-    if ([self isOfficialSuperAdminSession]) {
-        NSString *branchID = self.activeOfficialBranchID ?: @"";
-        if (!branchID.length) {
-            NSError *err = [NSError errorWithDomain:@"PurePetsPro.Inventory" code:412
-                                           userInfo:@{NSLocalizedDescriptionKey: kLang(@"Market_LoadError")}];
-            if (completion) completion(NO, err.localizedDescription, err);
-            return;
-        }
-        NSMutableDictionary *payload = [@{
-            @"productId": itemID ?: @"",
-            @"branchId": branchID,
-            @"newQuantity": @(MAX(0, quantity)),
-            @"reason": @"manual_adjustment",
-            @"commandId": cmdID
-        } mutableCopy];
-        if (expectedRevision > 0) {
-            payload[@"expectedRevision"] = @(expectedRevision);
-        }
-        NSDictionary *envelope = @{
-            @"contractVersion": @2,
-            @"payload": payload
-        };
-        [self callFunction:@"adjustBranchStock" payload:envelope completion:completion];
+                 branchID:(NSString *)branchID
+         previousQuantity:(NSInteger)previousQuantity
+                 quantity:(NSInteger)quantity
+         expectedRevision:(NSInteger)expectedRevision
+                commandID:(NSString *)commandID
+               completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    if (!branchID.length || ![branchID isEqualToString:self.activeInventoryBranchID] ||
+        !itemID.length || !commandID.length || quantity < 0 || previousQuantity < 0 || expectedRevision < 0) {
+        if (completion) completion(NO, kLang(@"Rx_ScopeChanged"), nil);
         return;
     }
-    NSDictionary *payload = @{
-        @"itemID": itemID ?: @"",
-        @"quantity": @(quantity),
-        @"expectedRevision": @(MAX(0, expectedRevision)),
-        @"commandId": cmdID,
-    };
-    [self callFunction:@"providerUpdateMarketStock" payload:payload completion:completion];
+    if (self.isOfficialSuperAdminSession) {
+        [self adjustOfficialPharmacyStock:itemID branchID:branchID fromAvailable:previousQuantity
+                             toAvailable:quantity completion:completion];
+        return;
+    }
+    // A pre-upgrade server rejects this envelope because it has no global quantity.
+    [self callFunction:@"providerUpdateMarketStock" payload:@{
+        @"itemID":itemID, @"branchId":branchID, @"branchQuantity":@(quantity),
+        @"expectedRevision":@(expectedRevision), @"commandId":commandID
+    } completion:completion];
+}
+
+- (void)transferStock:(NSString *)itemID branchID:(NSString *)branchID destination:(NSString *)destination
+             quantity:(NSInteger)quantity expectedRevision:(NSInteger)revision commandID:(NSString *)commandID
+           completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    if (self.isOfficialSuperAdminSession || !branchID.length || ![branchID isEqualToString:self.activeInventoryBranchID] ||
+        !itemID.length || !destination.length || [destination isEqualToString:branchID] ||
+        !commandID.length || quantity <= 0 || revision < 0) {
+        completion(NO, kLang(@"Rx_ScopeChanged"), nil);
+        return;
+    }
+    [self callFunction:@"providerUpdateMarketStock" payload:@{
+        @"itemID":itemID, @"branchId":branchID, @"destinationBranchId":destination,
+        @"transferQuantity":@(quantity), @"expectedRevision":@(revision), @"commandId":commandID
+    } completion:completion];
 }
 
 - (void)updateMarketOffer:(NSString *)itemID discountPercent:(double)dp discountAmount:(double)da hasOffer:(BOOL)ho completion:(void (^)(BOOL, NSString *, NSError *))completion {

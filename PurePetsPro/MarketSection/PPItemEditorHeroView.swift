@@ -126,15 +126,15 @@ private struct PPAccessoryCategoryOption: Identifiable, Hashable {
     var localizedTitle: String { Language.isRTL() ? titleAr : titleEn }
 
     static let defaults: [PPAccessoryCategoryOption] = [
-        .init(id: "general_accessories", titleAr: "إكسسوارات عامة", titleEn: "General Accessories", kindType: 4),
-        .init(id: "perches_stands", titleAr: "مجثم وحوامل", titleEn: "Perches & Stands", kindType: 4),
-        .init(id: "cages_houses", titleAr: "أقفاص وبيوت", titleEn: "Cages & Houses", kindType: 4),
-        .init(id: "toys_enrichment", titleAr: "ألعاب وتسلية", titleEn: "Toys & Enrichment", kindType: 4),
-        .init(id: "bowls_feeders", titleAr: "أطباق ومعالف", titleEn: "Bowls & Feeders", kindType: 4),
-        .init(id: "leashes_collars", titleAr: "أطواق ومقاود", titleEn: "Collars & Leashes", kindType: 4),
-        .init(id: "grooming_care", titleAr: "العناية والنظافة", titleEn: "Grooming & Care", kindType: 4),
-        .init(id: "pet_food", titleAr: "طعام ومكافآت", titleEn: "Food & Treats", kindType: 1),
-        .init(id: "medicine_vitamins", titleAr: "أدوية وفيتامينات", titleEn: "Medicine & Vitamins", kindType: 3)
+        .init(id: "general_accessories", titleAr: "إكسسوارات عامة", titleEn: "General Accessories", kindType: 1),
+        .init(id: "perches_stands", titleAr: "مجثم وحوامل", titleEn: "Perches & Stands", kindType: 1),
+        .init(id: "cages_houses", titleAr: "أقفاص وبيوت", titleEn: "Cages & Houses", kindType: 1),
+        .init(id: "toys_enrichment", titleAr: "ألعاب وتسلية", titleEn: "Toys & Enrichment", kindType: 1),
+        .init(id: "bowls_feeders", titleAr: "أطباق ومعالف", titleEn: "Bowls & Feeders", kindType: 1),
+        .init(id: "leashes_collars", titleAr: "أطواق ومقاود", titleEn: "Collars & Leashes", kindType: 1),
+        .init(id: "grooming_care", titleAr: "العناية والنظافة", titleEn: "Grooming & Care", kindType: 1),
+        .init(id: "pet_food", titleAr: "طعام ومكافآت", titleEn: "Food & Treats", kindType: 2),
+        .init(id: "medicine_vitamins", titleAr: "أدوية وفيتامينات", titleEn: "Medicine & Vitamins", kindType: 4)
     ]
 }
 
@@ -179,6 +179,9 @@ private enum PPEditorNumericParser {
 public struct PPProviderMarketItemStudioScreen: View {
     let itemToEdit: PPProviderMarketItem?
     let initialAccessKindType: Int
+    let inventoryBranchID: String
+    let inventoryOwner: String
+    let inventoryGeneration: UInt
     let onDismiss: () -> Void
     let onSaved: () -> Void
 
@@ -210,7 +213,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var liveSpeciesCatalog: [PPMarketSpeciesItem] = []
     @State private var isLoadingSpeciesCatalog = false
     @State private var selectedCategoryOption: PPAccessoryCategoryOption = PPAccessoryCategoryOption.defaults[0]
-    @State private var accessKindType: Int = 4
+    @State private var accessKindType: Int = 1
+    @State private var creationCommandID = UUID().uuidString
     @State private var isNewCondition: Bool = true
     @State private var selectedPhysicalSpec: PPPhysicalSpecMode? = nil
     @State private var dimensionWidth: String = ""
@@ -1335,83 +1339,88 @@ public struct PPProviderMarketItemStudioScreen: View {
                         .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
                 )
 
-                // Stock Quantity Stepper Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(tr("الكمية المتاحة في المخزون", "Available Stock Quantity"))
-                            .font(PPFont.bold(14, relativeTo: .subheadline))
-                            .foregroundStyle(PPEditorPalette.primaryText)
-                        Spacer()
-                        Text(quantity == 0 ? tr("غير متوفر", "Out of stock") : tr("متوفر", "In stock"))
-                            .font(PPFont.bold(11, relativeTo: .caption2))
-                            .foregroundStyle(quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background((quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success).opacity(0.12), in: Capsule())
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            guard quantity > 0 else { return }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            quantity -= 1
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(quantity > 0 ? PPEditorPalette.primaryText : PPEditorPalette.tertiaryText)
-                                .frame(width: 48, height: 48)
-                                .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-
-                        Text("\(quantity)")
-                            .font(PPFont.bold(24, relativeTo: .title2))
-                            .monospacedDigit()
-                            .foregroundStyle(PPEditorPalette.primaryText)
-                            .frame(maxWidth: .infinity)
-
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            quantity += 1
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 16, weight: .bold))
+                if isEditing {
+                    Text(tr("لتغيير رصيد هذا الفرع، استخدم تعديل الكمية من المخزون.", "Use Adjust Stock in inventory to change this branch’s balance."))
+                        .font(PPFont.regular(15, relativeTo: .callout))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(tr("الكمية المتاحة في المخزون", "Available Stock Quantity"))
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
                                 .foregroundStyle(PPEditorPalette.primaryText)
-                                .frame(width: 48, height: 48)
-                                .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
+                            Spacer()
+                            Text(quantity == 0 ? tr("غير متوفر", "Out of stock") : tr("متوفر", "In stock"))
+                                .font(PPFont.bold(11, relativeTo: .caption2))
+                                .foregroundStyle(quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background((quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success).opacity(0.12), in: Capsule())
                         }
-                        .buttonStyle(.plain)
-                    }
-                    .environment(\.layoutDirection, .leftToRight)
 
-                    HStack(spacing: 8) {
-                        ForEach([0, 5, 10, 25], id: \.self) { preset in
+                        HStack(spacing: 12) {
+                            Button {
+                                guard quantity > 0 else { return }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                quantity -= 1
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(quantity > 0 ? PPEditorPalette.primaryText : PPEditorPalette.tertiaryText)
+                                    .frame(width: 48, height: 48)
+                                    .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+
+                            Text("\(quantity)")
+                                .font(PPFont.bold(24, relativeTo: .title2))
+                                .monospacedDigit()
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                                .frame(maxWidth: .infinity)
+
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                quantity = preset
+                                quantity += 1
                             } label: {
-                                Text("\(preset)")
-                                    .font(PPFont.bold(12, relativeTo: .caption))
-                                    .foregroundStyle(quantity == preset ? .white : PPEditorPalette.primaryText)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        quantity == preset ? PPEditorPalette.crimson : PPEditorPalette.surface,
-                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    )
+                                Image(systemName: "plus")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(PPEditorPalette.primaryText)
+                                    .frame(width: 48, height: 48)
+                                    .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
                             }
                             .buttonStyle(.plain)
                         }
+                        .environment(\.layoutDirection, .leftToRight)
+
+                        HStack(spacing: 8) {
+                            ForEach([0, 5, 10, 25], id: \.self) { preset in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    quantity = preset
+                                } label: {
+                                    Text("\(preset)")
+                                        .font(PPFont.bold(12, relativeTo: .caption))
+                                        .foregroundStyle(quantity == preset ? .white : PPEditorPalette.primaryText)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(
+                                            quantity == preset ? PPEditorPalette.crimson : PPEditorPalette.surface,
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
+                    .padding(14)
+                    .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
                 }
-                .padding(14)
-                .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-                )
             }
         }
     }
@@ -2108,7 +2117,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private func seedFormFromItem() {
-        accessKindType = initialAccessKindType > 0 ? initialAccessKindType : 4
+        accessKindType = initialAccessKindType > 0 ? initialAccessKindType : 1
         if let match = PPAccessoryCategoryOption.defaults.first(where: { $0.kindType == accessKindType }) {
             selectedCategoryOption = match
         }
@@ -2125,7 +2134,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         selectedSpeciesID = item.petMainCategoryID > 0 ? Int(item.petMainCategoryID) : 1
         selectedSpeciesName = item.petMainCategoryName ?? "الكلاب"
         selectedSubCategoryID = Int(item.petSubCategoryID)
-        accessKindType = item.accessKindType > 0 ? Int(item.accessKindType) : 4
+        accessKindType = item.accessKindType > 0 ? Int(item.accessKindType) : 1
         if let match = PPAccessoryCategoryOption.defaults.first(where: { $0.kindType == accessKindType }) {
             selectedCategoryOption = match
         }
@@ -2170,6 +2179,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         }()
 
         let accessoryDraft = targetItem.asPetAccessory()
+        accessoryDraft.branchID = inventoryBranchID
         accessoryDraft.condition = isNewCondition ? .new : .used
         accessoryDraft.isNew = isNewCondition
         let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
@@ -2286,8 +2296,17 @@ public struct PPProviderMarketItemStudioScreen: View {
                     savingStatusMessage = tr("جارٍ حفظ الصنف في الكتالوج...", "Saving item to catalog...")
                 }
 
+                let session = PPProSessionCoordinator.shared()
+                guard !inventoryBranchID.isEmpty,
+                      inventoryOwner == session.activeUID, inventoryGeneration == session.sessionGeneration,
+                      PPProviderMarketplaceManager.shared().activeInventoryBranchID == inventoryBranchID else {
+                    throw NSError(domain: "PPMarket", code: 409, userInfo: [NSLocalizedDescriptionKey:
+                        tr("تغيّر الحساب أو الفرع. افتح المنتج من المخزون مجددًا.", "The account or branch changed. Reopen the product from inventory.")])
+                }
                 if let existing = itemToEdit, !existing.itemID.isEmpty {
                     let existingID = existing.itemID
+                    fields.removeValue(forKey: "quantity")
+                    fields["expectedRevision"] = existing.revision
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                         PPProviderMarketplaceManager.shared().updateMarketItem(existingID, fields: fields) { success, msg, err in
                             if success {
@@ -2298,6 +2317,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                         }
                     }
                 } else {
+                    fields["branchId"] = inventoryBranchID
+                    fields["commandId"] = creationCommandID
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                         PPProviderMarketplaceManager.shared().createMarketItem(fields) { success, itemID, msg, err in
                             if success && itemID != nil {
@@ -2390,7 +2411,7 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
 
     @objc public init(
         marketItem: PPProviderMarketItem? = nil,
-        initialAccessKindType: NSInteger = 4,
+        initialAccessKindType: NSInteger = 1,
         onDismiss: (() -> Void)? = nil,
         onSaved: (() -> Void)? = nil
     ) {
@@ -2412,6 +2433,9 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
         let studioView = PPProviderMarketItemStudioScreen(
             itemToEdit: self.itemToEdit,
             initialAccessKindType: Int(self.initialAccessKindType),
+            inventoryBranchID: self.itemToEdit?.inventoryBranchID ?? PPProviderMarketplaceManager.shared().activeInventoryBranchID ?? "",
+            inventoryOwner: PPProSessionCoordinator.shared().activeUID ?? "",
+            inventoryGeneration: PPProSessionCoordinator.shared().sessionGeneration,
             onDismiss: { [weak self] in
                 if let handler = self?.onDismissHandler {
                     handler()

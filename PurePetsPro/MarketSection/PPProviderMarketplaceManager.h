@@ -52,6 +52,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedManager;
 
 @property (nonatomic, copy, nullable) NSString *activeOfficialBranchID;
+@property (nonatomic, copy, nullable) NSString *activeInventoryBranchID;
+- (void)transferStock:(NSString *)itemID
+             branchID:(NSString *)branchID
+          destination:(NSString *)destination
+             quantity:(NSInteger)quantity
+     expectedRevision:(NSInteger)revision
+            commandID:(NSString *)commandID
+           completion:(void (^)(BOOL, NSString * _Nullable, NSError * _Nullable))completion;
 - (BOOL)isOfficialSuperAdminSession;
 
 - (void)fetchInventoryForOwnerID:(NSString *)ownerID
@@ -86,6 +94,8 @@ NS_ASSUME_NONNULL_BEGIN
                       completion:(void (^)(NSArray<NSDictionary *> * _Nullable lots, NSError * _Nullable error))completion;
 
 - (void)updateMarketStock:(NSString *)itemID
+                branchID:(nullable NSString *)branchID
+        previousQuantity:(NSInteger)previousQuantity
                 quantity:(NSInteger)quantity
          expectedRevision:(NSInteger)expectedRevision
                commandID:(NSString *)commandID

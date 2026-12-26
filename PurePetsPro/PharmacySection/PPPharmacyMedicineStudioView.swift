@@ -683,7 +683,7 @@ public struct PPPharmacyMedicineStudioView: View {
                 }
             }
             section("MedicineEditor_Details", "pills") {
-                if item.usesBranchStock {
+                if item.usesOfficialCatalog {
                     Text(rx("Rx_OfficialSpecs")).font(PPFont.regular(16, relativeTo: .callout)).foregroundStyle(muted)
                     if !dosageForm.isEmpty { summary("Rx_Form", dosageForm) }
                     if !strength.isEmpty { summary("Rx_Strength", strength) }

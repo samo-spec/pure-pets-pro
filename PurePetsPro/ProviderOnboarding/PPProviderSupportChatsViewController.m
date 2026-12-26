@@ -174,6 +174,7 @@ static BOOL PPInboxIsSupport(ChatThreadModel *thread)
 {
     [super prepareForReuse];
     [self.portrait sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.portrait];
     self.representedID = nil;
     self.portrait.image = nil;
     self.initial.hidden = NO;
@@ -205,6 +206,7 @@ static BOOL PPInboxIsSupport(ChatThreadModel *thread)
     self.badge.text = unread > 0 ? [NSString stringWithFormat:@" %@ ", PPInboxCount(unread)] : nil;
     self.representedID = thread.ID;
     [self.portrait sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.portrait];
     self.portrait.image = nil;
     self.initial.hidden = official;
     if (official) {
@@ -223,9 +225,14 @@ static BOOL PPInboxIsSupport(ChatThreadModel *thread)
         if (!url && thread.supportPhotoURLString.length) url = [NSURL URLWithString:thread.supportPhotoURLString];
         if (url) {
             NSString *representedID = thread.ID;
+            self.initial.hidden = YES;
+            [PPPeekabooOverlay showAvatarWithName:self.name.text on:self.portrait];
             __weak typeof(self) weakSelf = self;
             [self.portrait sd_setImageWithURL:url placeholderImage:nil completed:^(UIImage *image, NSError *error, SDImageCacheType cacheType, NSURL *imageURL) {
-                if ([weakSelf.representedID isEqualToString:representedID]) weakSelf.initial.hidden = image != nil;
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                [PPPeekabooOverlay hideFrom:strongSelf.portrait];
+                if ([strongSelf.representedID isEqualToString:representedID]) strongSelf.initial.hidden = image != nil;
             }];
         }
     }

@@ -116,10 +116,19 @@ check('company permission changes require a current target revision and fresh re
 
 check('success appears only after the backend confirms the command', () => {
   const body = slice(models, 'private func send(_ command: PPDriverCommand, isRetry: Bool)', 'private func handleCommandFailure');
+  const helper = slice(models, 'private func setTransientSuccessNotice(', 'private func refreshAll()');
   const success = body.indexOf('case .success:');
-  assert(success > 0);
-  assert(body.indexOf('tone: .success') > success, 'success notice must be inside the confirmed branch');
-  assert(body.indexOf('DriverCockpit_Notice_Waiting') < success, 'pending state precedes the result');
+  const failure = body.indexOf('case .failure(');
+  assert(success > 0 && failure > success);
+  const preCall = body.slice(0, success);
+  const confirmed = body.slice(success, failure);
+  assert(preCall.includes('isSubmitting = true'), 'in-flight state precedes the backend call');
+  assert(!preCall.includes('tone: .success') && !preCall.includes('setTransientSuccessNotice('),
+    'success notice must never appear before backend confirmation');
+  assert(confirmed.includes('tone: .success') || (confirmed.includes('setTransientSuccessNotice(') && helper.includes('tone: .success')),
+    'success notice must be inside the confirmed branch');
+  assert(body.includes('DriverCockpit_Notice_Waiting') || view.includes('DriverCockpit_Notice_Waiting'),
+    'waiting indicator copy must exist for in-flight driver commands');
   assert(body.includes('guard self.isSameAccount() else'), 'responses for another account are dropped');
 });
 

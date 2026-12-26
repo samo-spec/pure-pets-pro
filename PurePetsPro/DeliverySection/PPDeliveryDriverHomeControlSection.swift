@@ -80,13 +80,14 @@ struct PPDeliveryHomeEntrySection: View {
 /// Company drivers use the same canonical state/commands as the dashboard.
 /// The marketplace provider presentation below remains its separate workflow.
 ///
-/// NextGen V9 next-stop slip: assigned work replaces idle availability without
-/// disclosure. The existing cockpit store and confirmation own every command;
-/// the readiness controls return after a confirmed empty assigned-task read.
+/// Assigned work replaces the availability controls until an empty task
+/// read is confirmed. The phone summary opens those same controls on demand.
+/// Only the existing cockpit store and confirmation sheet issue commands.
 @MainActor
 struct PPDriverHomeAvailabilitySection: View {
     @ObservedObject var store: PPDriverCockpitStore
     var isActive = true
+    var workspaceFocus = false
     /// Collapsed every time the section is created.
     @State private var isExpanded = false
     @State private var confirmation: PPDriverConfirmation?
@@ -111,10 +112,12 @@ struct PPDriverHomeAvailabilitySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if workspaceFocus { focusHeader }
             if let task = activeTask {
-                missionHeader
+                if !workspaceFocus { missionHeader }
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 0) {
+                        if workspaceFocus { taskChooser }
                         PPDriverHomeMissionSummary(task: task)
                             .padding(.top, AdminSpacing.base)
                         nextStep(for: task)
@@ -125,8 +128,7 @@ struct PPDriverHomeAvailabilitySection: View {
                             recoveryCallout(notice)
                                 .padding(.top, AdminSpacing.md)
                         }
-                        dashboardRow
-                            .padding(.top, AdminSpacing.sm)
+                        if !workspaceFocus { dashboardRow.padding(.top, AdminSpacing.sm) }
                     }
                     .transition(reduceMotion ? .opacity : .asymmetric(
                         insertion: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)),
@@ -134,7 +136,7 @@ struct PPDriverHomeAvailabilitySection: View {
                     ))
                 }
             } else {
-                header
+                if !workspaceFocus { header }
                 if holdsAvailabilityForTaskRead {
                     if isExpanded {
                         taskReadRecovery
@@ -143,7 +145,7 @@ struct PPDriverHomeAvailabilitySection: View {
                             recoveryCallout(notice)
                                 .padding(.top, AdminSpacing.md)
                         }
-                        dashboardRow
+                        if !workspaceFocus { dashboardRow }
                     }
                 } else if isExpanded {
                     controls
@@ -155,10 +157,18 @@ struct PPDriverHomeAvailabilitySection: View {
                 }
             }
         }
-        .padding(AdminSpacing.base)
-        .background(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card))
-        .overlay(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 0.5))
-        .clipShape(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous))
+        .padding(workspaceFocus ? 0 : AdminSpacing.base)
+        .background {
+            if !workspaceFocus {
+                RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card)
+            }
+        }
+        .overlay {
+            if !workspaceFocus {
+                RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous)
+                    .stroke(AdminSurface.hairline, lineWidth: 0.5)
+            }
+        }
         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82), value: activeTask?.id)
         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82), value: activeTask?.stage)
         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82), value: activeTask?.status)
@@ -175,7 +185,7 @@ struct PPDriverHomeAvailabilitySection: View {
             isOnScreen = true
             if isActive { store.start(focus: nil) }
             store.setVisible(isActive && scenePhase == .active)
-            if activeTask != nil {
+            if (!workspaceFocus && activeTask != nil) || store.uncertainCommand != nil {
                 isExpanded = true
             }
         }
@@ -186,7 +196,7 @@ struct PPDriverHomeAvailabilitySection: View {
             store.setVisible(isOnScreen && active && scenePhase == .active)
         }
         .onChange(of: activeTask?.id) { previous, current in
-            if previous == nil && current != nil {
+            if previous == nil && current != nil && !workspaceFocus {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) {
                     isExpanded = true
                 }
@@ -195,11 +205,134 @@ struct PPDriverHomeAvailabilitySection: View {
                 isExpanded = true
             }
         }
+        .onChange(of: store.uncertainCommand != nil) { _, pending in
+            if workspaceFocus && pending { isExpanded = true }
+        }
         .onDisappear {
             isOnScreen = false
             confirmation = nil
             store.setVisible(false)
         }
+    }
+
+    // MARK: iPhone workspace focus
+
+    private var focusHeader: some View {
+        let palette = PPProPalette.resolve(colorScheme)
+        let count = focusCount
+        let layout = dynamicTypeSize >= .xxLarge || (count ?? 0) > 999
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        let statusLayout = dynamicTypeSize >= .xxLarge || tone == .attention
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        return VStack(alignment: .leading, spacing: 0) {
+            layout {
+                if let count, count > 0 {
+                    Text(localizedCount(count))
+                        .font(PPProType.bold(60, relativeTo: .largeTitle))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .layoutPriority(1)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(focusTitle(count))
+                        .font(PPProType.bold(25, relativeTo: .title2))
+                        .foregroundStyle(palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(focusContext)
+                        .font(PPProType.medium(15, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("pro.home.driver.summary")
+
+            PPProHomePrimaryAction(title: ppDriverText("ProHomeFocus_ViewMine"), action: onOpenCockpit)
+                .disabled(store.isCommandInFlight)
+                .accessibilityIdentifier("driver.availability.openDashboard")
+                .padding(.top, 16)
+
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                statusLayout {
+                    Text(ppDriverText("ProHomeFocus_Status"))
+                        .font(PPProType.medium(16, relativeTo: .body))
+                        .foregroundStyle(palette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        if store.isResolvingContexts || store.isRefreshing || store.isCommandInFlight {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: tone == .attention ? "exclamationmark.circle" : "circle.fill")
+                                .font(.system(size: tone == .attention ? 14 : 7, weight: .bold))
+                                .foregroundStyle(tone.color)
+                                .accessibilityHidden(true)
+                        }
+                        Text(focusStatus)
+                            .font(PPProType.medium(15, relativeTo: .subheadline))
+                            .foregroundStyle(tone == .receiving && !store.isCommandInFlight ? focusGreen : palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .layoutPriority(1)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .accessibilityLabel(ppDriverText("ProHomeFocus_Status"))
+            .accessibilityValue(accessibilitySummary)
+            .accessibilityHint(ppDriverText(isExpanded ? "DriverHome_Collapse_Hint" : "DriverHome_Expand_Hint"))
+            .accessibilityIdentifier("driver.home.readiness.disclosure")
+        }
+    }
+
+    /// Use only this driver's confirmed workload. Unknown remains distinct
+    /// from an empty queue, including during verification of a change.
+    private var focusCount: Int? {
+        guard store.phase == .ready, !store.isStale, store.lastConfirmedAt != nil,
+              store.uncertainCommand == nil, !store.isVerifying,
+              let availability = confirmedAvailability else { return nil }
+        return max(availability.activeDeliveryCount, assignedTasks.count)
+    }
+
+    private func focusTitle(_ count: Int?) -> String {
+        guard let count else { return ppDriverText("DriverCockpit_Title") }
+        return ppDriverText(count == 0 ? "ProHomeFocus_NoActive" : "ProHomeFocus_Active")
+    }
+
+    private var focusContext: String {
+        guard let context = store.selectedContext, store.phase == .ready else {
+            return ppDriverText("ProHomeFocus_Driver")
+        }
+        return ppDriverFormat("ProHomeFocus_DriverFleet", contextName(context))
+    }
+
+    private var focusGreen: Color {
+        colorScheme == .dark ? Color(red: 0.48, green: 0.88, blue: 0.66)
+            : Color(red: 0.06, green: 0.42, blue: 0.28)
+    }
+
+    private var focusStatus: String {
+        if store.uncertainCommand != nil { return ppDriverText("DriverHome_Attention") }
+        if store.isStale { return ppDriverText("ProHomeFocus_Stale") }
+        if store.isCommandInFlight { return ppDriverText("ProHomeFocus_Checking") }
+        return tone == .receiving ? ppDriverText("ProHomeFocus_Receiving") : statusText
     }
 
     // MARK: Active delivery
@@ -260,29 +393,7 @@ struct PPDriverHomeAvailabilitySection: View {
             .accessibilityValue(ppDriverText(isExpanded ? "DriverHome_State_Expanded" : "DriverHome_State_Collapsed"))
             .accessibilityHint(ppDriverText(isExpanded ? "DriverHome_Collapse_Hint" : "DriverHome_Expand_Hint"))
 
-            if assignedTasks.count > 1 {
-                Menu {
-                    ForEach(assignedTasks) { task in
-                        Button { store.focus(on: task) } label: {
-                            if task.id == activeTask?.id {
-                                Label(ppOrderTitle(task), systemImage: "checkmark")
-                            } else {
-                                Text(ppOrderTitle(task))
-                            }
-                        }
-                    }
-                } label: {
-                    Label(localizedCount(assignedTasks.count), systemImage: "square.stack")
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.primary)
-                        .padding(.horizontal, AdminSpacing.sm)
-                        .frame(minHeight: AdminTouchTarget.minimum)
-                        .background(AdminSurface.primary.opacity(0.08), in: Capsule())
-                }
-                .disabled(!store.canSwitchContext)
-                .accessibilityLabel(ppDriverText("DriverHome_ChooseDelivery"))
-                .accessibilityValue(ppDriverFormat("DriverHome_ActiveCount_Format", localizedCount(assignedTasks.count)))
-            }
+            taskChooser
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -301,6 +412,33 @@ struct PPDriverHomeAvailabilitySection: View {
             .accessibilityHidden(true)
         }
         .accessibilityIdentifier("driver.home.active.header")
+    }
+
+    @ViewBuilder
+    private var taskChooser: some View {
+        if assignedTasks.count > 1 {
+            Menu {
+                ForEach(assignedTasks) { task in
+                    Button { store.focus(on: task) } label: {
+                        if task.id == activeTask?.id {
+                            Label(ppOrderTitle(task), systemImage: "checkmark")
+                        } else {
+                            Text(ppOrderTitle(task))
+                        }
+                    }
+                }
+            } label: {
+                Label(localizedCount(assignedTasks.count), systemImage: "square.stack")
+                    .font(AdminType.calloutBold)
+                    .foregroundStyle(AdminSurface.primary)
+                    .padding(.horizontal, AdminSpacing.sm)
+                    .frame(minHeight: AdminTouchTarget.minimum)
+                    .background(AdminSurface.primary.opacity(0.08), in: Capsule())
+            }
+            .disabled(!store.canSwitchContext)
+            .accessibilityLabel(ppDriverText("DriverHome_ChooseDelivery"))
+            .accessibilityValue(ppDriverFormat("DriverHome_ActiveCount_Format", localizedCount(assignedTasks.count)))
+        }
     }
 
     private var taskReadRecovery: some View {
@@ -573,7 +711,7 @@ struct PPDriverHomeAvailabilitySection: View {
                 recoveryCallout(notice)
             }
 
-            dashboardRow
+            if !workspaceFocus { dashboardRow }
         }
     }
 
@@ -700,17 +838,15 @@ struct PPDriverHomeAvailabilitySection: View {
     private var activeCount: Int { confirmedAvailability?.activeDeliveryCount ?? 0 }
 
     private var accessibilitySummary: String {
-        var parts = [statusText]
+        var parts = [workspaceFocus ? focusStatus : statusText]
         if summaryIncludesFleet, let context = store.selectedContext { parts.append(contextName(context)) }
-        if activeCount > 0 { parts.append(ppDriverFormat("DriverHome_ActiveCount_Format", localizedCount(activeCount))) }
+        if !workspaceFocus && activeCount > 0 { parts.append(ppDriverFormat("DriverHome_ActiveCount_Format", localizedCount(activeCount))) }
         parts.append(ppDriverText(isExpanded ? "DriverHome_State_Expanded" : "DriverHome_State_Collapsed"))
         return parts.joined(separator: Language.isRTL() ? "، " : ", ")
     }
 
     private func localizedCount(_ value: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: Language.currentLanguageCode())
-        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+        value.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode())))
     }
 
     private func noticeSymbol(_ tone: PPDriverNotice.Tone) -> String {

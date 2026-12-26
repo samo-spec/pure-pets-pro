@@ -89,16 +89,16 @@ private extension Int {
 
 public enum PPInventoryKind: Int, CaseIterable, Identifiable {
     case all = 0
-    case food = 1
-    case liveAnimal = 2
-    case medicine = 3
-    case accessory = 4
+    case accessory = 1
+    case food = 2
+    case liveAnimal = 3
+    case medicine = 4
 
     public var id: Int { rawValue }
 
     public func title(isRTL: Bool) -> String {
         switch self {
-        case .all: return isRTL ? "إدارة الإكسسوارات" : "Accessories Management"
+        case .all: return isRTL ? "إدارة المخزون" : "Inventory"
         case .food: return isRTL ? "إدارة الطعام" : "Food Management"
         case .liveAnimal: return isRTL ? "الحيوانات الأليفة" : "Live Pets"
         case .medicine: return isRTL ? "إدارة الأدوية" : "Medicines Management"
@@ -487,8 +487,8 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
             revision: Int(m.revision),
             updatedAt: m.updatedAt ?? Date(),
             petCategoryName: m.petMainCategoryName,
-            isLiveAnimal: m.accessKindType == 2,
-            requiresPrescription: m.accessKindType == 3,
+            isLiveAnimal: m.accessKindType == 3,
+            requiresPrescription: false,
             productFamilyId: cleanFamily,
             isVariant: m.isVariant,
             isDefaultVariant: m.isDefaultVariant,
@@ -523,6 +523,9 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     @Published public var status: String = "loading"
     @Published public var statusMessage: String = ""
     @Published public var branchTitle: String = ""
+    @Published var canTransfer = false
+    @Published var scope = UUID()
+    var transfer: ((String, Int) -> Void)?
     @Published public var isReadOnly: Bool = false
     @Published public var isSubmitting: Bool = false
     @Published public var bannerMessage: String = ""
@@ -700,6 +703,10 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     }
 
     public func reset(_ newStatus: String, message: String = "") {
+        scope = UUID()
+        expandedFamilies.removeAll()
+        canTransfer = false
+        branchTitle = ""
         items = []
         status = newStatus
         statusMessage = message
@@ -737,6 +744,7 @@ public struct PPProviderMarketInventoryView: View {
 
     @State private var showScanner = false
     @State private var actionSheetItem: PPInventoryItemModel?
+    @State private var pendingTransfer: PPInventoryItemModel?
     @State private var quantityPadItem: PPInventoryItemModel?
     @State private var quantityPadInput: String = ""
     @FocusState private var isSearchFocused: Bool
@@ -780,9 +788,18 @@ public struct PPProviderMarketInventoryView: View {
                 showScanner = false
             })
         }
-        .sheet(item: $actionSheetItem) { item in
-            itemActionMenuSheet(item)
-                .presentationDetents([.medium, .large])
+        .onChange(of: viewModel.scope) { _ in
+            pendingTransfer = nil
+            quantityPadItem = nil
+            actionSheetItem = nil
+        }
+        .sheet(item: $actionSheetItem, onDismiss: {
+            guard let pending = pendingTransfer else { return }
+            pendingTransfer = nil
+            viewModel.transfer?(pending.id, pending.revision)
+        }) { item in
+            ScrollView { itemActionMenuSheet(item) }
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $quantityPadItem) { item in
@@ -905,7 +922,7 @@ public struct PPProviderMarketInventoryView: View {
                             Text(tr("الفرع النشط حالياً", "Currently Active Branch"))
                                 .font(PPFont.regular(12, relativeTo: .caption))
                                 .foregroundStyle(PPAdminPalette.secondaryText)
-                            Text(viewModel.branchTitle.isEmpty ? tr("الفرع الرئيسي", "Main Branch") : viewModel.branchTitle)
+                            Text(viewModel.branchTitle.isEmpty ? tr("اختر الفرع", "Select branch") : viewModel.branchTitle)
                                 .font(PPFont.bold(16, relativeTo: .headline))
                                 .foregroundStyle(PPAdminPalette.primaryText)
                                 .lineLimit(1)
@@ -1521,6 +1538,14 @@ public struct PPProviderMarketInventoryView: View {
 
             if !viewModel.isReadOnly {
                 unifiedStepperCapsule(for: variant)
+                if viewModel.canTransfer && variant.stock > 0 {
+                    Button { viewModel.transfer?(variant.id, variant.revision) } label: {
+                        Image(systemName: "arrow.left.arrow.right").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tr("نقل المخزون", "Transfer stock") + " " + variant.displayName(isRTL: ar))
+                    .disabled(viewModel.isSubmitting)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -1634,7 +1659,7 @@ public struct PPProviderMarketInventoryView: View {
 
     private func unifiedStepperCapsule(for item: PPInventoryItemModel) -> some View {
         let canDecrement = !viewModel.isSubmitting && item.stock > 0
-        let canIncrement = !viewModel.isSubmitting
+        let canIncrement = !viewModel.isSubmitting && item.stock < Int.max
 
         return HStack(spacing: 0) {
             Button {
@@ -1893,6 +1918,14 @@ public struct PPProviderMarketInventoryView: View {
                         }
                     }
 
+                    if viewModel.canTransfer && item.stock > 0 {
+                        sheetActionButton(title: tr("نقل إلى فرع آخر", "Transfer to another branch"),
+                                          icon: "arrow.left.arrow.right", tint: PPAdminPalette.primaryText) {
+                            pendingTransfer = item
+                            actionSheetItem = nil
+                        }
+                    }
+
                     sheetActionButton(
                         title: tr("إدارة العرض والخصم", "Manage Offer & Discount"),
                         icon: "tag.fill",
@@ -2006,6 +2039,109 @@ public struct PPProviderMarketInventoryView: View {
 
 // MARK: - Objective-C Hosting Bridge (100% Backward Compatible)
 
+// The same transfer form is used for marketplace SKUs and medicines.
+@MainActor
+@objc(PPProviderTransferSheet)
+public final class PPProviderTransferSheet: NSObject {
+    @objc(presentFrom:name:sourceID:available:branches:submit:)
+    public static func present(from presenter: UIViewController, name: String, sourceID: String,
+                               available: Int, branches: [PPMarketplaceBranch],
+                               submit: @escaping (String, Int, String) -> Void) {
+        let rtl = Language.isRTL()
+        let options = branches.compactMap { branch -> TransferBranch? in
+            guard branch.active, !branch.deletedBranch, let id = branch.branchID, !id.isEmpty else { return nil }
+            let label = (rtl ? branch.nameAr : branch.nameEn) ?? branch.nameAr ?? branch.nameEn ?? ""
+            return TransferBranch(id: id, title: label.isEmpty ? id : label)
+        }
+        let targets = options.filter { $0.id != sourceID }
+        guard let source = options.first(where: { $0.id == sourceID }), !targets.isEmpty, available > 0 else { return }
+        let form = ProviderTransferForm(name: name, source: source, targets: targets,
+                                        available: available, submit: submit)
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+        let host = UIHostingController(rootView: form)
+        host.modalPresentationStyle = .pageSheet
+        presenter.present(host, animated: true)
+    }
+}
+
+private struct TransferBranch: Identifiable {
+    let id: String
+    let title: String
+}
+
+private struct ProviderTransferForm: View {
+    let name: String
+    let source: TransferBranch
+    let targets: [TransferBranch]
+    let available: Int
+    let submit: (String, Int, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination = ""
+    @State private var input = ""
+    @State private var submitted = false
+    @State private var commandID = UUID().uuidString
+    private var rtl: Bool { Language.isRTL() }
+
+    private var amount: Int? {
+        let digits = input.ppEnglishDigits
+        guard digits.allSatisfy({ $0.isNumber }), let units = Int(digits),
+              units > 0, units <= available else { return nil }
+        return units
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    Text(name).font(PPFont.bold(22, relativeTo: .title2))
+                    Text(source.title).font(PPFont.medium(17))
+                    Text(rtl ? "المتاح  \(available)" : "Available  \(available)")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                } header: { Text(rtl ? "من فرع" : "From branch") }
+
+                Section {
+                    Picker(rtl ? "إلى فرع" : "To branch", selection: $destination) {
+                        Text(rtl ? "اختر الفرع" : "Choose a branch").tag("")
+                        ForEach(targets) { branch in
+                            Text(branch.title).tag(branch.id)
+                        }
+                    }
+                    TextField(rtl ? "الكمية" : "Quantity", text: $input)
+                        .keyboardType(.numberPad)
+                        .accessibilityLabel(rtl ? "الكمية المراد نقلها" : "Units to transfer")
+                } footer: {
+                    if let units = amount {
+                        Text(rtl ? "المتبقي في الفرع المرسل  \(available - units)" : "Remaining at source  \(available - units)")
+                    } else if !input.isEmpty {
+                        Text(rtl ? "أدخل عددًا صحيحًا من ١ إلى \(available)" : "Enter a whole number from 1 to \(available)")
+                            .foregroundStyle(PPAdminPalette.error)
+                    }
+                }
+
+                Button {
+                    guard !submitted, let units = amount, targets.contains(where: { $0.id == destination }) else { return }
+                    submitted = true
+                    dismiss()
+                    submit(destination, units, commandID)
+                } label: {
+                    Text(rtl ? "تأكيد النقل" : "Confirm transfer")
+                        .font(PPFont.bold(17)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(submitted || destination.isEmpty || amount == nil)
+            }
+            .navigationTitle(rtl ? "نقل المخزون" : "Transfer stock")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(rtl ? "إلغاء" : "Cancel") { dismiss() }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .tint(PPAdminPalette.crimson)
+    }
+}
+
 @objc(PPProviderMarketInventoryHostingController)
 public final class PPProviderMarketInventoryHostingController: UIViewController {
     private let viewModel = PPInventoryCockpitViewModel()
@@ -2016,6 +2152,8 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
     @objc public var onBranchSelectionRequested: (() -> Void)?
     @objc public var onRefreshRequested: (() -> Void)?
     @objc public var onCommandRequested: ((String, [String], Int) -> Void)?
+    @objc public var onTransferRequested: ((String, Int) -> Void)?
+    @objc public func setTransfersEnabled(_ enabled: Bool) { viewModel.canTransfer = enabled }
 
     @objc public func updateWithItems(_ marketItems: [PPProviderMarketItem]) {
         viewModel.updateFromMarketItems(marketItems)
@@ -2042,6 +2180,7 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
         viewModel.selectBranch = { [weak self] in self?.onBranchSelectionRequested?() }
         viewModel.refresh = { [weak self] in self?.onRefreshRequested?() }
         viewModel.command = { [weak self] action, ids, qty in self?.onCommandRequested?(action, ids, qty) }
+        viewModel.transfer = { [weak self] id, revision in self?.onTransferRequested?(id, revision) }
 
         let root = PPProviderMarketInventoryView(viewModel: viewModel, onDismiss: { [weak self] in
             if let nav = self?.parent?.navigationController { nav.popViewController(animated: true) }

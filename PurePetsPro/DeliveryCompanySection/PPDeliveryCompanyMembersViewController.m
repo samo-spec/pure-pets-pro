@@ -247,6 +247,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)pp_applyAvatarURL:(NSString *)photoURL {
     [self.avatarImageView sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.avatarView];
     self.avatarImageView.image = nil;
     self.avatarImageView.hidden = YES;
     self.avatarImageView.alpha = 0.0;
@@ -260,6 +261,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         return;
     }
 
+    self.avatarPlaceholderIconView.hidden = YES;
+    [PPPeekabooOverlay showAvatarWithName:self.nameLabel.text on:self.avatarView];
     self.avatarImageView.hidden = NO;
     __weak typeof(self) weakSelf = self;
     [self.avatarImageView sd_setImageWithURL:url
@@ -268,6 +271,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
                                    completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
+        [PPPeekabooOverlay hideFrom:self.avatarView];
         if (!image || error) {
             self.avatarImageView.hidden = YES;
             self.avatarPlaceholderIconView.hidden = NO;
@@ -289,6 +293,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     self.surface.transform = CGAffineTransformIdentity;
     self.surface.alpha = 1.0;
     [self.avatarImageView sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.avatarView];
     self.avatarImageView.image = nil;
     self.avatarImageView.hidden = YES;
     self.avatarPlaceholderIconView.hidden = NO;
@@ -1436,6 +1441,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 }
 
 - (void)pp_loadAvatarIntoImageView:(UIImageView *)imageView fallbackIconView:(UIImageView *)fallbackIconView {
+    UIView *avatarHost = imageView.superview ?: imageView;
+    [PPPeekabooOverlay hideFrom:avatarHost];
     NSString *safeURL = [self.member.photoURL isKindOfClass:NSString.class]
         ? [self.member.photoURL stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
         : @"";
@@ -1444,6 +1451,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         return;
     }
 
+    fallbackIconView.hidden = YES;
+    [PPPeekabooOverlay showAvatarWithName:self.member.displayName on:avatarHost];
     imageView.hidden = NO;
     imageView.alpha = 0.0;
     __weak typeof(imageView) weakImageView = imageView;
@@ -1455,6 +1464,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         UIImageView *strongImageView = weakImageView;
         UIImageView *strongFallbackIconView = weakFallbackIconView;
         if (!strongImageView || !strongFallbackIconView) return;
+        UIView *strongHost = strongImageView.superview ?: strongImageView;
+        [PPPeekabooOverlay hideFrom:strongHost];
         if (!image || error) {
             strongImageView.hidden = YES;
             strongFallbackIconView.hidden = NO;

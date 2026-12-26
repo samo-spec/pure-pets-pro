@@ -1137,9 +1137,12 @@ private struct ServiceThumbnail: View {
             Color(UIColor.ppSoftRose)
             if let url = URL(string: service.imageURL), url.scheme?.lowercased() == "https" {
                 AsyncImage(url: url) { phase in
-                    if let image = phase.image {
+                    switch phase {
+                    case .success(let image):
                         image.resizable().scaledToFill()
-                    } else {
+                    case .empty:
+                        PPPeekabooMedia(kind: .photo)
+                    default:
                         symbol
                     }
                 }

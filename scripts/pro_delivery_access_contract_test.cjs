@@ -129,4 +129,48 @@ check('Account type is never serialized into a client profile write', () => {
   assert(finish.includes('self.commandDegradedSources |= source'));
   assert(finish.includes('self.commandDegradedSources &= ~source'));
 });
+check('driver invite classifies Infra domainCode before permission or generic precondition fallback', () => {
+  const errFn = method(view, 'private func recordMemberMutationError(_ error: NSError) {', 'func openDossier(');
+  const domainCheck = errFn.indexOf('PPDeliveryService.domainCode(for: error)');
+  const permCheck = errFn.indexOf('PPDeliveryService.isPermissionError(error)');
+  assert(domainCheck > 0 && permCheck > domainCheck, 'domainCode must be inspected before generic permission check');
+  for (const code of [
+    'DELIVERY_DRIVER_TARGET_ACCOUNT_INACTIVE',
+    'DELIVERY_DRIVER_TARGET_REGISTRATION_REQUIRED',
+    'DELIVERY_WORKFORCE_GRANT_REQUIRED',
+    'DELIVERY_DRIVER_PROVISIONING_AUTHORITY_REQUIRED',
+    'DELIVERY_DRIVER_AMBIGUOUS_IDENTIFIER'
+  ]) assert(errFn.includes(code), `missing domainCode mapping: ${code}`);
+  assert(!errFn.includes('case 9, 10:'), 'FAILED_PRECONDITION (9) must never be conflated with ABORTED (10)');
+  assert(errFn.includes('case 9:') && errFn.includes('case 10:'));
+  const inviteSheet = method(view, 'private struct DeliveryDriverInviteSheet: View {', 'private func deliveryCommandText(');
+  assert(inviteSheet.includes('viewModel.clearMemberMutationFeedback()'), 'editing identifier clears stale error feedback');
+  assert(inviteSheet.includes('DeliveryCompany_Driver_Invite_Title'), 'partner companies use company-scoped invite title');
+  assert(inviteSheet.includes('.navigationViewStyle(.stack)'));
+  const mgmt = method(view, 'private var managementActions: some View {', 'private func managementButton(');
+  assert(mgmt.includes('if viewModel.isOfficialFleet {'), 'official-only driver operational controls stay gated to official fleet');
+  const keys = [
+    'Delivery_Driver_Error_Account_Inactive',
+    'Delivery_Driver_Error_Registration_Required',
+    'Delivery_Driver_Error_Workforce_Grant',
+    'Delivery_Driver_Error_Provisioning_Authority',
+    'Delivery_Driver_Error_Ambiguous_Identifier',
+    'Delivery_Driver_Error_Precondition',
+    'DeliveryCompany_Driver_Invite_Title',
+    'DeliveryCompany_Driver_Invite_Subtitle',
+    'DeliveryCompany_Driver_Invite_Action',
+    'DeliveryCompany_Driver_Invite_Success',
+    'DeliveryCompany_Driver_Disable_Membership',
+    'DeliveryCompany_Driver_Disable_Confirm_Message',
+    'DeliveryCompany_Driver_Disable_Success',
+    'DeliveryCompany_Driver_Error_Already_Member',
+    'DeliveryCompany_Driver_Error_Precondition',
+    'DeliveryCompany_Driver_Loading_Members',
+    'DeliveryCompany_Driver_Management_Subtitle'
+  ];
+  for (const language of ['ar', 'en']) {
+    const strings = read(`PurePetsPro/${language}.lproj/Localizable.strings`);
+    for (const key of keys) assert(new RegExp(`"${key}"\\s*=`).test(strings), `${language}: ${key}`);
+  }
+});
 console.log(`PASS ${passed} source contracts. Native runtime is UNVERIFIED.`);

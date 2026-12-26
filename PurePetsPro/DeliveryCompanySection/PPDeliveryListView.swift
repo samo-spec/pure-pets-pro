@@ -419,6 +419,32 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     var officialCompanyID: String { deliveryDictionary(snapshot?.carrier)["id"] as? String ?? "" }
     var members: [PPDeliveryCompanyMemberRecord] { companyMembers }
 
+    var isOfficialFleet: Bool {
+        if snapshot?.permissionSource == "legacy_official_delivery_bridge" { return true }
+        let carrier = deliveryDictionary(snapshot?.carrier)
+        if (carrier["type"] as? String)?.uppercased() == "OWN_FLEET" { return true }
+        let compatibility = deliveryDictionary(carrier["compatibility"])
+        if compatibility["isPurePetsOfficial"] as? Bool == true { return true }
+        if carrier["isPurePetsOfficial"] as? Bool == true { return true }
+        if let kinds = currentFleetProfile?.workspaceKinds,
+           kinds.contains("OFFICIAL_FLEET_STAFF") || kinds.contains("OFFICIAL_DRIVER") {
+            return true
+        }
+        let companyID = officialCompanyID.isEmpty ? activeFleetCompanyID : officialCompanyID
+        return companyID == "PUIDPOFFICILAL20262214" || companyID == "purepets_deliveries"
+    }
+
+    var carrierDisplayName: String {
+        if let name = currentFleetProfile?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if let carrierName = (deliveryDictionary(snapshot?.carrier)["name"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !carrierName.isEmpty {
+            return carrierName
+        }
+        return deliveryText(isOfficialFleet ? "DeliveryCompany_Official_Name" : "DeliveryCompany_Title")
+    }
+
     var currentFleetProfile: PPDeliveryCompanyProfile? {
         let id = activeFleetCompanyID
         guard !id.isEmpty else { return PPDeliveryCompanyService.shared().verifiedProfile }
@@ -490,6 +516,11 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         memberIncident = nil
         memberErrorKey = nil
         commandIncident = nil
+    }
+
+    func clearMemberMutationFeedback() {
+        memberIncident = nil
+        memberErrorKey = nil
     }
 
     var filteredRecords: [PPDeliveryRequestRecord] {
@@ -820,7 +851,9 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
                     completion(false)
                     return
                 }
-                self.memberConfirmationKey = "Delivery_Driver_Invite_Success"
+                self.memberConfirmationKey = self.isOfficialFleet
+                    ? "Delivery_Driver_Invite_Success"
+                    : "DeliveryCompany_Driver_Invite_Success"
                 self.loadMembers()
                 self.load(refresh: true)
                 completion(true)
@@ -849,7 +882,9 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
                     completion(false)
                     return
                 }
-                self.memberConfirmationKey = "Delivery_Driver_Disable_Success"
+                self.memberConfirmationKey = self.isOfficialFleet
+                    ? "Delivery_Driver_Disable_Success"
+                    : "DeliveryCompany_Driver_Disable_Success"
                 self.loadMembers()
                 self.load(refresh: true)
                 completion(true)
@@ -858,6 +893,26 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
     }
 
     private func recordMemberMutationError(_ error: NSError) {
+        let domainCode = PPDeliveryService.domainCode(for: error)
+        switch domainCode {
+        case "DELIVERY_DRIVER_TARGET_ACCOUNT_INACTIVE":
+            memberErrorKey = "Delivery_Driver_Error_Account_Inactive"
+            return
+        case "DELIVERY_DRIVER_TARGET_REGISTRATION_REQUIRED":
+            memberErrorKey = "Delivery_Driver_Error_Registration_Required"
+            return
+        case "DELIVERY_WORKFORCE_GRANT_REQUIRED":
+            memberErrorKey = "Delivery_Driver_Error_Workforce_Grant"
+            return
+        case "DELIVERY_DRIVER_PROVISIONING_AUTHORITY_REQUIRED":
+            memberErrorKey = "Delivery_Driver_Error_Provisioning_Authority"
+            return
+        case "DELIVERY_DRIVER_AMBIGUOUS_IDENTIFIER":
+            memberErrorKey = "Delivery_Driver_Error_Ambiguous_Identifier"
+            return
+        default:
+            break
+        }
         if PPDeliveryService.isPermissionError(error) {
             memberIncident = DeliveryIncident.classify(error)
             return
@@ -868,8 +923,14 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         case 5:
             memberErrorKey = "Delivery_Driver_Error_User_Not_Found"
         case 6:
-            memberErrorKey = "Delivery_Driver_Error_Already_Member"
-        case 9, 10:
+            memberErrorKey = isOfficialFleet
+                ? "Delivery_Driver_Error_Already_Member"
+                : "DeliveryCompany_Driver_Error_Already_Member"
+        case 9:
+            memberErrorKey = isOfficialFleet
+                ? "Delivery_Driver_Error_Precondition"
+                : "DeliveryCompany_Driver_Error_Precondition"
+        case 10:
             memberErrorKey = "Delivery_Driver_Error_Conflict"
         default:
             memberErrorKey = "Delivery_Driver_Error_Service"
@@ -1888,7 +1949,7 @@ public struct PPDeliveryListView: View {
             if viewModel.isLoadingMembers && viewModel.companyMembers.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView().tint(AdminSurface.primary)
-                    Text(deliveryText("Delivery_Driver_Loading_Members"))
+                    Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Loading_Members" : "DeliveryCompany_Driver_Loading_Members"))
                         .font(AdminType.callout)
                         .foregroundColor(AdminSurface.secondaryText)
                 }
@@ -1927,7 +1988,7 @@ public struct PPDeliveryListView: View {
                             .font(AdminType.title2)
                             .foregroundColor(AdminSurface.primaryText)
                             .accessibilityAddTraits(.isHeader)
-                        Text(deliveryText("Delivery_Driver_Management_Subtitle"))
+                        Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Management_Subtitle" : "DeliveryCompany_Driver_Management_Subtitle"))
                             .font(AdminType.caption1)
                             .foregroundColor(AdminSurface.secondaryText)
                     }
@@ -1945,7 +2006,7 @@ public struct PPDeliveryListView: View {
                                 .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint(deliveryText("Delivery_Driver_Invite_Hint"))
+                        .accessibilityHint(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Hint" : "DeliveryCompany_Driver_Invite_Hint"))
                     }
                 }
                 HStack(spacing: 10) {
@@ -1994,7 +2055,7 @@ public struct PPDeliveryListView: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .top, spacing: 12) {
-                        driverAvatar(member)
+                        driverAvatar(member, name: driver.displayName)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(driver.displayName)
                             .font(AdminType.title3)
@@ -2052,11 +2113,13 @@ public struct PPDeliveryListView: View {
     }
 
     @ViewBuilder
-    private func driverAvatar(_ member: PPDeliveryCompanyMemberRecord?) -> some View {
+    private func driverAvatar(_ member: PPDeliveryCompanyMemberRecord?, name: String) -> some View {
         if let rawURL = member?.photoURL,
            let url = URL(string: rawURL),
            !rawURL.isEmpty {
-            AdminRemoteImage(url: url, contentMode: .fill, targetSize: CGSize(width: 48, height: 48)) {
+            AdminRemoteImage(url: url, contentMode: .fill, targetSize: CGSize(width: 48, height: 48), loading: {
+                PPPeekabooAvatar(name: name)
+            }) {
                 Image(systemName: "person.crop.circle.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(AdminSurface.primary)
@@ -2766,7 +2829,7 @@ private struct DeliveryDossierSheet: View {
                     .textSelection(.enabled)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(deliveryText("DeliveryCompany_Official_Name"))
+                Text(!record.carrierName.isEmpty ? record.carrierName : viewModel.carrierDisplayName)
                     .font(AdminType.subheadlineBold)
                     .foregroundStyle(AdminSurface.primary)
                 if viewModel.isLoadingDossier {
@@ -3491,7 +3554,7 @@ private struct DeliveryDriverDetailSheet: View {
         PPAlertHelper.showConfirmation(
             in: nil,
             title: deliveryText("Delivery_Driver_Disable_Confirm_Title"),
-            subtitle: deliveryText("Delivery_Driver_Disable_Confirm_Message"),
+            subtitle: deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Disable_Confirm_Message" : "DeliveryCompany_Driver_Disable_Confirm_Message"),
             confirmButton: deliveryText("Confirm"),
             cancelButton: deliveryText("Cancel"),
             icon: UIImage(systemName: "person.crop.circle.badge.minus"),
@@ -3523,7 +3586,7 @@ private struct DeliveryDriverDetailSheet: View {
                     .foregroundColor(AdminSurface.primaryText)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text(deliveryText("Delivery_Driver_Role"))
+                Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Role" : "DeliveryCompany_Role_Driver"))
                     .font(AdminType.captionBold)
                     .foregroundColor(AdminSurface.primary)
                     .padding(.horizontal, 12)
@@ -3547,7 +3610,9 @@ private struct DeliveryDriverDetailSheet: View {
         if let rawURL = member?.photoURL,
            let url = URL(string: rawURL),
            !rawURL.isEmpty {
-            AdminRemoteImage(url: url, contentMode: .fill, targetSize: CGSize(width: 84, height: 84)) {
+            AdminRemoteImage(url: url, contentMode: .fill, targetSize: CGSize(width: 84, height: 84), loading: {
+                PPPeekabooAvatar(name: effectiveDriver.displayName)
+            }) {
                 Image(systemName: "person.crop.circle.fill")
                     .font(.system(size: 38, weight: .semibold))
                     .foregroundColor(AdminSurface.primary)
@@ -3722,51 +3787,59 @@ private struct DeliveryDriverDetailSheet: View {
 
     @ViewBuilder
     private var managementActions: some View {
-        if viewModel.canManageDrivers {
+        let canDisableMembership = member?.status.lowercased() == "active"
+        let statusUpper = effectiveDriver.accountStatus.uppercased()
+        let showsOfficialControls = viewModel.isOfficialFleet && (statusUpper == "ACTIVE" || statusUpper == "SUSPENDED")
+        if viewModel.canManageDrivers && (showsOfficialControls || canDisableMembership) {
             AdminCard {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(deliveryText("Delivery_Driver_Management_Actions"), systemImage: "slider.horizontal.3")
                         .font(AdminType.headline)
                         .foregroundColor(AdminSurface.primaryText)
                         .accessibilityAddTraits(.isHeader)
-                    if effectiveDriver.accountStatus.uppercased() == "ACTIVE" {
-                        Label(deliveryText("Delivery_Driver_Assignments"), systemImage: "shippingbox")
-                            .font(AdminType.subheadlineBold)
-                            .foregroundColor(AdminSurface.primaryText)
-                        Text(deliveryText("Delivery_Driver_Assignment_Control_Subtitle"))
-                            .font(AdminType.caption1)
-                            .foregroundColor(AdminSurface.secondaryText)
-                        managementButton(action: effectiveDriver.canReceiveAssignments ? "PAUSE" : "RESUME",
-                                         destructive: false)
-                        Divider().padding(.vertical, 4)
-                        Label(deliveryText("Delivery_Driver_Account"), systemImage: "person.crop.circle")
-                            .font(AdminType.subheadlineBold)
-                            .foregroundColor(AdminSurface.primaryText)
-                        Text(deliveryText("Delivery_Driver_Account_Control_Subtitle"))
-                            .font(AdminType.caption1)
-                            .foregroundColor(AdminSurface.secondaryText)
-                        if effectiveDriver.presence.uppercased() != "ONLINE" {
-                            Text(deliveryText("Delivery_Driver_Active_Offline_Hint"))
+                    if viewModel.isOfficialFleet {
+                        if statusUpper == "ACTIVE" {
+                            Label(deliveryText("Delivery_Driver_Assignments"), systemImage: "shippingbox")
+                                .font(AdminType.subheadlineBold)
+                                .foregroundColor(AdminSurface.primaryText)
+                            Text(deliveryText("Delivery_Driver_Assignment_Control_Subtitle"))
                                 .font(AdminType.caption1)
                                 .foregroundColor(AdminSurface.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                            managementButton(action: effectiveDriver.canReceiveAssignments ? "PAUSE" : "RESUME",
+                                             destructive: false)
+                            Divider().padding(.vertical, 4)
+                            Label(deliveryText("Delivery_Driver_Account"), systemImage: "person.crop.circle")
+                                .font(AdminType.subheadlineBold)
+                                .foregroundColor(AdminSurface.primaryText)
+                            Text(deliveryText("Delivery_Driver_Account_Control_Subtitle"))
+                                .font(AdminType.caption1)
+                                .foregroundColor(AdminSurface.secondaryText)
+                            if effectiveDriver.presence.uppercased() != "ONLINE" {
+                                Text(deliveryText("Delivery_Driver_Active_Offline_Hint"))
+                                    .font(AdminType.caption1)
+                                    .foregroundColor(AdminSurface.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            managementButton(action: "SUSPEND", destructive: true)
+                        } else if statusUpper == "SUSPENDED" {
+                            Label(deliveryText("Delivery_Driver_Account"), systemImage: "person.crop.circle")
+                                .font(AdminType.subheadlineBold)
+                                .foregroundColor(AdminSurface.primaryText)
+                            Text(deliveryText("Delivery_Driver_Account_Control_Subtitle"))
+                                .font(AdminType.caption1)
+                                .foregroundColor(AdminSurface.secondaryText)
+                            managementButton(action: "REACTIVATE", destructive: false)
                         }
-                        managementButton(action: "SUSPEND", destructive: true)
-                    } else if effectiveDriver.accountStatus.uppercased() == "SUSPENDED" {
-                        Label(deliveryText("Delivery_Driver_Account"), systemImage: "person.crop.circle")
-                            .font(AdminType.subheadlineBold)
-                            .foregroundColor(AdminSurface.primaryText)
-                        Text(deliveryText("Delivery_Driver_Account_Control_Subtitle"))
-                            .font(AdminType.caption1)
-                            .foregroundColor(AdminSurface.secondaryText)
-                        managementButton(action: "REACTIVATE", destructive: false)
                     }
-                    if member?.status.lowercased() == "active" {
-                        Divider().padding(.vertical, 2)
+                    if canDisableMembership {
+                        if showsOfficialControls {
+                            Divider().padding(.vertical, 2)
+                        }
                         Button {
                             presentDriverDisableAlert()
                         } label: {
-                            Label(deliveryText("Delivery_Driver_Disable_Membership"), systemImage: "person.crop.circle.badge.minus")
+                            Label(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Disable_Membership" : "DeliveryCompany_Driver_Disable_Membership"),
+                                  systemImage: "person.crop.circle.badge.minus")
                                 .font(AdminType.subheadlineBold)
                                 .foregroundColor(.red)
                                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -3833,6 +3906,22 @@ private struct DeliveryDriverInviteSheet: View {
             !viewModel.isExecuting
     }
 
+    private var inviteTitle: String {
+        deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Title" : "DeliveryCompany_Driver_Invite_Title")
+    }
+
+    private var inviteSubtitle: String {
+        deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Subtitle" : "DeliveryCompany_Driver_Invite_Subtitle")
+    }
+
+    private var assignedRoleTitle: String {
+        deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Role" : "DeliveryCompany_Role_Driver")
+    }
+
+    private var inviteActionTitle: String {
+        deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Action" : "DeliveryCompany_Driver_Invite_Action")
+    }
+
     var body: some View {
         NavigationView {
             ZStack {
@@ -3846,20 +3935,36 @@ private struct DeliveryDriverInviteSheet: View {
                                     .font(AdminType.headline)
                                     .foregroundColor(AdminSurface.primaryText)
                                     .accessibilityAddTraits(.isHeader)
-                                TextField(deliveryText("Delivery_Driver_Invite_Placeholder"), text: $identifier)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled(true)
-                                    .focused($identifierFocused)
-                                    .submitLabel(.done)
-                                    .onSubmit(submit)
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: 54)
-                                    .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                            .stroke(identifierFocused ? AdminSurface.primary : AdminSurface.hairline.opacity(0.65),
-                                                    lineWidth: identifierFocused ? 1.5 : 0.5)
+                                HStack(spacing: 8) {
+                                    TextField(deliveryText("Delivery_Driver_Invite_Placeholder"), text: $identifier)
+                                        .keyboardType(.emailAddress)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled(true)
+                                        .focused($identifierFocused)
+                                        .submitLabel(.done)
+                                        .onSubmit(submit)
+                                        .frame(maxWidth: .infinity, minHeight: 54)
+                                    if !identifier.isEmpty && !viewModel.isExecuting {
+                                        Button {
+                                            identifier = ""
+                                            viewModel.clearMemberMutationFeedback()
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundColor(AdminSurface.secondaryText)
+                                                .frame(width: 44, height: 44)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(deliveryText("DeliveryWorkspace_ClearSearch"))
                                     }
+                                }
+                                .padding(.leading, 16)
+                                .padding(.trailing, identifier.isEmpty ? 16 : 4)
+                                .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .stroke(identifierFocused ? AdminSurface.primary : AdminSurface.hairline.opacity(0.65),
+                                                lineWidth: identifierFocused ? 1.5 : 0.5)
+                                }
                                 Text(deliveryText("Delivery_Driver_Invite_Identity_Help"))
                                     .font(AdminType.caption1)
                                     .foregroundColor(AdminSurface.secondaryText)
@@ -3877,13 +3982,14 @@ private struct DeliveryDriverInviteSheet: View {
                                     Text(deliveryText("Delivery_Driver_Invite_Role_Title"))
                                         .font(AdminType.caption1)
                                         .foregroundColor(AdminSurface.secondaryText)
-                                    Text(deliveryText("Delivery_Driver_Role"))
+                                    Text(assignedRoleTitle)
                                         .font(AdminType.headline)
                                         .foregroundColor(AdminSurface.primaryText)
                                 }
                                 Spacer()
                                 Image(systemName: "lock.fill")
                                     .foregroundColor(AdminSurface.secondaryText)
+                                    .accessibilityHidden(true)
                             }
                             .padding(18)
                         }
@@ -3900,7 +4006,7 @@ private struct DeliveryDriverInviteSheet: View {
                                 .accessibilityElement(children: .combine)
                         }
                         Button(action: submit) {
-                            Label(deliveryText("Delivery_Driver_Invite_Action"), systemImage: "person.badge.plus")
+                            Label(inviteActionTitle, systemImage: "person.badge.plus")
                                 .font(AdminType.subheadlineBold)
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity, minHeight: 56)
@@ -3919,12 +4025,21 @@ private struct DeliveryDriverInviteSheet: View {
                         .accessibilityAddTraits(.isModal)
                 }
             }
-            .navigationTitle(deliveryText("Delivery_Driver_Invite_Title"))
+            .navigationTitle(inviteTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     SheetDismissButton(action: onDismiss)
                 }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
+        .multilineTextAlignment(.leading)
+        .onChange(of: identifier) { _, _ in
+            if viewModel.memberErrorKey != nil || viewModel.memberIncident != nil {
+                viewModel.clearMemberMutationFeedback()
             }
         }
         .onAppear { identifierFocused = true }
@@ -3945,12 +4060,13 @@ private struct DeliveryDriverInviteSheet: View {
                     .foregroundColor(AdminSurface.primary)
                     .frame(width: 54, height: 54)
                     .background(AdminSurface.primary.opacity(0.11), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(deliveryText("Delivery_Driver_Invite_Title"))
-                        .font(AdminType.title2)
+                    Text(viewModel.carrierDisplayName)
+                        .font(AdminType.headline)
                         .foregroundColor(AdminSurface.primaryText)
                         .accessibilityAddTraits(.isHeader)
-                    Text(deliveryText("Delivery_Driver_Invite_Subtitle"))
+                    Text(inviteSubtitle)
                         .font(AdminType.subheadline)
                         .foregroundColor(AdminSurface.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

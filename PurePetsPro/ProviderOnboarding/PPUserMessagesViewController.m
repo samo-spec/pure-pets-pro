@@ -488,6 +488,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.audioDurationLabel.text = nil;
     self.audioContainerView.hidden = YES;
     [self.mediaImageView sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.mediaImageView];
     self.mediaImageView.image = nil;
     self.mediaImageView.hidden = YES;
     self.audioTapHandler = nil;
@@ -518,6 +519,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.roleLabel.text = self.dayLabel ? nil : PPMessageLocalizedParticipantType(senderParticipantType);
     if (!isImageOrSticker) {
         [self.mediaImageView sd_cancelCurrentImageLoad];
+        [PPPeekabooOverlay hideFrom:self.mediaImageView];
         self.mediaImageView.image = nil;
     }
     // Hidden media must not impose its minimum width on a short text reply.
@@ -536,9 +538,23 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.timeTopToAudioConstraint.active = isAudio;
     self.timeTopToMediaConstraint.active = isImageOrSticker;
     if (isImageOrSticker) {
-        self.mediaImageView.contentMode = (msgType == 10) ? UIViewContentModeScaleAspectFit : UIViewContentModeScaleAspectFill;
-        self.mediaHeightConstraint.constant = (msgType == 10) ? 136.0 : 196.0;
-        [self.mediaImageView sd_setImageWithURL:[NSURL URLWithString:fileURL] placeholderImage:nil];
+        BOOL isSticker = (msgType == 10 || [PPMessageTrimmedString(message[@"kind"]).lowercaseString isEqualToString:@"sticker"]);
+        self.mediaImageView.contentMode = isSticker ? UIViewContentModeScaleAspectFit : UIViewContentModeScaleAspectFill;
+        self.mediaHeightConstraint.constant = isSticker ? 136.0 : 196.0;
+        if (isSticker) {
+            [PPPeekabooOverlay showStickerOn:self.mediaImageView];
+        } else {
+            [PPPeekabooOverlay showPhotoOn:self.mediaImageView];
+        }
+        __weak UIImageView *weakMediaView = self.mediaImageView;
+        [self.mediaImageView sd_setImageWithURL:[NSURL URLWithString:fileURL]
+                               placeholderImage:nil
+                                      completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+            UIImageView *strongMediaView = weakMediaView;
+            if (strongMediaView) {
+                [PPPeekabooOverlay hideFrom:strongMediaView];
+            }
+        }];
         self.messageLabel.text = @"";
     } else if (isDeleted) {
         self.messageLabel.text = kLang(@"ch_support_unsent");
@@ -1627,11 +1643,14 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.conversationTypeLabel.backgroundColor = [typeColor colorWithAlphaComponent:0.11];
 
     [self.conversationAvatarImageView sd_cancelCurrentImageLoad];
+    [PPPeekabooOverlay hideFrom:self.conversationAvatarImageView];
     self.conversationAvatarImageView.image = nil;
     NSString *photoURL = PPMessageTrimmedString(self.chatThread.otherUser.UserImageUrl.absoluteString);
     if (photoURL.length == 0) photoURL = PPMessageTrimmedString(self.chatThread.supportPhotoURLString);
     if (photoURL.length > 0) {
         NSString *representedUserID = PPMessageTrimmedString(self.chatThread.otherUser.ID);
+        self.conversationAvatarFallbackLabel.hidden = YES;
+        [PPPeekabooOverlay showAvatarWithName:name on:self.conversationAvatarImageView];
         __weak typeof(self) weakSelf = self;
         [self.conversationAvatarImageView sd_setImageWithURL:[NSURL URLWithString:photoURL]
                                            placeholderImage:nil
@@ -1640,8 +1659,9 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                                                               SDImageCacheType cacheType,
                                                               NSURL * _Nullable imageURL) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf ||
-                ![PPMessageTrimmedString(strongSelf.chatThread.otherUser.ID) isEqualToString:representedUserID]) {
+            if (!strongSelf) return;
+            [PPPeekabooOverlay hideFrom:strongSelf.conversationAvatarImageView];
+            if (![PPMessageTrimmedString(strongSelf.chatThread.otherUser.ID) isEqualToString:representedUserID]) {
                 return;
             }
             strongSelf.conversationAvatarFallbackLabel.hidden = image != nil;

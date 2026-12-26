@@ -1620,6 +1620,8 @@ private struct PPProBusinessAvatarBadge: View {
                         image
                             .resizable()
                             .scaledToFill()
+                    case .empty:
+                        PPPeekabooAvatar(name: displayName)
                     default:
                         monogram
                     }

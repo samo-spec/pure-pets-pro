@@ -123,7 +123,9 @@ public struct PPAdoptProDetailView: View {
                                     image
                                         .resizable()
                                         .aspectRatio(contentMode: .fill)
-                                case .failure, .empty:
+                                case .empty:
+                                    PPPeekabooPet()
+                                case .failure:
                                     photoPlaceholder
                                 @unknown default:
                                     photoPlaceholder

@@ -1785,7 +1785,11 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 
 - (BOOL)pp_shouldObserveProviderFulfillmentForUser:(UserModel *)user {
     if (!user) return NO;
-    return [self pp_canManageFulfillment];
+    if ([PPFulfillmentManager canObserveOfficialOrdersForUID:user.uid]) return YES;
+    // Inventory/service capabilities may also belong to staff. The owner feed
+    // is provider-only; official driver work retains its canonical workspace.
+    return [user.accountType isEqualToString:@"user"] &&
+           ([self pp_canManageServices] || [self pp_canManageMarketplace] || [self pp_canManagePharmacy]);
 }
 
 - (PPProCommandDataSource)pp_requiredCommandDataSourcesForUser:(UserModel *)user {

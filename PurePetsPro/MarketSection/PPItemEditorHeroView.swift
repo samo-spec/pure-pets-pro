@@ -2,28 +2,27 @@
 //  PPItemEditorHeroView.swift
 //  PurePetsPro
 //
-//  First-Principles Invention: Category-Defining Marketplace Product Studio (SwiftyMax NextGen V9).
-//  Reinvented from absolute first principles in SwiftUI separately for iPhone & iPad:
-//  - Live 1:1 Holographic Customer Storefront Simulator (mirrors Qatar consumer app)
-//  - Multi-Angle Visual Media Studio (5-slot filmstrip with primary cover halo & completion ring)
-//  - High-Contrast Bilingual Identity Deck (Arabic Primary 🇶🇦 / English Secondary 🇬🇧)
-//  - Intelligent Description Workshop with smart creative snippet injection
-//  - Real-time Pricing & Promotional Economics Engine (QAR calculations & discount preview)
-//  - Tactile Inventory Stock Stepper with rapid multiplier chips
-//  - Animal Species & Category Horizon (Dogs, Cats, Birds, Small Pets, Aquatic, Horses)
-//  - Variant Matrix Studio Doorway (Multi-axis combinations & PPAccessoryVariantStudioHostController)
-//  - Storefront Catalog Visibility & Delivery Radar
-//  - Full RTL/LTR localization, Dynamic Type, accessibility traits, and reduce-motion resilience.
+//  Exact Pure Pets Admin 4-Step Accessory Wizard Parity (إضافة ملحق / تعديل ملحق)
+//  - Top bar: Back chevron, Title + status dot, Cube stage-overview button
+//  - Stage Progress Header Card: Step N, title/subtitle, X of 4 completed pill, 4 horizontal stage pills
+//  - Step 1 (الهوية والوسائط): Up to 9 catalog photos (primary badge + dashed add tile), video slot,
+//    Colors & Options launcher (PPAccessoryVariantStudioHostController), bilingual Name & Description
+//    with عربي/EN pill switcher & completion dots, Barcode (scanner + PP auto-gen), SKU
+//  - Step 2 (التصنيف والمواصفات): Target Animals, Breed (optional), Accessory Category, Condition cards
+//    (جديد / مستعمل + live status pill), Physical Specs (optional: W×H, Size, Weight/Volume)
+//  - Step 3 (السعر والمخزون): Base Price, Cost Price, Discount % & Fixed Discount, Final Price summary card,
+//    Wholesale toggle + price, Stock Quantity stepper
+//  - Step 4 (الإتاحة والمراجعة): Storefront visibility toggle & pre-save review summary
+//  - Sticky Bottom Action Bar: Amber validation hint, crimson Continue/Save button, Back arrow button
 //
 
 import SwiftUI
 import UIKit
 import PhotosUI
-import FirebaseStorage
-import FirebaseAuth
 import FirebaseFirestore
+import FirebaseStorage
 
-// MARK: - Species Catalog Item
+// MARK: - Species Catalog Item (Preserved Public API)
 
 public struct PPMarketSpeciesItem: Identifiable, Hashable, Sendable {
     public let id: Int
@@ -47,2356 +46,2264 @@ public enum PPMarketSpeciesCatalog {
     ]
 }
 
-// MARK: - Enums for Form Options
+// MARK: - Wizard Enums & Palette
 
-public enum PPProductAccessKind: Int, CaseIterable, Identifiable {
-    case accessory = 1
-    case food = 2
+private enum PPEditorWizardStage: Int, CaseIterable, Identifiable {
+    case identity = 0
+    case specifications = 1
+    case pricing = 2
+    case release = 3
 
-    public var id: Int { rawValue }
+    var id: Int { rawValue }
 
-    public var titleAr: String {
+    func shortPillTitle(ar: Bool) -> String {
         switch self {
-        case .accessory: return "مستلزمات وإكسسوارات"
-        case .food: return "أطعمة وتغذية علاجية"
+        case .identity: return ar ? "الهوية" : "Identity"
+        case .specifications: return ar ? "المواصفات" : "Specs"
+        case .pricing: return ar ? "التسعير" : "Pricing"
+        case .release: return ar ? "الإتاحة" : "Release"
         }
     }
 
-    public var titleEn: String {
+    func stageTitle(ar: Bool) -> String {
         switch self {
-        case .accessory: return "Accessories & Gear"
-        case .food: return "Food & Nutrition"
+        case .identity: return ar ? "الهوية والوسائط" : "Identity & Media"
+        case .specifications: return ar ? "التصنيف والمواصفات" : "Category & Specs"
+        case .pricing: return ar ? "السعر والمخزون" : "Pricing & Stock"
+        case .release: return ar ? "المراجعة والإتاحة" : "Review & Release"
         }
     }
 
-    public var localizedTitle: String {
-        Language.isRTL() ? titleAr : titleEn
+    func stageSubtitle(ar: Bool) -> String {
+        switch self {
+        case .identity: return ar ? "كيف سيجد الفريق والعملاء هذا الصنف؟" : "How will your team and customers find this item?"
+        case .specifications: return ar ? "ما فئته ومواصفاته التشغيلية؟" : "What are its category and operational specs?"
+        case .pricing: return ar ? "ما السعر والخصم والكمية المتاحة؟" : "What are the price, discount, and stock?"
+        case .release: return ar ? "تأكيد الظهور وحفظ الصنف في الكتالوج" : "Confirm visibility and save to catalog"
+        }
     }
 
-    public var symbol: String {
+    var pillSymbol: String {
         switch self {
-        case .accessory: return "bag.fill"
-        case .food: return "fork.knife"
+        case .identity: return "photo.badge.plus"
+        case .specifications: return "list.bullet.rectangle.portrait"
+        case .pricing: return "tag.fill"
+        case .release: return "checkmark.shield.fill"
         }
     }
 }
 
-public enum PPDiscountType: String, CaseIterable, Identifiable {
-    case percent = "percent"
-    case fixed = "fixed"
+private enum PPPhysicalSpecMode: String, CaseIterable, Identifiable {
+    case dimensions
+    case size
+    case weight
 
-    public var id: String { rawValue }
+    var id: String { rawValue }
 
-    public var titleAr: String {
+    func title(ar: Bool) -> String {
         switch self {
-        case .percent: return "نسبة مئوية (%)"
-        case .fixed: return "خصم نقدي (ر.ق)"
+        case .dimensions: return ar ? "الأبعاد W×H" : "Dimensions W×H"
+        case .size: return ar ? "المقاس المطلوب" : "Size"
+        case .weight: return ar ? "الوزن أو الحجم" : "Weight / Volume"
         }
     }
 
-    public var titleEn: String {
+    var symbol: String {
         switch self {
-        case .percent: return "Percentage (%)"
-        case .fixed: return "Fixed (QAR)"
-        }
-    }
-
-    public var localizedTitle: String {
-        Language.isRTL() ? titleAr : titleEn
-    }
-}
-
-// MARK: - Live native numeric entry
-// Numeric strings remain raw while editing. Parsing is separate from the text
-// renderer, so a partial decimal, selection, or Arabic digit never resets focus.
-private enum PPMarketNumericInput {
-    static func parse(_ input: String) -> Double? {
-        let arabic = Array("٠١٢٣٤٥٦٧٨٩")
-        let persian = Array("۰۱۲۳۴۵۶۷۸۹")
-        let value = String(input.trimmingCharacters(in: .whitespacesAndNewlines).map { character -> Character in
-            if let index = arabic.firstIndex(of: character) { return Character(String(index)) }
-            if let index = persian.firstIndex(of: character) { return Character(String(index)) }
-            if character == "٫" || character == "," { return "." }
-            return character
-        })
-        guard !value.isEmpty,
-              value.allSatisfy({ "0123456789.".contains($0) }),
-              let number = Double(value), number.isFinite else { return nil }
-        return number
-    }
-}
-
-private struct PPMarketNumericField: UIViewRepresentable {
-    let placeholder: String
-    @Binding var text: String
-    let accessibilityName: String
-    var fontSize: CGFloat = 17
-    var bold: Bool = true
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-
-    func makeUIView(context: Context) -> UITextField {
-        PPBrandFont.registerIfNeeded()
-        let field = UITextField(frame: .zero)
-        field.keyboardType = .decimalPad
-        field.semanticContentAttribute = .forceLeftToRight
-        field.textAlignment = .left
-        field.borderStyle = .none
-        field.backgroundColor = .clear
-        field.textColor = UIColor.ppTextPrimary
-        field.tintColor = UIColor.ppPrimary
-        let baseFont = UIFont(name: bold ? "Beiruti-Bold" : "Beiruti-Medium", size: fontSize)
-            ?? .systemFont(ofSize: fontSize, weight: bold ? .bold : .medium)
-        let scaledFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: baseFont)
-        field.font = scaledFont
-        field.defaultTextAttributes = [.font: scaledFont, .foregroundColor: UIColor.ppTextPrimary]
-        field.adjustsFontForContentSizeCategory = true
-        field.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor.ppTextSecondary, .font: scaledFont])
-        field.accessibilityLabel = accessibilityName
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
-        field.text = text
-        return field
-    }
-
-    func updateUIView(_ uiView: UITextField, context: Context) {
-        context.coordinator.text = $text
-        uiView.isEnabled = isEnabled
-        uiView.accessibilityLabel = accessibilityName
-        // Do not reassign text, attributes, or font for each keystroke.
-        // UIKit owns the focused editor and caret; external quick-add actions
-        // still update the control through the same binding.
-        if uiView.text != text, uiView.markedTextRange == nil { uiView.text = text }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
-
-        @objc func textDidChange(_ sender: UITextField) {
-            let value = sender.text ?? ""
-            if text.wrappedValue != value { text.wrappedValue = value }
+        case .dimensions: return "arrow.up.left.and.arrow.down.right.rectangle"
+        case .size: return "tshirt.fill"
+        case .weight: return "scalemass.fill"
         }
     }
 }
 
-// MARK: - Main Sovereign Marketplace Product Studio Screen
+private struct PPAccessoryCategoryOption: Identifiable, Hashable {
+    let id: String
+    let titleAr: String
+    let titleEn: String
+    let kindType: Int
+
+    var localizedTitle: String { Language.isRTL() ? titleAr : titleEn }
+
+    static let defaults: [PPAccessoryCategoryOption] = [
+        .init(id: "general_accessories", titleAr: "إكسسوارات عامة", titleEn: "General Accessories", kindType: 4),
+        .init(id: "perches_stands", titleAr: "مجثم وحوامل", titleEn: "Perches & Stands", kindType: 4),
+        .init(id: "cages_houses", titleAr: "أقفاص وبيوت", titleEn: "Cages & Houses", kindType: 4),
+        .init(id: "toys_enrichment", titleAr: "ألعاب وتسلية", titleEn: "Toys & Enrichment", kindType: 4),
+        .init(id: "bowls_feeders", titleAr: "أطباق ومعالف", titleEn: "Bowls & Feeders", kindType: 4),
+        .init(id: "leashes_collars", titleAr: "أطواق ومقاود", titleEn: "Collars & Leashes", kindType: 4),
+        .init(id: "grooming_care", titleAr: "العناية والنظافة", titleEn: "Grooming & Care", kindType: 4),
+        .init(id: "pet_food", titleAr: "طعام ومكافآت", titleEn: "Food & Treats", kindType: 1),
+        .init(id: "medicine_vitamins", titleAr: "أدوية وفيتامينات", titleEn: "Medicine & Vitamins", kindType: 3)
+    ]
+}
+
+private enum PPEditorPalette {
+    static let background = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let control = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let primaryText = Color(uiColor: .label)
+    static let secondaryText = Color(uiColor: .secondaryLabel)
+    static let tertiaryText = Color(uiColor: .tertiaryLabel)
+    static let hairline = Color(uiColor: .separator).opacity(0.35)
+    static let crimson = Color(red: 0.78, green: 0.12, blue: 0.30)
+    static let crimsonPressed = Color(red: 0.66, green: 0.09, blue: 0.24)
+    static let crimsonSoft = Color(red: 0.78, green: 0.12, blue: 0.30).opacity(0.10)
+    static let blushFill = Color(red: 0.78, green: 0.12, blue: 0.30).opacity(0.05)
+    static let success = Color(red: 0.14, green: 0.72, blue: 0.38)
+    static let warning = Color(red: 0.94, green: 0.56, blue: 0.12)
+    static let error = Color(red: 0.88, green: 0.22, blue: 0.26)
+}
+
+private enum PPEditorNumericParser {
+    static func normalize(_ raw: String) -> String {
+        let map: [Character: Character] = [
+            "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4",
+            "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+            "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4",
+            "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+            "٫": ".", ",": "."
+        ]
+        return String(raw.map { map[$0] ?? $0 }).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func parse(_ raw: String) -> Double? {
+        let cleaned = normalize(raw)
+        guard !cleaned.isEmpty else { return nil }
+        return Double(cleaned)
+    }
+}
+
+// MARK: - Main 4-Step Wizard Screen
 
 public struct PPProviderMarketItemStudioScreen: View {
-    public let itemToEdit: PPProviderMarketItem?
-    public let initialAccessKindType: Int
-    public let onDismiss: () -> Void
-    public let onSaved: () -> Void
+    let itemToEdit: PPProviderMarketItem?
+    let initialAccessKindType: Int
+    let onDismiss: () -> Void
+    let onSaved: () -> Void
 
-    // Product Core Attributes
+    @State private var activeStage: PPEditorWizardStage = .identity
+
+    // Step 1: Identity & Media
+    @State private var cloudImageURLs: [String] = []
+    @State private var localImages: [UIImage] = []
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var nameAr: String = ""
-    @State private var isNewCondition: Bool? = true
     @State private var nameEn: String = ""
+    @State private var activeNameIsArabic: Bool = true
     @State private var descAr: String = ""
     @State private var descEn: String = ""
-    @State private var activeDescLangIsArabic: Bool = true
-
-    // Commercial & Financials
-    @State private var priceString: String = ""
-    @State private var wholesalePriceString: String = ""
-    @State private var quantity: Int = 10
-    @State private var sku: String = ""
+    @State private var activeDescIsArabic: Bool = true
     @State private var barcode: String = ""
+    @State private var sku: String = ""
+    @State private var showBarcodeScanner = false
+    @State private var showVideoUnavailableAlert = false
 
-    // Promotion & Offers
-    @State private var hasOffer: Bool = false
-    @State private var discountType: PPDiscountType = .percent
-    @State private var discountPercentString: String = ""
-    @State private var discountAmountString: String = ""
+    // Variant family metadata
+    @State private var belongsToVariantFamily: Bool = false
+    @State private var variantFamilyID: String = ""
 
-    // Classification & Pet Matrix
-    @State private var accessKindType: PPProductAccessKind = .accessory
+    // Step 2: Specifications
     @State private var selectedSpeciesID: Int = 1
     @State private var selectedSpeciesName: String = "الكلاب"
     @State private var selectedSubCategoryID: Int = 0
-    // The Admin inventory editor is the authority for this taxonomy. The Pro editor
-    // hydrates the same MainKindsCollection at runtime instead of maintaining a
-    // second hard-coded species list.
+    @State private var selectedSubCategoryName: String = ""
     @State private var liveSpeciesCatalog: [PPMarketSpeciesItem] = []
     @State private var isLoadingSpeciesCatalog = false
-    @State private var speciesCatalogError: String?
+    @State private var selectedCategoryOption: PPAccessoryCategoryOption = PPAccessoryCategoryOption.defaults[0]
+    @State private var accessKindType: Int = 4
+    @State private var isNewCondition: Bool = true
+    @State private var selectedPhysicalSpec: PPPhysicalSpecMode? = nil
+    @State private var dimensionWidth: String = ""
+    @State private var dimensionHeight: String = ""
+    @State private var sizeValue: String = ""
+    @State private var weightValue: String = ""
+    @State private var weightUnit: String = "g"
+    @State private var showSpeciesPicker = false
+    @State private var showBreedPicker = false
+    @State private var showCategoryPicker = false
 
-    // Marketplace Catalog Visibility
+    // Step 3: Pricing & Stock
+    @State private var priceString: String = ""
+    @State private var costPriceString: String = ""
+    @State private var discountPercentString: String = ""
+    @State private var discountAmountString: String = ""
+    @State private var wholesaleEnabled: Bool = false
+    @State private var wholesalePriceString: String = ""
+    @State private var quantity: Int = 0
+
+    // Step 4: Release & Visibility
     @State private var showInAppMarket: Bool = true
 
-    // Visual Media Gallery (Up to 5 images)
-    @State private var cloudImageURLs: [String] = []
-    @State private var localImages: [UIImage] = []
-    @State private var photoPickerItems: [PhotosPickerItem] = []
-    @State private var showPhotoPicker: Bool = false
-    @State private var showCameraPicker: Bool = false
+    // Wizard State
+    @State private var isSaving = false
+    @State private var savingStatusMessage = ""
+    @State private var errorMessage: String?
+    @State private var showStageJumpSheet = false
+    @State private var showDiscardAlert = false
+    @State private var hasLoadedInitialData = false
 
-    // Variant Family Integration
-    @State private var belongsToVariantFamily: Bool = false
-    @State private var variantFamilyID: String = ""
-    @State private var variantCombinationLabel: String = ""
-
-    // Persistence & Feedback
-    @State private var isSaving: Bool = false
-    @State private var savingStatusMessage: String = ""
-    @State private var errorMessage: String? = nil
-    @State private var pulseBeacon: Bool = false
-    @State private var showDiscardAlert: Bool = false
-    @State private var initialDraft: [String]?
-    @State private var previewExpanded = false
-    @State private var selectedWorkbenchSection: WorkbenchSection = .listing
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isEditing: Bool { itemToEdit != nil }
-
-    // Design Tokens
-    private var primaryBrandPink: Color {
-        Color(uiColor: .ppPrimary)
-    }
-
-    private var primaryAccent: Color {
-        Color(uiColor: .ppAccentText)
-    }
-
-    private var cardBackground: Color {
-        Color(uiColor: .ppCard)
-    }
-
-    private var canvasBackground: Color {
-        Color(uiColor: .ppBackground)
-    }
-
-    private var surfaceBackground: Color {
-        Color(uiColor: .ppSecondarySurface)
-    }
-
-    private var hairlineColor: Color {
-        Color(uiColor: .ppBorder)
-    }
-
-    // MARK: - Initializer & Seed
-
-    public init(
-        itemToEdit: PPProviderMarketItem?,
-        initialAccessKindType: Int = 1,
-        onDismiss: @escaping () -> Void,
-        onSaved: @escaping () -> Void
-    ) {
-        self.itemToEdit = itemToEdit
-        self.initialAccessKindType = initialAccessKindType
-        self.onDismiss = onDismiss
-        self.onSaved = onSaved
-    }
-
-    // MARK: - Body Root
-
-    public var body: some View {
-        ZStack {
-            canvasBackground.ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                navigationHeaderBar
-
-                if horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize {
-                    padPanoramicCockpit
-                } else {
-                    phoneErgonomicFlow
-                }
-
-                catalystActionDock
-            }
-
-            if isSaving {
-                savingHUDOverlay
-            }
-        }
-        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
-        .photosPicker(
-            isPresented: $showPhotoPicker,
-            selection: $photoPickerItems,
-            maxSelectionCount: max(1, 5 - (cloudImageURLs.count + localImages.count)),
-            matching: .images
-        )
-        .onChange(of: photoPickerItems) { newItems in
-            handlePhotoPickerSelection(newItems)
-        }
-        .alert(isPresented: $showDiscardAlert) {
-            Alert(
-                title: Text(Language.isRTL() ? "تجاهل التغييرات؟" : "Discard Changes?"),
-                message: Text(Language.isRTL() ? "لديك تعديلات غير محفوظة، هل أنت متأكد من الخروج؟" : "You have unsaved changes. Are you sure you want to discard them?"),
-                primaryButton: .destructive(Text(Language.isRTL() ? "تجاهل وخروج" : "Discard"), action: onDismiss),
-                secondaryButton: .cancel(Text(Language.isRTL() ? "متابعة التعديل" : "Keep Editing"))
-            )
-        }
-        .onAppear {
-            PPBrandFont.registerIfNeeded()
-            if initialDraft == nil {
-                seedFormFromItem()
-                initialDraft = draftFingerprint
-                loadLiveSpeciesCatalog()
-            }
-        }
-    }
-
-    // MARK: - Live taxonomy contract
+    private var ar: Bool { Language.isRTL() }
+    private func tr(_ arabic: String, _ english: String) -> String { ar ? arabic : english }
+    private var isEditing: Bool { itemToEdit != nil && !(itemToEdit?.itemID ?? "").isEmpty }
+    private var totalImageCount: Int { cloudImageURLs.count + localImages.count }
 
     private var speciesItems: [PPMarketSpeciesItem] {
         liveSpeciesCatalog.isEmpty ? PPMarketSpeciesCatalog.items : liveSpeciesCatalog
     }
 
-    /// Mirrors Admin's MainKindsArrayManager contract:
-    /// MainKindsCollection ordered by sortingKey, using the document's ID/name
-    /// fields as the single source for the Pro marketplace target selector.
-    private func loadLiveSpeciesCatalog() {
-        guard !isLoadingSpeciesCatalog else { return }
-        isLoadingSpeciesCatalog = true
-        speciesCatalogError = nil
-        let query = Firestore.firestore()
-            .collection("MainKindsCollection")
-            .order(by: "sortingKey", descending: false)
-
-        query.getDocuments(source: .server) { snapshot, error in
-            DispatchQueue.main.async {
-                self.isLoadingSpeciesCatalog = false
-                if let error {
-                    self.speciesCatalogError = error.localizedDescription
-                    return
-                }
-                let parsed: [PPMarketSpeciesItem] = (snapshot?.documents ?? []).compactMap { document in
-                    let data = document.data()
-                    let rawID = data["ID"] as? NSNumber
-                        ?? (data["id"] as? NSNumber)
-                    let id = rawID?.intValue
-                        ?? Int(data["ID"] as? String ?? "")
-                        ?? Int(data["id"] as? String ?? "")
-                        ?? Int(document.documentID)
-                        ?? 0
-                    guard id > 0 else { return nil }
-                    let titleAr = (data["KindNameAr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        ?? (data["nameAr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        ?? ""
-                    let titleEn = (data["KindNameEn"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        ?? (data["nameEn"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        ?? titleAr
-                    guard !titleAr.isEmpty || !titleEn.isEmpty else { return nil }
-                    let icon = (data["emoji"] as? String)
-                        ?? (data["KindIconName"] as? String)
-                        ?? "🐾"
-                    return PPMarketSpeciesItem(id: id, emoji: icon, titleAr: titleAr.isEmpty ? titleEn : titleAr, titleEn: titleEn.isEmpty ? titleAr : titleEn)
-                }
-                if !parsed.isEmpty {
-                    self.liveSpeciesCatalog = parsed
-                    if !parsed.contains(where: { $0.id == self.selectedSpeciesID }), let first = parsed.first {
-                        self.selectedSpeciesID = first.id
-                        self.selectedSpeciesName = first.titleAr
-                    }
-                }
-            }
+    private var selectedSpeciesDisplay: String {
+        if let found = speciesItems.first(where: { $0.id == selectedSpeciesID }) {
+            return found.localizedTitle
         }
+        return selectedSpeciesName.isEmpty ? tr("اختر الحيوان", "Select Animal") : selectedSpeciesName
     }
 
-    // MARK: - Seed Data
+    // MARK: Pricing Computations
 
-    private func seedFormFromItem() {
-        if let item = itemToEdit {
-            nameAr = item.name
-            isNewCondition = item.hasCondition ? item.isNew : nil
-            nameEn = item.nameEn ?? ""
-            descAr = item.desc
-            descEn = item.descEn ?? ""
-            priceString = item.price > 0 ? String(format: "%.2f", item.price) : ""
-            quantity = item.quantity >= 0 ? item.quantity : 10
-            sku = item.sku ?? ""
-            barcode = item.barcode ?? ""
-
-            let wpVal = item.wholesalePrice?.doubleValue ?? 0
-            if wpVal > 0 {
-                wholesalePriceString = String(format: "%.2f", wpVal)
-            }
-
-            let dpVal = item.discountPercent?.doubleValue ?? 0
-            let daVal = item.discountAmount?.doubleValue ?? 0
-            if dpVal > 0 {
-                hasOffer = true
-                discountType = .percent
-                discountPercentString = String(format: "%.2f", dpVal)
-            } else if daVal > 0 {
-                hasOffer = true
-                discountType = .fixed
-                discountAmountString = String(format: "%.2f", daVal)
-            } else {
-                hasOffer = item.hasOffer
-            }
-
-            accessKindType = PPProductAccessKind(rawValue: item.accessKindType) ?? .accessory
-            selectedSpeciesID = item.petMainCategoryID > 0 ? item.petMainCategoryID : 1
-            selectedSpeciesName = item.petMainCategoryName ?? "الكلاب"
-            selectedSubCategoryID = item.petSubCategoryID
-
-            showInAppMarket = item.showInAppMarket
-
-            cloudImageURLs = item.imageURLsArray
-            belongsToVariantFamily = item.belongsToVariantFamily
-            variantFamilyID = item.productFamilyId ?? ""
-            variantCombinationLabel = item.variantOptionLabel
-        } else {
-            accessKindType = PPProductAccessKind(rawValue: initialAccessKindType) ?? .accessory
-            isNewCondition = true
-            showInAppMarket = true
-            quantity = 15
-        }
+    private var parsedBasePrice: Double {
+        max(0, PPEditorNumericParser.parse(priceString) ?? 0)
     }
 
-    // MARK: - Navigation Header Bar
-
-    private var navigationHeaderBar: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 12) {
-                Button {
-                    if hasUnsavedEdits { showDiscardAlert = true } else { onDismiss() }
-                } label: {
-                    Image(systemName: Language.isRTL() ? "arrow.right" : "arrow.left")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                        .frame(width: 44, height: 44)
-                        .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(Language.isRTL() ? "رجوع" : "Back"))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "استوديو السوق" : "Marketplace studio")
-                        .font(PPFont.medium(12, relativeTo: .caption))
-                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                    Text(isEditing ? (Language.isRTL() ? "تعديل المنتج" : "Edit product") : (Language.isRTL() ? "إضافة منتج" : "Add product"))
-                        .font(PPFont.bold(23, relativeTo: .title2))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                Spacer(minLength: 4)
-                Text("\(Int(completionProgress * 100))%")
-                    .font(PPFont.bold(20, relativeTo: .headline))
-                    .monospacedDigit()
-                    .foregroundStyle(primaryAccent)
-                    .accessibilityLabel(Text(Language.isRTL() ? "الاكتمال" : "Completeness"))
-                    .accessibilityValue(Text("\(Int(completionProgress * 100))%"))
-            }
-            ProgressView(value: completionProgress)
-                .tint(primaryAccent)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(cardBackground)
+    private var parsedDiscountPercent: Double {
+        max(0, min(100, PPEditorNumericParser.parse(discountPercentString) ?? 0))
     }
 
-    // MARK: - Phone Ergonomic Flow
-
-    private enum WorkbenchSection: String, CaseIterable {
-        case listing, commerce, category, publish
-        var title: String {
-            switch self {
-            case .listing: return Language.isRTL() ? "المنتج" : "Listing"
-            case .commerce: return Language.isRTL() ? "البيع" : "Commerce"
-            case .category: return Language.isRTL() ? "التصنيف" : "Category"
-            case .publish: return Language.isRTL() ? "النشر" : "Publish"
-            }
-        }
-        var symbol: String {
-            switch self {
-            case .listing: return "tag"
-            case .commerce: return "wallet.pass"
-            case .category: return "pawprint"
-            case .publish: return "globe"
-            }
-        }
-    }
-
-    private var phoneErgonomicFlow: AnyView {
-        AnyView(
-            VStack(spacing: 0) {
-                workbenchTabRail
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let err = errorMessage {
-                            errorBanner(err)
-                        }
-
-                        selectedWorkbenchContent
-                            .id(selectedWorkbenchSection.rawValue)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .asymmetric(
-                                        insertion: .opacity.combined(with: .move(edge: .trailing)),
-                                        removal: .opacity
-                                    )
-                            )
-                    }
-                    .frame(maxWidth: 700)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .accessibilityIdentifier("marketProductStudio.sectionContent")
-            }
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.18),
-                value: selectedWorkbenchSection
-            )
-        )
-    }
-
-    /// A real section switcher, not scroll-to-anchor decoration. The selected
-    /// section owns the visible form, so the highlight and content can never
-    /// drift apart after manual scrolling or keyboard dismissal.
-    private var workbenchTabRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(WorkbenchSection.allCases, id: \.self) { section in
-                    let isSelected = selectedWorkbenchSection == section
-                    Button {
-                        guard !isSelected else { return }
-                        UIApplication.shared.sendAction(
-                            #selector(UIResponder.resignFirstResponder),
-                            to: nil,
-                            from: nil,
-                            for: nil
-                        )
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        selectedWorkbenchSection = section
-                    } label: {
-                        Label {
-                            Text(section.title)
-                                .font(PPFont.bold(13, relativeTo: .subheadline))
-                                .lineLimit(1)
-                        } icon: {
-                            Image(systemName: section.symbol)
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundStyle(
-                            isSelected
-                                ? primaryAccent
-                                : Color(uiColor: .ppTextSecondary)
-                        )
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(primaryAccent.opacity(colorScheme == .dark ? 0.18 : 0.09))
-                            }
-                        }
-                        .overlay {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(primaryAccent.opacity(0.24), lineWidth: 0.8)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("marketProductStudio.tab.\(section.rawValue)")
-                    .accessibilityLabel(Text(section.title))
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityHint(
-                        Text(Language.isRTL() ? "يعرض هذا القسم من بيانات المنتج" : "Shows this product section")
-                    )
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-        .background(cardBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(hairlineColor.opacity(0.55))
-                .frame(height: 0.5)
-        }
-    }
-
-    // Keep the active workbench's view graph shallow. The previous generic
-    // ViewBuilder + generic workbenchGroup composed every large editor deck into
-    // one deeply nested concrete type. On device, Swift's runtime recursively
-    // demangled that type during first presentation and overflowed the main
-    // thread stack. AnyView boundaries isolate each deck without changing its UI.
-    private var selectedWorkbenchContent: AnyView {
-        switch selectedWorkbenchSection {
-        case .listing:
-            return AnyView(
-                VStack(alignment: .leading, spacing: 16) {
-                    AnyView(compactPreview)
-                    if previewExpanded {
-                        AnyView(holographicCustomerPreviewCard)
-                    }
-                    workbenchGroup(.listing, content: [
-                        AnyView(visualMediaStudioDeck),
-                        AnyView(bilingualIdentityDeck),
-                        AnyView(descriptionWorkshopDeck)
-                    ])
-                }
-            )
-        case .commerce:
-            return workbenchGroup(.commerce, content: [
-                AnyView(financialsEconomicsDeck),
-                AnyView(inventoryWarehouseDeck)
-            ])
-        case .category:
-            return workbenchGroup(.category, content: [
-                AnyView(speciesTargetDeck),
-                AnyView(variantMatrixGatewayCard)
-            ])
-        case .publish:
-            return workbenchGroup(.publish, content: [
-                AnyView(marketplaceVisibilityDeck)
-            ])
-        }
-    }
-
-    private func workbenchGroup(_ section: WorkbenchSection, content: [AnyView]) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 12) {
-                Label {
-                    Text(section.title).font(PPFont.bold(19, relativeTo: .title3))
-                } icon: {
-                    Image(systemName: section.symbol).font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                .accessibilityAddTraits(.isHeader)
-                ForEach(Array(content.enumerated()), id: \.offset) { entry in
-                    entry.element
-                }
-            }
-        )
-    }
-
-    private var compactPreview: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Group {
-                    if let first = cloudImageURLs.first, let url = URL(string: first) {
-                        AsyncImage(url: url) { image in image.resizable().scaledToFill() }
-                            placeholder: { Image(systemName: accessKindType.symbol).foregroundStyle(primaryAccent) }
-                    } else if let photo = localImages.first {
-                        Image(uiImage: photo).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: accessKindType.symbol).font(.system(size: 27)).foregroundStyle(primaryAccent)
-                    }
-                }
-                .frame(width: 76, height: 76)
-                .background(primaryAccent.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 15))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(accessKindType.localizedTitle)
-                        .font(PPFont.medium(12, relativeTo: .caption))
-                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                    Text(nameAr.isEmpty ? (Language.isRTL() ? "اسم المنتج" : "Product name") : nameAr)
-                        .font(PPFont.bold(20, relativeTo: .title3))
-                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    Text(priceString.isEmpty ? "—" : "\(String(format: "%.2f", computedFinalPrice)) QAR")
-                        .font(PPFont.bold(18, relativeTo: .headline))
-                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    Text("\(Language.get("Condition", alter: "الحالة")) · \(conditionDisplayTitle)")
-                        .font(PPFont.medium(12, relativeTo: .caption))
-                        .foregroundStyle(primaryAccent)
-                    Text(quantity > 0 ? (Language.isRTL() ? "متوفر بالمخزون" : "In stock") : (Language.isRTL() ? "نفد المخزون" : "Out of stock"))
-                        .font(PPFont.medium(13, relativeTo: .caption))
-                        .foregroundStyle(Color(uiColor: quantity > 0 ? .ppSuccess : .ppError))
-                }
-                Spacer(minLength: 0)
-            }
-            Divider()
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { previewExpanded.toggle() }
-            } label: {
-                HStack {
-                    Label(Language.isRTL() ? "معاينة العميل" : "Customer preview", systemImage: "eye")
-                        .font(PPFont.bold(15, relativeTo: .subheadline))
-                    Spacer()
-                    Image(systemName: previewExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(primaryAccent)
-                .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(Text(previewExpanded ? (Language.isRTL() ? "موسعة" : "Expanded") : (Language.isRTL() ? "مطوية" : "Collapsed")))
-            Text(showInAppMarket ? (Language.isRTL() ? "مسودة: الظهور مفعّل" : "Draft: visibility enabled") : (Language.isRTL() ? "مسودة: مخفي" : "Draft: hidden"))
-                .font(PPFont.medium(12, relativeTo: .caption))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-        }
-        .padding(16)
-        .background(cardBackground, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(hairlineColor.opacity(0.45), lineWidth: 0.5))
-    }
-
-    // MARK: - iPad Panoramic Cockpit
-
-    private var padPanoramicCockpit: some View {
-        HStack(alignment: .top, spacing: 20) {
-            // Left Column: Holographic Preview, Photos, Readiness
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    holographicCustomerPreviewCard
-                    visualMediaStudioDeck
-                    marketplaceVisibilityDeck
-                    variantMatrixGatewayCard
-                }
-                .padding(.top, 16)
-                .padding(.bottom, 24)
-            }
-            .frame(width: 380)
-
-            // Right Column: Form Configuration Decks
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    if let err = errorMessage {
-                        errorBanner(err)
-                    }
-
-                    bilingualIdentityDeck
-                    descriptionWorkshopDeck
-                    financialsEconomicsDeck
-                    inventoryWarehouseDeck
-                    speciesTargetDeck
-
-                    Spacer(minLength: 40)
-                }
-                .padding(.top, 16)
-                .padding(.bottom, 24)
-            }
-        }
-        .padding(.horizontal, 24)
-    }
-
-    // MARK: - 1. Live Holographic Customer Storefront Simulator
-
-    private var holographicCustomerPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header Tag
-            HStack {
-                HStack(spacing: 5) {
-                    Image(systemName: "eye.fill")
-                        .font(.system(size: 11, weight: .bold))
-                    Text(Language.isRTL() ? "محاكاة العرض المباشر للعميل في قطر" : "Live Qatar Consumer Preview")
-                        .font(PPFont.bold(11, relativeTo: .caption2))
-                }
-                .foregroundStyle(primaryAccent)
-
-                Spacer()
-
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(quantity > 0 ? Color.green : Color.red)
-                        .frame(width: 6, height: 6)
-                    Text(quantity > 0
-                         ? (Language.isRTL() ? "متوفر بالمخزون" : "In Stock")
-                         : (Language.isRTL() ? "نفذ من المخزون" : "Out of Stock")
-                    )
-                    .font(PPFont.bold(10.5, relativeTo: .caption2))
-                    .foregroundStyle(quantity > 0 ? Color.green : Color.red)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background((quantity > 0 ? Color.green : Color.red).opacity(0.12), in: Capsule())
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-
-            // Media Hero Showcase
-            ZStack(alignment: .topTrailing) {
-                if let primaryUrlStr = cloudImageURLs.first, let url = URL(string: primaryUrlStr) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().scaledToFill()
-                        default:
-                            placeholderHeroCover
-                        }
-                    }
-                    .frame(height: 168)
-                    .clipped()
-                } else if let primaryLocal = localImages.first {
-                    Image(uiImage: primaryLocal).resizable().scaledToFill().frame(height: 168).clipped()
-                } else {
-                    placeholderHeroCover
-                }
-
-                // Discount Ribbon
-                if hasOffer && calculatedDiscountPercentage.isFinite && calculatedDiscountPercentage > 0 && calculatedDiscountPercentage <= 100 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10, weight: .black))
-                        Text("-\(Int(calculatedDiscountPercentage))%")
-                            .font(PPFont.bold(11, relativeTo: .caption2))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(primaryBrandPink, in: Capsule())
-                    .shadow(color: primaryBrandPink.opacity(0.4), radius: 4, y: 2)
-                    .padding(10)
-                }
-
-                // Total Images Pill
-                let totalPhotos = cloudImageURLs.count + localImages.count
-                if totalPhotos > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 9))
-                        Text("\(totalPhotos)")
-                            .font(PPFont.bold(10, relativeTo: .caption2))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.65), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(10)
-                }
-            }
-            .frame(height: 168)
-
-            // Details Deck
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        // Category & Species Pill
-                        HStack(spacing: 5) {
-                            Text(accessKindType.localizedTitle)
-                                .font(PPFont.bold(10.5, relativeTo: .caption2))
-                                .foregroundStyle(primaryAccent)
-
-                            Text("•")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Color(UIColor.tertiaryLabel))
-
-                            Text("\(selectedSpeciesEmoji) \(selectedSpeciesLocalizedName)")
-                                .font(PPFont.medium(10.5, relativeTo: .caption2))
-                                .foregroundStyle(Color(UIColor.secondaryLabel))
-                        }
-
-                        // Product Title
-                        Text(nameAr.isEmpty ? (Language.isRTL() ? "اسم المنتج التجاري..." : "Product Commercial Title...") : nameAr)
-                            .font(PPFont.bold(15, relativeTo: .headline))
-                            .foregroundStyle(Color(UIColor.label))
-                            .lineLimit(2)
-
-                        if !nameEn.isEmpty {
-                            Text(nameEn)
-                                .font(PPFont.regular(12, relativeTo: .caption))
-                                .foregroundStyle(Color(UIColor.secondaryLabel))
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer()
-
-                    // Pricing Column
-                    VStack(alignment: .trailing, spacing: 1) {
-                        if hasOffer && computedFinalPrice < (PPMarketNumericInput.parse(priceString) ?? 0) {
-                            Text("\(priceString) QAR")
-                                .font(PPFont.regular(11, relativeTo: .caption2))
-                                .foregroundStyle(Color(UIColor.tertiaryLabel))
-                                .strikethrough()
-
-                            Text(String(format: "%.2f", computedFinalPrice))
-                                .font(PPFont.bold(18, relativeTo: .title3))
-                                .foregroundStyle(primaryBrandPink)
-
-                            Text(Language.get("QAR", alter: "ر.ق QAR"))
-                                .font(PPFont.bold(10, relativeTo: .caption2))
-                                .foregroundStyle(primaryBrandPink)
-                        } else {
-                            Text(priceString.isEmpty ? "0" : priceString)
-                                .font(PPFont.bold(18, relativeTo: .title3))
-                                .foregroundStyle(Color(UIColor.label))
-
-                            Text(Language.get("QAR", alter: "ر.ق QAR"))
-                                .font(PPFont.bold(10, relativeTo: .caption2))
-                                .foregroundStyle(primaryAccent)
-                        }
-                    }
-                }
-            }
-            .padding(14)
-            .background(surfaceBackground)
-        }
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [primaryAccent.opacity(0.35), hairlineColor],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
-                )
-        )
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.06), radius: 14, y: 4)
-    }
-
-    private var placeholderHeroCover: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    primaryAccent.opacity(0.12),
-                    primaryBrandPink.opacity(0.08)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(spacing: 8) {
-                Image(systemName: accessKindType.symbol)
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(primaryAccent.opacity(0.7))
-                Text(Language.isRTL() ? "انقر أدناه لإضافة صور للمنتج" : "Tap below to add product imagery")
-                    .font(PPFont.medium(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-            }
-        }
-        .frame(height: 168)
-    }
-
-    // MARK: - 2. Multi-Angle Visual Media Studio (5 photos)
-
-    private var visualMediaStudioDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                sectionHeader(
-                    title: Language.isRTL() ? "معرض صور المنتج (٥ صور كحد أقصى)" : "Product Visual Media Studio",
-                    subtitle: Language.isRTL() ? "الصورة الأولى هي الغلاف الرئيسي في بطاقة العرض" : "First image acts as primary storefront cover",
-                    symbol: "photo.stack.fill"
-                )
-
-                Spacer()
-
-                // Progress Badge
-                let total = cloudImageURLs.count + localImages.count
-                HStack(spacing: 4) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 11))
-                    Text("\(total)/5")
-                        .font(PPFont.bold(11, relativeTo: .caption2))
-                }
-                .foregroundStyle(primaryBrandPink)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(primaryBrandPink.opacity(0.10), in: Capsule())
-            }
-
-            if cloudImageURLs.isEmpty && localImages.isEmpty {
-                Button {
-                    showPhotoPicker = true
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 25, weight: .medium))
-                            .foregroundStyle(primaryAccent)
-                            .frame(width: 58, height: 58)
-                            .background(primaryAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Language.isRTL() ? "أضف غلاف المنتج" : "Add a product cover")
-                                .font(PPFont.bold(17, relativeTo: .headline))
-                                .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                            Text(Language.isRTL() ? "اختر حتى ٥ صور" : "Choose up to five photos")
-                                .font(PPFont.regular(13, relativeTo: .footnote))
-                                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.forward").font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(primaryAccent)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 17))
-                }
-                .buttonStyle(.plain)
-            } else {
-            // Photos Filmstrip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    // 1. Add Image Slot Button
-                    if (cloudImageURLs.count + localImages.count) < 5 {
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            showPhotoPicker = true
-                        }) {
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    Circle()
-                                        .fill(primaryBrandPink.opacity(0.12))
-                                        .frame(width: 38, height: 38)
-                                    Image(systemName: "camera.badge.ellipsis")
-                                        .font(.system(size: 17, weight: .bold))
-                                        .foregroundStyle(primaryBrandPink)
-                                }
-
-                                Text(Language.isRTL() ? "إضافة صورة" : "Add Image")
-                                    .font(PPFont.bold(11, relativeTo: .caption2))
-                                    .foregroundStyle(primaryBrandPink)
-                            }
-                            .frame(width: 112, height: 100)
-                            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(primaryBrandPink.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                            )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-
-                    // 2. Local Images
-                    ForEach(Array(localImages.enumerated()), id: \.offset) { index, image in
-                        photoThumbnailCard(
-                            image: image,
-                            isPrimary: (index == 0 && cloudImageURLs.isEmpty),
-                            onDelete: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
-                                    if localImages.indices.contains(index) { localImages.remove(at: index) }
-                                }
-                            }
-                        )
-                    }
-
-                    // 3. Existing Cloud URLs
-                    ForEach(Array(cloudImageURLs.enumerated()), id: \.offset) { index, urlString in
-                        cloudPhotoThumbnailCard(
-                            urlString: urlString,
-                            isPrimary: (index == 0),
-                            onDelete: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
-                                    if cloudImageURLs.indices.contains(index) { cloudImageURLs.remove(at: index) }
-                                }
-                            }
-                        )
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    private func photoThumbnailCard(image: UIImage, isPrimary: Bool, onDelete: @escaping () -> Void) -> some View {
-        ZStack(alignment: .topTrailing) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 96, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            if isPrimary {
-                Text(Language.isRTL() ? "غلاف" : "Cover")
-                    .font(PPFont.bold(9, relativeTo: .caption2))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(primaryBrandPink, in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(6)
-            }
-
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                onDelete()
-            }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.white, Color.black.opacity(0.65))
-            }
-            .padding(4)
-        }
-        .frame(width: 96, height: 104)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isPrimary ? primaryBrandPink : hairlineColor, lineWidth: isPrimary ? 2 : 0.75)
-        )
-    }
-
-    private func cloudPhotoThumbnailCard(urlString: String, isPrimary: Bool, onDelete: @escaping () -> Void) -> some View {
-        ZStack(alignment: .topTrailing) {
-            if let url = URL(string: urlString) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFill()
-                    default:
-                        Color.gray.opacity(0.2)
-                    }
-                }
-                .frame(width: 96, height: 104)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-
-            if isPrimary {
-                Text(Language.isRTL() ? "غلاف" : "Cover")
-                    .font(PPFont.bold(9, relativeTo: .caption2))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(primaryBrandPink, in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(6)
-            }
-
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                onDelete()
-            }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.white, Color.black.opacity(0.65))
-            }
-            .padding(4)
-        }
-        .frame(width: 96, height: 104)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isPrimary ? primaryBrandPink : hairlineColor, lineWidth: isPrimary ? 2 : 0.75)
-        )
-    }
-
-    // MARK: - 3. Bilingual Brand Identity Deck
-
-    private var bilingualIdentityDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "الأسماء والهوية التجارية للمنتج" : "Bilingual Product Identity",
-                subtitle: Language.isRTL() ? "الاسم التجاري المعتمد لبطاقة العرض بالسوق" : "Official bilingual names for the marketplace catalog",
-                symbol: "tag.fill"
-            )
-
-            // Arabic Name (Required)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "الاسم باللغة العربية" : "Arabic Product Name")
-                        .font(PPFont.bold(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text("*")
-                        .font(PPFont.bold(13))
-                        .foregroundStyle(primaryBrandPink)
-                    Spacer()
-                    Text("🇶🇦")
-                        .font(.system(size: 14))
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "pencil.line")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(primaryAccent)
-                        .frame(width: 24)
-
-                    TextField(
-                        Language.isRTL() ? "مثال: طوق جلدي فاخر للكلاب مع مقود" : "e.g. Luxury Leather Dog Collar",
-                        text: $nameAr
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundStyle(Color(UIColor.label))
-
-                    if !nameAr.isEmpty {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Color.green)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 52)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(nameAr.isEmpty ? hairlineColor : primaryAccent.opacity(0.4), lineWidth: 0.75))
-            }
-
-            conditionSelectionDeck
-
-            // English Name (Optional)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "الاسم باللغة الإنجليزية (اختياري)" : "English Product Name (Optional)")
-                        .font(PPFont.bold(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.label))
-                    Spacer()
-                    Text("🇬🇧")
-                        .font(.system(size: 14))
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "character.cursor.ibeam")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(primaryAccent)
-                        .frame(width: 24)
-
-                    TextField(
-                        "e.g. Premium Leather Dog Collar & Leash",
-                        text: $nameEn
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundStyle(Color(UIColor.label))
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 52)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    private var conditionSelectionDeck: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(Language.get("Condition", alter: "الحالة"))
-                .font(PPFont.bold(12.5, relativeTo: .caption))
-                .foregroundStyle(Color(UIColor.label))
-
-            HStack(spacing: 9) {
-                conditionChoice(isNew: true)
-                conditionChoice(isNew: false)
-            }
-
-            Text(Language.get("MarketItemConditionHint", alter: "اختر جديد أو مستعمل؛ حالة المنتج مستقلة عن كمية المخزون."))
-                .font(PPFont.medium(11, relativeTo: .caption))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func conditionChoice(isNew: Bool) -> some View {
-        let isSelected = isNewCondition == isNew
-        let title = Language.get(isNew ? "New" : "Used", alter: isNew ? "جديد" : "مستعمل")
-
-        return Button {
-            guard isNewCondition != isNew else { return }
-            UISelectionFeedbackGenerator().selectionChanged()
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                isNewCondition = isNew
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16, weight: .semibold))
-                Text(title)
-                    .font(PPFont.bold(13, relativeTo: .subheadline))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? primaryAccent : Color(uiColor: .ppTextPrimary))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .background(
-                isSelected ? primaryAccent.opacity(colorScheme == .dark ? 0.20 : 0.10) : Color(UIColor.secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(isSelected ? primaryAccent : hairlineColor, lineWidth: isSelected ? 1.2 : 0.75)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("marketProductStudio.condition.\(isNew ? "new" : "used")")
-        .accessibilityLabel(Text(title))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    // MARK: - 4. Description Workshop Deck
-
-    private var descriptionWorkshopDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "الوصف ومواصفات المنتج" : "Product Narrative & Specifications",
-                subtitle: Language.isRTL() ? "اشرح المنتج، الاستخدام، المقاسات، وأي تفاصيل مهمة للعميل" : "Detail dimensions, usage directions, materials, and highlights",
-                symbol: "doc.text.fill"
-            )
-
-            // Language Selector Pill
-            HStack(spacing: 8) {
-                Button(action: {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    activeDescLangIsArabic = true
-                }) {
-                    HStack(spacing: 4) {
-                        Text("🇶🇦")
-                        Text(Language.isRTL() ? "العربية" : "Arabic")
-                            .font(PPFont.bold(12, relativeTo: .caption))
-                    }
-                    .foregroundStyle(activeDescLangIsArabic ? primaryBrandPink : Color(UIColor.secondaryLabel))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 34)
-                    .background(
-                        activeDescLangIsArabic ? primaryBrandPink.opacity(0.12) : Color(UIColor.secondarySystemGroupedBackground),
-                        in: Capsule()
-                    )
-                    .overlay(Capsule().strokeBorder(activeDescLangIsArabic ? primaryBrandPink : hairlineColor, lineWidth: 0.75))
-                }
-
-                Button(action: {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    activeDescLangIsArabic = false
-                }) {
-                    HStack(spacing: 4) {
-                        Text("🇬🇧")
-                        Text(Language.isRTL() ? "الإنجليزية" : "English")
-                            .font(PPFont.bold(12, relativeTo: .caption))
-                    }
-                    .foregroundStyle(!activeDescLangIsArabic ? primaryBrandPink : Color(UIColor.secondaryLabel))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 34)
-                    .background(
-                        !activeDescLangIsArabic ? primaryBrandPink.opacity(0.12) : Color(UIColor.secondarySystemGroupedBackground),
-                        in: Capsule()
-                    )
-                    .overlay(Capsule().strokeBorder(!activeDescLangIsArabic ? primaryBrandPink : hairlineColor, lineWidth: 0.75))
-                }
-            }
-
-            // Quick Insertion Snippet Chips
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    quickPromptChip(
-                        title: Language.isRTL() ? "+ طريقة الاستخدام 📋" : "+ Usage Instructions 📋",
-                        snippet: activeDescLangIsArabic ? "\n• طريقة الاستخدام: " : "\n• How to use: "
-                    )
-                    quickPromptChip(
-                        title: Language.isRTL() ? "+ المميزات الرئيسية ✨" : "+ Key Highlights ✨",
-                        snippet: activeDescLangIsArabic ? "\n• المميزات الرئيسية: " : "\n• Key Highlights: "
-                    )
-                    quickPromptChip(
-                        title: Language.isRTL() ? "+ المكونات والمواد 🔬" : "+ Materials & Ingredients 🔬",
-                        snippet: activeDescLangIsArabic ? "\n• المكونات والمواد: " : "\n• Materials & Ingredients: "
-                    )
-                    quickPromptChip(
-                        title: Language.isRTL() ? "+ المقاسات والأبعاد 📏" : "+ Dimensions & Sizes 📏",
-                        snippet: activeDescLangIsArabic ? "\n• المقاسات والأبعاد: " : "\n• Dimensions & Sizes: "
-                    )
-                    quickPromptChip(
-                        title: Language.isRTL() ? "+ التخزين والصلاحية ❄️" : "+ Storage & Care ❄️",
-                        snippet: activeDescLangIsArabic ? "\n• إرشادات الحفظ والتخزين: " : "\n• Storage instructions: "
-                    )
-                }
-            }
-
-            // Text Editor
-            ZStack(alignment: .topLeading) {
-                let currentText = activeDescLangIsArabic ? descAr : descEn
-                if currentText.isEmpty {
-                    Text(activeDescLangIsArabic
-                         ? "اكتب تفاصيل المنتج، مميزاته، الفئات المناسبة له، وكيفية الاستخدام..."
-                         : "Enter product specifications, suitability, and benefits..."
-                    )
-                    .font(PPFont.regular(13.5, relativeTo: .body))
-                    .foregroundStyle(Color(UIColor.tertiaryLabel))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-
-                if activeDescLangIsArabic {
-                    TextEditor(text: $descAr)
-                        .font(PPFont.medium(14, relativeTo: .body))
-                        .foregroundStyle(Color(UIColor.label))
-                        .frame(minHeight: 110)
-                        .padding(8)
-                        .scrollContentBackground(.hidden)
-                } else {
-                    TextEditor(text: $descEn)
-                        .font(PPFont.medium(14, relativeTo: .body))
-                        .foregroundStyle(Color(UIColor.label))
-                        .frame(minHeight: 110)
-                        .padding(8)
-                        .scrollContentBackground(.hidden)
-                        .environment(\.layoutDirection, .leftToRight)
-                }
-            }
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-
-            // Character Counter
-            HStack {
-                Spacer()
-                let count = (activeDescLangIsArabic ? descAr : descEn).count
-                Text("\(count) / 1000")
-                    .font(PPFont.medium(11, relativeTo: .caption2))
-                    .foregroundStyle(count > 1000 ? Color.red : Color(UIColor.secondaryLabel))
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    private func quickPromptChip(title: String, snippet: String) -> some View {
-        Button(action: {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            if activeDescLangIsArabic {
-                descAr = descAr.trimmingCharacters(in: .whitespaces) + snippet
-            } else {
-                descEn = descEn.trimmingCharacters(in: .whitespaces) + snippet
-            }
-        }) {
-            Text(title)
-                .font(PPFont.bold(11, relativeTo: .caption2))
-                .foregroundStyle(primaryAccent)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11))
-        }
-    }
-
-    // MARK: - 5. Commercial Pricing & Economics Studio
-
-    private var financialsEconomicsDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "التسعير والعروض الترويجية" : "Pricing & Promotional Economics",
-                subtitle: Language.isRTL() ? "تحديد سعر البيع بالريال القطري والخصومات المتاحة" : "Set QAR consumer pricing and active promotional discounts",
-                symbol: "dollarsign.circle.fill"
-            )
-
-            // Direct Selling Price
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "سعر البيع النهائي للعميل" : "Consumer Selling Price")
-                        .font(PPFont.bold(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text("*")
-                        .font(PPFont.bold(13))
-                        .foregroundStyle(primaryBrandPink)
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "banknote.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(primaryAccent)
-                        .frame(width: 24)
-
-                    PPMarketNumericField(placeholder: "150", text: $priceString, accessibilityName: Language.isRTL() ? "سعر البيع" : "Selling price")
-
-                    Text(Language.get("QAR", alter: "ر.ق QAR"))
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(primaryAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(primaryAccent.opacity(0.12), in: Capsule())
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 52)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(priceString.isEmpty ? hairlineColor : primaryAccent.opacity(0.4), lineWidth: 0.75))
-            }
-
-            // Quick Pricing Stepper Chips
-            HStack(spacing: 8) {
-                pricingAddChip(label: "+10", delta: 10)
-                pricingAddChip(label: "+25", delta: 25)
-                pricingAddChip(label: "+50", delta: 50)
-                pricingAddChip(label: "+100", delta: 100)
-            }
-
-            // Wholesale Price (Optional)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.isRTL() ? "سعر الجملة / التكلفة الداخلية (اختياري)" : "Wholesale / Cost Price (Optional)")
-                    .font(PPFont.bold(12.5, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.label))
-
-                HStack(spacing: 10) {
-                    Image(systemName: "tag.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                        .frame(width: 24)
-
-                    PPMarketNumericField(placeholder: "95", text: $wholesalePriceString, accessibilityName: Language.isRTL() ? "سعر الجملة" : "Wholesale price", fontSize: 15, bold: false)
-
-                    Text("QAR")
-                        .font(PPFont.medium(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 50)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-            }
-
-            // Promotional Offer Toggle
-            Toggle(isOn: $hasOffer) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(primaryBrandPink)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.isRTL() ? "تفعيل عرض خاص وتخفيض فوري" : "Activate Special Promotional Discount")
-                            .font(PPFont.bold(13, relativeTo: .subheadline))
-                            .foregroundStyle(Color(UIColor.label))
-                        Text(Language.isRTL() ? "يظهر شريط الخصم المباشر للعملاء في التطبيق" : "Displays an active promotional ribbon to shoppers")
-                            .font(PPFont.regular(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                    }
-                }
-            }
-            .toggleStyle(SwitchToggleStyle(tint: primaryBrandPink))
-            .padding(.top, 4)
-
-            // Discount Settings (When Active)
-            if hasOffer {
-                VStack(spacing: 10) {
-                    Picker("", selection: $discountType) {
-                        ForEach(PPDiscountType.allCases) { type in
-                            Text(type.localizedTitle).tag(type)
-                        }
-                    }
-                    .pickerStyle(SegmentedPickerStyle())
-
-                    if discountType == .percent {
-                        HStack(spacing: 10) {
-                            Text(Language.isRTL() ? "نسبة الخصم:" : "Discount %:")
-                                .font(PPFont.bold(12.5, relativeTo: .caption))
-                            PPMarketNumericField(placeholder: "20", text: $discountPercentString, accessibilityName: Language.isRTL() ? "نسبة الخصم" : "Discount percentage", fontSize: 16)
-                            Text("%")
-                                .font(PPFont.bold(14))
-                                .foregroundStyle(primaryBrandPink)
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 48)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    } else {
-                        HStack(spacing: 10) {
-                            Text(Language.isRTL() ? "قيمة الخصم:" : "Discount Amount:")
-                                .font(PPFont.bold(12.5, relativeTo: .caption))
-                            PPMarketNumericField(placeholder: "30", text: $discountAmountString, accessibilityName: Language.isRTL() ? "قيمة الخصم" : "Discount amount", fontSize: 16)
-                            Text("QAR")
-                                .font(PPFont.bold(12))
-                                .foregroundStyle(primaryBrandPink)
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 48)
-                        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    // Calculated Final Price Info Box
-                    HStack {
-                        Text(Language.isRTL() ? "السعر بعد الخصم:" : "Final Discounted Price:")
-                            .font(PPFont.medium(12, relativeTo: .caption))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                        Spacer()
-                        Text("\(String(format: "%.2f", computedFinalPrice)) QAR")
-                            .font(PPFont.bold(15, relativeTo: .subheadline))
-                            .foregroundStyle(primaryBrandPink)
-                    }
-                    .padding(.horizontal, 8)
-                }
-                .padding(12)
-                .background(primaryBrandPink.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(primaryBrandPink.opacity(0.2), lineWidth: 0.75))
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    private func pricingAddChip(label: String, delta: Double) -> some View {
-        Button(action: {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            let current = PPMarketNumericInput.parse(priceString) ?? 0
-            priceString = String(format: "%.2f", current + delta)
-        }) {
-            Text(label)
-                .font(PPFont.bold(12, relativeTo: .caption))
-                .foregroundStyle(primaryAccent)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-    }
-
-    // MARK: - 6. Inventory & Warehouse Tracking
-
-    private var inventoryWarehouseDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "المخزون والرموز اللوجستية" : "Inventory & Warehouse Tracking",
-                subtitle: Language.isRTL() ? "تحديد كمية المخزون المتاحة والباركود لسهولة الجرد" : "Manage stock levels, warehouse SKU, and scanner barcodes",
-                symbol: "shippingbox.fill"
-            )
-
-            // Stock Stepper Row
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "الكمية المتاحة في المخزن" : "Available Stock Quantity")
-                        .font(PPFont.bold(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text("*")
-                        .font(PPFont.bold(13))
-                        .foregroundStyle(primaryBrandPink)
-                }
-
-                HStack(spacing: 12) {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        if quantity > 0 { quantity -= 1 }
-                    }) {
-                        Image(systemName: "minus")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(Color(UIColor.label))
-                            .frame(width: 44, height: 44)
-                            .background(surfaceBackground, in: Circle())
-                            .overlay(Circle().strokeBorder(hairlineColor, lineWidth: 0.75))
-                    }
-
-                    Text("\(quantity)")
-                        .font(PPFont.bold(20, relativeTo: .title3))
-                        .foregroundStyle(quantity == 0 ? Color.red : Color(UIColor.label))
-                        .frame(maxWidth: .infinity)
-
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        quantity += 1
-                    }) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(Color(UIColor.label))
-                            .frame(width: 44, height: 44)
-                            .background(surfaceBackground, in: Circle())
-                            .overlay(Circle().strokeBorder(hairlineColor, lineWidth: 0.75))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 54)
-                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-            }
-
-            // Quick Stock Chips
-            HStack(spacing: 8) {
-                stockChip(label: "+5", delta: 5)
-                stockChip(label: "+10", delta: 10)
-                stockChip(label: "+25", delta: 25)
-                stockChip(label: "+50", delta: 50)
-                stockChip(label: "+100", delta: 100)
-            }
-
-            // SKU & Barcode Inputs
-            HStack(spacing: 10) {
-                // SKU
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Language.isRTL() ? "رمز التخزين SKU" : "Warehouse SKU")
-                        .font(PPFont.bold(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "barcode")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                        TextField("SKU-1024", text: $sku)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                            .foregroundStyle(Color(UIColor.label))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 44)
-                    .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-                }
-
-                // Barcode
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Language.isRTL() ? "الباركود الدولي" : "Barcode")
-                        .font(PPFont.bold(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "barcode.viewfinder")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                        TextField("62910...", text: $barcode)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                            .foregroundStyle(Color(UIColor.label))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 44)
-                    .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.75))
-                }
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    private func stockChip(label: String, delta: Int) -> some View {
-        Button(action: {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            quantity += delta
-        }) {
-            Text(label)
-                .font(PPFont.bold(11.5, relativeTo: .caption2))
-                .foregroundStyle(primaryAccent)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-    }
-
-    // Firestore's KindIconName values are sometimes semantic asset keys
-    // (for example "cat_icon"), not SF Symbols or literal emoji. Resolve them
-    // into native symbols so raw database keys never leak into the interface.
-    @ViewBuilder
-    private func speciesArtwork(for rawValue: String) -> some View {
-        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.isEmpty && value.rangeOfCharacter(from: .letters) == nil {
-            // The fallback catalog can provide literal emoji artwork.
-            Text(value)
-                .font(.system(size: 22))
-        } else {
-            Image(systemName: speciesSymbol(for: value))
-                .font(.system(size: 19, weight: .semibold))
-        }
-    }
-
-    private func speciesSymbol(for rawValue: String) -> String {
-        let key = rawValue.lowercased()
-        if key.contains("cat") { return "cat.fill" }
-        if key.contains("dog") || key.contains("puppy") { return "dog.fill" }
-        if key.contains("falcon") || key.contains("bird") || key.contains("parrot") { return "bird.fill" }
-        if key.contains("fish") || key.contains("aquatic") { return "fish.fill" }
-        if key.contains("horse") || key.contains("equine") { return "figure.equestrian.sports" }
-        if key.contains("rabbit") || key.contains("hare") { return "hare.fill" }
-        if key.contains("turtle") || key.contains("reptile") { return "tortoise.fill" }
-        return "pawprint.fill"
-    }
-
-    // MARK: - 7. Animal Species & Category Horizon
-
-    private var speciesTargetDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "تصنيف المنتج ونوع الحيوان" : "Species Targeting & Product Category",
-                subtitle: Language.isRTL() ? "حدد نوع المنتج وفصيلة الحيوان المستهدفة" : "Target pet species and product classification",
-                symbol: "pawprint.fill"
-            )
-
-            // Product Access Kind Picker (Accessories vs Food)
-            Picker("", selection: $accessKindType) {
-                ForEach(PPProductAccessKind.allCases) { kind in
-                    Text(kind.localizedTitle).tag(kind)
-                }
-            }
-            .pickerStyle(SegmentedPickerStyle())
-
-            // Target Animal Species Grid
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(Language.isRTL() ? "فصيلة الحيوان المستهدفة" : "Target Pet Species")
-                    if isLoadingSpeciesCatalog {
-                        ProgressView().controlSize(.small)
-                    }
-                    Spacer()
-                    Text(Language.isRTL() ? "من الكتالوج الرئيسي" : "Live catalog")
-                        .font(PPFont.medium(10, relativeTo: .caption2))
-                        .foregroundStyle(primaryAccent)
-                }
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
-                    ForEach(speciesItems) { item in
-                        let isSelected = (selectedSpeciesID == item.id)
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
-                                selectedSpeciesID = item.id
-                                selectedSpeciesName = item.titleAr
-                                selectedSubCategoryID = 0
-                            }
-                        }) {
-                            VStack(spacing: 8) {
-                                speciesArtwork(for: item.emoji)
-                                    .foregroundStyle(isSelected ? primaryAccent : Color(uiColor: .ppTextSecondary))
-                                    .frame(width: 38, height: 38)
-                                    .background(
-                                        isSelected
-                                            ? primaryAccent.opacity(0.12)
-                                            : surfaceBackground,
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    )
-                                    .accessibilityHidden(true)
-
-                                Text(item.localizedTitle)
-                                    .font(PPFont.bold(12.5, relativeTo: .caption))
-                                    .multilineTextAlignment(.center)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .foregroundStyle(isSelected ? primaryAccent : Color(UIColor.label))
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 86)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                    .fill(isSelected ? primaryAccent.opacity(0.075) : cardBackground)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected ? primaryAccent.opacity(0.72) : hairlineColor.opacity(0.48),
-                                        lineWidth: isSelected ? 1.2 : 0.65
-                                    )
-                            )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
-            }
-            if let speciesCatalogError {
-                Text(Language.isRTL() ? "تعذر تحميل فئات الحيوانات من الكتالوج. يتم عرض آخر خيارات متاحة." : "The live species catalog could not be loaded. Showing the last available options.")
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                    .accessibilityHint(Text(speciesCatalogError))
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    // MARK: - 8. Variant Matrix Studio Gateway
-
-    private var variantMatrixGatewayCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(primaryAccent.opacity(0.12))
-                    Image(systemName: "slider.horizontal.2.square.on.square")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(primaryAccent)
-                }
-                .frame(width: 32, height: 32)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(Language.isRTL() ? "خيارات الصنف والمصفوفة" : "Product Options & Matrix Studio")
-                        .font(PPFont.bold(14, relativeTo: .headline))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text(Language.isRTL() ? "ألوان ومقاسات وأوزان الصنف مع باركود مستقل" : "Manage multi-axis colors, sizes, and variant pricing")
-                        .font(PPFont.regular(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-                Spacer()
-            }
-
-            if belongsToVariantFamily {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.green)
-                    Text(Language.isRTL() ? "ينتمي هذا المنتج إلى مصفوفة خيارات معتمدة" : "This product belongs to an active option matrix")
-                        .font(PPFont.medium(12, relativeTo: .caption))
-                        .foregroundStyle(Color.green)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else {
-                Text(Language.isRTL()
-                     ? "يمكنك توليد مقاسات وألوان وأوزان متعددة لهذا المنتج وتحديد سعر ومخزون خاص لكل تركيبة."
-                     : "You can generate multiple sizes, colors, and weights with custom price and stock per combination.")
-                    .font(PPFont.regular(12, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-            }
-
-            Button(action: openVariantStudio) {
-                HStack(spacing: 6) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13, weight: .bold))
-                    Text(belongsToVariantFamily
-                         ? (Language.isRTL() ? "فتح استوديو الخيارات والمصفوفة" : "Open Options & Matrix Studio")
-                         : (Language.isRTL() ? "تفعيل الخيارات وتجهيز الاستوديو" : "Enable Options & Open Studio")
-                    )
-                    .font(PPFont.bold(13, relativeTo: .subheadline))
-                    Spacer()
-                    Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                }
-                .foregroundStyle(primaryAccent)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 48)
-                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    // MARK: - 9. Marketplace Catalog Visibility & Status
-
-    private var marketplaceVisibilityDeck: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader(
-                title: Language.isRTL() ? "حالة النشر والظهور في متجر بيور بيتس" : "Catalog Visibility & Storefront Radar",
-                subtitle: Language.isRTL() ? "التحكم في ظهور المنتج وتوفر الطلب الفوري" : "Control live consumer visibility and instant ordering",
-                symbol: "antenna.radiowaves.left.and.right"
-            )
-
-            // Market Publication Toggle
-            Toggle(isOn: $showInAppMarket) {
-                HStack(spacing: 10) {
-                    Image(systemName: "globe.badge.chevron.backward")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(primaryAccent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.isRTL() ? "معروض في متجر بيور بيتس" : "Live in Pure Pets Consumer App")
-                            .font(PPFont.bold(13, relativeTo: .subheadline))
-                            .foregroundStyle(Color(UIColor.label))
-                        Text(Language.isRTL() ? "يظهر لجميع العملاء في السوق الرقمي" : "Visible across consumer discovery feeds")
-                            .font(PPFont.regular(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                    }
-                }
-            }
-            .toggleStyle(SwitchToggleStyle(tint: primaryAccent))
-            .disabled(isEditing)
-            if isEditing {
-                Text(Language.isRTL() ? "لتغيير حالة النشر، استخدم إجراءات النشر والأرشفة في قائمة المنتجات." : "To change publication status, use the publish and archive actions in your product list.")
-                    .font(PPFont.regular(13, relativeTo: .footnote))
-                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
-            }
-
-            // Stock availability is derived by the server from quantity.
-            Toggle(isOn: .constant(quantity > 0)) {
-                HStack(spacing: 10) {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.isRTL() ? "متوفر بالمخزون" : "Stock availability")
-                            .font(PPFont.bold(13, relativeTo: .subheadline))
-                            .foregroundStyle(Color(UIColor.label))
-                        Text(Language.isRTL() ? "يتم احتساب التوفر من الكمية" : "Derived from recorded quantity")
-                            .font(PPFont.regular(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                    }
-                }
-            }
-            .toggleStyle(SwitchToggleStyle(tint: Color.green))
-            .disabled(true)
-            Text(Language.isRTL() ? "يتحدد توفر المخزون حسب الكمية المسجلة." : "Stock availability is determined by the recorded quantity.")
-                .font(PPFont.regular(13, relativeTo: .footnote))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-        }
-        .padding(16)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(hairlineColor.opacity(0.40), lineWidth: 0.5))
-    }
-
-    // MARK: - Catalyst Action Dock
-
-    private var catalystActionDock: some View {
-        VStack(spacing: 0) {
-            Divider().overlay(hairlineColor)
-            if let err = errorMessage {
-                errorBanner(err)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-            }
-            Button(action: saveMarketProduct) {
-                HStack(spacing: 8) {
-                    if isSaving {
-                        ProgressView().tint(.white)
-                        Text(savingStatusMessage)
-                            .font(PPFont.bold(15, relativeTo: .headline))
-                    } else {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 16, weight: .bold))
-                        Text(isEditing
-                             ? (Language.isRTL() ? "حفظ وتحديث بيانات المنتج" : "Save Product Updates")
-                             : (Language.isRTL() ? "نشر وتثبيت المنتج في السوق" : "Publish Product to Market")
-                        )
-                        .font(PPFont.bold(16, relativeTo: .headline))
-                        Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 12, weight: .black))
-                    }
-                }
-                .foregroundStyle(isFormValid ? Color.white : Color(uiColor: .ppTextSecondary))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .frame(minHeight: 52)
-                .background(isFormValid ? primaryBrandPink : surfaceBackground, in: RoundedRectangle(cornerRadius: 15))
-            }
-            .disabled(!isFormValid || isSaving)
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
-        }
-        .background(cardBackground)
-    }
-
-    // MARK: - Saving HUD Overlay
-
-    private var savingHUDOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.32).ignoresSafeArea()
-            HStack(spacing: 14) {
-                ProgressView()
-                    .tint(primaryAccent)
-                    .frame(width: 46, height: 46)
-                    .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 15))
-                    .accessibilityHidden(true)
-                Text(savingStatusMessage.isEmpty
-                     ? (Language.isRTL() ? "جارٍ نشر المنتج في السوق..." : "Publishing to catalog...")
-                     : savingStatusMessage)
-                    .font(PPFont.bold(17, relativeTo: .headline))
-                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(18)
-            .frame(maxWidth: 360)
-            .background(cardBackground, in: RoundedRectangle(cornerRadius: 22))
-            .padding(24)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.updatesFrequently)
-        }
-        .transition(.opacity)
-    }
-
-    // MARK: - Error Banner
-
-    private func errorBanner(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color.red)
-            Text(text)
-                .font(PPFont.medium(12.5, relativeTo: .caption))
-                .foregroundStyle(Color.red)
-            Spacer()
-            Button(action: { errorMessage = nil }) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.red)
-            }
-        }
-        .padding(12)
-        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.red.opacity(0.25), lineWidth: 0.75))
-    }
-
-    // MARK: - Section Header Reusable Primitive
-
-    private func sectionHeader(title: String, subtitle: String, symbol: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(primaryAccent)
-                .frame(width: 36, height: 36)
-                .background(surfaceBackground, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(PPFont.bold(17, relativeTo: .headline))
-                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(PPFont.regular(13, relativeTo: .footnote))
-                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    // MARK: - Computed State Helpers
-
-    private var conditionDisplayTitle: String {
-        guard let isNewCondition else {
-            return Language.get("MarketItemConditionChoose", alter: "اختر الحالة")
-        }
-        return Language.get(isNewCondition ? "New" : "Used", alter: isNewCondition ? "جديد" : "مستعمل")
-    }
-
-    private var isFormValid: Bool {
-        let trimmedName = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
-        let price = PPMarketNumericInput.parse(priceString) ?? 0
-        return !trimmedName.isEmpty && price.isFinite && price > 0 && isNewCondition != nil
-    }
-
-    private var draftFingerprint: [String] {
-        [nameAr, nameEn, descAr, descEn, priceString, wholesalePriceString,
-         String(quantity), sku, barcode, isNewCondition.map { $0 ? "new" : "used" } ?? "unset", String(hasOffer), discountType.rawValue,
-         discountPercentString, discountAmountString, String(accessKindType.rawValue),
-         String(selectedSpeciesID), selectedSpeciesName, String(selectedSubCategoryID),
-         String(showInAppMarket), String(belongsToVariantFamily),
-         variantFamilyID, variantCombinationLabel] + cloudImageURLs
-    }
-
-    private var hasUnsavedEdits: Bool {
-        guard let initialDraft else { return false }
-        return draftFingerprint != initialDraft || !localImages.isEmpty
-    }
-
-    private var completionProgress: Double {
-        var score: Double = 0.1
-        if !nameAr.trimmingCharacters(in: .whitespaces).isEmpty { score += 0.25 }
-        if (PPMarketNumericInput.parse(priceString) ?? 0) > 0 { score += 0.25 }
-        if !descAr.trimmingCharacters(in: .whitespaces).isEmpty { score += 0.15 }
-        if (cloudImageURLs.count + localImages.count) > 0 { score += 0.25 }
-        return min(score, 1.0)
+    private var parsedDiscountAmount: Double {
+        max(0, PPEditorNumericParser.parse(discountAmountString) ?? 0)
     }
 
     private var computedFinalPrice: Double {
-        let base = PPMarketNumericInput.parse(priceString) ?? 0
-        guard hasOffer && base > 0 else { return base }
-
-        if discountType == .percent {
-            let pct = PPMarketNumericInput.parse(discountPercentString) ?? 0
-            if pct > 0 {
-                return max(0, base - (base * (pct / 100.0)))
-            }
-        } else {
-            let amt = PPMarketNumericInput.parse(discountAmountString) ?? 0
-            if amt > 0 {
-                return max(0, base - amt)
-            }
+        let base = parsedBasePrice
+        guard base > 0 else { return 0 }
+        if parsedDiscountPercent > 0 {
+            return max(0, base * (1.0 - parsedDiscountPercent / 100.0))
+        }
+        if parsedDiscountAmount > 0 {
+            return max(0, base - parsedDiscountAmount)
         }
         return base
     }
 
-    private var calculatedDiscountPercentage: Double {
-        let base = PPMarketNumericInput.parse(priceString) ?? 0
-        guard hasOffer && base > 0 else { return 0 }
+    // MARK: Stage Completion & Validation
 
-        if discountType == .percent {
-            return PPMarketNumericInput.parse(discountPercentString) ?? 0
-        } else {
-            let amt = PPMarketNumericInput.parse(discountAmountString) ?? 0
-            return (amt / base) * 100.0
+    private func isStageComplete(_ stage: PPEditorWizardStage) -> Bool {
+        switch stage {
+        case .identity:
+            return !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .specifications:
+            return selectedSpeciesID > 0
+        case .pricing:
+            return parsedBasePrice > 0
+        case .release:
+            return true
         }
     }
 
-    private var selectedSpeciesEmoji: String {
-        speciesItems.first(where: { $0.id == selectedSpeciesID })?.emoji ?? "🐾"
+    private var completedStageCount: Int {
+        PPEditorWizardStage.allCases.filter { isStageComplete($0) }.count
     }
 
-    private var selectedSpeciesLocalizedName: String {
-        speciesItems.first(where: { $0.id == selectedSpeciesID })?.localizedTitle ?? selectedSpeciesName
+    private var activeValidationHint: String? {
+        switch activeStage {
+        case .identity:
+            if !isStageComplete(.identity) {
+                return tr("في خطوة الهوية، أدخل اسم الصنف ثم تابع الحفظ.", "In Identity, enter the item name to continue.")
+            }
+            return nil
+        case .specifications:
+            if !isStageComplete(.specifications) {
+                return tr("اختر الحيوانات المعنية للمتابعة.", "Select target animals to continue.")
+            }
+            return nil
+        case .pricing:
+            if !isStageComplete(.pricing) {
+                return tr("أدخل السعر الأساسي للصنف للمتابعة.", "Enter the base price to continue.")
+            }
+            return nil
+        case .release:
+            if !isStageComplete(.identity) {
+                return tr("أدخل اسم الصنف في خطوة الهوية قبل الحفظ.", "Enter the item name in Identity before saving.")
+            }
+            if !isStageComplete(.pricing) {
+                return tr("أدخل السعر الأساسي في خطوة التسعير قبل الحفظ.", "Enter the base price in Pricing before saving.")
+            }
+            return nil
+        }
     }
 
-    // MARK: - Photo Picker Processing
+    // MARK: Body
 
-    private func handlePhotoPickerSelection(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        
-        Task {
-            for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let image = UIImage(data: data) {
-                    await MainActor.run {
-                        if (cloudImageURLs.count + localImages.count) < 5 {
-                            localImages.append(image)
+    public var body: some View {
+        ZStack {
+            PPEditorPalette.background
+                .ignoresSafeArea()
+                .onTapGesture { dismissKeyboard() }
+
+            VStack(spacing: 0) {
+                wizardHeaderBar
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 14) {
+                        stageCompassCard
+
+                        if let err = errorMessage, !err.isEmpty {
+                            errorBanner(err)
+                        }
+
+                        stageContent
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 28)
+                }
+
+                stickyBottomActionDock
+            }
+
+            if isSaving {
+                submissionOverlay
+            }
+        }
+        .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
+        .onAppear {
+            if !hasLoadedInitialData {
+                hasLoadedInitialData = true
+                seedFormFromItem()
+                loadLiveSpeciesCatalog()
+            }
+        }
+        .onChange(of: selectedPhotoItems) { newItems in
+            guard !newItems.isEmpty else { return }
+            loadPickedPhotos(newItems)
+        }
+        .sheet(isPresented: $showBarcodeScanner) {
+            PPBarcodeScannerSheet(onScanned: { code in
+                barcode = code
+                showBarcodeScanner = false
+            })
+        }
+        .sheet(isPresented: $showSpeciesPicker) {
+            speciesPickerSheet
+        }
+        .sheet(isPresented: $showBreedPicker) {
+            breedPickerSheet
+        }
+        .sheet(isPresented: $showCategoryPicker) {
+            categoryPickerSheet
+        }
+        .sheet(isPresented: $showStageJumpSheet) {
+            stageJumpOverviewSheet
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .alert(tr("تجاهل التغييرات؟", "Discard Changes?"), isPresented: $showDiscardAlert) {
+            Button(tr("متابعة التعديل", "Keep Editing"), role: .cancel) {}
+            Button(tr("تجاهل والعودة", "Discard & Leave"), role: .destructive) { onDismiss() }
+        } message: {
+            Text(tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"))
+        }
+        .alert(tr("إضافة فيديو", "Add Video"), isPresented: $showVideoUnavailableAlert) {
+            Button(tr("حسناً", "OK"), role: .cancel) {}
+        } message: {
+            Text(tr("رفع الفيديو (حتى 30 ثانية • MP4) متاح قريباً لحسابات المتاجر.", "Video upload (up to 30s • MP4) is coming soon for Pro storefronts."))
+        }
+    }
+
+    // MARK: 1. Top Navigation Bar
+
+    private var wizardHeaderBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                showDiscardAlert = true
+            } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+                    .frame(width: 44, height: 44)
+                    .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isEditing ? tr("تعديل ملحق", "Edit Accessory") : tr("إضافة ملحق", "Add Accessory"))
+                    .font(PPFont.bold(19, relativeTo: .title3))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(showInAppMarket ? PPEditorPalette.success : PPEditorPalette.warning)
+                        .frame(width: 6, height: 6)
+                    Text(showInAppMarket ? tr("جاهز للتفعيل", "Ready to activate") : tr("مسودة غير ظاهرة", "Hidden draft"))
+                        .font(PPFont.regular(12, relativeTo: .caption2))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                showStageJumpSheet = true
+            } label: {
+                Image(systemName: "cube.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(PPEditorPalette.crimson)
+                    .frame(width: 44, height: 44)
+                    .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(PPEditorPalette.crimson.opacity(0.24), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: 2. Stage Progress Header Card
+
+    private var stageCompassCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ar ? "الخطوة \(activeStage.rawValue + 1)" : "STEP \(activeStage.rawValue + 1)")
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                    Text(activeStage.stageTitle(ar: ar))
+                        .font(PPFont.bold(22, relativeTo: .title2))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+                    Text(activeStage.stageSubtitle(ar: ar))
+                        .font(PPFont.regular(13, relativeTo: .footnote))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(ar ? "\(completedStageCount) من 4 مكتملة" : "\(completedStageCount) of 4 done")
+                    .font(PPFont.bold(11, relativeTo: .caption2))
+                    .foregroundStyle(PPEditorPalette.crimson)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(PPEditorPalette.crimsonSoft, in: Capsule())
+            }
+
+            // 4 Horizontal Stage Pills
+            HStack(spacing: 6) {
+                ForEach(PPEditorWizardStage.allCases) { stage in
+                    let isActive = activeStage == stage
+                    let isDone = isStageComplete(stage)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            activeStage = stage
+                            errorMessage = nil
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isDone ? "checkmark.circle.fill" : stage.pillSymbol)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(stage.shortPillTitle(ar: ar))
+                                .font(PPFont.bold(12, relativeTo: .caption))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(
+                            isActive
+                            ? Color.white
+                            : (isDone ? PPEditorPalette.success : PPEditorPalette.secondaryText)
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .padding(.horizontal, 6)
+                        .background(
+                            isActive
+                            ? PPEditorPalette.crimson
+                            : (isDone ? PPEditorPalette.success.opacity(0.12) : PPEditorPalette.control),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [PPEditorPalette.surface, PPEditorPalette.blushFill.opacity(0.9)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(PPEditorPalette.crimson.opacity(0.14), lineWidth: 0.9)
+        )
+    }
+
+    // MARK: 3. Stage Router
+
+    @ViewBuilder
+    private var stageContent: some View {
+        switch activeStage {
+        case .identity:
+            step1IdentityCard
+        case .specifications:
+            step2SpecificationsCard
+        case .pricing:
+            step3PricingCard
+        case .release:
+            step4ReleaseCard
+        }
+    }
+
+    // MARK: - STEP 1: Identity & Media
+
+    private var step1IdentityCard: some View {
+        decisionSurfaceCard(
+            eyebrow: tr("الهوية المرئية", "Visual Identity"),
+            title: tr("عرّف الصنف كما سيظهر للفريق والعملاء", "Define the item as your team and customers see it"),
+            subtitle: tr("ابدأ بالصور والاسم والوصف. الاسم مطلوب، ويمكن تحسين بقية المحتوى لاحقاً.", "Start with photos, name, and description. Name is required; the rest can be refined anytime."),
+            symbol: "photo.on.rectangle.angled"
+        ) {
+            VStack(alignment: .leading, spacing: 18) {
+                // Catalog Photos Section
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("صور الكتالوج", "Catalog Photos"))
+                                .font(PPFont.bold(16, relativeTo: .headline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text(ar ? "\(totalImageCount) من 9 صور" : "\(totalImageCount) of 9 photos")
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+
+                        Spacer()
+
+                        if totalImageCount < 9 {
+                            PhotosPicker(
+                                selection: $selectedPhotoItems,
+                                maxSelectionCount: max(1, 9 - totalImageCount),
+                                matching: .images
+                            ) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "photo.badge.plus")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(tr("إضافة صور", "Add Photos"))
+                                        .font(PPFont.bold(13, relativeTo: .caption))
+                                }
+                                .foregroundStyle(PPEditorPalette.crimson)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(PPEditorPalette.crimsonSoft, in: Capsule())
+                            }
+                        }
+                    }
+
+                    if totalImageCount == 0 {
+                        PhotosPicker(
+                            selection: $selectedPhotoItems,
+                            maxSelectionCount: 9,
+                            matching: .images
+                        ) {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .strokeBorder(PPEditorPalette.crimson, lineWidth: 1.8)
+                                        .frame(width: 44, height: 44)
+                                    Image(systemName: "cube.fill")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(PPEditorPalette.crimson)
+                                }
+                                Text(tr("ابدأ بصورة واضحة للصنف", "Start with a clear product photo"))
+                                    .font(PPFont.bold(15, relativeTo: .subheadline))
+                                    .foregroundStyle(PPEditorPalette.crimson)
+                                Text(tr("يمكنك اختيار حتى 9 صور، وستصبح الصورة الأولى هي الرئيسية.", "You can pick up to 9 photos; the first becomes the primary image."))
+                                    .font(PPFont.regular(12, relativeTo: .caption))
+                                    .foregroundStyle(PPEditorPalette.crimson.opacity(0.8))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 26)
+                            .padding(.horizontal, 14)
+                            .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                                    .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
+                            )
+                        }
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(Array(cloudImageURLs.enumerated()), id: \.offset) { idx, urlStr in
+                                    photoThumbnailTile(isPrimary: idx == 0) {
+                                        AsyncImage(url: URL(string: urlStr)) { phase in
+                                            if case .success(let img) = phase {
+                                                img.resizable().scaledToFill()
+                                            } else {
+                                                ProgressView().tint(PPEditorPalette.crimson)
+                                            }
+                                        }
+                                    } onRemove: {
+                                        cloudImageURLs.remove(at: idx)
+                                    }
+                                }
+
+                                ForEach(Array(localImages.enumerated()), id: \.offset) { idx, uiImg in
+                                    let absoluteIdx = cloudImageURLs.count + idx
+                                    photoThumbnailTile(isPrimary: absoluteIdx == 0) {
+                                        Image(uiImage: uiImg)
+                                            .resizable()
+                                            .scaledToFill()
+                                    } onRemove: {
+                                        localImages.remove(at: idx)
+                                    }
+                                }
+
+                                if totalImageCount < 9 {
+                                    PhotosPicker(
+                                        selection: $selectedPhotoItems,
+                                        maxSelectionCount: max(1, 9 - totalImageCount),
+                                        matching: .images
+                                    ) {
+                                        VStack(spacing: 6) {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 22, weight: .semibold))
+                                                .foregroundStyle(PPEditorPalette.crimson)
+                                            Text(tr("إضافة صور", "Add Photos"))
+                                                .font(PPFont.bold(12, relativeTo: .caption))
+                                                .foregroundStyle(PPEditorPalette.crimson)
+                                        }
+                                        .frame(width: 132, height: 132)
+                                        .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Video Slot (Matching Screenshots 3 & 5)
+                    Button {
+                        showVideoUnavailableAlert = true
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: "video.badge.plus")
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                            Text(tr("إضافة فيديو", "Add Video"))
+                                .font(PPFont.bold(13, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                            Text(tr("حتى 30 ثانية • MP4", "Up to 30s • MP4"))
+                                .font(PPFont.regular(11, relativeTo: .caption2))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+                        .frame(width: 132, height: 120)
+                        .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Colors & Media / Options & Combinations Card (Matching Screenshot 6)
+                if isEditing || belongsToVariantFamily {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(PPEditorPalette.crimsonSoft)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: "paintpalette.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(PPEditorPalette.crimson)
+                            }
+                            Text(tr("الألوان والوسائط", "Colors & Media"))
+                                .font(PPFont.bold(17, relativeTo: .headline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Spacer()
+                        }
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(tr("خيارات وتوليفات المنتج", "Product Options & Combinations"))
+                                .font(PPFont.bold(15, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text(tr("اختر نوع المتغيرات التي يتوفر بها هذا المنتج للبدء (المقاسات، الأوزان، الألوان، النكهات...):", "Choose the variant types available for this product (sizes, weights, colors, flavors...):"))
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                                spacing: 10
+                            ) {
+                                variantOptionLauncherButton(title: tr("المقاسات", "Sizes"), icon: "ruler.fill", tint: PPEditorPalette.success)
+                                variantOptionLauncherButton(title: tr("الأوزان والحجم", "Weight & Size"), icon: "scalemass.fill", tint: PPEditorPalette.warning)
+                                variantOptionLauncherButton(title: tr("الألوان", "Colors"), icon: "paintpalette.fill", tint: PPEditorPalette.crimson)
+                                variantOptionLauncherButton(title: tr("خيار مخصص...", "Custom option..."), icon: "slider.horizontal.2.square.on.square", tint: Color.teal)
+                            }
+                        }
+                        .padding(14)
+                        .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                        )
+                    }
+                }
+
+                Divider().background(PPEditorPalette.hairline)
+
+                // Bilingual Name Field
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        HStack(spacing: 3) {
+                            Text(tr("اسم الصنف", "Item Name"))
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text("*")
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                        }
+                        Spacer()
+                        bilingualSwitcher(
+                            isArabic: $activeNameIsArabic,
+                            arFilled: !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            enFilled: !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                    }
+
+                    TextField(
+                        activeNameIsArabic
+                            ? tr("مثال: اسم منتج واضح وسهل البحث", "e.g., Clear searchable Arabic name")
+                            : tr("e.g., Tabletop Bird Play Stand", "e.g., Tabletop Bird Play Stand"),
+                        text: activeNameIsArabic ? $nameAr : $nameEn
+                    )
+                    .font(PPFont.regular(15, relativeTo: .body))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
+
+                    HStack {
+                        if !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(PPEditorPalette.success)
+                                Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
+                                    .font(PPFont.regular(11, relativeTo: .caption2))
+                                    .foregroundStyle(PPEditorPalette.secondaryText)
+                            }
+                        }
+                        Spacer()
+                        let currentLen = activeNameIsArabic ? nameAr.count : nameEn.count
+                        Text("\(currentLen)/300")
+                            .font(PPFont.regular(11, relativeTo: .caption2))
+                            .monospacedDigit()
+                            .foregroundStyle(PPEditorPalette.tertiaryText)
+                    }
+                }
+
+                // Bilingual Description Field
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(tr("الوصف", "Description"))
+                            .font(PPFont.bold(14, relativeTo: .subheadline))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Spacer()
+                        bilingualSwitcher(
+                            isArabic: $activeDescIsArabic,
+                            arFilled: !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            enFilled: !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        if (activeDescIsArabic ? descAr : descEn).isEmpty {
+                            Text(tr("المزايا، الاستخدام، المقاس أو المعلومات المهمة للعميل...", "Features, usage, dimensions, or helpful customer details..."))
+                                .font(PPFont.regular(14, relativeTo: .body))
+                                .foregroundStyle(PPEditorPalette.tertiaryText)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: activeDescIsArabic ? $descAr : $descEn)
+                            .font(PPFont.regular(14, relativeTo: .body))
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 130)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    }
+                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
+
+                    if !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(PPEditorPalette.success)
+                            Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
+                                .font(PPFont.regular(11, relativeTo: .caption2))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+                    }
+                }
+
+                // Barcode Field with PP Auto-Gen + Scanner
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("الباركود", "Barcode"))
+                        .font(PPFont.bold(14, relativeTo: .subheadline))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+
+                    HStack(spacing: 8) {
+                        TextField(tr("امسح أو اكتب الباركود", "Scan or enter barcode"), text: $barcode)
+                            .font(PPFont.regular(15, relativeTo: .body))
+                            .keyboardType(.asciiCapable)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            let randomDigits = String(format: "%08d", Int.random(in: 10_000_000...99_999_999))
+                            barcode = "PP\(randomDigits)"
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("PP")
+                                    .font(PPFont.bold(12, relativeTo: .caption))
+                            }
+                            .foregroundStyle(PPEditorPalette.crimson)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showBarcodeScanner = true
+                        } label: {
+                            Image(systemName: "barcode.viewfinder")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                                .frame(width: 36, height: 34)
+                                .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
+                }
+
+                // SKU Field
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("رمز المنتج (SKU)", "Product SKU"))
+                        .font(PPFont.bold(14, relativeTo: .subheadline))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+
+                    TextField(tr("مثال: PP-10023", "e.g., PP-10023"), text: $sku)
+                        .font(PPFont.regular(15, relativeTo: .body))
+                        .keyboardType(.asciiCapable)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                        )
+                }
+            }
+        }
+    }
+
+    // MARK: - STEP 2: Specifications & Taxonomy
+
+    private var step2SpecificationsCard: some View {
+        decisionSurfaceCard(
+            eyebrow: tr("التصنيف والمواصفات", "Category & Specs"),
+            title: tr("ثبّت الفئة والحالة والمقاس", "Set category, condition, and sizing"),
+            subtitle: tr("تساعد هذه البيانات الفريق والعملاء على العثور على الصنف الصحيح واتخاذ قرار دقيق.", "These details help your team and customers find the right item and decide confidently."),
+            symbol: "slider.horizontal.3"
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                taxonomySelectorRow(
+                    title: tr("الحيوانات المعنية", "Target Animals"),
+                    value: selectedSpeciesDisplay,
+                    symbol: "cube",
+                    required: true
+                ) { showSpeciesPicker = true }
+
+                taxonomySelectorRow(
+                    title: tr("السلالة (اختياري)", "Breed (Optional)"),
+                    value: selectedSubCategoryName.isEmpty ? tr("جميع التصنيفات الفرعية", "All Subcategories") : selectedSubCategoryName,
+                    symbol: "tag",
+                    required: false
+                ) { showBreedPicker = true }
+
+                taxonomySelectorRow(
+                    title: tr("تصنيف الإكسسوار", "Accessory Category"),
+                    value: selectedCategoryOption.localizedTitle,
+                    symbol: "square.grid.2x2",
+                    required: true
+                ) { showCategoryPicker = true }
+
+                Divider().background(PPEditorPalette.hairline)
+
+                // Product Condition Selector (Matching Screenshots 8 & 9)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        HStack(spacing: 5) {
+                            Image(systemName: "tag.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                            Text(tr("حالة المنتج", "Product Condition"))
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text("*")
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                        }
+
+                        Spacer()
+
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(isNewCondition ? PPEditorPalette.success : PPEditorPalette.warning)
+                                .frame(width: 6, height: 6)
+                            Text(isNewCondition ? tr("جديد ومغلف", "New & Sealed") : tr("مستعمل ومفحوص", "Used & Inspected"))
+                                .font(PPFont.bold(11, relativeTo: .caption2))
+                                .foregroundStyle(isNewCondition ? PPEditorPalette.success : PPEditorPalette.warning)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            (isNewCondition ? PPEditorPalette.success : PPEditorPalette.warning).opacity(0.12),
+                            in: Capsule()
+                        )
+                    }
+
+                    HStack(spacing: 10) {
+                        conditionCard(
+                            selected: isNewCondition,
+                            title: tr("جديد", "New"),
+                            subtitle: tr("مغلف المصنع • أصلي 100%", "Factory sealed • 100% original"),
+                            symbol: "checkmark.seal.fill",
+                            accent: PPEditorPalette.success
+                        ) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            isNewCondition = true
+                        }
+
+                        conditionCard(
+                            selected: !isNewCondition,
+                            title: tr("مستعمل", "Used"),
+                            subtitle: tr("مفحوص ومعتمد • جاهز للاستخدام", "Inspected • Ready to use"),
+                            symbol: "magnifyingglass.circle.fill",
+                            accent: PPEditorPalette.warning
+                        ) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            isNewCondition = false
+                        }
+                    }
+                }
+
+                // Physical Specifications (Optional)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Button {
+                                selectedPhysicalSpec = nil
+                            } label: {
+                                Image(systemName: "circle.slash")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(selectedPhysicalSpec == nil ? PPEditorPalette.crimson : PPEditorPalette.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(tr("المواصفات الفيزيائية للصنف", "Physical Specifications"))
+                                .font(PPFont.bold(14, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text(tr("(اختياري)", "(Optional)"))
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+                        Spacer()
+                    }
+
+                    // 3-Way Segmented Bar
+                    HStack(spacing: 6) {
+                        ForEach(PPPhysicalSpecMode.allCases) { mode in
+                            let isSelected = selectedPhysicalSpec == mode
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    selectedPhysicalSpec = isSelected ? nil : mode
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: mode.symbol)
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(mode.title(ar: ar))
+                                        .font(PPFont.bold(11, relativeTo: .caption2))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .foregroundStyle(isSelected ? .white : PPEditorPalette.secondaryText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .padding(.horizontal, 6)
+                                .background(
+                                    isSelected ? PPEditorPalette.crimson : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(4)
+                    .background(PPEditorPalette.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    // Detail Container
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let mode = selectedPhysicalSpec {
+                            physicalSpecInputs(for: mode)
+                        } else {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(PPEditorPalette.crimson)
+                                Text(tr("اختر نمط قياس واحداً للمنتج أو اتركه بدون تحديد", "Choose one measurement style or leave unspecified"))
+                                    .font(PPFont.regular(12, relativeTo: .caption))
+                                    .foregroundStyle(PPEditorPalette.secondaryText)
+                            }
+
+                            HStack(spacing: 8) {
+                                ForEach(PPPhysicalSpecMode.allCases) { mode in
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                            selectedPhysicalSpec = mode
+                                        }
+                                    } label: {
+                                        VStack(spacing: 8) {
+                                            Image(systemName: mode.symbol)
+                                                .font(.system(size: 18, weight: .semibold))
+                                                .foregroundStyle(PPEditorPalette.crimson)
+                                            Text(mode.title(ar: ar))
+                                                .font(PPFont.bold(11, relativeTo: .caption2))
+                                                .foregroundStyle(PPEditorPalette.primaryText)
+                                                .multilineTextAlignment(.center)
+                                                .lineLimit(2)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                        .padding(.horizontal, 6)
+                                        .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(PPEditorPalette.control.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func physicalSpecInputs(for mode: PPPhysicalSpecMode) -> some View {
+        switch mode {
+        case .dimensions:
+            HStack(spacing: 10) {
+                labeledNumericField(title: tr("العرض (سم)", "Width (cm)"), placeholder: "20", text: $dimensionWidth)
+                labeledNumericField(title: tr("الارتفاع (سم)", "Height (cm)"), placeholder: "30", text: $dimensionHeight)
+            }
+        case .size:
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(["XS", "S", "M", "L", "XL"], id: \.self) { sz in
+                        let selected = sizeValue.uppercased() == sz
+                        Button {
+                            sizeValue = sz
+                        } label: {
+                            Text(sz)
+                                .font(PPFont.bold(13, relativeTo: .caption))
+                                .foregroundStyle(selected ? .white : PPEditorPalette.primaryText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    selected ? PPEditorPalette.crimson : PPEditorPalette.surface,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                TextField(tr("أو اكتب المقاس المخصص (مثال: 26 cm)", "Or enter custom size (e.g., 26 cm)"), text: $sizeValue)
+                    .font(PPFont.regular(14, relativeTo: .body))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        case .weight:
+            HStack(spacing: 10) {
+                TextField("500", text: $weightValue)
+                    .keyboardType(.decimalPad)
+                    .font(PPFont.bold(15, relativeTo: .body))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                Picker("", selection: $weightUnit) {
+                    Text("g").tag("g")
+                    Text("kg").tag("kg")
+                    Text("ml").tag("ml")
+                    Text("L").tag("L")
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 170)
+            }
+        }
+    }
+
+    // MARK: - STEP 3: Pricing & Stock (Matching Screenshot 10)
+
+    private var step3PricingCard: some View {
+        decisionSurfaceCard(
+            eyebrow: tr("السعر والمخزون", "Pricing & Stock"),
+            title: tr("حدّد سعر البيع والعرض والكمية", "Set selling price, offer, and quantity"),
+            subtitle: tr("السعر الأساسي مطلوب. الخصم اختياري، والكمية صفر تعني أن الصنف غير متوفر حالياً.", "Base price is required. Discount is optional, and zero quantity marks the item out of stock."),
+            symbol: "tag.fill"
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                labeledNumericField(
+                    title: tr("السعر الأساسي (ر.ق)", "Base Price (QAR)"),
+                    placeholder: "0.00",
+                    text: $priceString,
+                    required: true
+                )
+
+                labeledNumericField(
+                    title: tr("سعر التكلفة (ر.ق)", "Cost Price (QAR)"),
+                    placeholder: "0.00",
+                    text: $costPriceString,
+                    required: false
+                )
+
+                HStack(spacing: 12) {
+                    labeledNumericField(
+                        title: tr("نسبة الخصم (%)", "Discount (%)"),
+                        placeholder: "0.00",
+                        text: Binding(
+                            get: { discountPercentString },
+                            set: { val in
+                                discountPercentString = val
+                                if !val.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    discountAmountString = ""
+                                }
+                            }
+                        )
+                    )
+
+                    labeledNumericField(
+                        title: tr("خصم ثابت (ر.ق)", "Fixed Discount (QAR)"),
+                        placeholder: "0.00",
+                        text: Binding(
+                            get: { discountAmountString },
+                            set: { val in
+                                discountAmountString = val
+                                if !val.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    discountPercentString = ""
+                                }
+                            }
+                        )
+                    )
+                }
+
+                // Final Price Summary Card
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(tr("السعر النهائي", "Final Price"))
+                            .font(PPFont.regular(12, relativeTo: .caption))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                        Text(verbatim: ar ? String(format: "%.2f ر.ق", computedFinalPrice) : String(format: "QAR %.2f", computedFinalPrice))
+                            .font(PPFont.bold(22, relativeTo: .title2))
+                            .monospacedDigit()
+                            .foregroundStyle(PPEditorPalette.crimson)
+                    }
+                    Spacer()
+                    Image(systemName: computedFinalPrice > 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(computedFinalPrice > 0 ? PPEditorPalette.success : PPEditorPalette.warning)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(PPEditorPalette.crimson.opacity(0.14), lineWidth: 0.75)
+                )
+
+                // Wholesale Toggle Card
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.teal.opacity(0.12))
+                                .frame(width: 40, height: 40)
+                            Image(systemName: "cube.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color.teal)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("البيع بالجملة", "Wholesale Pricing"))
+                                .font(PPFont.bold(15, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text(
+                                wholesaleEnabled
+                                    ? tr("مفعّل • حدد سعر الجملة للوحدة", "Enabled • Set unit wholesale price")
+                                    : tr("غير مفعل (قم بالتشغيل لتحديد سعر الجملة)", "Disabled (toggle on to set wholesale price)")
+                            )
+                            .font(PPFont.regular(12, relativeTo: .caption))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+
+                        Spacer()
+
+                        Toggle("", isOn: $wholesaleEnabled)
+                            .labelsHidden()
+                            .tint(PPEditorPalette.crimson)
+                    }
+
+                    if wholesaleEnabled {
+                        labeledNumericField(
+                            title: tr("سعر الجملة (ر.ق)", "Wholesale Price (QAR)"),
+                            placeholder: "0.00",
+                            text: $wholesalePriceString
+                        )
+                    }
+                }
+                .padding(14)
+                .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                )
+
+                // Stock Quantity Stepper Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(tr("الكمية المتاحة في المخزون", "Available Stock Quantity"))
+                            .font(PPFont.bold(14, relativeTo: .subheadline))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Spacer()
+                        Text(quantity == 0 ? tr("غير متوفر", "Out of stock") : tr("متوفر", "In stock"))
+                            .font(PPFont.bold(11, relativeTo: .caption2))
+                            .foregroundStyle(quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((quantity == 0 ? PPEditorPalette.error : PPEditorPalette.success).opacity(0.12), in: Capsule())
+                    }
+
+                    HStack(spacing: 12) {
+                        Button {
+                            guard quantity > 0 else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            quantity -= 1
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(quantity > 0 ? PPEditorPalette.primaryText : PPEditorPalette.tertiaryText)
+                                .frame(width: 48, height: 48)
+                                .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("\(quantity)")
+                            .font(PPFont.bold(24, relativeTo: .title2))
+                            .monospacedDigit()
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                            .frame(maxWidth: .infinity)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            quantity += 1
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                                .frame(width: 48, height: 48)
+                                .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .environment(\.layoutDirection, .leftToRight)
+
+                    HStack(spacing: 8) {
+                        ForEach([0, 5, 10, 25], id: \.self) { preset in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                quantity = preset
+                            } label: {
+                                Text("\(preset)")
+                                    .font(PPFont.bold(12, relativeTo: .caption))
+                                    .foregroundStyle(quantity == preset ? .white : PPEditorPalette.primaryText)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        quantity == preset ? PPEditorPalette.crimson : PPEditorPalette.surface,
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(14)
+                .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                )
+            }
+        }
+    }
+
+    // MARK: - STEP 4: Release & Review
+
+    private var step4ReleaseCard: some View {
+        decisionSurfaceCard(
+            eyebrow: tr("المراجعة والإتاحة", "Review & Release"),
+            title: tr("راجع الصنف ثم احفظه في الكتالوج", "Review and save item to catalog"),
+            subtitle: tr("اختر حالة الظهور في متجر التطبيق ثم اعتمد الحفظ بأمان.", "Confirm storefront visibility and save safely."),
+            symbol: "checkmark.shield.fill"
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                Toggle(isOn: $showInAppMarket) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(tr("العرض في متجر التطبيق", "Show in App Storefront"))
+                            .font(PPFont.bold(15, relativeTo: .subheadline))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Text(
+                            showInAppMarket
+                                ? tr("سيظهر الصنف للعملاء في تطبيق Pure Pets فور الحفظ.", "Visible to customers in Pure Pets immediately after saving.")
+                                : tr("الصنف مخفي عن متجر التطبيق حالياً.", "Hidden from the customer storefront for now.")
+                        )
+                        .font(PPFont.regular(12, relativeTo: .caption))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                    }
+                }
+                .tint(PPEditorPalette.crimson)
+                .padding(14)
+                .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(tr("ملخص قبل الحفظ", "Pre-Save Summary"))
+                        .font(PPFont.bold(16, relativeTo: .headline))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+
+                    reviewRow(symbol: "cube.fill", title: tr("الصنف", "Item"), value: nameAr.isEmpty ? (nameEn.isEmpty ? tr("غير محدد", "Not set") : nameEn) : nameAr)
+                    reviewRow(symbol: "pawprint.fill", title: tr("الحيوانات المعنية", "Target Animals"), value: selectedSpeciesDisplay)
+                    reviewRow(symbol: "square.grid.2x2", title: tr("التصنيف", "Category"), value: selectedCategoryOption.localizedTitle)
+                    reviewRow(symbol: "checkmark.seal.fill", title: tr("الحالة", "Condition"), value: isNewCondition ? tr("جديد", "New") : tr("مستعمل", "Used"))
+                    reviewRow(symbol: "tag.fill", title: tr("السعر النهائي", "Final Price"), value: ar ? String(format: "%.2f ر.ق", computedFinalPrice) : String(format: "QAR %.2f", computedFinalPrice))
+                    reviewRow(symbol: "shippingbox.fill", title: tr("الكمية", "Stock"), value: "\(quantity)")
+                    if !barcode.isEmpty {
+                        reviewRow(symbol: "barcode.viewfinder", title: tr("الباركود", "Barcode"), value: barcode)
+                    }
+                    if !sku.isEmpty {
+                        reviewRow(symbol: "number", title: "SKU", value: sku)
+                    }
+                }
+                .padding(14)
+                .background(PPEditorPalette.control.opacity(0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: - Sticky Bottom Action Dock
+
+    private var stickyBottomActionDock: some View {
+        VStack(spacing: 8) {
+            if let hint = activeValidationHint {
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.dotted")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(PPEditorPalette.warning)
+                    Text(hint)
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                        .foregroundStyle(PPEditorPalette.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            HStack(spacing: 10) {
+                if activeStage.rawValue > 0 {
+                    Button {
+                        guard let prev = PPEditorWizardStage(rawValue: activeStage.rawValue - 1) else { return }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            activeStage = prev
+                            errorMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "arrow.backward")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                            .frame(width: 52, height: 52)
+                            .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.85)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    handlePrimaryDockAction()
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView().tint(.white)
+                        } else if activeStage == .release {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.system(size: 16, weight: .bold))
+                        }
+
+                        Text(primaryButtonTitle)
+                            .font(PPFont.bold(17, relativeTo: .headline))
+
+                        if !isSaving && activeStage != .release {
+                            Image(systemName: "arrow.forward")
+                                .font(.system(size: 16, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(
+                        LinearGradient(
+                            colors: [PPEditorPalette.crimson, PPEditorPalette.crimsonPressed],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .shadow(color: PPEditorPalette.crimson.opacity(0.26), radius: 8, x: 0, y: 3)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Divider().background(PPEditorPalette.hairline)
+        }
+    }
+
+    private var primaryButtonTitle: String {
+        if activeStage != .release {
+            return tr("متابعة", "Continue")
+        }
+        return isEditing ? tr("حفظ التغييرات", "Save Changes") : tr("حفظ واعتماد الصنف", "Save & Publish")
+    }
+
+    private func handlePrimaryDockAction() {
+        dismissKeyboard()
+        if activeStage != .release {
+            if let hint = activeValidationHint {
+                errorMessage = hint
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                return
+            }
+            if let next = PPEditorWizardStage(rawValue: activeStage.rawValue + 1) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    activeStage = next
+                    errorMessage = nil
+                }
+            }
+            return
+        }
+        saveMarketProduct()
+    }
+
+    // MARK: - Reusable UI Components
+
+    private func decisionSurfaceCard<Content: View>(
+        eyebrow: String,
+        title: String,
+        subtitle: String,
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(PPEditorPalette.crimsonSoft)
+                        .frame(width: 46, height: 46)
+                    Image(systemName: symbol)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(eyebrow)
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                    Text(title)
+                        .font(PPFont.bold(20, relativeTo: .title3))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle)
+                        .font(PPFont.regular(13, relativeTo: .footnote))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            content()
+        }
+        .padding(18)
+        .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.03), radius: 10, x: 0, y: 4)
+    }
+
+    private func photoThumbnailTile<Img: View>(
+        isPrimary: Bool,
+        @ViewBuilder image: () -> Img,
+        onRemove: @escaping () -> Void
+    ) -> some View {
+        ZStack(alignment: .topTrailing) {
+            image()
+                .frame(width: 132, height: 132)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(isPrimary ? PPEditorPalette.crimson : PPEditorPalette.hairline, lineWidth: isPrimary ? 2 : 0.75)
+                )
+                .overlay(alignment: .bottomLeading) {
+                    if isPrimary {
+                        Text(tr("الصورة الرئيسية", "Primary Photo"))
+                            .font(PPFont.bold(10, relativeTo: .caption2))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(PPEditorPalette.crimson, in: Capsule())
+                            .padding(6)
+                    }
+                }
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color.black.opacity(0.68), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+        }
+    }
+
+    private func variantOptionLauncherButton(title: String, icon: String, tint: Color) -> some View {
+        Button {
+            openVariantMatrixStudio()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(PPFont.bold(13, relativeTo: .caption))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func bilingualSwitcher(isArabic: Binding<Bool>, arFilled: Bool, enFilled: Bool) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                isArabic.wrappedValue = true
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(arFilled ? PPEditorPalette.success : PPEditorPalette.warning)
+                        .frame(width: 6, height: 6)
+                    Text("عربي")
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                }
+                .foregroundStyle(isArabic.wrappedValue ? PPEditorPalette.primaryText : PPEditorPalette.secondaryText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isArabic.wrappedValue ? PPEditorPalette.surface : Color.clear, in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                isArabic.wrappedValue = false
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(enFilled ? PPEditorPalette.success : PPEditorPalette.warning)
+                        .frame(width: 6, height: 6)
+                    Text("EN")
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                }
+                .foregroundStyle(!isArabic.wrappedValue ? PPEditorPalette.primaryText : PPEditorPalette.secondaryText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(!isArabic.wrappedValue ? PPEditorPalette.surface : Color.clear, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(3)
+        .background(PPEditorPalette.control, in: Capsule())
+    }
+
+    private func taxonomySelectorRow(
+        title: String,
+        value: String,
+        symbol: String,
+        required: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(PPEditorPalette.crimsonSoft)
+                        .frame(width: 44, height: 44)
+                    Image(systemName: symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 3) {
+                        Text(title)
+                            .font(PPFont.regular(12, relativeTo: .caption))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                        if required {
+                            Text("*")
+                                .font(PPFont.bold(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                        }
+                    }
+                    Text(value)
+                        .font(PPFont.bold(15, relativeTo: .subheadline))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PPEditorPalette.secondaryText)
+            }
+            .padding(12)
+            .background(PPEditorPalette.control.opacity(0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func conditionCard(
+        selected: Bool,
+        title: String,
+        subtitle: String,
+        symbol: String,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(selected ? accent.opacity(0.18) : PPEditorPalette.control)
+                        .frame(width: 40, height: 40)
+                    Image(systemName: symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(selected ? accent : PPEditorPalette.secondaryText)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(title)
+                            .font(PPFont.bold(15, relativeTo: .subheadline))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(accent)
+                        }
+                    }
+                    Text(subtitle)
+                        .font(PPFont.regular(11, relativeTo: .caption2))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(
+                selected ? accent.opacity(0.08) : PPEditorPalette.surface,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(selected ? accent.opacity(0.55) : PPEditorPalette.hairline, lineWidth: selected ? 1.4 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func labeledNumericField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        required: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(PPFont.bold(13, relativeTo: .caption))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+                if required {
+                    Text("*")
+                        .font(PPFont.bold(13, relativeTo: .caption))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                }
+            }
+            TextField(placeholder, text: text)
+                .keyboardType(.decimalPad)
+                .font(PPFont.bold(16, relativeTo: .body))
+                .monospacedDigit()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+                )
+        }
+    }
+
+    private func reviewRow(symbol: String, title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PPEditorPalette.crimson)
+                .frame(width: 22)
+            Text(title)
+                .font(PPFont.regular(13, relativeTo: .caption))
+                .foregroundStyle(PPEditorPalette.secondaryText)
+            Spacer()
+            Text(value)
+                .font(PPFont.bold(13, relativeTo: .caption))
+                .foregroundStyle(PPEditorPalette.primaryText)
+                .lineLimit(1)
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(PPEditorPalette.error)
+            Text(message)
+                .font(PPFont.bold(13, relativeTo: .footnote))
+                .foregroundStyle(PPEditorPalette.primaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { errorMessage = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(PPEditorPalette.secondaryText)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(PPEditorPalette.error.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PPEditorPalette.error.opacity(0.25), lineWidth: 0.75))
+    }
+
+    private var submissionOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.25).ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .scaleEffect(1.2)
+                    .tint(PPEditorPalette.crimson)
+                Text(savingStatusMessage.isEmpty ? tr("جارٍ حفظ الصنف بأمان...", "Saving item safely...") : savingStatusMessage)
+                    .font(PPFont.bold(15, relativeTo: .headline))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+
+    // MARK: - Picker Sheets
+
+    private var speciesPickerSheet: some View {
+        NavigationView {
+            List(speciesItems) { item in
+                Button {
+                    selectedSpeciesID = item.id
+                    selectedSpeciesName = item.titleAr
+                    selectedSubCategoryID = 0
+                    selectedSubCategoryName = ""
+                    showSpeciesPicker = false
+                } label: {
+                    HStack {
+                        Text(item.localizedTitle)
+                            .font(PPFont.bold(16, relativeTo: .body))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Spacer()
+                        if selectedSpeciesID == item.id {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(PPEditorPalette.crimson)
                         }
                     }
                 }
             }
-            
-            await MainActor.run {
-                photoPickerItems = []
-            }
-        }
-    }
-
-    // MARK: - Variant Studio Presentation
-
-    private func openVariantStudio() {
-        
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let rootVC = windowScene.windows.first?.rootViewController else { return }
-
-        var targetItem = itemToEdit
-        if targetItem == nil {
-            // Synthesize transient item
-            targetItem = PPProviderMarketItem()
-            targetItem?.name = nameAr
-            targetItem?.nameEn = nameEn
-            if let selectedConditionIsNew = isNewCondition {
-                targetItem?.condition = selectedConditionIsNew ? 1 : 2
-                targetItem?.isNew = selectedConditionIsNew
-            }
-            targetItem?.price = PPMarketNumericInput.parse(priceString) ?? 0
-            targetItem?.quantity = quantity
-        }
-
-        guard let selectedConditionIsNew = isNewCondition else {
-            errorMessage = Language.get("MarketItemConditionRequired", alter: "اختر حالة المنتج قبل الحفظ.")
-            return
-        }
-
-        if let item = targetItem {
-            let accessoryDraft = item.asPetAccessory()
-            accessoryDraft.condition = selectedConditionIsNew ? .new : .used
-            accessoryDraft.isNew = selectedConditionIsNew
-            let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
-            host.onSaved = { accessory in
-                isNewCondition = accessory.isNew
-                belongsToVariantFamily = true
-                variantFamilyID = accessory.productFamilyId ?? ""
-                variantCombinationLabel = accessory.sku ?? ""
-                if accessory.price.doubleValue > 0 {
-                    priceString = String(format: "%.2f", accessory.price.doubleValue)
+            .navigationTitle(tr("الحيوانات المعنية", "Target Animals"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("إغلاق", "Close")) { showSpeciesPicker = false }
                 }
-                quantity = accessory.quantity
             }
-            let nav = UINavigationController(rootViewController: host)
-            nav.modalPresentationStyle = .pageSheet
-            rootVC.present(nav, animated: true)
         }
     }
 
-    // MARK: - Save & Firebase Persistence Engine
+    private var breedPickerSheet: some View {
+        NavigationView {
+            List {
+                Button {
+                    selectedSubCategoryID = 0
+                    selectedSubCategoryName = ""
+                    showBreedPicker = false
+                } label: {
+                    HStack {
+                        Text(tr("جميع التصنيفات الفرعية", "All Subcategories"))
+                            .font(PPFont.bold(15, relativeTo: .body))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Spacer()
+                        if selectedSubCategoryID == 0 {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(PPEditorPalette.crimson)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tr("السلالة (اختياري)", "Breed (Optional)"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("إغلاق", "Close")) { showBreedPicker = false }
+                }
+            }
+        }
+    }
+
+    private var categoryPickerSheet: some View {
+        NavigationView {
+            List(PPAccessoryCategoryOption.defaults) { option in
+                Button {
+                    selectedCategoryOption = option
+                    accessKindType = option.kindType
+                    showCategoryPicker = false
+                } label: {
+                    HStack {
+                        Text(option.localizedTitle)
+                            .font(PPFont.bold(16, relativeTo: .body))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Spacer()
+                        if selectedCategoryOption.id == option.id {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(PPEditorPalette.crimson)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tr("تصنيف الإكسسوار", "Accessory Category"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("إغلاق", "Close")) { showCategoryPicker = false }
+                }
+            }
+        }
+    }
+
+    private var stageJumpOverviewSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tr("مراحل إضافة الصنف", "Product Wizard Steps"))
+                .font(PPFont.bold(18, relativeTo: .headline))
+                .foregroundStyle(PPEditorPalette.primaryText)
+
+            ForEach(PPEditorWizardStage.allCases) { stage in
+                let isCurrent = activeStage == stage
+                let isDone = isStageComplete(stage)
+                Button {
+                    activeStage = stage
+                    showStageJumpSheet = false
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: isDone ? "checkmark.circle.fill" : stage.pillSymbol)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isCurrent ? PPEditorPalette.crimson : (isDone ? PPEditorPalette.success : PPEditorPalette.secondaryText))
+                            .frame(width: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(stage.stageTitle(ar: ar))
+                                .font(PPFont.bold(15, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.primaryText)
+                            Text(stage.stageSubtitle(ar: ar))
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.secondaryText)
+                        }
+                        Spacer()
+                        if isCurrent {
+                            Text(tr("الحالية", "Current"))
+                                .font(PPFont.bold(11, relativeTo: .caption2))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(PPEditorPalette.crimsonSoft, in: Capsule())
+                        }
+                    }
+                    .padding(12)
+                    .background(PPEditorPalette.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+    }
+
+    // MARK: - Helpers, Seed Data, Variant Studio & Save Pipeline
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func loadPickedPhotos(_ items: [PhotosPickerItem]) {
+        Task {
+            var added: [UIImage] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data) {
+                    added.append(img)
+                }
+            }
+            await MainActor.run {
+                let remaining = max(0, 9 - totalImageCount)
+                localImages.append(contentsOf: added.prefix(remaining))
+                selectedPhotoItems = []
+            }
+        }
+    }
+
+    private func loadLiveSpeciesCatalog() {
+        guard !isLoadingSpeciesCatalog else { return }
+        isLoadingSpeciesCatalog = true
+        Firestore.firestore()
+            .collection("MainKindsCollection")
+            .order(by: "sortingKey", descending: false)
+            .getDocuments(source: .server) { snapshot, _ in
+                DispatchQueue.main.async {
+                    self.isLoadingSpeciesCatalog = false
+                    let parsed: [PPMarketSpeciesItem] = (snapshot?.documents ?? []).compactMap { doc in
+                        let data = doc.data()
+                        let rawID = (data["ID"] as? NSNumber) ?? (data["id"] as? NSNumber)
+                        let id = rawID?.intValue ?? Int(data["ID"] as? String ?? "") ?? Int(doc.documentID) ?? 0
+                        guard id > 0 else { return nil }
+                        let titleAr = (data["KindNameAr"] as? String ?? data["nameAr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let titleEn = (data["KindNameEn"] as? String ?? data["nameEn"] as? String ?? titleAr).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !titleAr.isEmpty || !titleEn.isEmpty else { return nil }
+                        let icon = (data["emoji"] as? String) ?? "🐾"
+                        return PPMarketSpeciesItem(id: id, emoji: icon, titleAr: titleAr.isEmpty ? titleEn : titleAr, titleEn: titleEn.isEmpty ? titleAr : titleEn)
+                    }
+                    if !parsed.isEmpty {
+                        self.liveSpeciesCatalog = parsed
+                        if !parsed.contains(where: { $0.id == self.selectedSpeciesID }), let first = parsed.first {
+                            self.selectedSpeciesID = first.id
+                            self.selectedSpeciesName = first.titleAr
+                        }
+                    }
+                }
+            }
+    }
+
+    private func seedFormFromItem() {
+        accessKindType = initialAccessKindType > 0 ? initialAccessKindType : 4
+        if let match = PPAccessoryCategoryOption.defaults.first(where: { $0.kindType == accessKindType }) {
+            selectedCategoryOption = match
+        }
+
+        guard let item = itemToEdit else { return }
+        nameAr = item.name ?? ""
+        nameEn = item.nameEn ?? ""
+        descAr = item.desc ?? ""
+        descEn = item.descEn ?? ""
+        barcode = item.barcode ?? ""
+        sku = item.sku ?? ""
+        cloudImageURLs = (item.imageURLsArray as? [String] ?? []).filter { !$0.isEmpty }
+        isNewCondition = item.hasCondition ? item.isNew : true
+        selectedSpeciesID = item.petMainCategoryID > 0 ? Int(item.petMainCategoryID) : 1
+        selectedSpeciesName = item.petMainCategoryName ?? "الكلاب"
+        selectedSubCategoryID = Int(item.petSubCategoryID)
+        accessKindType = item.accessKindType > 0 ? Int(item.accessKindType) : 4
+        if let match = PPAccessoryCategoryOption.defaults.first(where: { $0.kindType == accessKindType }) {
+            selectedCategoryOption = match
+        }
+        priceString = item.price > 0 ? String(format: "%.2f", item.price) : ""
+        costPriceString = item.costPrice > 0 ? String(format: "%.2f", item.costPrice) : ""
+        if item.discountPercent > 0 {
+            discountPercentString = String(format: "%.2f", item.discountPercent)
+        } else if item.discountAmount > 0 {
+            discountAmountString = String(format: "%.2f", item.discountAmount)
+        }
+        if item.wholesalePrice > 0 {
+            wholesaleEnabled = true
+            wholesalePriceString = String(format: "%.2f", item.wholesalePrice)
+        }
+        quantity = max(0, Int(item.quantity))
+        showInAppMarket = item.showInAppMarket
+        belongsToVariantFamily = item.isVariant || !(item.productFamilyId ?? "").isEmpty
+        variantFamilyID = item.productFamilyId ?? ""
+    }
+
+    private func openVariantMatrixStudio() {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let rootVC = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+
+        let targetItem = itemToEdit ?? {
+            let draft = PPProviderMarketItem()
+            draft.name = nameAr
+            draft.nameEn = nameEn
+            draft.condition = isNewCondition ? 1 : 2
+            draft.isNew = isNewCondition
+            draft.price = parsedBasePrice
+            draft.quantity = quantity
+            return draft
+        }()
+
+        let accessoryDraft = targetItem.asPetAccessory()
+        accessoryDraft.condition = isNewCondition ? .new : .used
+        accessoryDraft.isNew = isNewCondition
+        let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
+        host.onSaved = { accessory in
+            isNewCondition = accessory.isNew
+            belongsToVariantFamily = true
+            variantFamilyID = accessory.productFamilyId ?? ""
+            if accessory.price.doubleValue > 0 {
+                priceString = String(format: "%.2f", accessory.price.doubleValue)
+            }
+            quantity = Int(accessory.quantity)
+        }
+        let nav = UINavigationController(rootViewController: host)
+        nav.modalPresentationStyle = .pageSheet
+        topVC.present(nav, animated: true)
+    }
 
     private func saveMarketProduct() {
         guard !isSaving else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        dismissKeyboard()
 
-        let trimmedName = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            errorMessage = Language.isRTL() ? "يرجى كتابة اسم المنتج باللغة العربية" : "Please enter the Arabic product name"
+        let trimmedAr = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEn = nameEn.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primaryName = !trimmedAr.isEmpty ? trimmedAr : trimmedEn
+        guard !primaryName.isEmpty else {
+            errorMessage = tr("يرجى إدخال اسم الصنف قبل الحفظ.", "Please enter the item name before saving.")
+            activeStage = .identity
             return
         }
 
-        let basePrice = PPMarketNumericInput.parse(priceString) ?? 0
+        let basePrice = parsedBasePrice
         guard basePrice.isFinite, basePrice > 0 else {
-            errorMessage = Language.isRTL() ? "يرجى تحديد سعر بيع صحيح للمنتج" : "Please enter a valid price"
+            errorMessage = tr("يرجى إدخال السعر الأساسي للصنف.", "Please enter a valid base price.")
+            activeStage = .pricing
             return
         }
 
-        guard let selectedConditionIsNew = isNewCondition else {
-            errorMessage = Language.get("MarketItemConditionRequired", alter: "اختر حالة المنتج قبل الحفظ.")
-            return
-        }
-
-        let wholesale = wholesalePriceString.isEmpty ? 0 : (PPMarketNumericInput.parse(wholesalePriceString) ?? .nan)
-        let discount = discountType == .percent ? PPMarketNumericInput.parse(discountPercentString) : PPMarketNumericInput.parse(discountAmountString)
-        guard wholesale.isFinite, wholesale >= 0,
-              !hasOffer || (discount.map { $0.isFinite && $0 > 0 && $0 <= (discountType == .percent ? 100 : basePrice) } ?? false) else {
-            errorMessage = Language.isRTL() ? "تحقق من سعر الجملة وقيمة الخصم." : "Check the wholesale price and discount amount."
-            return
-        }
         isSaving = true
         errorMessage = nil
-        savingStatusMessage = Language.isRTL() ? "جارٍ إعداد بيانات المنتج..." : "Preparing product payload..."
+        savingStatusMessage = tr("جارٍ إعداد بيانات الصنف...", "Preparing item payload...")
 
         Task {
             do {
-                // 1. Upload new local images to Firebase Storage
-                var finalUploadedURLs = cloudImageURLs
+                var finalURLs = cloudImageURLs
                 if !localImages.isEmpty {
                     await MainActor.run {
-                        savingStatusMessage = Language.isRTL() ? "جارٍ رفع صور المنتج السحابية..." : "Uploading product images..."
+                        savingStatusMessage = tr("جارٍ رفع الصور السحابية...", "Uploading product photos...")
                     }
-                    let newURLs = try await uploadImagesToFirebaseStorage(images: localImages)
-                    finalUploadedURLs.append(contentsOf: newURLs)
+                    let uploaded = try await uploadImagesToFirebaseStorage(images: localImages)
+                    finalURLs.append(contentsOf: uploaded)
                 }
 
-                // 2. Build Authoritative Fields Payload
-                let dp = (hasOffer && discountType == .percent) ? (PPMarketNumericInput.parse(discountPercentString) ?? 0) : 0
-                let da = (hasOffer && discountType == .fixed) ? (PPMarketNumericInput.parse(discountAmountString) ?? 0) : 0
-                let wp = PPMarketNumericInput.parse(wholesalePriceString) ?? 0
+                let dp = parsedDiscountPercent
+                let da = dp > 0 ? 0 : parsedDiscountAmount
+                let hasOffer = dp > 0 || da > 0
+                let wp = wholesaleEnabled ? (PPEditorNumericParser.parse(wholesalePriceString) ?? 0) : 0
+                let cp = PPEditorNumericParser.parse(costPriceString) ?? 0
 
                 var fields: [String: Any] = [
-                    "condition": selectedConditionIsNew ? 1 : 2,
-                    "isNew": selectedConditionIsNew,
-                    "name": trimmedName,
-                    "nameEn": nameEn.trimmingCharacters(in: .whitespacesAndNewlines),
+                    "condition": isNewCondition ? 1 : 2,
+                    "isNew": isNewCondition,
+                    "name": primaryName,
+                    "nameEn": trimmedEn,
                     "desc": descAr,
                     "descEn": descEn,
                     "price": basePrice,
-                    "quantity": quantity,
+                    "finalPrice": computedFinalPrice,
+                    "quantity": max(0, quantity),
                     "petMainCategoryID": selectedSpeciesID,
-                    "petMainCategoryName": selectedSpeciesLocalizedName,
+                    "petMainCategoryName": selectedSpeciesDisplay,
                     "petSubCategoryID": selectedSubCategoryID,
-                    "accessKindType": accessKindType.rawValue,
-                    "hasOffer": hasOffer && (dp > 0 || da > 0),
-                    "imageURLsArray": finalUploadedURLs,
+                    "accessKindType": accessKindType,
+                    "hasOffer": hasOffer,
+                    "imageURLsArray": finalURLs,
                     "discountPercent": dp,
-                    "discountAmount": da
+                    "discountAmount": da,
+                    "showInAppMarket": showInAppMarket
                 ]
 
-                if !sku.trimmingCharacters(in: .whitespaces).isEmpty {
-                    fields["sku"] = sku.trimmingCharacters(in: .whitespaces)
+                if !sku.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    fields["sku"] = sku.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                if !barcode.trimmingCharacters(in: .whitespaces).isEmpty {
-                    fields["barcode"] = barcode.trimmingCharacters(in: .whitespaces)
+                if !barcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    fields["barcode"] = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 if wp > 0 {
                     fields["wholesalePrice"] = wp
                 }
-                if !isEditing {
-                    fields["showInAppMarket"] = showInAppMarket
+                if cp > 0 {
+                    fields["costPrice"] = cp
                 }
 
-                // 3. Commit through PPProviderMarketplaceManager
+                // Physical specs mapping
+                if let specMode = selectedPhysicalSpec {
+                    switch specMode {
+                    case .dimensions:
+                        let w = PPEditorNumericParser.normalize(dimensionWidth)
+                        let h = PPEditorNumericParser.normalize(dimensionHeight)
+                        if !w.isEmpty || !h.isEmpty {
+                            fields["size"] = "\(w)×\(h) cm"
+                        }
+                    case .size:
+                        let sz = sizeValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !sz.isEmpty { fields["size"] = sz }
+                    case .weight:
+                        if let wt = PPEditorNumericParser.parse(weightValue), wt > 0 {
+                            fields["weight"] = wt
+                            fields["weightUnit"] = weightUnit
+                        }
+                    }
+                }
+
                 await MainActor.run {
-                    savingStatusMessage = Language.isRTL() ? "جارٍ نشر المنتج في السوق الرقمي..." : "Publishing to catalog..."
+                    savingStatusMessage = tr("جارٍ حفظ الصنف في الكتالوج...", "Saving item to catalog...")
                 }
 
-                if let existingItem = itemToEdit, !existingItem.itemID.isEmpty {
-                    let itemID = existingItem.itemID
-                    // Update
+                if let existing = itemToEdit, let existingID = existing.itemID, !existingID.isEmpty {
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        PPProviderMarketplaceManager.shared().updateMarketItem(itemID, fields: fields) { success, msg, error in
+                        PPProviderMarketplaceManager.shared().updateMarketItem(existingID, fields: fields) { success, msg, err in
                             if success {
                                 continuation.resume()
                             } else {
-                                continuation.resume(throwing: error ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to update item"]))
+                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to update item"]))
                             }
                         }
                     }
                 } else {
-                    // Create
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        PPProviderMarketplaceManager.shared().createMarketItem(fields) { success, itemID, msg, error in
+                        PPProviderMarketplaceManager.shared().createMarketItem(fields) { success, itemID, msg, err in
                             if success && itemID != nil {
                                 continuation.resume()
                             } else {
-                                continuation.resume(throwing: error ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to create item"]))
+                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to create item"]))
                             }
                         }
                     }
                 }
 
-                // Success
                 await MainActor.run {
                     self.isSaving = false
-                    self.initialDraft = self.draftFingerprint
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    PPToast.toast(Language.isRTL() ? "تم نشر المنتج في السوق بنجاح" : "Product published successfully", style: .success, haptic: true, duration: 2.0)
+                    PPToast.toast(tr("تم حفظ الصنف بنجاح", "Item saved successfully"), style: .success, haptic: true, duration: 2.0)
                     self.onSaved()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                         self.onDismiss()
                     }
                 }
@@ -2418,52 +2325,49 @@ public struct PPProviderMarketItemStudioScreen: View {
             throw NSError(
                 domain: PPProSessionCoordinatorErrorDomain,
                 code: PPProSessionCoordinatorErrorCode.transitionRequired.rawValue,
-                userInfo: [NSLocalizedDescriptionKey: Language.isRTL() ? "انتهت الجلسة النشطة. يرجى إعادة المحاولة." : "Active session unavailable. Please sign in again."]
+                userInfo: [NSLocalizedDescriptionKey: tr("انتهت الجلسة النشطة. يرجى إعادة المحاولة.", "Active session unavailable. Please sign in again.")]
             )
         }
+
         let storageRef = storage.reference()
         var uploadedURLs: [String] = []
 
         for (idx, image) in images.enumerated() {
             guard let data = image.jpegData(compressionQuality: 0.82) else { continue }
             let filename = "\(uid)_\(Int(Date().timeIntervalSince1970 * 1000))_\(idx).jpg"
-            let imagePath = "marketplace_items/\(uid)/images/\(filename)"
-            let ref = storageRef.child(imagePath)
+            let ref = storageRef.child("marketplace_items/\(uid)/images/\(filename)")
 
             let metadata = StorageMetadata()
             metadata.contentType = "image/jpeg"
             metadata.customMetadata = [
                 "uploaded_by": uid,
-                "media_type": "marketplace_product_image"
+                "media_type": "marketplace_product"
             ]
 
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let urlString: String = try await withCheckedThrowingContinuation { continuation in
                 ref.putData(data, metadata: metadata) { _, error in
-                    if let error = error {
+                    if let error {
                         continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume(returning: ())
+                        return
+                    }
+                    ref.downloadURL { url, urlError in
+                        if let urlError {
+                            continuation.resume(throwing: urlError)
+                        } else if let url {
+                            continuation.resume(returning: url.absoluteString)
+                        } else {
+                            continuation.resume(throwing: NSError(domain: "PPStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing download URL"]))
+                        }
                     }
                 }
             }
-            let downloadURL: URL = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-                ref.downloadURL { url, error in
-                    if let error = error {
-                        continuation.resume(throwing: error)
-                    } else if let url = url {
-                        continuation.resume(returning: url)
-                    } else {
-                        continuation.resume(throwing: NSError(domain: "PPStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing download URL"]))
-                    }
-                }
-            }
-            uploadedURLs.append(downloadURL.absoluteString)
+            uploadedURLs.append(urlString)
         }
         return uploadedURLs
     }
 }
 
-// MARK: - UIKit Objective-C Hosting Bridge Controller
+// MARK: - Objective-C Hosting Bridge (100% Backward Compatible)
 
 @objc(PPProviderMarketItemStudioHostingController)
 public final class PPProviderMarketItemStudioHostingController: UIViewController {
@@ -2474,8 +2378,8 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
     private var hostingController: UIHostingController<PPProviderMarketItemStudioScreen>?
 
     @objc public init(
-        marketItem: PPProviderMarketItem?,
-        initialAccessKindType: NSInteger = 1,
+        marketItem: PPProviderMarketItem? = nil,
+        initialAccessKindType: NSInteger = 4,
         onDismiss: (() -> Void)? = nil,
         onSaved: (() -> Void)? = nil
     ) {

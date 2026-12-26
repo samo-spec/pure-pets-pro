@@ -270,7 +270,10 @@ public struct PPProviderApplicationStatusStudioView: View {
                                 applicationGateway(providerReady: false)
                             }
                         }
-                        if hasChangesRequested(state) { changesRequestedCard.disabled(!state.initialDataAuthoritative || errorMessage != nil) }
+                        ForEach(state.applications.filter { $0.status.lowercased() == "changes_requested" }, id: \.applicationID) { application in
+                            changesRequestedCard(application)
+                                .disabled(!state.initialDataAuthoritative || errorMessage != nil || isActivating)
+                        }
                         if isCurrentUnderReview { reviewTimelineCard }
                         if state.isSetupRequired() { guidedSetupCard(state: state).disabled(!state.initialDataAuthoritative || errorMessage != nil) }
                     }
@@ -569,10 +572,12 @@ public struct PPProviderApplicationStatusStudioView: View {
 
     // MARK: - 2. Changes Requested Banner
 
-    private var changesRequestedCard: some View {
-        let app = state?.applications.first(where: { $0.status.lowercased() == "changes_requested" })
-
-        return VStack(alignment: .leading, spacing: 14) {
+    private func changesRequestedCard(_ app: PPProviderApplication) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(PPProviderApplicationManager.localizedTitle(for: app.providerType),
+                  systemImage: PPProviderApplicationManager.symbolName(for: app.providerType))
+                .font(PPBrandFont.bold(18, relativeTo: .headline))
+                .accessibilityAddTraits(.isHeader)
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 20))
@@ -582,8 +587,8 @@ public struct PPProviderApplicationStatusStudioView: View {
                     .foregroundStyle(Color(.label))
             }
 
-            if let notes = app?.reviewNotes, !notes.isEmpty {
-                Text(notes)
+            if !app.reviewNotes.isEmpty {
+                Text(app.reviewNotes)
                     .font(PPBrandFont.medium(13.5, relativeTo: .subheadline))
                     .foregroundStyle(Color(.label).opacity(0.85))
                     .padding(12)
@@ -599,8 +604,7 @@ public struct PPProviderApplicationStatusStudioView: View {
             // CTA Button to re-open sheet
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                let targetType = app?.providerType ?? .deliverySubscription
-                onPresentApply(targetType)
+                onPresentApply(app.providerType)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.clockwise.circle.fill")

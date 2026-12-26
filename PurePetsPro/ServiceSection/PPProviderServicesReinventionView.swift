@@ -117,6 +117,8 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
     }
 }
 
+private func bookingText(_ key: String) -> String { Language.get("svc_" + key, alter: nil) }
+
 public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     public let id: String
     public var serviceTitle: String
@@ -130,6 +132,11 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     public var currency: String
     public var status: String // "new", "scheduled", "in_progress", "completed"
     public var petPhotoURL: String
+    var revision = 0
+    var owner = ""
+    var instructions = ""
+    var resolution = ""
+    var displayStatus: String { isNew ? "requested" : isScheduled ? "accepted" : status }
 
     public init(
         id: String = UUID().uuidString,
@@ -276,11 +283,18 @@ public final class PPServiceCockpitStore: ObservableObject {
         }
     }
 
+    @Published var focusedBooking: String?
+
     public var filteredBookings: [PPServiceBookingDisplayModel] {
-        bookings.filter { b in
+        var results = bookings.filter { b in
             if selectedBookingLane == "all" { return true }
             return b.status == selectedBookingLane
         }
+        if let focusedBooking, let index = results.firstIndex(where: { $0.id == focusedBooking }) {
+            let item = results.remove(at: index)
+            results.insert(item, at: 0)
+        }
+        return results
     }
 
     // Metrics
@@ -360,18 +374,28 @@ public final class PPServiceCockpitStore: ObservableObject {
         }
     }
 
-    public func updateBookingStatus(id: String, newStatus: String) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard let idx = bookings.firstIndex(where: { $0.id == id }) else { return }
-        bookings[idx].status = newStatus
-        PPServiceManager.shared().updateBookingStatus(id, status: newStatus) { _ in }
-        let msg = Language.isRTL() ? "تم تحديث حالة الحجز بنجاح" : "Booking status updated"
-        showToast(msg)
+    @Published var updatingRequest: String?
+    @Published var bookingsFailed = false
+    var retryBookings: (() -> Void)?
+
+    func submit(_ booking: PPServiceBookingDisplayModel, operation: String, reason: String) {
+        guard updatingRequest == nil, bookings.contains(where: { $0.id == booking.id && $0.revision == booking.revision }) else {
+            showToast(bookingText("stale"))
+            return
+        }
+        updatingRequest = booking.id
+        PPServiceManager.shared().transitionBooking(booking.id, owner: booking.owner, operation: operation,
+            revision: booking.revision, reason: reason) { [weak self] error in
+            guard let self else { return }
+            self.updatingRequest = nil
+            self.showToast(error?.localizedDescription ?? bookingText("updated"))
+            if error == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        }
     }
 
     public func updateFromBookings(_ rawBookings: [PPServiceBookingItem]) {
         self.bookings = rawBookings.map { b in
-            PPServiceBookingDisplayModel(
+            var row = PPServiceBookingDisplayModel(
                 id: b.requestID,
                 serviceTitle: b.serviceTitle,
                 petName: b.petName,
@@ -381,10 +405,17 @@ public final class PPServiceCockpitStore: ObservableObject {
                 bookingDateText: b.bookingDateText,
                 locationText: b.locationText,
                 price: b.price,
+                currency: b.currency,
                 status: b.status,
                 petPhotoURL: b.petPhotoURL
             )
+            row.owner = b.serviceOwnerID
+            row.revision = b.revision
+            row.instructions = b.petNotes
+            row.resolution = b.inclusionsText
+            return row
         }
+        bookingsFailed = false
         bookingsLoaded = true
     }
 
@@ -860,8 +891,8 @@ public struct PPProviderServicesReinventionView: View {
                 HStack(spacing: 8) {
                     let lanes = [
                         ("all", isRTL ? "✨ جميع الحجوزات" : "All Bookings", store.bookings.count),
-                        ("new", isRTL ? "📥 طلبات جديدة" : "New", store.bookings.filter { $0.status == "new" }.count),
-                        ("scheduled", isRTL ? "📅 حجوزات مؤكدة" : "Scheduled", store.bookings.filter { $0.status == "scheduled" }.count),
+                        ("new", bookingText("requested"), store.bookings.filter { $0.status == "new" }.count),
+                        ("scheduled", bookingText("accepted"), store.bookings.filter { $0.status == "scheduled" }.count),
                         ("in_progress", isRTL ? "⚡ جارية الآن" : "In Progress", store.bookings.filter { $0.status == "in_progress" }.count),
                         ("completed", isRTL ? "✅ مكتملة اليوم" : "Completed", store.bookings.filter { $0.status == "completed" }.count)
                     ]
@@ -926,37 +957,17 @@ public struct PPProviderServicesReinventionView: View {
             }
             .padding(.horizontal, 16)
 
-            // Booking Cards
-            if store.filteredBookings.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "calendar.badge.clock")
-                        .font(.system(size: 48))
-                        .foregroundColor(Color(UIColor.tertiaryLabel))
-                    Text(isRTL ? "لا توجد حجوزات في هذه المرحلة حالياً" : "No bookings in this stage right now")
-                        .font(PPFont.bold(16))
-                        .foregroundColor(Color(UIColor.label))
-                    Text(isRTL ? "ستظهر طلبات العملاء والحجوزات الحية فور وصولها" : "Incoming reservations and client appointments will appear here instantly")
-                        .font(PPFont.regular(13))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 40)
-                .padding(.horizontal, 30)
+            if store.bookingsFailed {
+                Label(bookingText("unavailable"), systemImage: "wifi.exclamationmark")
+                Button(bookingText("retry")) { store.retryBookings?() }.frame(minHeight: 44)
+            } else if !store.bookingsLoaded {
+                ProgressView(bookingText("requests")).padding()
+            } else if store.filteredBookings.isEmpty {
+                Label(bookingText("empty"), systemImage: "calendar").padding(.vertical, 32)
             } else {
                 LazyVStack(spacing: 14) {
                     ForEach(store.filteredBookings) { booking in
-                        PPServiceBookingCardView(
-                            booking: booking,
-                            onAccept: {
-                                store.updateBookingStatus(id: booking.id, newStatus: "scheduled")
-                            },
-                            onStartSession: {
-                                store.updateBookingStatus(id: booking.id, newStatus: "in_progress")
-                            },
-                            onComplete: {
-                                store.updateBookingStatus(id: booking.id, newStatus: "completed")
-                            }
-                        )
+                        PPServiceBookingCardView(booking: booking, store: store)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1136,9 +1147,21 @@ public struct PPServiceAtelierCardView: View {
 
 public struct PPServiceBookingCardView: View {
     public let booking: PPServiceBookingDisplayModel
-    public var onAccept: () -> Void
-    public var onStartSession: () -> Void
-    public var onComplete: () -> Void
+    @ObservedObject var store: PPServiceCockpitStore
+    @State private var operation = ""
+    @State private var confirm = false
+    @State private var reason = ""
+    @State private var selected: PPServiceBookingDisplayModel?
+
+    private var actions: [String] {
+        switch booking.status {
+        case "new": return ["accept","decline"]
+        case "scheduled": return ["start","cancel_by_provider","dispute"]
+        case "in_progress": return ["complete","cancel_by_provider","dispute"]
+        case "completed": return ["dispute"]
+        default: return []
+        }
+    }
 
     private var isRTL: Bool { Language.isRTL() }
 
@@ -1159,7 +1182,7 @@ public struct PPServiceBookingCardView: View {
                 // Pet Name & Breed
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(booking.petName)
+                        Text(booking.petName.isEmpty ? bookingText("pet") : booking.petName)
                             .font(PPFont.bold(16))
                             .foregroundColor(Color(UIColor.label))
 
@@ -1177,14 +1200,17 @@ public struct PPServiceBookingCardView: View {
 
                 Spacer()
 
-                // Price Pill
-                Text(String(format: "%.0f %@", booking.price, booking.currency))
-                    .font(PPFont.bold(14))
-                    .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: Capsule())
             }
+            HStack {
+                Text(bookingText(booking.displayStatus)).font(.subheadline.bold())
+                Spacer()
+                if booking.price > 0 {
+                    Text(booking.price, format: .currency(code: booking.currency)).font(.body.weight(.semibold))
+                }
+            }
+            Text("#" + String(booking.id.suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+            if !booking.instructions.isEmpty { Text(booking.instructions).font(.body).fixedSize(horizontal: false, vertical: true) }
+            if !booking.resolution.isEmpty { Label(booking.resolution, systemImage: "checkmark.seal").font(.callout) }
 
             // Customer Info & Appointment Timing
             VStack(spacing: 6) {
@@ -1218,7 +1244,7 @@ public struct PPServiceBookingCardView: View {
                     Image(systemName: "calendar")
                         .foregroundColor(Color(UIColor.secondaryLabel))
                         .font(.system(size: 13))
-                    Text(booking.bookingDateText)
+                    Text(booking.bookingDateText.isEmpty ? bookingText("no_time") : bookingText("time") + " · " + booking.bookingDateText)
                         .font(PPFont.regular(12.5))
                         .foregroundColor(Color(UIColor.secondaryLabel))
 
@@ -1238,63 +1264,36 @@ public struct PPServiceBookingCardView: View {
             .padding(10)
             .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            // Action Progression Buttons
-            HStack(spacing: 8) {
-                if booking.isNew {
+            if store.updatingRequest == booking.id {
+                ProgressView(bookingText("pending")).frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                ForEach(actions, id: \.self) { op in
+                    let primary = ["accept","start","complete"].contains(op)
                     Button {
-                        onAccept()
+                        selected = booking
+                        operation = op
+                        reason = ""
+                        confirm = true
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark")
-                            Text(isRTL ? "تأكيد وقبول الحجز" : "Confirm Booking")
-                        }
-                        .font(PPFont.bold(13))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(Color(red: 0.13, green: 0.77, blue: 0.36), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Text(bookingText(op)).font(.body.weight(.semibold))
+                            .foregroundStyle(primary ? Color.white : Color(UIColor.label))
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(primary ? Color(UIColor.ppPrimary) : Color(UIColor.tertiarySystemGroupedBackground),
+                                        in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     }
-                } else if booking.isScheduled {
-                    Button {
-                        onStartSession()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "play.fill")
-                            Text(isRTL ? "بدء تقديم الخدمة الآن" : "Start Service Session")
-                        }
-                        .font(PPFont.bold(13))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                } else if booking.isInProgress {
-                    Button {
-                        onComplete()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "flag.checkered")
-                            Text(isRTL ? "اكتمال الجلسة وتسليم الأليف" : "Complete Service")
-                        }
-                        .font(PPFont.bold(13))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(Color(red: 0.13, green: 0.77, blue: 0.36), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                } else {
-                    HStack {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                        Text(isRTL ? "اكتملت الخدمة بنجاح" : "Service Completed")
-                            .font(PPFont.medium(12))
-                            .foregroundColor(Color(UIColor.secondaryLabel))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 32)
+                    .buttonStyle(.plain)
+                    .disabled(store.updatingRequest != nil)
                 }
             }
         }
+        .alert(bookingText(operation.isEmpty ? "detail" : operation), isPresented: $confirm) {
+            if operation == "dispute" { TextField(bookingText("reason"), text: $reason) }
+            Button(bookingText("back"), role: .cancel) {}
+            Button(bookingText("confirm"), role: ["decline","cancel_by_provider"].contains(operation) ? .destructive : nil) {
+                if let selected { store.submit(selected, operation: operation, reason: reason) }
+            }
+            .disabled(operation == "dispute" && (reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reason.utf16.count > 600))
+        } message: { Text(booking.serviceTitle + " · " + booking.petName) }
         .padding(14)
         .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
@@ -1949,6 +1948,20 @@ public final class PPProviderServicesHostingController: UIViewController {
 
     @objc public func updateWithServices(_ services: [PPServiceModel]) {
         self.store.updateFromServices(services)
+    }
+
+    @objc public var onRetryBookings: (() -> Void)? {
+        didSet { store.retryBookings = onRetryBookings }
+    }
+    @objc public func bookingsUnavailable() {
+        store.updateFromBookings([])
+        store.bookingsFailed = true
+    }
+
+    @objc(focusRequestID:) public func focusRequest(_ id: String) {
+        store.focusedBooking = id
+        store.selectedBookingLane = "all"
+        store.selectedHorizon = 1
     }
 
     @objc public func updateWithBookings(_ bookings: [PPServiceBookingItem]) {

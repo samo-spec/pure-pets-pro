@@ -13,6 +13,7 @@
     m.ownerID = PPSafeString(dict[@"ownerID"]);
     m.ownerType = PPSafeString(dict[@"ownerType"]);
     m.fulfillmentMode = PPSafeString(dict[@"fulfillmentMode"]);
+    m.pickupBranchID = [dict[@"pickupBranchId"] isKindOfClass:NSString.class] ? dict[@"pickupBranchId"] : @"";
     NSString *driverUID = [dict[@"deliveryUserId"] isKindOfClass:NSString.class] ? dict[@"deliveryUserId"] : @"";
     driverUID = [driverUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     m.deliveryUserId = driverUID.length <= 128 ? driverUID : @"";

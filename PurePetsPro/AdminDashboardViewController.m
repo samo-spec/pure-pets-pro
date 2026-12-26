@@ -796,6 +796,15 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
            [activeUID isEqualToString:PPFulfillmentOfficialOwnerUID];
 }
 
+- (BOOL)openServiceRequestWithID:(NSString *)requestID {
+    if (!requestID.length || !self.navigationController || ![self pp_canManageServices]) return NO;
+    PPServicesListViewController *controller = [[PPServicesListViewController alloc] init];
+    controller.focusedRequestID = requestID;
+    self.tabBarController.selectedViewController = self.navigationController;
+    [self.navigationController pushViewController:controller animated:!UIAccessibilityIsReduceMotionEnabled()];
+    return YES;
+}
+
 - (BOOL)pp_canManageServices {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
@@ -1159,6 +1168,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 - (void)pp_openProviderProfileEditor {
     [PPFunc pp_playTapEffect];
     PPProviderProfileEditorViewController *controller = [[PPProviderProfileEditorViewController alloc] init];
+    controller.selectedProfileID = self.providerSubscriptionState.editableCompanyProfiles.firstObject.profileID;
     [self pp_pushRouteViewController:controller];
 }
 
@@ -5349,52 +5359,14 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     snapshot.greeting = [self pp_dashboardGreetingText] ?: @"";
 
     NSString *resolvedName = user.displayName.length ? user.displayName : [user PPBestDisplayName];
-    NSString *businessTradeName = @"";
-    NSString *profileAvatarFallback = @"";
-    for (PPProviderProfile *profile in self.providerSubscriptionState.profilesByType.allValues ?: @[]) {
-        if (profileAvatarFallback.length == 0) {
-            NSString *summaryPhoto = PPSafeString(profile.userSummary[@"photoURL"]);
-            if (summaryPhoto.length == 0) summaryPhoto = PPSafeString(profile.publicProfile[@"logoUrl"]);
-            if (summaryPhoto.length > 0) {
-                profileAvatarFallback = summaryPhoto;
-            }
-        }
-        if (businessTradeName.length == 0) {
-            NSString *trade = PPSafeString(profile.publicProfile[@"businessTradeName"]);
-            if (trade.length == 0) trade = PPSafeString(profile.form[@"tradeName"]);
-            if (trade.length == 0) {
-                NSString *formFullName = PPSafeString(profile.form[@"fullName"]);
-                NSString *summaryDisplayName = PPSafeString(profile.userSummary[@"displayName"]);
-                NSString *businessName = PPSafeString(profile.form[@"businessName"]);
-                if (formFullName.length > 0 && ([formFullName isEqualToString:summaryDisplayName] || businessName.length == 0)) {
-                    trade = formFullName;
-                } else {
-                    trade = businessName.length > 0 ? businessName : formFullName;
-                }
-            }
-            if (trade.length == 0) trade = PPSafeString(profile.userSummary[@"displayName"]);
-            if (trade.length > 0) {
-                businessTradeName = trade;
-            }
-        }
-    }
-    if (businessTradeName.length == 0) {
-        for (PPProviderApplication *app in self.providerSubscriptionState.applications ?: @[]) {
-            NSString *trade = PPSafeString(app.form[@"tradeName"]);
-            if (trade.length == 0) trade = PPSafeString(app.form[@"businessName"]);
-            if (trade.length > 0) {
-                businessTradeName = trade;
-                break;
-            }
-        }
-    }
-    if (businessTradeName.length > 0) {
-        snapshot.displayName = businessTradeName;
-        snapshot.workspaceEyebrow = [NSString stringWithFormat:@"%@ · %@", kLang(@"PulseCommand_YourBusiness"), resolvedName.length ? resolvedName : @""];
-    } else {
-        snapshot.displayName = resolvedName.length ? resolvedName : kLang(@"pp_me_guest");
-        snapshot.workspaceEyebrow = kLang(@"PulseCommand_Workspace_Eyebrow");
-    }
+    // Personal surfaces always receive a matched name and portrait. Business
+    // has its own pair, from one eligible company, and a separate operator line.
+    PPProviderProfile *company = self.providerSubscriptionState.editableCompanyProfiles.firstObject;
+    snapshot.displayName = resolvedName.length ? resolvedName : kLang(@"pp_me_guest");
+    snapshot.workspaceEyebrow = kLang(@"PulseCommand_Workspace_Eyebrow");
+    snapshot.companyName = company.companyName.length ? company.companyName :
+        (company ? [PPProviderApplicationManager localizedTitleForProviderType:company.providerType] : @"");
+    snapshot.companyLogoURL = company.companyLogoURL ?: @"";
     // The Home header describes the same authorized doors as its workspace rail.
     // Legacy provider delivery flags must not leave a hidden delivery role here.
     NSMutableArray<NSString *> *visibleWorkspaceTitles = [NSMutableArray array];
@@ -5440,9 +5412,6 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     }
     if (avatarURL.length == 0) {
         avatarURL = [PPProSessionCoordinator.shared currentUser].photoURL.absoluteString ?: @"";
-    }
-    if (avatarURL.length == 0 && profileAvatarFallback.length > 0) {
-        avatarURL = profileAvatarFallback;
     }
     snapshot.avatarURLString = avatarURL;
 

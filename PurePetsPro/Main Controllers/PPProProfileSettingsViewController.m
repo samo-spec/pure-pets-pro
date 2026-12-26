@@ -2,10 +2,7 @@
 //  PPProProfileSettingsViewController.m
 //  PurePetsPro
 //
-//  Reinvented & Refactored from first principles (NextGen V9).
-//  Hosts the category-defining SwiftUI Personal Operator Profile & Account Governance Studio (PPProProfileSettingsView).
-//  Completely decoupled from the commercial company profile.
-//
+//  Personal account and preferences. Company edits use the provider editor.
 
 #import "PPProProfileSettingsViewController.h"
 
@@ -63,6 +60,10 @@ static void PPProApplyThemePreference(NSString *preference) {
 @property (nonatomic, strong) id<FIRListenerRegistration> providerStateListener;
 @property (nonatomic, strong, nullable) FIRStorageUploadTask *activeAvatarUploadTask;
 @property (nonatomic, assign) BOOL isUploadingAvatar;
+@property (nonatomic, copy) NSString *draftPhotoURL;
+@property (nonatomic, assign) NSUInteger accountRead;
+@property (nonatomic, assign) BOOL savingProfile;
+@property (nonatomic, assign) NSUInteger avatarPickerGeneration;
 @end
 
 @implementation PPProProfileSettingsViewController
@@ -130,6 +131,10 @@ static void PPProApplyThemePreference(NSString *preference) {
         }
     }];
 
+    self.hostingController.onDiscard = ^{
+        weakSelf.draftPhotoURL = nil;
+        [weakSelf pp_refreshAllContent];
+    };
     [self addChildViewController:self.hostingController];
     [self.view addSubview:self.hostingController.view];
     self.hostingController.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -143,7 +148,6 @@ static void PPProApplyThemePreference(NSString *preference) {
 
     [self.hostingController didMoveToParentViewController:self];
 
-    [self pp_loadCoverImageURLs];
     [self pp_startProviderStateObservation];
     [self pp_configureMultiAccountSurface];
     [self pp_refreshAllContent];
@@ -175,6 +179,10 @@ static void PPProApplyThemePreference(NSString *preference) {
 }
 
 - (void)pp_handleSessionDidSuspend:(NSNotification *)note {
+    self.draftPhotoURL = nil;
+    self.avatarPickerGeneration = 0;
+    self.accountRead++;
+    self.savingProfile = NO;
     [self.activeAvatarUploadTask cancel];
     self.activeAvatarUploadTask = nil;
     self.isUploadingAvatar = NO;
@@ -197,7 +205,14 @@ static void PPProApplyThemePreference(NSString *preference) {
 
 - (void)pp_openProviderProfileEditor {
     [PPFunc pp_playTapEffect];
+    for (UIViewController *existing in self.navigationController.viewControllers.reverseObjectEnumerator) {
+        if ([existing isKindOfClass:PPProviderProfileEditorViewController.class]) {
+            [self.navigationController popToViewController:existing animated:YES];
+            return;
+        }
+    }
     PPProviderProfileEditorViewController *controller = [[PPProviderProfileEditorViewController alloc] init];
+    controller.selectedProfileID = self.providerState.editableCompanyProfiles.firstObject.profileID;
     [self.navigationController pushViewController:controller animated:YES];
 }
 
@@ -208,8 +223,9 @@ static void PPProApplyThemePreference(NSString *preference) {
     NSString *saveUID = coordinator.activeUID ?: @"";
     NSUInteger saveGeneration = coordinator.sessionGeneration;
     UserModel *user = UsrMgr.currentUser;
-    if (!user || !saveUID.length || ![[coordinator currentUser].uid isEqualToString:saveUID] || ![(user.uid.length ? user.uid : user.ID) isEqualToString:saveUID]) {
+    if (self.savingProfile || self.isUploadingAvatar || !user || !saveUID.length || ![[coordinator currentUser].uid isEqualToString:saveUID] || ![(user.uid.length ? user.uid : user.ID) isEqualToString:saveUID]) {
         [self.hostingController didFinishSaving];
+        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_SessionExpired")];
         return;
     }
 
@@ -224,7 +240,8 @@ static void PPProApplyThemePreference(NSString *preference) {
     }
 
     [self.view endEditing:YES];
-    [PPHUD showIndeterminateIn:self.view title:kLang(@"Saving") subtitle:nil];
+    NSString *photo = self.draftPhotoURL;
+    BOOL photoChanged = photo.length > 0;
 
     NSString *currentName = [self pp_displayNameForUser:user];
     NSString *currentEmail = user.UserEmail.length ? user.UserEmail : (user.email.length ? user.email : @"");
@@ -234,10 +251,18 @@ static void PPProApplyThemePreference(NSString *preference) {
     BOOL emailChanged = ![trimmedEmail isEqualToString:currentEmail];
     BOOL phoneChanged = ![trimmedPhone isEqualToString:currentPhone];
 
+    if (emailChanged && !trimmedEmail.length) {
+        [self.hostingController didFinishSaving];
+        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProProfile_EmailRequired")];
+        return;
+    }
+    self.savingProfile = YES;
+    self.accountRead++;
     dispatch_group_t group = dispatch_group_create();
     __block NSError *firstError = nil;
+    __block NSError *authFailure = nil;
 
-    if (nameChanged || phoneChanged) {
+    if (nameChanged || phoneChanged || photoChanged) {
         NSString *uid = saveUID;
         FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
         if (uid.length > 0 && db) {
@@ -249,6 +274,10 @@ static void PPProApplyThemePreference(NSString *preference) {
             }
             if (phoneChanged) {
                 patch[@"MobileNo"] = trimmedPhone;
+            }
+            if (photoChanged) {
+                patch[@"UserImageUrl"] = photo;
+                patch[@"photoURL"] = photo;
             }
             patch[@"updatedAt"] = [FIRFieldValue fieldValueForServerTimestamp];
 
@@ -263,6 +292,9 @@ static void PPProApplyThemePreference(NSString *preference) {
                     if (phoneChanged) {
                         user.MobileNo = trimmedPhone;
                     }
+                    if (photoChanged) {
+                        user.photoURL = photo;
+                    }
                     [UsrMgr p_cacheUser:user];
                 } else if (!firstError) {
                     firstError = error;
@@ -275,11 +307,15 @@ static void PPProApplyThemePreference(NSString *preference) {
     }
 
     FIRUser *activeAuthUser = [PPProSessionCoordinator.shared currentUser];
-    if (nameChanged && activeAuthUser) {
+    BOOL retryName = ![PPSafeString(activeAuthUser.displayName) isEqualToString:trimmedName] &&
+        ![self.hostingController.savedName isEqualToString:trimmedName];
+    if ((nameChanged || retryName || photoChanged) && activeAuthUser) {
         dispatch_group_enter(group);
         FIRUserProfileChangeRequest *req = [activeAuthUser profileChangeRequest];
-        req.displayName = trimmedName;
-        [req commitChangesWithCompletion:^(__unused NSError * _Nullable authErr) {
+        if (nameChanged || retryName) req.displayName = trimmedName;
+        if (photoChanged) req.photoURL = [NSURL URLWithString:photo];
+        [req commitChangesWithCompletion:^(NSError * _Nullable authErr) {
+            authFailure = authErr;
             dispatch_group_leave(group);
         }];
     }
@@ -303,15 +339,18 @@ static void PPProApplyThemePreference(NSString *preference) {
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || saveGeneration != coordinator.sessionGeneration || ![coordinator.activeUID isEqualToString:saveUID]) return;
-        [PPHUD dismiss];
+        strongSelf.savingProfile = NO;
         [strongSelf.hostingController didFinishSaving];
-        if (firstError) {
-            [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:firstError.localizedDescription];
+        if (firstError || authFailure) {
+            [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error")
+                              subtitle:(firstError ?: authFailure).localizedDescription];
             return;
         }
+        strongSelf.draftPhotoURL = nil;
         [[NSNotificationCenter defaultCenter] postNotificationName:kPPProUserProfileDidUpdateNotification object:nil];
         [strongSelf pp_refreshAllContent];
-        [PPToast toast:kLang(@"ProfileUpdated") style:PPToastStyleSuccess haptic:YES duration:1.8];
+        [strongSelf.hostingController resetDraft];
+        [PPToast toast:kLang(@"ProProfile_PersonalSaved") style:PPToastStyleSuccess haptic:YES duration:1.8];
     });
 }
 
@@ -331,6 +370,7 @@ static void PPProApplyThemePreference(NSString *preference) {
         configuration.selectionLimit = 1;
         configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
         PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+        self.avatarPickerGeneration = PPProSessionCoordinator.shared.sessionGeneration;
         picker.delegate = self;
         [self presentViewController:picker animated:YES completion:nil];
     }
@@ -349,7 +389,9 @@ static void PPProApplyThemePreference(NSString *preference) {
             [PPToast toast:kLang(@"ProviderProfileEditor_ImageLoadFailed") style:PPToastStyleError haptic:YES duration:1.4];
             return;
         }
-        [PPFunc pp_presentCircularCropperWithImage:image fromController:strongSelf];
+        if (strongSelf.avatarPickerGeneration == PPProSessionCoordinator.shared.sessionGeneration) {
+            [PPFunc pp_presentCircularCropperWithImage:image fromController:strongSelf];
+        }
     }];
 }
 
@@ -397,11 +439,13 @@ static void PPProApplyThemePreference(NSString *preference) {
     FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
     FIRStorage *activeStorage = [PPProSessionCoordinator.shared activeStorage];
     NSString *uid = PPSafeString(authUser.uid);
-    if (uid.length == 0 || !activeStorage || !image) {
+    if (uid.length == 0 || !activeStorage || !image ||
+        self.avatarPickerGeneration != PPProSessionCoordinator.shared.sessionGeneration) {
         [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
         return;
     }
 
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
     self.isUploadingAvatar = YES;
     [self.hostingController setUploadingAvatar:YES];
     [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_UploadingAvatar") subtitle:nil];
@@ -432,9 +476,8 @@ static void PPProApplyThemePreference(NSString *preference) {
             return;
         }
 
-        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/avatar_%lld.jpg",
-                          uid,
-                          (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/avatar_%@.jpg",
+                          uid, NSUUID.UUID.UUIDString];
         FIRStorageReference *ref = [[activeStorage reference] child:path];
         FIRStorageMetadata *metadata = [[FIRStorageMetadata alloc] init];
         metadata.contentType = @"image/jpeg";
@@ -456,46 +499,21 @@ static void PPProApplyThemePreference(NSString *preference) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf) return;
+                if (generation != PPProSessionCoordinator.shared.sessionGeneration) return;
                 if (strongSelf.activeAvatarUploadTask == task) {
                     strongSelf.activeAvatarUploadTask = nil;
                 }
+                strongSelf.isUploadingAvatar = NO;
+                [strongSelf.hostingController setUploadingAvatar:NO];
+                [PPHUD dismiss];
                 if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
-                    [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
-                    strongSelf.isUploadingAvatar = NO;
-                    [strongSelf.hostingController setUploadingAvatar:NO];
-                    [PPHUD dismiss];
+                    [PPProSessionCoordinator.shared isSuspendedOrLocked]) return;
+                if (!urlString.length || error) {
+                    [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
                     return;
                 }
-            });
-            if (urlString.length == 0 || error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    __strong typeof(weakSelf) strongSelf = weakSelf;
-                    if (!strongSelf) return;
-                    strongSelf.isUploadingAvatar = NO;
-                    [strongSelf.hostingController setUploadingAvatar:NO];
-                    [PPHUD dismiss];
-                    [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
-                });
-                return;
-            }
-
-            dispatch_async(dispatch_get_main_queue(), ^{
-                __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
-                [strongSelf pp_persistUploadedAvatarURLString:urlString completion:^(NSError * _Nullable saveError) {
-                    __strong typeof(weakSelf) strongInner = weakSelf;
-                    if (!strongInner) return;
-                    strongInner.isUploadingAvatar = NO;
-                    [strongInner.hostingController setUploadingAvatar:NO];
-                    [PPHUD dismiss];
-                    if (saveError) {
-                        [PPAlertHelper showErrorIn:strongInner title:kLang(@"Error") subtitle:saveError.localizedDescription];
-                        return;
-                    }
-                    [strongInner pp_refreshAllContent];
-                    [[NSNotificationCenter defaultCenter] postNotificationName:kPPProUserProfileDidUpdateNotification object:nil];
-                    [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploaded") style:PPToastStyleSuccess haptic:YES duration:1.6];
-                }];
+                strongSelf.draftPhotoURL = urlString;
+                [strongSelf pp_refreshAllContent];
             });
         };
 
@@ -524,52 +542,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     });
 }
 
-- (void)pp_persistUploadedAvatarURLString:(NSString *)urlString completion:(void(^)(NSError * _Nullable error))completion {
-    FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    NSString *uid = PPSafeString(authUser.uid);
-    NSURL *url = urlString.length ? [NSURL URLWithString:urlString] : nil;
-    if (uid.length == 0 || !db || !url) {
-        if (completion) completion([NSError errorWithDomain:@"PPProProfileSettings" code:-10 userInfo:@{NSLocalizedDescriptionKey: kLang(@"ProviderProfileEditor_AvatarUploadFailed")}]);
-        return;
-    }
-
-    FIRDocumentReference *userRef = [[db collectionWithPath:@"UsersCol"] documentWithPath:uid];
-    NSDictionary *fields = @{
-        @"UserImageUrl": urlString,
-        @"photoURL": urlString,
-        @"updatedAt": [FIRFieldValue fieldValueForServerTimestamp]
-    };
-
-    dispatch_group_t group = dispatch_group_create();
-    __block NSError *firestoreError = nil;
-
-    dispatch_group_enter(group);
-    [userRef setData:fields merge:YES completion:^(NSError * _Nullable error) {
-        firestoreError = error;
-        dispatch_group_leave(group);
-    }];
-
-    dispatch_group_enter(group);
-    FIRUserProfileChangeRequest *req = [authUser profileChangeRequest];
-    req.photoURL = url;
-    [req commitChangesWithCompletion:^(__unused NSError * _Nullable authError) {
-        dispatch_group_leave(group);
-    }];
-
-    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-        if (!firestoreError) {
-            UserModel *user = UsrMgr.currentUser;
-            if (user) {
-                user.photoURL = urlString;
-                [UsrMgr p_cacheUser:user];
-            }
-        }
-        if (completion) completion(firestoreError);
-    });
-}
-
-#pragma mark - Preferences & Session Actions
+#pragma mark - Language
 
 - (void)pp_applyLanguageCode:(NSString *)code {
     NSString *target = code.length ? code : @"en";
@@ -612,6 +585,11 @@ static void PPProApplyThemePreference(NSString *preference) {
 }
 
 - (void)pp_handleSessionDidCommit:(__unused NSNotification *)note {
+    self.draftPhotoURL = nil;
+    [self.coverImageURLs removeAllObjects];
+    self.providerState = nil;
+    [self pp_refreshAllContent];
+    [self.hostingController resetDraft];
     [self pp_loadCoverImageURLs];
     [self pp_startProviderStateObservation];
     [self pp_refreshAllContent];
@@ -710,7 +688,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     NSString *themeKey = PPProCurrentThemePreference() ?: PPProThemePreferenceSystem;
     NSString *langCode = [Language currentLanguageCode] ?: @"ar";
 
-    return [[PPProProfileSnapshot alloc] initWithDisplayName:displayName ?: @""
+    PPProProfileSnapshot *snapshot = [[PPProProfileSnapshot alloc] initWithDisplayName:displayName ?: @""
                                                        email:email ?: @""
                                                        phone:phone ?: @""
                                                     roleName:roleName ?: @""
@@ -721,6 +699,9 @@ static void PPProApplyThemePreference(NSString *preference) {
                                                  planSummary:planSummary
                                              currentThemeKey:themeKey
                                          currentLanguageCode:langCode];
+    snapshot.pendingPhotoURL = self.draftPhotoURL;
+    snapshot.companyName = self.providerState.editableCompanyProfiles.firstObject.companyName ?: @"";
+    return snapshot;
 }
 
 - (void)pp_refreshAllContent {
@@ -738,9 +719,10 @@ static void PPProApplyThemePreference(NSString *preference) {
 - (void)pp_startProviderStateObservation {
     [self.providerStateListener remove];
     __weak typeof(self) weakSelf = self;
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
     self.providerStateListener = [[PPProviderApplicationManager shared] observeProviderStateForCurrentUser:^(PPProviderOnboardingState * _Nullable state, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || generation != PPProSessionCoordinator.shared.sessionGeneration) return;
         strongSelf.providerState = state;
         strongSelf.providerStateError = error;
         [strongSelf pp_refreshAllContent];
@@ -753,6 +735,8 @@ static void PPProApplyThemePreference(NSString *preference) {
     if (!authUser.uid.length || !db) return;
     FIRDocumentReference *doc = [[db collectionWithPath:@"UsersCol"] documentWithPath:authUser.uid];
     __weak typeof(self) weakSelf = self;
+    NSUInteger read = ++self.accountRead;
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
     [doc getDocumentWithCompletion:^(FIRDocumentSnapshot * _Nullable snap, NSError * _Nullable error) {
         if (error || !snap.exists) return;
         NSArray *urls = [snap[@"coverImageUrls"] isKindOfClass:NSArray.class] ? snap[@"coverImageUrls"] : @[];
@@ -761,7 +745,9 @@ static void PPProApplyThemePreference(NSString *preference) {
         NSString *docPhone = PPSafeString(snap[@"MobileNo"]);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || strongSelf.accountRead != read || strongSelf.savingProfile ||
+                generation != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![authUser.uid isEqualToString:PPProSessionCoordinator.shared.activeUID]) return;
             [strongSelf.coverImageURLs removeAllObjects];
             for (id item in urls) {
                 if ([item isKindOfClass:NSString.class] && ((NSString *)item).length > 0) {
@@ -769,7 +755,7 @@ static void PPProApplyThemePreference(NSString *preference) {
                 }
             }
             UserModel *user = UsrMgr.currentUser;
-            if (user) {
+            if (user && [(user.uid.length ? user.uid : user.ID) isEqualToString:authUser.uid]) {
                 BOOL userUpdated = NO;
                 if (docPhoto.length > 0 && ![PPSafeString(user.photoURL) isEqualToString:docPhoto]) {
                     user.photoURL = docPhoto;

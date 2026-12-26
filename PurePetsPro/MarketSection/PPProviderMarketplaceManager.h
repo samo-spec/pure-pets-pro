@@ -51,6 +51,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)sharedManager;
 
+@property (nonatomic, copy, nullable) NSString *activeOfficialBranchID;
+- (BOOL)isOfficialSuperAdminSession;
+
 - (void)fetchInventoryForOwnerID:(NSString *)ownerID
                          branchID:(nullable NSString *)branchID
                         onChange:(nullable void (^)(NSArray<PPProviderMarketItem *> * _Nullable items, NSError * _Nullable error))onChange;
@@ -71,6 +74,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)updateMarketItem:(NSString *)itemID
                   fields:(NSDictionary *)fields
               completion:(nullable void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
+
+- (void)adjustOfficialPharmacyStock:(NSString *)itemID
+                          branchID:(NSString *)branchID
+                     fromAvailable:(NSInteger)previous
+                       toAvailable:(NSInteger)target
+                        completion:(void (^)(BOOL success, NSString * _Nullable message, NSError * _Nullable error))completion;
+
+- (void)listOfficialPharmacyLots:(NSString *)itemID
+                        branchID:(NSString *)branchID
+                      completion:(void (^)(NSArray<NSDictionary *> * _Nullable lots, NSError * _Nullable error))completion;
 
 - (void)updateMarketStock:(NSString *)itemID
                 quantity:(NSInteger)quantity

@@ -442,6 +442,7 @@
 
     // NextGen V9 Reinvented Living Service Command Center & Cockpit
     self.nextgenServicesCockpitVC = [[PPProviderServicesHostingController alloc] init];
+    if (self.focusedRequestID.length) [self.nextgenServicesCockpitVC focusRequestID:self.focusedRequestID];
     [self addChildViewController:self.nextgenServicesCockpitVC];
     self.nextgenServicesCockpitVC.view.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.nextgenServicesCockpitVC.view];
@@ -454,6 +455,7 @@
     [self.nextgenServicesCockpitVC didMoveToParentViewController:self];
 
     __weak typeof(self) ws = self;
+    self.nextgenServicesCockpitVC.onRetryBookings = ^{ [ws startObservingServices]; };
     self.nextgenServicesCockpitVC.onDismissRequested = ^{
         __strong typeof(ws) self = ws;
         [self.navigationController popViewControllerAnimated:YES];
@@ -691,7 +693,7 @@
     [_yieldRibbon addSubview:ribbonStack];
 
     _ribbonActiveCount = [self makeRibbonLabel:@"0 نشط" color:[UIColor ppSuccess]];
-    _ribbonBookingsCount = [self makeRibbonLabel:@"2 حجز اليوم" color:[UIColor ppPrimary]];
+    _ribbonBookingsCount = [self makeRibbonLabel:kLang(@"svc_requests") color:[UIColor ppPrimary]];
     _ribbonAvgYield = [self makeRibbonLabel:@"250 ر.ق الإيراد" color:PrimaryTextClr];
 
     [ribbonStack addArrangedSubview:_ribbonActiveCount];
@@ -834,7 +836,7 @@
     _dockPipelineButton.translatesAutoresizingMaskIntoConstraints = NO;
     _dockPipelineButton.backgroundColor = [UIColor ppPrimary];
     PPApplyContinuousCorners(_dockPipelineButton, 12.0);
-    [_dockPipelineButton setTitle:[Language isRTL] ? @"الحجوزات (2)" : @"Bookings (2)" forState:UIControlStateNormal];
+    [_dockPipelineButton setTitle:kLang(@"svc_requests") forState:UIControlStateNormal];
     [_dockPipelineButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     _dockPipelineButton.titleLabel.font = [Styling fontBold:12.0];
     _dockPipelineButton.contentEdgeInsets = UIEdgeInsetsMake(6, 12, 6, 12);
@@ -1072,9 +1074,8 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
-            if (bookings) {
-                [strongSelf.nextgenServicesCockpitVC updateWithBookings:bookings];
-            }
+            if (error) [strongSelf.nextgenServicesCockpitVC bookingsUnavailable];
+            else [strongSelf.nextgenServicesCockpitVC updateWithBookings:bookings ?: @[]];
         });
     }];
 }
@@ -1094,7 +1095,7 @@
     double avgRate = (total > 0) ? (totalPrice / total) : 0.0;
 
     self.ribbonActiveCount.text = [NSString stringWithFormat:@"%ld %@", (long)active, [Language isRTL] ? @"عرض نشط" : @"Active Offers"];
-    self.ribbonBookingsCount.text = [Language isRTL] ? @"2 حجز اليوم" : @"2 Bookings Today";
+    self.ribbonBookingsCount.text = kLang(@"svc_requests");
     self.ribbonAvgYield.text = [NSString stringWithFormat:@"%.0f QAR %@", avgRate, [Language isRTL] ? @"متوسط" : @"Avg"];
 
     self.masterDutySwitch.on = (active > 0);

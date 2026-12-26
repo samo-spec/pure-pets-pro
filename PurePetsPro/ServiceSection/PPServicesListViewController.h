@@ -13,6 +13,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface PPServicesListViewController : UIViewController
+@property (nonatomic, copy, nullable) NSString *focusedRequestID;
 @end
 
 @interface PPServiceQuickPricingSheet : UIViewController

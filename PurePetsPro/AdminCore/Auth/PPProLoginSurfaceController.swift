@@ -1569,6 +1569,8 @@ public final class PPProCommandCenterSnapshotDescriptor: NSObject {
     public var displayName: String = ""
     public var roleSummary: String = ""
     public var avatarURLString: String = ""
+    public var companyName: String = ""
+    public var companyLogoURL: String = ""
     public var isRTL: Bool = false
     public var workspaceCount: Int = 0
     public var actionCount: Int = 0
@@ -1799,6 +1801,8 @@ struct PPProCommandCenterSnapshot: Equatable {
     var displayName = ""
     var roleSummary = ""
     var avatarURLString = ""
+    var companyName = ""
+    var companyLogoURL = ""
     var isRTL = Language.isRTL()
     var workspaceCount = 0
     var actionCount = 0
@@ -1822,6 +1826,8 @@ private extension PPProCommandCenterSnapshotDescriptor {
             displayName: displayName,
             roleSummary: roleSummary,
             avatarURLString: avatarURLString,
+            companyName: companyName,
+            companyLogoURL: companyLogoURL,
             isRTL: isRTL,
             workspaceCount: workspaceCount,
             actionCount: actionCount,

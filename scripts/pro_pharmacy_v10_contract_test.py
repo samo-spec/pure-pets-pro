@@ -10,6 +10,11 @@ class Pharmacy(unittest.TestCase):
   self.assertIn("kind.SubKindsArray",m)
   self.assertNotIn("PPMedicineSpeciesCatalog.items",s)
   self.assertIn("taxonomySnapshot()",s)
+ def test_taxonomy_retry_uses_the_public_loader(self):
+  self.assertIn('Button(action: fetchTaxonomy)',s)
+  self.assertIn('PPVetMedicineModel.refreshTaxonomy',s)
+  self.assertIn('AppManager.shared fetchMainKindsWithCompletion:',m)
+  self.assertIn('!kind.isVisibleInUserApp',m)
  def test_no_unsupported_approval(self):
   self.assertNotIn("Verified Veterinary Drug",s)
   self.assertNotIn("initialAnimals.insert",s)

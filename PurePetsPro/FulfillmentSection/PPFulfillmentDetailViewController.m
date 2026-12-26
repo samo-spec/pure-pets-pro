@@ -302,6 +302,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, strong) NSError *eventsError;
 @property (nonatomic, copy) NSString *liveMessage;
 @property (nonatomic, copy) NSString *operationMessage;
+@property (nonatomic) BOOL deliveryRequestRejected;
 @property (nonatomic, copy) NSString *pendingAction;
 @property (nonatomic, copy) NSString *pendingFromStatus;
 @property (nonatomic, copy) NSString *pendingTargetStatus;
@@ -336,6 +337,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                                completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
 - (BOOL)isFulfillmentV1ParentOrderData:(NSDictionary *)orderData;
 - (void)finishSuccessfulFulfillmentAction;
+- (void)finishObservedFulfillmentAction;
 @end
 
 @implementation PPFulfillmentDetailViewController
@@ -378,6 +380,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
             self.hasLiveFulfillmentState = NO;
             self.mayDisplayDossier = NO;
             self.operationMessage = nil;
+            self.deliveryRequestRejected = NO;
             [self.catalogItemMetaCache removeAllObjects];
             [self.catalogItemFetchingIDs removeAllObjects];
             [self clearPendingIntent];
@@ -1161,6 +1164,9 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 }
 
 - (NSString *)slidePromptForAction:(NSString *)action {
+    if ([action isEqualToString:@"request_delivery"] && [self.model.ownerType isEqualToString:@"partner"]) {
+        return kLang(@"ProFulfillment_SlideChoosePickup");
+    }
     static NSDictionary *map = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -1254,7 +1260,16 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                 [statusLine addArrangedSubview:checkIcon];
             }
 
-            UILabel *state = [self labelWithFont:[Styling fontMedium:12.5] color:[UIColor ppTextSecondary] lines:0];
+            if (self.deliveryRequestRejected) {
+                UIImageView *warning = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"exclamationmark.circle.fill"]];
+                warning.tintColor = [UIColor ppWarning];
+                warning.isAccessibilityElement = NO;
+                [warning setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+                [statusLine addArrangedSubview:warning];
+            }
+            UILabel *state = [self labelWithFont:[Styling fontMedium:self.deliveryRequestRejected ? 15 : 12.5]
+                                          color:self.deliveryRequestRejected ? [UIColor ppTextPrimary] : [UIColor ppTextSecondary]
+                                          lines:0];
             state.text = stateText;
             state.accessibilityIdentifier = @"fulfillment.commandState";
             [statusLine addArrangedSubview:state];
@@ -2108,6 +2123,11 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         self.hasLiveFulfillmentState = !error && model && !fromCache && owns;
         self.liveMessage = kLang(error || !model || !owns ? @"ProFulfillment_OrderUnavailable" : (fromCache ? @"ProFulfillment_CachedOrder" : @"ProFulfillment_ServerConfirmed"));
         if (!error && owns && [model.fulfillmentID isEqualToString:fulfillmentID]) {
+            if (self.deliveryRequestRejected && self.hasLiveFulfillmentState &&
+                ![model.status isEqualToString:@"ready_for_pickup"]) {
+                self.deliveryRequestRejected = NO;
+                self.operationMessage = nil;
+            }
             self.model = model;
             self.mayDisplayDossier = YES;
             if (self.hasLiveFulfillmentState &&
@@ -2117,7 +2137,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                 (!self.pendingDriverUID.length || [self.pendingDriverUID isEqualToString:model.deliveryUserId])) {
                 self.submitting = NO;
                 self.operationGeneration += 1;
-                [self finishSuccessfulFulfillmentAction];
+                [self finishObservedFulfillmentAction];
             }
             [self renderDossier];
         } else {
@@ -2388,6 +2408,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         return;
     }
     self.submitting = YES;
+    self.deliveryRequestRejected = NO;
     self.operationMessage = nil;
     NSUInteger generation = ++self.operationGeneration;
     [self refreshActionBarFromLiveFulfillment];
@@ -2409,8 +2430,11 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                 @(FIRFunctionsErrorCodeInvalidArgument), @(FIRFunctionsErrorCodeNotFound),
                 @(FIRFunctionsErrorCodeAlreadyExists)] containsObject:@(error.code)];
             if (staleStatus || localConflict || localRejection || definitiveRejection) {
+                BOOL rejectedPickup = [action isEqualToString:@"request_delivery"] && self.pendingPickupBranchID.length > 0;
                 [self clearPendingIntent];
                 self.operationMessage = staleStatus || localConflict ? kLang(@"ProFulfillment_StateChanged") : (localRejection ? kLang(@"ProFulfillment_ActionDenied") : [self blockerMessageForError:error serverMessage:serverMessage]);
+                self.deliveryRequestRejected = rejectedPickup;
+                if (rejectedPickup) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.operationMessage);
                 [self observeFulfillment];
             } else {
                 // Preserve the frozen source/action/note. Manager derives the same durable intent ID on retry.
@@ -2443,6 +2467,10 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     NSString *key = reasons[domainCode];
     if (key.length) return kLang(key);
     // Released provider preconditions predate domain codes; match only their known messages.
+    if (error.code == FIRFunctionsErrorCodeInvalidArgument &&
+        [serverMessage containsString:@"pickupbranchid is only supported for an official staff delivery request"]) {
+        return kLang(@"ProFulfillment_PartnerPickupUnavailable");
+    }
     if ([serverMessage containsString:@"payment must be confirmed"]) return kLang(@"ProFulfillment_PaymentRequired");
     if ([serverMessage containsString:@"no delivery driver has been assigned"]) return kLang(@"ProFulfillment_DriverRequired");
     if ([serverMessage containsString:@"fulfillmentversion 1"] || [serverMessage containsString:@"parent order"] || [serverMessage containsString:@"parent projection"]) return kLang(@"ProFulfillment_OrderReviewRequired");
@@ -2487,8 +2515,9 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         if (self.pendingDriverUID && ![model.deliveryUserId isEqualToString:self.pendingDriverUID]) {
             [self clearPendingIntent];
             self.operationMessage = kLang(@"ProFulfillment_StateChanged");
-        } else if (self.commandAccepted && [model.status isEqualToString:self.pendingTargetStatus]) {
-            [self finishSuccessfulFulfillmentAction];
+        } else if ([model.status isEqualToString:self.pendingTargetStatus] &&
+                   (self.commandAccepted || self.pendingPickupBranchID.length)) {
+            [self finishObservedFulfillmentAction];
         } else if (![model.status isEqualToString:self.pendingFromStatus] && ![model.status isEqualToString:self.pendingTargetStatus]) {
             [self clearPendingIntent];
             self.operationMessage = kLang(@"ProFulfillment_ResultChanged");
@@ -2703,6 +2732,17 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     } else {
         [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     }
+}
+
+- (void)finishObservedFulfillmentAction {
+    // A concurrent request can reach the same status from a different branch.
+    if (self.pendingPickupBranchID.length && ![self.pendingPickupBranchID isEqualToString:self.model.pickupBranchID]) {
+        [self clearPendingIntent];
+        self.operationMessage = kLang(@"ProFulfillment_PickupChanged");
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.operationMessage);
+        return;
+    }
+    [self finishSuccessfulFulfillmentAction];
 }
 
 - (void)finishSuccessfulFulfillmentAction {

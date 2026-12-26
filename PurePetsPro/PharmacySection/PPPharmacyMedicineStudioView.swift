@@ -1,24 +1,3 @@
-//
-//  PPPharmacyMedicineStudioView.swift
-//  PurePetsPro
-//
-//  SwiftyMax NextGen V9 Category-Defining First-Principles Reinvention
-//  The Sovereign Veterinary Clinical Pharmacology Studio & Living Medicine Dossier
-//
-//  Reinvented from absolute first principles for Apple iOS:
-//  - Living Clinical Dossier & Hero Simulator with dynamic category ambient radiance
-//  - Fluid Horizontal Dosage Form & Route Carousel (Tablets, Syrup, Injections, Ointments, Drops, Sprays, Powders, Shampoos)
-//  - Multi-Spectrum Therapeutic Category Architecture with contextual color shifting
-//  - Multi-Species Safety Spectrum (Canine, Feline, Avian, Equine, Small Mammals, Raptors)
-//  - Commercial Economics & Unit Margin Telemetry with real-time Gross Margin & Markup computation
-//  - Clinical Safety Lot Tracking (Batch/Lot number, Expiry date awareness & validity badges)
-//  - Smart Medical Description Assistant with 1-tap clinical protocol bullet insertions
-//  - Seamless Multi-Strength & Pack Size Matrix Gateway (Variant Studio integration)
-//  - Direct-manipulation tactile haptics, spring physics (ζ = 0.82, ω0 = 24 rad/s)
-//  - Full bilingual Arabic (RTL, primary) and English (LTR, secondary) support
-//  - Dynamic Type adaptive with ViewThatFits reflow & comprehensive edge-case handling
-//
-
 import SwiftUI
 import UIKit
 import PhotosUI
@@ -27,74 +6,24 @@ import PhotosUI
 
 public struct PPDosageFormPreset: Identifiable, Hashable, Sendable {
     public let id: String
-    public let emoji: String
     public let symbol: String
-    public let titleAr: String
-    public let titleEn: String
-    public let defaultUnit: String
 
     public var localizedTitle: String {
-        Language.isRTL() ? titleAr : titleEn
+        Language.get("Rx_Form_" + id, alter: nil)
     }
 }
 
 public enum PPDosageFormCatalog {
     public static let items: [PPDosageFormPreset] = [
-        PPDosageFormPreset(id: "tablet", emoji: "💊", symbol: "pills.fill", titleAr: "أقراص وكبسولات", titleEn: "Tablets & Capsules", defaultUnit: "قرص"),
-        PPDosageFormPreset(id: "syrup", emoji: "🧪", symbol: "cross.vial.fill", titleAr: "شراب ومعلق فموي", titleEn: "Syrup & Suspension", defaultUnit: "مل"),
-        PPDosageFormPreset(id: "injection", emoji: "💉", symbol: "syringe.fill", titleAr: "حقن وأمبولات", titleEn: "Injection & Vials", defaultUnit: "أمبولة"),
-        PPDosageFormPreset(id: "ointment", emoji: "🧴", symbol: "bandage.fill", titleAr: "جل ومراهم موضعية", titleEn: "Gel & Ointment", defaultUnit: "أنبوب"),
-        PPDosageFormPreset(id: "drops", emoji: "💧", symbol: "drop.fill", titleAr: "قطرات عيون وآذان", titleEn: "Eye & Ear Drops", defaultUnit: "قطارة"),
-        PPDosageFormPreset(id: "spray", emoji: "💨", symbol: "wind", titleAr: "بخاخ ورذاذ علاجي", titleEn: "Spray & Aerosol", defaultUnit: "بخاخ"),
-        PPDosageFormPreset(id: "powder", emoji: "📦", symbol: "shippingbox.fill", titleAr: "مسحوق وأكياس بودرة", titleEn: "Powder & Sachets", defaultUnit: "كيس"),
-        PPDosageFormPreset(id: "shampoo", emoji: "🧼", symbol: "sparkles", titleAr: "غسول وشامبو طبي", titleEn: "Medicated Shampoo", defaultUnit: "عبوة")
+        PPDosageFormPreset(id: "tablet", symbol: "pills.fill"),
+        PPDosageFormPreset(id: "syrup", symbol: "cross.vial.fill"),
+        PPDosageFormPreset(id: "injection", symbol: "syringe.fill"),
+        PPDosageFormPreset(id: "ointment", symbol: "bandage.fill"),
+        PPDosageFormPreset(id: "drops", symbol: "drop.fill"),
+        PPDosageFormPreset(id: "spray", symbol: "wind"),
+        PPDosageFormPreset(id: "powder", symbol: "shippingbox.fill"),
+        PPDosageFormPreset(id: "shampoo", symbol: "sparkles")
     ]
-}
-
-// MARK: - Therapeutic Category Preset
-
-public struct PPMedicalCategoryPreset: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let emoji: String
-    public let titleAr: String
-    public let titleEn: String
-    public let hexColor: String
-
-    public var localizedTitle: String {
-        Language.isRTL() ? titleAr : titleEn
-    }
-
-    public var accentColor: Color {
-        Color(hex: hexColor)
-    }
-}
-
-public enum PPMedicalCategoryCatalog {
-    public static let items: [PPMedicalCategoryPreset] = [
-        PPMedicalCategoryPreset(id: "dental", emoji: "🦷", titleAr: "عناية بالأسنان والفم", titleEn: "Dental & Oral Care", hexColor: "#00A896"),
-        PPMedicalCategoryPreset(id: "pain", emoji: "💊", titleAr: "مسكنات ومضادات التهاب", titleEn: "Pain & Anti-inflammatory", hexColor: "#8338EC"),
-        PPMedicalCategoryPreset(id: "antibiotic", emoji: "🦠", titleAr: "مضادات حيوية وبيولوجية", titleEn: "Antibiotics", hexColor: "#1E88E5"),
-        PPMedicalCategoryPreset(id: "parasite", emoji: "🪱", titleAr: "مضادات طفيليات وديدان", titleEn: "Antiparasitics & Deworming", hexColor: "#FB8500"),
-        PPMedicalCategoryPreset(id: "vaccine", emoji: "💉", titleAr: "لقاحات وتحصين بيطري", titleEn: "Vaccines & Serums", hexColor: "#E63946"),
-        PPMedicalCategoryPreset(id: "firstaid", emoji: "🩹", titleAr: "إسعافات أولية وجروح", titleEn: "First Aid & Wound Care", hexColor: "#D90429"),
-        PPMedicalCategoryPreset(id: "skin", emoji: "🐕", titleAr: "جلدية وفراء وحساسية", titleEn: "Dermatology & Coat", hexColor: "#FF006E"),
-        PPMedicalCategoryPreset(id: "eye_ear", emoji: "👁️", titleAr: "عيون وآذان", titleEn: "Eye & Ear Care", hexColor: "#028090"),
-        PPMedicalCategoryPreset(id: "digestive", emoji: "🫀", titleAr: "هضمية ومناعة داخلية", titleEn: "Internal & Digestive", hexColor: "#2A9D8F"),
-        PPMedicalCategoryPreset(id: "vitamins", emoji: "🌿", titleAr: "فيتامينات ومقويات عامة", titleEn: "Vitamins & Supplements", hexColor: "#38B000"),
-        PPMedicalCategoryPreset(id: "other", emoji: "🏷️", titleAr: "مستحضرات صيدلانية أخرى", titleEn: "Other Pharmaceuticals", hexColor: "#6C757D")
-    ]
-
-    public static func match(for name: String) -> PPMedicalCategoryPreset? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if trimmed.isEmpty { return nil }
-        return items.first {
-            $0.titleAr.lowercased().contains(trimmed) ||
-            trimmed.contains($0.titleAr.lowercased()) ||
-            $0.titleEn.lowercased().contains(trimmed) ||
-            trimmed.contains($0.titleEn.lowercased()) ||
-            $0.id.lowercased() == trimmed
-        }
-    }
 }
 
 // MARK: - Target Species Safety Model
@@ -123,155 +52,179 @@ private struct PPMedicineTaxon: Identifiable {
     }
 }
 
-// MARK: - Color Hex Extension
+// MARK: - Pharmacy catalog workflow
 
-private extension Color {
-    init(hex: String) {
-        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: hex).scanHexInt64(&int)
-        let a, r, g, b: UInt64
-        switch hex.count {
-        case 3: // RGB (12-bit)
-            (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
-        case 6: // RGB (24-bit)
-            (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        case 8: // ARGB (32-bit)
-            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            (a, r, g, b) = (255, 206, 17, 85) // PurePets primary default
+private func rx(_ key: String) -> String { Language.get(key, alter: nil) }
+
+private enum PharmacyStage: Int, CaseIterable, Identifiable {
+    case identity, specifications, pricing, release
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .identity: return rx("CatalogIntake_ShortIdentity")
+        case .specifications: return rx("CatalogIntake_ShortSpecs")
+        case .pricing: return rx("CatalogIntake_ShortPricing")
+        case .release: return rx("CatalogIntake_ShortRelease")
         }
-        self.init(
-            .sRGB,
-            red: Double(r) / 255,
-            green: Double(g) / 255,
-            blue: Double(b) / 255,
-            opacity: Double(a) / 255
-        )
+    }
+    var symbol: String {
+        switch self {
+        case .identity: return "photo.on.rectangle.angled"
+        case .specifications: return "pills"
+        case .pricing: return "tag"
+        case .release: return "checkmark.circle"
+        }
     }
 }
 
-// MARK: - Sovereign Veterinary Medicine Studio View
+// Canonical Admin group IDs. A legacy label remains intact until explicitly changed.
+private enum PharmacyGroups {
+    static let therapy = ["dental", "pain", "antibiotic", "parasite", "vaccine", "firstaid", "skin", "eye_ear", "digestive", "vitamins", "other"]
+    static let medicine = [
+        "med_antibiotics", "med_dewormers", "med_flea_tick", "med_vitamins", "med_anti_inflammatory",
+        "med_digestive", "med_eyes_ears", "med_dermatology", "med_respiratory", "med_antiseptic",
+        "med_calming", "med_general"
+    ]
+    static let care = [
+        "care_shampoo", "care_dental", "care_paw_nail", "care_grooming", "care_ear_eye",
+        "care_deodorant", "care_pads_diapers", "care_habitat_clean", "care_nursing", "care_general"
+    ]
+    static func title(_ id: String) -> String {
+        medicine.contains(id) || care.contains(id) ? rx("Rx_Group_" + id) : id
+    }
+}
+
+@MainActor
+@objc(PPPharmacyEditorState) public final class PPPharmacyEditorState: NSObject, ObservableObject {
+    @Published fileprivate var saving = false
+    @Published fileprivate var error: String?
+    @Published fileprivate var version = 0
+    @objc public override init() { super.init() }
+    @objc(failWithMessage:) public func fail(_ message: String) {
+        saving = false
+        error = message
+    }
+    @objc public func variantChanged() { version += 1 }
+}
 
 @MainActor
 public struct PPPharmacyMedicineStudioView: View {
-    // Input / Output bindings
-    private let medicineToEdit: PPVetMedicineModel?
+    private let item: PPVetMedicineModel
     private let onSave: @MainActor (PPVetMedicineModel, UIImage?) -> Void
     private let onDismiss: @MainActor () -> Void
-    private let onOpenVariantStudio: (@MainActor (PPVetMedicineModel) -> Void)?
-
-    // Core Medical States
+    private let onOpenVariantStudio: @MainActor (PPVetMedicineModel) -> Void
+    @ObservedObject private var state: PPPharmacyEditorState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AccessibilityFocusState private var messageFocused: Bool
+    @State private var stage: PharmacyStage = .identity
+    @State private var stageMessage: String?
+    @State private var showSteps = false
+    @State private var showDiscardAlert = false
+    @State private var discardConfirmed = false
+    @State private var showPhotoActionSheet = false
+    @State private var showPhotoLibraryPicker = false
+    @State private var showCameraPicker = false
+    @State private var selectedImage: UIImage?
+    @State private var existingImageUrl: String
+    @State private var editingEnglish = false
     @State private var title: String
-    @State private var scientificName: String
-    @State private var medicineDescription: String
+    @State private var titleEn: String
+    @State private var details: String
+    @State private var detailsEn: String
+    @State private var sku: String
+    @State private var barcode: String
+    @State private var categoryID: String
     @State private var category: String
+    @State private var care: Bool
     @State private var dosageForm: String
     @State private var strength: String
     @State private var packSize: String
+    @State private var volume: String
     @State private var batchNumber: String
     @State private var expiryDate: Date
     @State private var hasExpiryDate: Bool
-
-    // Economics & Inventory
+    @State private var taxonomy: [PPMedicineTaxon] = []
+    @State private var loadingTaxonomy = false
+    @FocusState private var medicineNameFocused: Bool
+    @State private var showTargets = false
+    @State private var speciesSearch = ""
+    @State private var selectedAnimals: Set<String>
+    @State private var selectedBreeds: Set<String>
     @State private var price: String
     @State private var wholesalePrice: String
-    @State private var stockQuantity: Int
-    @State private var sku: String
-    @State private var barcode: String
-
-    // Species & Status
-    @State private var selectedAnimals: Set<String>
-    @State private var taxonomy: [PPMedicineTaxon] = []
-    @State private var breedBrowser: PPMedicineTaxon?
-    @State private var speciesSearch = ""
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var stock: String
     @State private var isAvailable: Bool
     @State private var isPublished: Bool
 
-    // Media & Photos
-    @State private var selectedImage: UIImage?
-    @State private var existingImageUrl: String
-    @State private var showPhotoActionSheet: Bool = false
-    @State private var showCameraPicker: Bool = false
-    @State private var showPhotoLibraryPicker: Bool = false
-
-    // Navigation & UI States
-    @State private var showDiscardAlert: Bool = false
-    @State private var showCustomDosageSheet: Bool = false
-    @State private var customDosageInput: String = ""
-    @State private var isSaving: Bool = false
-    @State private var errorMessage: String? = nil
-
-    private let isRTL: Bool
-
-    public init(
-        medicine: PPVetMedicineModel?,
-        onSave: @escaping @MainActor (PPVetMedicineModel, UIImage?) -> Void,
-        onDismiss: @escaping @MainActor () -> Void,
-        onOpenVariantStudio: (@MainActor (PPVetMedicineModel) -> Void)? = nil
-    ) {
-        self.medicineToEdit = medicine
+    init(medicine: PPVetMedicineModel, state: PPPharmacyEditorState,
+         onSave: @escaping @MainActor (PPVetMedicineModel, UIImage?) -> Void,
+         onDismiss: @escaping @MainActor () -> Void,
+         onOpenVariantStudio: @escaping @MainActor (PPVetMedicineModel) -> Void) {
+        item = medicine
+        self.state = state
         self.onSave = onSave
         self.onDismiss = onDismiss
         self.onOpenVariantStudio = onOpenVariantStudio
-        self.isRTL = Language.isRTL()
-
-        _title = State(initialValue: medicine?.title ?? "")
-        _scientificName = State(initialValue: medicine?.titleEn ?? "")
-        _medicineDescription = State(initialValue: medicine?.medicineDescription ?? "")
-        _category = State(initialValue: medicine?.category ?? "")
-        _dosageForm = State(initialValue: medicine?.dosageForm ?? "")
-        _strength = State(initialValue: medicine?.strength ?? "")
-        _packSize = State(initialValue: medicine?.packSize ?? "")
-        _batchNumber = State(initialValue: medicine?.batchNumber ?? "")
-        _expiryDate = State(initialValue: medicine?.expiryDate ?? Date())
-        _hasExpiryDate = State(initialValue: medicine?.expiryDate != nil)
-
-        if let p = medicine?.price, p > 0 {
-            _price = State(initialValue: String(format: "%.2f", p))
-        } else {
-            _price = State(initialValue: "")
-        }
-
-        if let wp = medicine?.wholesalePrice?.doubleValue, wp > 0 {
-            _wholesalePrice = State(initialValue: String(format: "%.2f", wp))
-        } else {
-            _wholesalePrice = State(initialValue: "")
-        }
-
-        _stockQuantity = State(initialValue: max(0, medicine?.stockQuantity ?? 0))
-        _sku = State(initialValue: medicine?.sku ?? "")
-        _barcode = State(initialValue: medicine?.barcode ?? "")
-
-        _selectedAnimals = State(initialValue: Set(medicine?.animalTypes ?? []))
-
-        _isAvailable = State(initialValue: medicine?.isAvailable ?? true)
-        _isPublished = State(initialValue: medicine?.isPublished ?? true)
-        _existingImageUrl = State(initialValue: medicine?.imageUrl ?? "")
+        _title = State(initialValue: medicine.title)
+        _titleEn = State(initialValue: medicine.titleEn ?? "")
+        _details = State(initialValue: medicine.medicineDescription)
+        _detailsEn = State(initialValue: medicine.medicineDescriptionEn ?? "")
+        _existingImageUrl = State(initialValue: medicine.imageUrl)
+        _sku = State(initialValue: medicine.sku ?? "")
+        _barcode = State(initialValue: medicine.barcode ?? "")
+        _category = State(initialValue: medicine.category)
+        _categoryID = State(initialValue: medicine.catalogCategoryID)
+        _care = State(initialValue: (medicine.catalogCategoryID.isEmpty ? medicine.category : medicine.catalogCategoryID).hasPrefix("care_"))
+        _dosageForm = State(initialValue: medicine.dosageForm ?? "")
+        _strength = State(initialValue: medicine.strength ?? "")
+        _packSize = State(initialValue: medicine.packSize ?? "")
+        _volume = State(initialValue: medicine.volume ?? "")
+        _batchNumber = State(initialValue: medicine.batchNumber ?? "")
+        _expiryDate = State(initialValue: medicine.expiryDate ?? Date())
+        _hasExpiryDate = State(initialValue: medicine.expiryDate != nil)
+        _selectedAnimals = State(initialValue: Set(medicine.animalTypes))
+        _selectedBreeds = State(initialValue: Set(medicine.targetBreedIDs.map(\.stringValue)))
+        _price = State(initialValue: Self.amount(medicine.price))
+        _wholesalePrice = State(initialValue: Self.amount(medicine.wholesalePrice?.doubleValue))
+        _stock = State(initialValue: String(max(0, medicine.stockQuantity)))
+        _isAvailable = State(initialValue: medicine.isAvailable)
+        _isPublished = State(initialValue: medicine.isPublished)
     }
 
-    // MARK: - Dynamic Theme Derivation
-
-    private var activeCategoryPreset: PPMedicalCategoryPreset {
-        PPMedicalCategoryCatalog.match(for: category) ?? PPMedicalCategoryCatalog.items[PPMedicalCategoryCatalog.items.count - 1]
+    private static func amount(_ value: Double?) -> String {
+        guard let value, value > 0 else { return "" }
+        return String(format: "%.2f", value)
     }
 
-    private var categoryColor: Color {
-        activeCategoryPreset.accentColor
+    private var rtl: Bool { Language.isRTL() }
+    private var editing: Bool { !item.medicineID.isEmpty }
+    private var primary: Color { Color(uiColor: .ppPrimary) }
+    private var muted: Color { Color(uiColor: .ppTextSecondary) }
+    private var surface: Color { Color(uiColor: .ppCard) }
+    private var fieldColor: Color { Color(uiColor: .ppBackground) }
+    private var currencyLocale: Locale { Locale(identifier: rtl ? "ar_QA" : "en_QA") }
+    private var allowsQuantity: Bool { !item.usesTrackedStock && !item.stockPaused && !(editing && item.usesBranchStock) }
+    private var canList: Bool { !item.isDisabled && ((item.productFamilyId ?? "").isEmpty || item.isDefaultVariant) }
+    private var groupLabel: String {
+        if !categoryID.isEmpty { return PharmacyGroups.title(categoryID) }
+        return editing && item.catalogCategoryID.isEmpty ? PharmacyGroups.title(category) : ""
     }
-
-    private var primaryBrandColor: Color {
-        Color(UIColor.ppPrimary)
+    private var stockQuantity: Int { Int(normalizedDecimal(stock)) ?? 0 }
+    private var parsedPrice: Double { Double(normalizedDecimal(price)) ?? 0 }
+    private var parsedWholesalePrice: Double? { Double(normalizedDecimal(wholesalePrice)) }
+    private var targetingChanged: Bool {
+        selectedAnimals != Set(item.animalTypes) || selectedBreeds != Set(item.targetBreedIDs.map(\.stringValue))
     }
-
-    private var parsedPrice: Double {
-        Double(normalizedDecimal(price)) ?? 0
-    }
-
-    private var parsedWholesalePrice: Double? {
-        let v = Double(normalizedDecimal(wholesalePrice)) ?? 0
-        return v > 0 ? v : nil
+    private var hasUnsavedChanges: Bool {
+        if title != item.title || titleEn != (item.titleEn ?? "") || details != item.medicineDescription ||
+            detailsEn != (item.medicineDescriptionEn ?? "") || existingImageUrl != item.imageUrl || selectedImage != nil { return true }
+        if sku != (item.sku ?? "") || barcode != (item.barcode ?? "") || categoryID != item.catalogCategoryID ||
+            category != item.category || dosageForm != (item.dosageForm ?? "") || strength != (item.strength ?? "") ||
+            volume != (item.volume ?? "") || packSize != (item.packSize ?? "") || batchNumber != (item.batchNumber ?? "") { return true }
+        if targetingChanged || (hasExpiryDate ? expiryDate : nil) != item.expiryDate ||
+            price != Self.amount(item.price) || wholesalePrice != Self.amount(item.wholesalePrice?.doubleValue) { return true }
+        return stock != String(max(0, item.stockQuantity)) || isAvailable != item.isAvailable || isPublished != item.isPublished
     }
 
     private func normalizedDecimal(_ value: String) -> String {
@@ -282,1075 +235,793 @@ public struct PPPharmacyMedicineStudioView: View {
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var isFormValid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        parsedPrice.isFinite && parsedPrice > 0 && !selectedAnimals.isEmpty &&
-        selectedAnimals.count <= 30 &&
-        !taxonomy.isEmpty &&
-        selectedAnimals.allSatisfy { raw in taxonomy.contains(where: { $0.matches(raw) }) }
+    private func validMoney(_ value: String) -> Bool {
+        let number = normalizedDecimal(value)
+        guard number.range(of: #"^[0-9]+(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
+              let amount = Double(number) else { return false }
+        return amount.isFinite && amount > 0
     }
 
-    private var hasUnsavedChanges: Bool {
-        title != (medicineToEdit?.title ?? "") ||
-        scientificName != (medicineToEdit?.titleEn ?? "") ||
-        medicineDescription != (medicineToEdit?.medicineDescription ?? "") ||
-        category != (medicineToEdit?.category ?? "") ||
-        dosageForm != (medicineToEdit?.dosageForm ?? "") ||
-        strength != (medicineToEdit?.strength ?? "") ||
-        packSize != (medicineToEdit?.packSize ?? "") ||
-        batchNumber != (medicineToEdit?.batchNumber ?? "") ||
-        (hasExpiryDate ? expiryDate : nil) != medicineToEdit?.expiryDate ||
-        parsedPrice != (medicineToEdit?.price ?? 0) ||
-        parsedWholesalePrice != medicineToEdit?.wholesalePrice?.doubleValue ||
-        stockQuantity != (medicineToEdit?.stockQuantity ?? 0) ||
-        sku != (medicineToEdit?.sku ?? "") || barcode != (medicineToEdit?.barcode ?? "") ||
-        selectedAnimals != Set(medicineToEdit?.animalTypes ?? []) ||
-        isAvailable != (medicineToEdit?.isAvailable ?? true) ||
-        isPublished != (medicineToEdit?.isPublished ?? true) ||
-        selectedImage != nil || existingImageUrl != (medicineToEdit?.imageUrl ?? "")
+    private func issue(_ step: PharmacyStage) -> String? {
+        switch step {
+        case .identity:
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return rx("Rx_NameRequired") }
+            if max(title.utf16.count, titleEn.utf16.count) > 90 { return rx("Inventory_NameLengthGuidance") }
+            if max(details.utf16.count, detailsEn.utf16.count) > 2000 || sku.utf16.count > 40 || barcode.utf16.count > 80 {
+                return rx("Rx_Length")
+            }
+        case .specifications:
+            if groupLabel.isEmpty { return rx("Validation_MedicineCare_Category_Required") }
+            if !editing || targetingChanged {
+                if taxonomy.isEmpty { return rx("Rx_TaxonomyUnavailable") }
+                if selectedAnimals.isEmpty || selectedAnimals.count > 30 || !selectedAnimals.allSatisfy({ raw in
+                    taxonomy.contains { $0.matches(raw) }
+                }) { return rx("Rx_ChooseSpecies") }
+                let valid = Set(chosenTaxa.flatMap { $0.breeds.map(\.id) })
+                if !selectedBreeds.isSubset(of: valid) { return rx("Rx_CheckBreeds") }
+            } else if selectedAnimals.isEmpty && !item.targetsAllSpecies { return rx("Rx_ChooseSpecies") }
+            if [dosageForm, strength, packSize, volume, batchNumber].contains(where: { $0.utf16.count > 200 }) { return rx("Rx_SpecLength") }
+        case .pricing:
+            if !validMoney(price) || (!wholesalePrice.isEmpty && !validMoney(wholesalePrice)) { return rx("Rx_PriceInvalid") }
+            if allowsQuantity && (Int(normalizedDecimal(stock)) == nil || stockQuantity < 0 || stockQuantity > 9_007_199_254_740_991) { return rx("Rx_QuantityInvalid") }
+        case .release: break
+        }
+        return nil
     }
 
-    private func reloadTaxonomy() {
-        taxonomy = PPVetMedicineModel.taxonomySnapshot().compactMap(PPMedicineTaxon.init)
-    }
-
-    private func targetName(_ raw: String) -> String {
-        taxonomy.first(where: { $0.matches(raw) })?.name ?? raw
-    }
-
-    private func toggleTarget(_ taxon: PPMedicineTaxon) {
-        let aliases = selectedAnimals.filter { taxon.matches($0) }
-        if !aliases.isEmpty { selectedAnimals.subtract(aliases) }
-        else if selectedAnimals.count < 30 { selectedAnimals.insert(taxon.id) }
-    }
-
-    // MARK: - Body View Hierarchy
 
     public var body: some View {
         VStack(spacing: 0) {
-            topNavigationBar.padding(.horizontal, 16).padding(.vertical, 8)
-            ScrollView {
-                VStack(spacing: 14) {
-                    livingClinicalDossierHero
-                    coreMedicalDetailsCard
-                    dosageFormRouteRibbon
-                    therapeuticCategoryRail
-                    pharmacologyAndLotTrackingCard
-                    speciesTargetSafetyCard
-                    commercialEconomicsCard
-                    variantOptionsMatrixCard
-                    dispensingAndCatalogCard
-                }.padding(16).frame(maxWidth: 760).frame(maxWidth: .infinity)
-            }.scrollDismissesKeyboard(.interactively)
-            stickyFloatingActionDeck
-        }
-        .background(Color(UIColor.systemGroupedBackground))
-        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        .onAppear { reloadTaxonomy() }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MainKindsUpdatedNotification"))) { _ in reloadTaxonomy() }
-        .sheet(item: $breedBrowser) { taxon in
-            NavigationStack {
+            header
+            ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(isRTL ? "السلالات من تصنيف بيور بتس. الاستهداف المحفوظ حاليًا على مستوى الفصيلة فقط." : "Breeds from Pure Pets taxonomy. Saved targeting currently applies only at species level.")
-                            .font(PPFont.medium(14, relativeTo: .body)).foregroundStyle(Color(UIColor.secondaryLabel))
-                        if taxon.breeds.isEmpty {
-                            Text(isRTL ? "لا توجد سلالات محملة" : "No breeds loaded").font(PPFont.medium(14, relativeTo: .body))
+                    VStack(alignment: .leading, spacing: 18) {
+                        progress.id("top")
+                        if let message = state.error ?? stageMessage {
+                            Label(message, systemImage: "exclamationmark.circle")
+                                .foregroundStyle(Color(uiColor: .ppError)).font(PPFont.regular(16, relativeTo: .callout))
+                                .accessibilityFocused($messageFocused)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        ForEach(taxon.breeds) { breed in
-                            Label(breed.name, systemImage: "pawprint").font(PPFont.medium(16, relativeTo: .body))
-                            Divider()
+                        Group {
+                            switch stage {
+                            case .identity: identity
+                            case .specifications: specifications
+                            case .pricing: pricing
+                            case .release: review
+                            }
                         }
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                        .id(stage)
+                        .transition(reduceMotion ? .identity : .opacity)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .frame(maxWidth: 760).frame(maxWidth: .infinity)
                 }
-                .navigationTitle(taxon.name)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isRTL ? "إغلاق" : "Close") { breedBrowser = nil } } }
-            }.environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        }
-        .confirmationDialog(
-            isRTL ? "صورة المستحضر الطبي" : "Medicine Photo",
-            isPresented: $showPhotoActionSheet,
-            titleVisibility: .visible
-        ) {
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button(isRTL ? "التقاط بالكاميرا" : "Take Photo") {
-                    showCameraPicker = true
-                }
-            }
-            Button(isRTL ? "اختيار من مكتبة الصور" : "Choose from Library") {
-                showPhotoLibraryPicker = true
-            }
-            if selectedImage != nil || !existingImageUrl.isEmpty {
-                Button(isRTL ? "إزالة الصورة الحالية" : "Remove Photo", role: .destructive) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    selectedImage = nil
-                    existingImageUrl = ""
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: stage) { _, _ in proxy.scrollTo("top", anchor: .top) }
+                .onChange(of: state.error ?? stageMessage) { _, message in
+                    if message != nil && message != rx("Rx_NameRequired") {
+                        proxy.scrollTo("top", anchor: .top)
+                        messageFocused = true
+                    }
                 }
             }
-            Button(isRTL ? "إلغاء" : "Cancel", role: .cancel) {}
+            .safeAreaInset(edge: .bottom, spacing: 0) { dock }
         }
-        .sheet(isPresented: $showCameraPicker) {
-            PPUICameraPicker(image: $selectedImage)
+        .font(PPFont.regular(17))
+        .background(fieldColor.ignoresSafeArea())
+        .disabled(state.saving)
+        .onChange(of: title) { _, value in
+            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               stageMessage == rx("Rx_NameRequired") { stageMessage = nil }
         }
-        .sheet(isPresented: $showPhotoLibraryPicker) {
-            PPUIPHPhotoPicker(image: $selectedImage)
+        .interactiveDismissDisabled(state.saving || hasUnsavedChanges)
+        .tint(primary)
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+        .onAppear {
+            useCachedTaxonomy()
+            if taxonomy.isEmpty { fetchTaxonomy() }
         }
-        .alert(
-            isRTL ? "تجاهل التغييرات؟" : "Discard Changes?",
-            isPresented: $showDiscardAlert
-        ) {
-            Button(isRTL ? "متابعة التعديل" : "Keep Editing", role: .cancel) {}
-            Button(isRTL ? "تجاهل وخروج" : "Discard & Exit", role: .destructive) {
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MainKindsUpdatedNotification"))) { _ in
+            if !loadingTaxonomy { useCachedTaxonomy() }
+        }
+        .onChange(of: state.version) { _, _ in
+            // Variant changes are only opened from a clean, saved product.
+            price = Self.amount(item.price)
+            wholesalePrice = Self.amount(item.wholesalePrice?.doubleValue)
+            stock = String(max(0, item.stockQuantity))
+            existingImageUrl = item.imageUrl
+            sku = item.sku ?? ""
+            barcode = item.barcode ?? ""
+        }
+        .sheet(isPresented: $showSteps) { stepPicker }
+        .sheet(isPresented: $showTargets) { targets }
+        .sheet(isPresented: $showCameraPicker) { PPUICameraPicker(image: $selectedImage) }
+        .sheet(isPresented: $showPhotoLibraryPicker) { PPUIPHPhotoPicker(image: $selectedImage) }
+        .sheet(isPresented: $showDiscardAlert, onDismiss: {
+            if discardConfirmed {
+                discardConfirmed = false
                 onDismiss()
             }
-        } message: {
-            Text(isRTL ? "لديك تعديلات غير محفوظة، هل أنت متأكد من مغادرة هذه الصفحة؟" : "You have unsaved changes. Are you sure you want to discard them?")
+        }) {
+            discardConfirmation
         }
     }
 
-    // MARK: - Ambient Backdrop Glow
+    private func endEditing() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
 
-    private var topNavigationBar: some View {
+    private func move(to next: PharmacyStage, message: String? = nil) {
+        endEditing()
+        state.error = nil
+        stageMessage = message
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { stage = next }
+        if let message { UIAccessibility.post(notification: .announcement, argument: message) }
+    }
+
+    private var header: some View {
         HStack(spacing: 12) {
             Button {
+                endEditing()
                 if hasUnsavedChanges { showDiscardAlert = true } else { onDismiss() }
             } label: {
-                Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13))
-            }.foregroundStyle(Color(UIColor.label)).accessibilityLabel(isRTL ? "رجوع" : "Back")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(medicineToEdit == nil ? (isRTL ? "مستحضر جديد" : "New medicine") : (isRTL ? "تعديل المستحضر" : "Edit medicine"))
-                    .font(PPFont.bold(21, relativeTo: .title2))
-                Text(isRTL ? "كتالوج الصيدلية" : "Pharmacy catalog").font(PPFont.medium(13, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
+                Image(systemName: "chevron.backward").font(.headline).foregroundStyle(.primary)
+                    .frame(width: 44, height: 44).background(surface, in: Circle())
+            }.accessibilityLabel(rx("Rx_Back"))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rx(editing ? "Pharmacy_Edit_Title" : "Pharmacy_Add_Title"))
+                    .font(PPFont.bold(21, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
+                Label(rx(isPublished && canList ? "Rx_ListedState" : "Pharmacy_Status_Draft"),
+                      systemImage: isPublished && canList ? "eye" : "eye.slash")
+                    .font(PPFont.regular(13, relativeTo: .caption)).foregroundStyle(muted)
             }
             Spacer(minLength: 0)
+            Button { endEditing(); showSteps = true } label: {
+                Image(systemName: "square.grid.2x2").font(.headline)
+                    .frame(width: 44, height: 44).background(surface, in: RoundedRectangle(cornerRadius: 14))
+            }.accessibilityLabel(rx("Rx_Steps"))
         }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .frame(maxWidth: 760)
     }
 
-    private var livingClinicalDossierHero: some View {
+    private var progress: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Button { showPhotoActionSheet = true } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        Group {
-                            if let image = selectedImage {
-                                Image(uiImage: image).resizable().scaledToFill()
-                            } else if let url = URL(string: existingImageUrl), !existingImageUrl.isEmpty {
-                                AsyncImage(url: url) { phase in
-                                    if case .success(let image) = phase { image.resizable().scaledToFill() }
-                                    else { clinicalPlaceholderMedia }
-                                }
-                            } else { clinicalPlaceholderMedia }
-                        }.frame(width: 92, height: 92).clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                        Image(systemName: "camera.fill").font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white).frame(width: 30, height: 30)
-                            .background(primaryBrandColor, in: RoundedRectangle(cornerRadius: 9))
-                    }
-                }.buttonStyle(.plain).accessibilityLabel(isRTL ? "صورة المستحضر" : "Medicine photo")
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title.isEmpty ? (isRTL ? "مسودة مستحضر" : "Medicine draft") : title)
-                        .font(PPFont.bold(19, relativeTo: .headline)).fixedSize(horizontal: false, vertical: true)
-                    if !category.isEmpty { Text(PPMedicalCategoryCatalog.match(for: category)?.localizedTitle ?? category).font(PPFont.medium(13, relativeTo: .caption)).foregroundStyle(Color(UIColor.secondaryLabel)) }
-                    Text(parsedPrice > 0 ? parsedPrice.formatted(.currency(code: "QAR")) : "—")
-                        .font(PPFont.bold(20, relativeTo: .title3)).monospacedDigit()
-                    Label(isRTL ? "المخزون: \(stockQuantity)" : "Stock: \(stockQuantity)", systemImage: "shippingbox")
-                        .font(PPFont.medium(13, relativeTo: .caption)).foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-                Spacer(minLength: 0)
-            }
-            if !selectedAnimals.isEmpty {
-                Divider()
-                Text(selectedAnimals.sorted().map(targetName).joined(separator: " · "))
-                    .font(PPFont.medium(13, relativeTo: .footnote)).foregroundStyle(Color(UIColor.secondaryLabel))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }.padding(14).background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    private var clinicalPlaceholderMedia: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "pills.fill")
-                .font(.system(size: 28))
-                .foregroundStyle(categoryColor.opacity(0.85))
-            Text(isRTL ? "صورة المستحضر" : "Add Photo")
-                .font(PPFont.bold(10, relativeTo: .caption2))
-                .foregroundStyle(Color(UIColor.secondaryLabel))
-        }
-        .frame(width: 104, height: 104)
-        .background(categoryColor.opacity(0.08))
-    }
-
-    // MARK: - Dosage Form & Route Carousel
-
-    private var dosageFormRouteRibbon: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "pills.circle.fill")
-                        .foregroundStyle(categoryColor)
-                        .font(.system(size: 14))
-                    Text(isRTL ? "الشكل الدوائي وطريقة الإعطاء" : "Dosage Form & Route")
-                        .font(PPFont.bold(14, relativeTo: .subheadline))
-                        .foregroundStyle(Color(UIColor.label))
-                }
-                Spacer()
-                Text(dosageForm)
-                    .font(PPFont.bold(11.5, relativeTo: .caption2))
-                    .foregroundStyle(categoryColor)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(PPDosageFormCatalog.items) { item in
-                        let isSelected = dosageForm.contains(item.titleAr) || dosageForm.contains(item.titleEn)
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            dosageForm = isRTL ? item.titleAr : item.titleEn
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: item.symbol)
-                                    .font(.system(size: 14))
-                                Text(item.localizedTitle)
-                                    .font(PPFont.bold(12, relativeTo: .caption))
-                                    .foregroundStyle(isSelected ? Color.white : Color(UIColor.label))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected ? categoryColor : Color(UIColor.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(isSelected ? Color.clear : Color(UIColor.separator).opacity(0.6), lineWidth: 0.8)
-                            )
-                            .shadow(color: isSelected ? categoryColor.opacity(0.3) : Color.clear, radius: 4, x: 0, y: 2)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-
-            // Custom Dosage Form Input
-            HStack(spacing: 8) {
-                Image(systemName: "pencil.line")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-                TextField(isRTL ? "تعديل أو تخصيص الشكل الدوائي (مثال: جل فموي، شراب معلق...)" : "Custom dosage form (e.g. Oral Gel, Syrup)", text: $dosageForm)
-                    .font(PPFont.medium(13, relativeTo: .body))
-                    .foregroundStyle(Color(UIColor.label))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    // MARK: - Therapeutic Category Rail
-
-    private var therapeuticCategoryRail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "tag.circle.fill")
-                        .foregroundStyle(categoryColor)
-                        .font(.system(size: 14))
-                    Text(isRTL ? "التصنيف العلاجي والدوائي" : "Therapeutic Category")
-                        .font(PPFont.bold(14, relativeTo: .subheadline))
-                        .foregroundStyle(Color(UIColor.label))
-                }
-                Spacer()
-                Text(activeCategoryPreset.emoji)
-                    .font(.system(size: 16))
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(PPMedicalCategoryCatalog.items) { cat in
-                        let isSelected = !category.isEmpty && PPMedicalCategoryCatalog.match(for: category)?.id == cat.id
-                        Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) {
-                                category = isRTL ? cat.titleAr : cat.titleEn
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(cat.emoji)
-                                    .font(.system(size: 13))
-                                Text(cat.localizedTitle)
-                                    .font(PPFont.bold(12, relativeTo: .caption))
-                                    .foregroundStyle(isSelected ? Color.white : Color(UIColor.label))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                isSelected ? cat.accentColor : Color(UIColor.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(isSelected ? Color.clear : Color(UIColor.separator).opacity(0.6), lineWidth: 0.8)
-                            )
-                            .shadow(color: isSelected ? cat.accentColor.opacity(0.32) : Color.clear, radius: 4, x: 0, y: 2)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    // MARK: - Core Medical Details Card
-
-    private var coreMedicalDetailsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 6) {
-                Image(systemName: "doc.text.fill")
-                    .foregroundStyle(categoryColor)
-                    .font(.system(size: 14))
-                Text(isRTL ? "المعلومات الأساسية والوصف الطبي" : "Basic Information & Medical Protocol")
-                    .font(PPFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(UIColor.label))
-            }
-
-            // Title input
-            VStack(alignment: .leading, spacing: 4) {
-                Text(isRTL ? "اسم المستحضر الطبي *" : "Medicine Title *")
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-
+                ForEach(PharmacyStage.allCases) { step in
+                    Capsule().fill(step.rawValue <= stage.rawValue ? primary : Color(uiColor: .ppSurfaceBorder)).frame(height: 4)
+                }
+            }.accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Image(systemName: "pill.fill")
-                        .foregroundStyle(categoryColor)
-                        .font(.system(size: 14))
-                    TextField(isRTL ? "مثال: جل الأسنان كانوسيت للكلاب" : "e.g. Canosept Dental Gel for Dogs", text: $title)
-                        .font(PPFont.medium(14, relativeTo: .body))
-                        .foregroundStyle(Color(UIColor.label))
-                    if !title.isEmpty {
-                        Button {
-                            title = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Color(UIColor.tertiaryLabel))
-                                .font(.system(size: 14))
+                    ForEach(PharmacyStage.allCases) { step in
+                        Button { move(to: step) } label: {
+                            Label(step.title, systemImage: step.symbol)
+                                .font(PPFont.bold(15, relativeTo: .subheadline))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(stage == step ? Color.white : Color.primary)
+                                .padding(.horizontal, 14).frame(minHeight: 44)
+                                .background(stage == step ? primary : surface, in: Capsule())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(stage == step ? .isSelected : [])
                     }
                 }
-                .padding(12)
-                .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            // Scientific / Generic Name
-            VStack(alignment: .leading, spacing: 4) {
-                Text(isRTL ? "الاسم العلمي / المادة الفعالة (اختياري)" : "Generic / Active Ingredient (Optional)")
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                HStack(spacing: 8) {
-                    Image(systemName: "atom")
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                        .font(.system(size: 14))
-                    TextField(isRTL ? "مثال: Chlorhexidine Digluconate / Amoxicillin" : "e.g. Chlorhexidine / Amoxicillin", text: $scientificName)
-                        .font(PPFont.medium(14, relativeTo: .body))
-                        .foregroundStyle(Color(UIColor.label))
-                }
-                .padding(12)
-                .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            // Description & Medical Protocol
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(isRTL ? "الوصف ودواعي الاستعمال" : "Description & Clinical Usage")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                    Spacer()
-                    Text(isRTL ? "مساعد الصياغة السريعة" : "Quick Insert")
-                        .font(PPFont.medium(10.5, relativeTo: .caption2))
-                        .foregroundStyle(categoryColor)
-                }
-
-                // Quick Insert Chips
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Button {
-                            insertSnippet(bullet: isRTL ? "• نوع المنتج: " : "• Product Form: ")
-                        } label: {
-                            Text(isRTL ? "+ نوع المنتج" : "+ Form")
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                        }
-
-                        Button {
-                            insertSnippet(bullet: isRTL ? "• طريقة الاستخدام: " : "• Directions: ")
-                        } label: {
-                            Text(isRTL ? "+ طريقة الاستخدام" : "+ Directions")
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                        }
-
-                        Button {
-                            insertSnippet(bullet: isRTL ? "• الفوائد والنتائج: " : "• Benefits: ")
-                        } label: {
-                            Text(isRTL ? "+ الفوائد والنتائج" : "+ Benefits")
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                        }
-
-                        Button {
-                            insertSnippet(bullet: isRTL ? "• التحذيرات: يحفظ في درجة حرارة الغرفة بعيداً عن متناول الأطفال." : "• Warnings: Store at room temperature out of reach of children.")
-                        } label: {
-                            Text(isRTL ? "+ التحذيرات والتخزين" : "+ Warnings")
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                        }
-                    }
-                }
-
-                // Large Multi-line Text Area
-                TextEditor(text: $medicineDescription)
-                    .font(PPFont.regular(13.5, relativeTo: .body))
-                    .foregroundStyle(Color(UIColor.label))
-                    .frame(minHeight: 110)
-                    .padding(8)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    private func insertSnippet(bullet: String) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        if medicineDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            medicineDescription = bullet
-        } else {
-            medicineDescription = medicineDescription.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" + bullet
-        }
-    }
-
-    // MARK: - Pharmacology & Lot Tracking Card
-
-    private var pharmacologyAndLotTrackingCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: "cross.case.fill")
-                    .foregroundStyle(categoryColor)
-                    .font(.system(size: 14))
-                Text(isRTL ? "المواصفات الصيدلانية وأرقام التشغيلة" : "Pharmacology Specs & Lot Tracking")
-                    .font(PPFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(UIColor.label))
-            }
-
-            HStack(spacing: 12) {
-                // Strength / Concentration
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "التركيز الدوائي" : "Strength")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "cross.vial.fill")
-                            .foregroundStyle(categoryColor)
-                            .font(.system(size: 13))
-                        TextField(isRTL ? "مثال: 50mg, 10%" : "e.g. 50mg, 10%", text: $strength)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                // Pack Size / Volume
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "حجم العبوة" : "Pack Size")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "shippingbox.fill")
-                            .foregroundStyle(categoryColor)
-                            .font(.system(size: 13))
-                        TextField(isRTL ? "مثال: 100 جرام، 30 قرص" : "e.g. 100g, 30 tabs", text: $packSize)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-
-            // Quick suggestion chips for strength
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(["50mg", "100mg", "250mg", "500mg", "100g", "100ml", "2%"], id: \.self) { chip in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            strength = chip
-                        } label: {
-                            Text(chip)
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .foregroundStyle(Color(UIColor.label))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                        }
-                    }
-                }
-            }
-
-            Divider()
-
-            // Clinical Lot / Batch & Expiry Date
-            HStack(spacing: 12) {
-                // Batch Number
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "رقم التشغيلة (Batch/Lot)" : "Batch / Lot No.")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "number")
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                            .font(.system(size: 13))
-                        TextField(isRTL ? "اختياري" : "Optional", text: $batchNumber)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                // Expiry Date
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "تاريخ الصلاحية" : "Expiry Date")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    Toggle(isRTL ? "تاريخ محدد" : "Set date", isOn: $hasExpiryDate)
-                        .font(PPFont.medium(12, relativeTo: .caption))
-                    if hasExpiryDate {
-                        DatePicker(isRTL ? "تاريخ الصلاحية" : "Expiry date", selection: $expiryDate, displayedComponents: [.date])
-                            .labelsHidden()
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    // MARK: - Species Target Safety Card
-
-    private var speciesTargetSafetyCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(isRTL ? "الفصائل والسلالات" : "Species & breeds")
-                .font(PPFont.bold(17, relativeTo: .headline))
-            Text(isRTL ? "اختر الفصائل المستهدفة من التصنيف المعتمد، وليس كإثبات للسلامة الطبية." : "Choose catalog species from the shared taxonomy. This is not a clinical safety certification.")
-                .font(PPFont.medium(13, relativeTo: .footnote)).foregroundStyle(Color(UIColor.secondaryLabel))
-            if taxonomy.isEmpty {
-                Text(isRTL ? "التصنيف غير محمل. حدّث البيانات قبل اختيار الفصائل." : "Taxonomy not loaded. Refresh the data before choosing species.")
-                    .font(PPFont.medium(14, relativeTo: .body))
-                Button(isRTL ? "إعادة التحقق" : "Check again") { reloadTaxonomy() }
-                    .font(PPFont.bold(14, relativeTo: .body)).frame(minHeight: 44)
-            } else {
-                TextField(isRTL ? "ابحث عن فصيلة" : "Search species", text: $speciesSearch)
-                    .font(PPFont.medium(15, relativeTo: .body)).padding(12)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                ForEach(taxonomy.filter { speciesSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(speciesSearch) }) { taxon in
-                    let selected = selectedAnimals.contains(where: { taxon.matches($0) })
+                Button { endEditing(); showSteps = true } label: {
                     HStack(spacing: 8) {
-                        Button { toggleTarget(taxon) } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: selected ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(selected ? primaryBrandColor : Color(UIColor.secondaryLabel))
-                                Text(taxon.name).font(PPFont.medium(15, relativeTo: .body))
-                                Spacer(minLength: 0)
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                        Button { breedBrowser = taxon } label: {
-                            Label(isRTL ? "السلالات" : "Breeds", systemImage: "list.bullet")
-                                .font(PPFont.medium(12, relativeTo: .caption))
-                                .frame(minHeight: 44).padding(.horizontal, 8)
-                                .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
-                        }.buttonStyle(.plain).accessibilityLabel(taxon.name + " " + (isRTL ? "السلالات" : "Breeds"))
-                    }
-                    Divider()
-                }
-            }
-            ForEach(selectedAnimals.filter { value in !taxonomy.contains(where: { $0.matches(value) }) }.sorted(), id: \.self) { value in
-                HStack {
-                    Text(value).font(PPFont.medium(14, relativeTo: .body))
-                    Spacer()
-                    Button { selectedAnimals.remove(value) } label: {
-                        Image(systemName: "minus.circle").frame(width: 44, height: 44)
-                    }.accessibilityLabel((isRTL ? "إزالة " : "Remove ") + value)
-                }
-            }
-            Text(isRTL ? "الاستهداف المحفوظ على مستوى الفصيلة فقط." : "Saved targeting is species-level only.")
-                .font(PPFont.medium(12, relativeTo: .caption)).foregroundStyle(Color(UIColor.secondaryLabel))
-        }.padding(14).background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    // MARK: - Commercial Economics Card
-
-    private var commercialEconomicsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: "banknote.fill")
-                    .foregroundStyle(primaryBrandColor)
-                    .font(.system(size: 14))
-                Text(isRTL ? "التسعير والمخزون والربحية" : "Pricing, Stock & Margin Yield")
-                    .font(PPFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(UIColor.label))
-            }
-
-            // Retail & Wholesale Prices
-            HStack(spacing: 12) {
-                // Retail Price (Required)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "سعر البيع (QAR) *" : "Retail Price (QAR) *")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Text(isRTL ? "ر.ق" : "QAR")
-                            .font(PPFont.bold(12, relativeTo: .caption))
-                            .foregroundStyle(primaryBrandColor)
-                        TextField("0.00", text: $price)
-                            .keyboardType(.decimalPad)
-                            .font(PPFont.bold(15, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                // Wholesale Price (Optional)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "سعر الجملة / التكلفة" : "Wholesale / Cost")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Text(isRTL ? "ر.ق" : "QAR")
-                            .font(PPFont.bold(12, relativeTo: .caption))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                        TextField(isRTL ? "اختياري" : "Optional", text: $wholesalePrice)
-                            .keyboardType(.decimalPad)
-                            .font(PPFont.medium(14, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-
-            // Quick increment steppers for retail price
-            HStack(spacing: 6) {
-                Text(isRTL ? "زيادة سريعة:" : "Quick step:")
-                    .font(PPFont.medium(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                ForEach([5, 10, 25, 50], id: \.self) { delta in
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        let cur = parsedPrice
-                        price = String(format: "%.2f", cur + Double(delta))
-                    } label: {
-                        Text("+\(delta)")
-                            .font(PPFont.bold(11, relativeTo: .caption2))
-                            .foregroundStyle(primaryBrandColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(primaryBrandColor.opacity(0.10), in: Capsule())
-                    }
-                }
-            }
-
-            // Margin Yield Telemetry Badge
-            if let cost = parsedWholesalePrice, parsedPrice > cost {
-                let profit = parsedPrice - cost
-                let marginPercent = (profit / parsedPrice) * 100
-                HStack(spacing: 8) {
-                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
-                        .foregroundStyle(Color.green)
-                        .font(.system(size: 16))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(isRTL ? "هامش الربح المتوقع لكل عبوة:" : "Gross Profit Margin per Unit:")
-                            .font(PPFont.medium(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                        HStack(spacing: 4) {
-                            Text(String(format: "+%.2f %@", profit, isRTL ? "ر.ق" : "QAR"))
-                                .font(PPFont.bold(12.5, relativeTo: .caption))
-                                .foregroundStyle(Color.green)
-                            Text(String(format: "(%.1f%%)", marginPercent))
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                                .foregroundStyle(Color.green.opacity(0.85))
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(10)
-                .background(Color.green.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            Divider()
-
-            // Stock Quantity Counter
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isRTL ? "الكمية المتوفرة في المخزون" : "Stock Quantity")
-                        .font(PPFont.bold(13, relativeTo: .subheadline))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text(isRTL ? "يتم تحديثها تلقائياً مع كل طلب عميل" : "Auto-decrements upon confirmed orders")
-                        .font(PPFont.medium(10.5, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-
-                Spacer()
-
-                // Stepper Buttons
-                HStack(spacing: 8) {
-                    Button {
-                        if stockQuantity > 0 {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            stockQuantity = max(0, stockQuantity - 1)
-                        }
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(Color(UIColor.tertiarySystemGroupedBackground), in: Circle())
-                    }
-
-                    Text("\(stockQuantity)")
-                        .font(PPFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(stockQuantity > 0 ? Color(UIColor.label) : Color.red)
-                        .frame(minWidth: 36)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        stockQuantity += 1
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(primaryBrandColor, in: Circle())
-                            .foregroundStyle(.white)
-                    }
-                }
-            }
-
-            // Quick stock adjustment chips
-            HStack(spacing: 6) {
-                Text(isRTL ? "تعديل الكمية:" : "Adjust:")
-                    .font(PPFont.medium(11, relativeTo: .caption2))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                ForEach([10, 25, 50, 100], id: \.self) { count in
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        stockQuantity = count
-                    } label: {
-                        Text("\(count)")
-                            .font(PPFont.bold(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.label))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                    }
-                }
-            }
-
-            Divider()
-
-            // SKU & Barcode Inputs
-            HStack(spacing: 12) {
-                // SKU
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "رمز التخزين SKU" : "SKU Code")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "barcode")
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
-                            .font(.system(size: 13))
-                        TextField(isRTL ? "مثال: MED-DNT-01" : "e.g. MED-01", text: $sku)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                // Barcode
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "الباركود الدولي" : "Barcode (EAN)")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "barcode.viewfinder")
-                            .foregroundStyle(primaryBrandColor)
-                            .font(.system(size: 13))
-                        TextField(isRTL ? "رقم الباركود" : "Barcode number", text: $barcode)
-                            .font(PPFont.medium(13, relativeTo: .body))
-                    }
-                    .padding(10)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    // MARK: - Variant Options Matrix Card
-
-    private var variantOptionsMatrixCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(isRTL ? "خيارات المستحضر" : "Medicine variants").font(PPFont.bold(17, relativeTo: .headline))
-            Text(isRTL ? "إدارة التركيزات والعبوات وأسعارها ومخزونها من الاستوديو." : "Manage strengths, pack sizes, prices and stock in the variant studio.")
-                .font(PPFont.medium(13, relativeTo: .body)).foregroundStyle(Color(UIColor.secondaryLabel))
-            if let med = medicineToEdit, let handler = onOpenVariantStudio {
-                Button { handler(med) } label: {
-                    Label(isRTL ? "فتح استوديو التوليفات" : "Open variant studio", systemImage: "square.grid.2x2")
-                        .font(PPFont.bold(14, relativeTo: .body)).foregroundStyle(primaryBrandColor)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(primaryBrandColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
-            } else {
-                Text(isRTL ? "احفظ المستحضر أولاً لإدارة التوليفات." : "Save the medicine first to manage variants.")
-                    .font(PPFont.medium(13, relativeTo: .footnote)).foregroundStyle(Color(UIColor.secondaryLabel))
-            }
-        }.padding(14).background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    // MARK: - Dispensing & Catalog Visibility Card
-
-    private var dispensingAndCatalogCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: "switch.2")
-                    .foregroundStyle(categoryColor)
-                    .font(.system(size: 14))
-                Text(isRTL ? "إعدادات الصرف والظهور" : "Dispensing & Visibility")
-                    .font(PPFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(UIColor.label))
-            }
-
-            // Available Switch
-            Toggle(isOn: $isAvailable) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isRTL ? "جاهز للطلب والصرف الفوري" : "Available for Instant Order")
-                        .font(PPFont.bold(13, relativeTo: .subheadline))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text(isRTL ? "السماح للعملاء بإضافة المستحضر لسلة الشراء" : "Allows customers to add medicine to their cart")
-                        .font(PPFont.medium(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-            }
-            .tint(categoryColor)
-
-            Divider()
-
-            // Published in Search Catalog Switch
-            Toggle(isOn: $isPublished) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isRTL ? "الظهور في دليل الصيدلية العام" : "Published in Public Directory")
-                        .font(PPFont.bold(13, relativeTo: .subheadline))
-                        .foregroundStyle(Color(UIColor.label))
-                    Text(isRTL ? "عرض الدواء في نتائج البحث العامة لجميع مربي الحيوانات" : "Shows medicine in general search queries for pet owners")
-                        .font(PPFont.medium(11, relativeTo: .caption2))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-            }
-            .tint(primaryBrandColor)
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-
-        )
-    }
-
-    // MARK: - Sticky Floating Action Deck
-
-    private var stickyFloatingActionDeck: some View {
-        VStack(spacing: 0) {
-            // Error banner if any
-            if let err = errorMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white)
-                    Text(err)
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(.white)
-                    Spacer()
-                }
-                .padding(10)
-                .background(Color.red, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            if !isFormValid {
-                Text(isRTL ? "أضف الاسم والسعر وحدد الفصائل من التصنيف." : "Enter a title, price and species from the taxonomy.")
-                    .font(PPFont.medium(12, relativeTo: .caption))
-                    .foregroundStyle(Color(UIColor.secondaryLabel))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.top, 8)
-            }
-            HStack(spacing: 14) {
-                // Quick Summary Pill
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(parsedPrice > 0 ? String(format: "%.2f", parsedPrice) : "--")
+                        Label(stage.title, systemImage: stage.symbol)
                             .font(PPFont.bold(17, relativeTo: .headline))
-                            .foregroundStyle(Color(UIColor.label))
-                        Text(isRTL ? "ر.ق" : "QAR")
-                            .font(PPFont.bold(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
                     }
-                    Text(isRTL ? "الكمية: \(stockQuantity) عبوة" : "Stock: \(stockQuantity)")
-                        .font(PPFont.medium(11, relativeTo: .caption2))
-                        .foregroundStyle(stockQuantity > 0 ? Color.green : Color.red)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(surface, in: Capsule())
                 }
-
-                // Primary Save Button
-                Button {
-                    saveMedicineInternal(openMatrixStudioAfter: false)
-                } label: {
-                    HStack(spacing: 8) {
-                        if isSaving {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.9)
-                        } else {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 15, weight: .bold))
-                        }
-
-                        Text(medicineToEdit != nil ? (isRTL ? "حفظ التعديلات" : "Save Changes") : (isRTL ? "إضافة المستحضر" : "Add Medicine"))
-                            .font(PPFont.bold(15, relativeTo: .subheadline))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 52)
-                    .background(
-                        isFormValid ? primaryBrandColor : Color(UIColor.tertiaryLabel),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-
-                }
-                .disabled(!isFormValid || isSaving)
+                .buttonStyle(.plain)
+                .accessibilityHint(rx("Rx_Steps"))
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(
-                Color(UIColor.secondarySystemGroupedBackground)
-                    .opacity(0.96)
-
-
-            )
-            .overlay(
-                Rectangle()
-                    .fill(Color(UIColor.separator).opacity(0.4))
-                    .frame(height: 0.5),
-                alignment: .top
-            )
         }
     }
 
-    // MARK: - Save Logic
+    private var stepPicker: some View {
+        NavigationStack {
+            List(PharmacyStage.allCases) { step in
+                Button {
+                    showSteps = false
+                    move(to: step)
+                } label: {
+                    HStack {
+                        Label(step.title, systemImage: step.symbol)
+                        Spacer()
+                        if stage == step { Image(systemName: "checkmark") }
+                    }.frame(minHeight: 44)
+                }
+            }
+            .navigationTitle(rx("Rx_Steps")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(rx("Cancel")) { showSteps = false } }
+        }
+        .presentationDetents([.medium, .large])
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+    }
 
-    private func saveMedicineInternal(openMatrixStudioAfter: Bool) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    private func section<Content: View>(_ key: String, _ symbol: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(rx(key), systemImage: symbol)
+                .font(PPFont.bold(20, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(uiColor: .ppSurfaceBorder), lineWidth: 0.75))
+    }
 
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
-            errorMessage = isRTL ? "يرجى إدخال اسم المستحضر الطبي" : "Please enter medicine title"
+    private func choices(_ label: String, first: String, second: String, selection: Binding<Bool>) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            choice(first, selected: !selection.wrappedValue) { selection.wrappedValue = false }
+            choice(second, selected: selection.wrappedValue) { selection.wrappedValue = true }
+        }
+        .padding(4)
+        .background(fieldColor, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(rx(label))
+    }
+
+    private func choice(_ key: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(rx(key))
+                .font(selected ? PPFont.bold(16, relativeTo: .subheadline) : PPFont.medium(16, relativeTo: .subheadline))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(selected ? primary : Color.primary)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(selected ? surface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var discardConfirmation: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(rx("Rx_DiscardTitle"))
+                    .font(PPFont.bold(22, relativeTo: .title3))
+                    .accessibilityAddTraits(.isHeader)
+                Text(rx("Rx_DiscardBody"))
+                    .font(PPFont.regular(17))
+                    .foregroundStyle(muted)
+                Button {
+                    showDiscardAlert = false
+                } label: {
+                    Text(rx("Rx_Keep")).font(PPFont.bold(17))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                Button(role: .destructive) {
+                    discardConfirmed = true
+                    showDiscardAlert = false
+                } label: {
+                    Text(rx("Rx_Discard")).font(PPFont.medium(17))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(24)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+    }
+
+    private func field(_ key: String, _ text: Binding<String>, keyboard: UIKeyboardType = .default,
+                       direction: LayoutDirection? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(rx(key)).font(PPFont.medium(16, relativeTo: .subheadline)).foregroundStyle(muted)
+            Group {
+                if key == "Pharmacy_Field_Title" {
+                    TextField(rx(key), text: text)
+                        .focused($medicineNameFocused)
+                        .onAppear {
+                            if stageMessage == rx("Rx_NameRequired") { medicineNameFocused = true }
+                        }
+                } else {
+                    TextField(rx(key), text: text)
+                }
+            }
+                .font(PPFont.regular(17))
+                .keyboardType(keyboard)
+                .environment(\.layoutDirection, direction ?? (rtl ? .rightToLeft : .leftToRight))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12).frame(minHeight: 48)
+                .background(fieldColor, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("pro.pharmacy." + key)
+        }
+    }
+
+    private var identity: some View {
+        VStack(spacing: 16) {
+            section("CatalogIntake_StageIdentity", "photo.on.rectangle.angled") {
+                Button { showPhotoActionSheet = true } label: {
+                    VStack(spacing: 10) {
+                        Group {
+                            if let selectedImage {
+                                Image(uiImage: selectedImage).resizable().scaledToFit()
+                            } else if !existingImageUrl.isEmpty, let url = URL(string: existingImageUrl) {
+                                AsyncImage(url: url) { phase in
+                                    switch phase {
+                                    case .success(let image): image.resizable().scaledToFit()
+                                    case .failure: Label(rx("Rx_ImageError"), systemImage: "photo")
+                                    default: ProgressView()
+                                    }
+                                }
+                            } else {
+                                Image(systemName: "photo.badge.plus").font(.largeTitle)
+                            }
+                        }.frame(maxWidth: .infinity).frame(height: 148)
+                            .background(fieldColor, in: RoundedRectangle(cornerRadius: 16))
+                        Text(rx(selectedImage != nil || !existingImageUrl.isEmpty ? "Rx_ChangePhoto" : "Rx_AddPhoto")).font(PPFont.bold(17, relativeTo: .headline))
+                    }
+                }
+                .confirmationDialog(rx("Rx_ChangePhoto"), isPresented: $showPhotoActionSheet) {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button(rx("Rx_Camera")) { showCameraPicker = true }
+                    }
+                    Button(rx("Rx_Library")) { showPhotoLibraryPicker = true }
+                    if selectedImage != nil || !existingImageUrl.isEmpty {
+                        Button(rx("Rx_RemovePhoto"), role: .destructive) { selectedImage = nil; existingImageUrl = "" }
+                    }
+                    Button(rx("Cancel"), role: .cancel) {}
+                }
+                choices("Rx_ContentLanguage", first: "Rx_Arabic", second: "Rx_English", selection: $editingEnglish)
+                field(editingEnglish ? "Rx_NameEnglish" : "Pharmacy_Field_Title", editingEnglish ? $titleEn : $title,
+                      direction: editingEnglish ? .leftToRight : .rightToLeft)
+                Text(rx("Pharmacy_Field_Description")).font(PPFont.medium(16, relativeTo: .subheadline)).foregroundStyle(muted)
+                TextField(rx("Pharmacy_Field_Description_Hint"), text: editingEnglish ? $detailsEn : $details, axis: .vertical)
+                    .lineLimit(4...12).padding(12)
+                    .environment(\.layoutDirection, editingEnglish ? .leftToRight : .rightToLeft)
+                    .background(fieldColor, in: RoundedRectangle(cornerRadius: 12))
+                Menu {
+                    ForEach(["Directions", "Benefits", "Warnings"], id: \.self) { name in
+                        let heading = rx("Rx_" + name + (editingEnglish ? "En" : "Ar"))
+                        Button(heading) {
+                            if editingEnglish { detailsEn += (detailsEn.isEmpty ? "" : "\n") + heading + " " }
+                            else { details += (details.isEmpty ? "" : "\n") + heading + " " }
+                        }
+                    }
+                } label: {
+                    Label(rx("Rx_Heading"), systemImage: "text.badge.plus").frame(minHeight: 44)
+                }
+            }
+            section("Rx_Codes", "barcode") {
+                field("Rx_SKU", $sku, direction: .leftToRight)
+                field("Rx_Barcode", $barcode, direction: .leftToRight)
+            }
+            section("Variant_Studio_Title", "square.grid.2x2") {
+                if editing {
+                    Button { endEditing(); onOpenVariantStudio(item) } label: {
+                        Label(rx("Rx_ManageOptions"), systemImage: "square.stack.3d.up")
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }.buttonStyle(.bordered).disabled(hasUnsavedChanges)
+                }
+                Text(rx(!editing || hasUnsavedChanges ? "Rx_SaveFirst" : "Rx_VariantHint")).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+            }
+        }
+    }
+
+
+    private func useCachedTaxonomy() {
+        let cached = PPVetMedicineModel.taxonomySnapshot().compactMap(PPMedicineTaxon.init)
+        if !cached.isEmpty { taxonomy = cached }
+    }
+
+    private func fetchTaxonomy() {
+        guard !loadingTaxonomy, item.pharmacyScopeIsCurrent else { return }
+        loadingTaxonomy = true
+        PPVetMedicineModel.refreshTaxonomy { rows, error in
+            loadingTaxonomy = false
+            guard item.pharmacyScopeIsCurrent else { return }
+            if let rows, error == nil {
+                taxonomy = rows.compactMap(PPMedicineTaxon.init)
+                if !taxonomy.isEmpty && stageMessage == rx("Rx_TaxonomyUnavailable") {
+                    stageMessage = nil
+                }
+            }
+        }
+    }
+
+    private var chosenTaxa: [PPMedicineTaxon] {
+        taxonomy.filter { taxon in selectedAnimals.contains { taxon.matches($0) } }
+    }
+
+    private var targetSummary: String {
+        if item.targetsAllSpecies && !targetingChanged { return rx("Rx_AllSpecies") }
+        return selectedAnimals.map { raw in
+            taxonomy.first { $0.matches(raw) }?.name ?? raw
+        }.sorted().joined(separator: rtl ? "، " : ", ")
+    }
+
+    private var specifications: some View {
+        VStack(spacing: 16) {
+            section("CatalogIntake_StageSpecs", "square.grid.2x2") {
+                choices("MedicineCare_ProductTypeTitle", first: "MedicineCare_TypeMedicineShort", second: "MedicineCare_TypeCareShort", selection: $care)
+                    .onChange(of: care) { _, _ in
+                        categoryID = ""
+                        category = ""
+                    }
+                Menu {
+                    ForEach(care ? PharmacyGroups.care : PharmacyGroups.medicine, id: \.self) { id in
+                        Button {
+                            categoryID = id
+                            category = PharmacyGroups.title(id)
+                        } label: {
+                            if categoryID == id { Label(PharmacyGroups.title(id), systemImage: "checkmark") }
+                            else { Text(PharmacyGroups.title(id)) }
+                        }
+                    }
+                } label: {
+                    selectionRow(rx(care ? "MedicineCare_CareGroupTitle" : "MedicineCare_MedicineGroupTitle"),
+                                 groupLabel.isEmpty ? rx("Pharmacy_Category_Select") : groupLabel)
+                }
+                Divider()
+                Button {
+                    endEditing()
+                    speciesSearch = ""
+                    showTargets = true
+                    if taxonomy.isEmpty { fetchTaxonomy() }
+                } label: {
+                    selectionRow(rx("MedicineEditor_TargetSpecies"), targetSummary.isEmpty ? rx("Rx_ChooseSpecies") : targetSummary)
+                }
+                if !selectedBreeds.isEmpty {
+                    let breeds = chosenTaxa.flatMap(\.breeds).filter { selectedBreeds.contains($0.id) }.map(\.name)
+                    Text(breeds.joined(separator: rtl ? "، " : ", ")).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+                }
+            }
+            section("MedicineEditor_Details", "pills") {
+                if item.usesBranchStock {
+                    Text(rx("Rx_OfficialSpecs")).font(PPFont.regular(16, relativeTo: .callout)).foregroundStyle(muted)
+                    if !dosageForm.isEmpty { summary("Rx_Form", dosageForm) }
+                    if !strength.isEmpty { summary("Rx_Strength", strength) }
+                    if !packSize.isEmpty { summary("Rx_Pack", packSize) }
+                    if !volume.isEmpty { summary("Rx_Volume", volume) }
+                    if !batchNumber.isEmpty { summary("Rx_Batch", batchNumber) }
+                } else {
+                    Text(rx("MedicineEditor_LabelGuidance")).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+                    if !care && !categoryID.isEmpty {
+                        Menu {
+                            ForEach(PharmacyGroups.therapy, id: \.self) { id in
+                                Button(rx("Rx_Therapy_" + id)) { category = rx("Rx_Therapy_" + id) }
+                            }
+                        } label: {
+                            selectionRow(rx("Rx_Therapy"), category.isEmpty ? rx("Pharmacy_Category_Select") : category)
+                        }
+                    }
+                    Menu {
+                        ForEach(PPDosageFormCatalog.items) { preset in
+                            Button { dosageForm = preset.localizedTitle } label: { Label(preset.localizedTitle, systemImage: preset.symbol) }
+                        }
+                    } label: {
+                        selectionRow(rx("Rx_Form"), dosageForm.isEmpty ? rx("Rx_SelectForm") : dosageForm)
+                    }
+                    field("Rx_CustomForm", $dosageForm)
+                    field("Rx_Strength", $strength)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(["50mg", "100mg", "250mg", "500mg", "100g", "100ml", "2%"], id: \.self) { value in
+                                Button(value) { strength = value }.buttonStyle(.bordered).frame(minHeight: 44)
+                            }
+                        }
+                    }
+                    field("Rx_Pack", $packSize)
+                    field("Rx_Volume", $volume)
+                    field("Rx_Batch", $batchNumber, direction: .leftToRight)
+                }
+                Toggle(rx("Rx_SetExpiry"), isOn: $hasExpiryDate).frame(minHeight: 44)
+                if hasExpiryDate {
+                    DatePicker(rx("Rx_Expiry"), selection: $expiryDate, displayedComponents: .date)
+                        .environment(\.locale, currencyLocale)
+                    if Calendar.current.startOfDay(for: expiryDate) < Calendar.current.startOfDay(for: Date()) {
+                        Label(rx("Rx_Expired"), systemImage: "exclamationmark.triangle").foregroundStyle(Color(uiColor: .ppError))
+                    }
+                }
+            }
+        }
+    }
+
+    private func selectionRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+                Text(value).font(PPFont.medium(17, relativeTo: .headline)).foregroundStyle(.primary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up.chevron.down")
+        }
+        .frame(minHeight: 48).multilineTextAlignment(.leading).contentShape(Rectangle())
+    }
+
+    private func toggleSpecies(_ taxon: PPMedicineTaxon) {
+        let aliases = selectedAnimals.filter { taxon.matches($0) }
+        if !aliases.isEmpty {
+            selectedAnimals.subtract(aliases)
+            selectedBreeds.subtract(taxon.breeds.map(\.id))
+        } else if selectedAnimals.count < 30 { selectedAnimals.insert(taxon.id) }
+    }
+
+    private var filteredTaxonomy: [PPMedicineTaxon] {
+        let query = speciesSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return taxonomy.filter {
+            query.isEmpty || $0.name.localizedStandardContains(query) ||
+                $0.ar.localizedStandardContains(query) || $0.en.localizedStandardContains(query)
+        }
+    }
+
+    private var targets: some View {
+        NavigationStack {
+            List {
+                if loadingTaxonomy {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(rx("Rx_TaxonomyLoading"))
+                    }
+                } else if taxonomy.isEmpty {
+                    Text(rx("Rx_TaxonomyUnavailable"))
+                    Button(action: fetchTaxonomy) {
+                        Text(rx("PharmacyAdmin_Retry")).frame(minHeight: 44)
+                    }
+                } else if filteredTaxonomy.isEmpty {
+                    Text(rx("PharmacyAdmin_NoResults"))
+                }
+                ForEach(selectedAnimals.filter { raw in !taxonomy.contains { $0.matches(raw) } }.sorted(), id: \.self) { raw in
+                    Button(role: .destructive) { selectedAnimals.remove(raw) } label: {
+                        Label(raw, systemImage: "minus.circle").frame(minHeight: 44)
+                    }
+                }
+                let unknown = selectedBreeds.subtracting(chosenTaxa.flatMap { $0.breeds.map(\.id) })
+                ForEach(unknown.sorted(), id: \.self) { id in
+                    Button(role: .destructive) { selectedBreeds.remove(id) } label: {
+                        Label(rx("MedicineEditor_TargetBreed") + " " + id, systemImage: "minus.circle").frame(minHeight: 44)
+                    }
+                }
+                ForEach(filteredTaxonomy) { taxon in
+                    let selected = selectedAnimals.contains { taxon.matches($0) }
+                    Button { toggleSpecies(taxon) } label: {
+                        Label(taxon.name, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .disabled(!selected && selectedAnimals.count >= 30)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    if selected && !taxon.breeds.isEmpty {
+                        DisclosureGroup(rx("MedicineEditor_TargetBreed")) {
+                            ForEach(taxon.breeds) { breed in
+                                let active = selectedBreeds.contains(breed.id)
+                                Button {
+                                    if active { selectedBreeds.remove(breed.id) } else { selectedBreeds.insert(breed.id) }
+                                } label: {
+                                    Label(breed.name, systemImage: active ? "checkmark.circle.fill" : "circle")
+                                        .frame(minHeight: 44)
+                                }.accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(rx("MedicineEditor_TargetSpecies")).navigationBarTitleDisplayMode(.inline)
+            .font(PPFont.regular(17))
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !taxonomy.isEmpty {
+                    TextField(rx("Rx_SearchSpecies"), text: $speciesSearch)
+                        .font(PPFont.regular(17))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(surface, in: Capsule())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(fieldColor)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(rx("MedicineEditor_TargetSpecies"))
+                        .font(PPFont.bold(21, relativeTo: .headline))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { showTargets = false } label: {
+                        Text(rx("Common_Done")).font(PPFont.bold(17, relativeTo: .body))
+                    }
+                }
+            }
+        }
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+    }
+
+    private var pricing: some View {
+        VStack(spacing: 16) {
+            section("CatalogIntake_StagePricing", "tag") {
+                field("Rx_Price", $price, keyboard: .decimalPad, direction: .leftToRight)
+                quickValues([5, 10, 25, 50], plus: true) { price = Self.amount(parsedPrice + Double($0)) }
+                field("Rx_Wholesale", $wholesalePrice, keyboard: .decimalPad, direction: .leftToRight)
+                if validMoney(price), validMoney(wholesalePrice), let wholesale = parsedWholesalePrice {
+                    let profit = parsedPrice - wholesale
+                    let margin = (profit / parsedPrice).formatted(.percent.precision(.fractionLength(1)).locale(currencyLocale))
+                    summary("Rx_Margin", money(profit) + " · " + margin)
+                }
+            }
+            section("Pharmacy_Field_Quantity", "shippingbox") {
+                if allowsQuantity {
+                    field("Rx_Units", $stock, keyboard: .numberPad, direction: .leftToRight)
+                    Stepper(rx("Rx_Adjust"), onIncrement: {
+                        if stockQuantity < Int.max { stock = String(stockQuantity + 1) }
+                    }, onDecrement: { stock = String(stockQuantity > 0 ? stockQuantity - 1 : 0) })
+                    quickValues([10, 25, 50, 100], plus: false) { stock = String($0) }
+                } else {
+                    summary("Rx_Units", stock)
+                    Text(rx(item.usesTrackedStock ? "Rx_Tracked" : (item.stockPaused ? "Rx_Paused" : "Rx_BranchStock"))).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+                }
+            }
+        }
+    }
+
+    private func quickValues(_ values: [Int], plus: Bool, apply: @escaping (Int) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(values, id: \.self) { value in
+                    Button((plus ? "+" : "") + value.formatted(.number.locale(currencyLocale))) { apply(value) }
+                        .buttonStyle(.bordered).frame(minWidth: 44, minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private func money(_ value: Double) -> String {
+        value.formatted(.currency(code: "QAR").locale(currencyLocale))
+    }
+
+    private func summary(_ key: String, _ value: String) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+            AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Text(rx(key)).foregroundStyle(muted)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            Text(value.isEmpty ? "—" : value).font(PPFont.medium(17, relativeTo: .body)).fixedSize(horizontal: false, vertical: true)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var review: some View {
+        VStack(spacing: 16) {
+            section("CatalogIntake_StageRelease", "checklist") {
+                summary("Pharmacy_Field_Title", title)
+                if !titleEn.isEmpty { summary("Rx_NameEnglish", titleEn) }
+                summary("Pharmacy_Field_Category", groupLabel)
+                summary("MedicineEditor_TargetSpecies", targetSummary)
+                if hasExpiryDate { summary("Rx_Expiry", expiryDate.formatted(.dateTime.day().month().year().locale(currencyLocale))) }
+                Divider()
+                summary("Pharmacy_Field_Price", validMoney(price) ? money(parsedPrice) : "—")
+                summary("Rx_Units", stock)
+            }
+            section("Pharmacy_Section_Options", "eye") {
+                Text(rx(item.usesBranchStock ? "Rx_OfficialScope" : "Rx_Owner")).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+                if canList {
+                    Toggle(rx("Pharmacy_Field_Published"), isOn: $isPublished).frame(minHeight: 44)
+                } else {
+                    Text(rx(item.isDisabled ? "Rx_Archived" : "ProInventory_FamilyLifecycleGuidance"))
+                }
+                if !item.usesBranchStock {
+                    Toggle(rx("Pharmacy_Field_Availability"), isOn: $isAvailable)
+                        .frame(minHeight: 44).disabled(!isPublished || stockQuantity <= 0 || item.isDisabled || item.stockPaused)
+                }
+                if stockQuantity <= 0 { Text(rx("PharmacyAdmin_Out")).font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted) }
+            }
+        }
+    }
+
+
+    private var primaryTitle: String {
+        if state.saving { return rx("Rx_Saving") }
+        if stage != .release { return rx("CatalogIntake_Continue") }
+        if editing { return rx("CatalogIntake_SaveChanges") }
+        return rx(isPublished ? "Pharmacy_Save" : "CatalogIntake_CreateDraft")
+    }
+
+    private var dock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if stage != .release, let requirement = issue(stage), stageMessage == nil && state.error == nil && !typeSize.isAccessibilitySize {
+                Label(requirement, systemImage: "circle.dashed").font(PPFont.regular(14, relativeTo: .footnote)).foregroundStyle(muted)
+            }
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                if let previous = PharmacyStage(rawValue: stage.rawValue - 1) {
+                    Button { move(to: previous) } label: {
+                        Image(systemName: "arrow.backward").font(.headline)
+                            .frame(minWidth: 52, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 52)
+                            .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                    }.accessibilityLabel(rx("CatalogIntake_Previous"))
+                }
+                Button(action: advance) {
+                    HStack(spacing: 10) {
+                        if state.saving { ProgressView().tint(.white) }
+                        Text(primaryTitle).font(PPFont.bold(18, relativeTo: .headline))
+                        if !state.saving { Image(systemName: stage == .release ? "checkmark" : "arrow.forward") }
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(primary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }.accessibilityIdentifier("pro.pharmacy.continue")
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+        .background(.regularMaterial).overlay(alignment: .top) { Divider() }
+    }
+
+    private func advance() {
+        guard !state.saving else { return }
+        endEditing()
+        let stages = stage == .release ? PharmacyStage.allCases : [stage]
+        for step in stages {
+            if let message = issue(step) {
+                if step == .identity && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { editingEnglish = false }
+                move(to: step, message: message)
+                if message == rx("Rx_NameRequired") {
+                    medicineNameFocused = true
+                } else if message == rx("Rx_TaxonomyUnavailable") {
+                    showTargets = true
+                    fetchTaxonomy()
+                }
+                return
+            }
+        }
+        if let next = PharmacyStage(rawValue: stage.rawValue + 1) {
+            move(to: next)
             return
         }
-
-        guard parsedPrice > 0 else {
-            errorMessage = isRTL ? "يرجى إدخال سعر بيع صحيح للمستحضر" : "Please enter valid retail price"
+        guard item.pharmacyScopeIsCurrent, let model = item.copy() as? PPVetMedicineModel else {
+            state.fail(rx("Rx_ScopeChanged"))
             return
         }
-
-        isSaving = true
-        errorMessage = nil
-
-        guard isFormValid else {
-            isSaving = false
-            errorMessage = isRTL ? "تحقق من الاسم والسعر والفصائل المحددة." : "Check the title, price and selected species."
-            return
-        }
-        let model = (medicineToEdit?.copy() as? PPVetMedicineModel) ?? PPVetMedicineModel()
-        model.title = trimmedTitle
-        model.titleEn = scientificName.trimmingCharacters(in: .whitespacesAndNewlines)
-        model.medicineDescription = medicineDescription
+        model.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.titleEn = titleEn.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.medicineDescription = details
+        model.medicineDescriptionEn = detailsEn
+        model.sku = sku
+        model.barcode = barcode
         model.category = category
+        model.catalogCategoryID = categoryID
         model.dosageForm = dosageForm
         model.strength = strength
+        model.volume = volume
         model.packSize = packSize
         model.batchNumber = batchNumber
         model.expiryDate = hasExpiryDate ? expiryDate : nil
         model.price = parsedPrice
         model.wholesalePrice = parsedWholesalePrice.map { NSNumber(value: $0) }
-        if existingImageUrl.isEmpty && selectedImage == nil {
-            model.imageUrl = ""
-            model.imageURLsArray = []
+        if existingImageUrl.isEmpty && selectedImage == nil && !item.imageUrl.isEmpty {
+            let remaining = item.imageURLsArray.filter { $0 != item.imageUrl }
+            model.imageUrl = remaining.first ?? ""
+            model.imageURLsArray = remaining
             model.imageMeta = nil
             model.blurHash = ""
         }
-        model.stockQuantity = stockQuantity
-        model.sku = sku
-        model.barcode = barcode
-        model.animalTypes = Set(selectedAnimals.map { raw in taxonomy.first(where: { $0.matches(raw) })?.id ?? raw }).sorted()
-        model.isAvailable = isAvailable && (stockQuantity > 0)
+        if allowsQuantity { model.stockQuantity = stockQuantity }
+        if targetingChanged || !editing {
+            model.animalTypes = chosenTaxa.map(\.id)
+            model.targetBreedIDs = selectedBreeds.sorted().compactMap { Int($0).map { NSNumber(value: $0) } }
+            model.targetingChanged = true
+        }
+        model.isAvailable = !item.stockPaused && (item.usesBranchStock || isAvailable) && stockQuantity > 0 && isPublished && !item.isDisabled
         model.isPublished = isPublished
-        model.currency = "QAR"
-
+        state.error = nil
+        state.saving = true
         onSave(model, selectedImage)
-        isSaving = false
     }
 }
+
 
 // MARK: - UIKit Image Pickers (Camera & Library)
 
@@ -1368,12 +1039,12 @@ private struct PPUICameraPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+    func makeCoordinator() -> CameraDelegate {
+        CameraDelegate(self)
     }
 
     @MainActor
-    class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    final class CameraDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let parent: PPUICameraPicker
 
         init(_ parent: PPUICameraPicker) {
@@ -1409,12 +1080,12 @@ private struct PPUIPHPhotoPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+    func makeCoordinator() -> LibraryDelegate {
+        LibraryDelegate(self)
     }
 
     @MainActor
-    class Coordinator: NSObject, PHPickerViewControllerDelegate {
+    final class LibraryDelegate: NSObject, PHPickerViewControllerDelegate {
         let parent: PPUIPHPhotoPicker
 
         init(_ parent: PPUIPHPhotoPicker) {
@@ -1441,19 +1112,16 @@ private struct PPUIPHPhotoPicker: UIViewControllerRepresentable {
 @objc(PPPharmacyMedicineStudioHostingBridge)
 @MainActor
 public final class PPPharmacyMedicineStudioHostingBridge: NSObject {
-    @objc @MainActor public static func makeViewController(
-        medicine: PPVetMedicineModel?,
+    @objc(makeViewControllerWithMedicine:state:onSave:onDismiss:onOpenVariantStudio:)
+    public static func makeViewController(
+        medicine: PPVetMedicineModel,
+        state: PPPharmacyEditorState,
         onSave: @escaping @MainActor (PPVetMedicineModel, UIImage?) -> Void,
         onDismiss: @escaping @MainActor () -> Void,
         onOpenVariantStudio: @escaping @MainActor (PPVetMedicineModel) -> Void
     ) -> UIViewController {
-        let studioView = PPPharmacyMedicineStudioView(
-            medicine: medicine,
-            onSave: onSave,
-            onDismiss: onDismiss,
-            onOpenVariantStudio: onOpenVariantStudio
-        )
-        let host = UIHostingController(rootView: studioView)
-        return host
+        UIHostingController(rootView: PPPharmacyMedicineStudioView(
+            medicine: medicine, state: state, onSave: onSave, onDismiss: onDismiss, onOpenVariantStudio: onOpenVariantStudio
+        ))
     }
 }

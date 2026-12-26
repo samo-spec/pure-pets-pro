@@ -22,8 +22,19 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 
 @interface PPVetMedicineModel : NSObject <NSCopying>
 + (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshot NS_SWIFT_NAME(taxonomySnapshot());
++ (void)refreshTaxonomyWithCompletion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable kinds, NSError * _Nullable error))completion
+    NS_SWIFT_NAME(refreshTaxonomy(completion:));
 + (NSString *)localizedAnimalTarget:(NSString *)target;
 
+/// Creation and mutation stay scoped to the session that opened the inventory.
++ (nullable instancetype)pharmacyDraft;
+@property (nonatomic, readonly) BOOL pharmacyScopeIsCurrent;
+@property (nonatomic, readonly) BOOL usesBranchStock;
+@property (nonatomic, readonly) BOOL usesTrackedStock;
+@property (nonatomic) BOOL stockPaused;
+@property (nonatomic, readonly) BOOL targetsAllSpecies;
+@property (nonatomic, copy) NSArray<NSNumber *> *targetBreedIDs;
+@property (nonatomic) BOOL targetingChanged;
 @property (nonatomic, copy) NSString *medicineID;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy, nullable) NSString *titleEn;
@@ -38,6 +49,7 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 @property (nonatomic, copy) NSString *userId;
 @property (nonatomic, copy) NSArray<NSString *> *animalTypes;
 @property (nonatomic, copy) NSString *category;
+@property (nonatomic, copy) NSString *catalogCategoryID;
 @property (nonatomic, assign) double price;
 @property (nonatomic, copy) NSString *currency;
 @property (nonatomic, assign) NSInteger stockQuantity;

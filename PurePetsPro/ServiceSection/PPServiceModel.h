@@ -79,6 +79,7 @@ typedef NS_ENUM(NSInteger, PPServiceType) {
 
 @interface PPServiceBookingItem : NSObject <NSCopying>
 @property (nonatomic, copy) NSString *requestID;
+@property (nonatomic, assign) NSInteger revision;
 @property (nonatomic, copy) NSString *serviceID;
 @property (nonatomic, copy) NSString *serviceTitle;
 @property (nonatomic, copy) NSString *serviceOwnerID;

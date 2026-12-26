@@ -32,9 +32,10 @@ typedef void(^PPBookingArrayBlock)(NSArray<PPServiceBookingItem *> * _Nullable b
 // ── Bookings & Requests Pipeline (Provider Follow-Up) ──
 - (id<FIRListenerRegistration>)observeBookingsForOwnerID:(NSString *)ownerID
                                                 onChange:(PPBookingArrayBlock)onChange;
-- (void)updateBookingStatus:(NSString *)requestID
-                     status:(NSString *)status
-                 completion:(nullable PPServiceVoidBlock)completion;
+- (void)transitionBooking:(NSString *)requestID owner:(NSString *)owner
+                operation:(NSString *)operation revision:(NSInteger)revision reason:(NSString *)reason
+               completion:(PPServiceVoidBlock)completion
+    NS_SWIFT_NAME(transitionBooking(_:owner:operation:revision:reason:completion:));
 - (void)saveBooking:(PPServiceBookingItem *)booking
          completion:(nullable PPServiceVoidBlock)completion;
 

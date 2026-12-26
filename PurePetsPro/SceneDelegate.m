@@ -1102,6 +1102,32 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           self.pp_pendingNotificationEpoch = nil;
           return;
      }
+     NSDictionary *pending = self.pp_pendingNotificationRoutePayload;
+     if ([PPSceneTrimmed(pending[@"route"]) isEqualToString:@"service_request"]) {
+          self.pp_pendingNotificationRoutePayload = nil;
+          self.pp_pendingNotificationEpoch = nil;
+          NSDictionary *meta = [pending[@"meta"] isKindOfClass:NSDictionary.class] ? pending[@"meta"] : @{};
+          NSString *requestID = PPSceneTrimmed(pending[@"requestId"] ?: pending[@"contextId"] ?: meta[@"requestId"]);
+          NSString *recipient = PPSceneTrimmed(pending[@"targetUid"] ?: pending[@"targetUserID"]);
+          BOOL push = [pending[@"targetApp"] isEqual:@"pro_ios"] && [pending[@"scope"] isEqual:@"provider.account"] &&
+              [pending[@"environment"] isEqual:@"production"];
+          BOOL inbox = !pending[@"targetApp"] && [pending[@"targetUserID"] isEqual:recipient] &&
+              [meta[@"eventType"] isEqual:@"provider.service.request"] && [meta[@"environment"] isEqual:@"production"] &&
+              [meta[@"targetApps"] isKindOfClass:NSArray.class] && [meta[@"targetApps"] containsObject:@"pro_ios"];
+          if (!requestID.length || [requestID containsString:@"/"] || (!push && !inbox) ||
+              ![recipient isEqualToString:[PPProSessionCoordinator.shared activeUID]] ||
+              ![[pending[@"schemaVersion"] description] isEqualToString:@"2"] ||
+              PPProSessionCoordinator.shared.isTransitionInProgress || PPProSessionCoordinator.shared.isSuspendedOrLocked) return;
+          UIViewController *root = self.window.rootViewController;
+          NSArray *candidates = [root isKindOfClass:UITabBarController.class] ? ((UITabBarController *)root).viewControllers : @[root];
+          for (UIViewController *container in candidates) {
+               if (![container isKindOfClass:UINavigationController.class]) continue;
+               UIViewController *first = ((UINavigationController *)container).viewControllers.firstObject;
+               if ([first isKindOfClass:AdminDashboardViewController.class] &&
+                   [(AdminDashboardViewController *)first openServiceRequestWithID:requestID]) break;
+          }
+          return;
+     }
      NSDictionary<NSString *, NSString *> *driverRoute = PPSceneDriverTaskRoute(self.pp_pendingNotificationRoutePayload);
      if (driverRoute) {
           // Opened before the notifications tab is selected so the driver goes

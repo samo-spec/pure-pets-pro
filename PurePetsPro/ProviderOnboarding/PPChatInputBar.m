@@ -2,7 +2,7 @@
 //  PPChatInputBar.m
 //  PurePetsPro
 //
-//  ChatGPT-style floating input bar with auto-growing UITextView
+//  Growing message composer with a partner support presentation.
 //
 
 #import "PPChatInputBar.h"
@@ -42,6 +42,10 @@ static inline CGFloat PPChatInputBarMinimumFittingHeight(void)
 {
     return 70.0;
 }
+
+static const CGFloat PPSupportActionSize = 44.0;
+static const CGFloat PPSupportInset = 7.0;
+static const CGFloat PPSupportMinimumHeight = 58.0;
 
 static inline NSString *PPChatInputBarDurationText(NSTimeInterval duration)
 {
@@ -127,6 +131,11 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 @end
 
 @interface PPChatInputBar () <AVAudioRecorderDelegate>
+@property (nonatomic, assign) BOOL partnerSupport;
+@property (nonatomic, strong, readwrite, nullable) UIButton *supportPhotoButton;
+@property (nonatomic, strong) NSLayoutConstraint *microphoneLeading;
+@property (nonatomic, assign) CGFloat measuredWidth;
+@property (nonatomic, assign) CGFloat measuredPointSize;
 @property (nonatomic, strong) UIView *surfaceView;
 @property (nonatomic, strong) UIView *sendHaloView;
 @property (nonatomic, strong) UITextView *textView;
@@ -157,6 +166,16 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
 @synthesize textView = _textView;
 
+- (instancetype)initForPartnerSupport
+{
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        _partnerSupport = YES;
+        [self pp_commonInit];
+    }
+    return self;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame
 {
     self = [super initWithFrame:frame];
@@ -179,7 +198,7 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 {
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.backgroundColor = UIColor.clearColor;
-    self.minHeight = PPChatInputBarMinimumFittingHeight();
+    self.minHeight = self.partnerSupport ? PPSupportMinimumHeight : PPChatInputBarMinimumFittingHeight();
     self.maxHeight = 140.0;
     self.currentHeight = self.minHeight;
     _inputEnabled = YES;
@@ -193,12 +212,22 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     [self pp_setupRecordingViews];
     [self pp_setupConstraints];
     [self pp_setupKeyboardNotifications];
+    if (self.partnerSupport) [self pp_updateSendButtonState];
 }
 
 - (void)pp_setupSurfaceView
 {
     self.surfaceView = [[UIView alloc] init];
     self.surfaceView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:self.surfaceView];
+    if (self.partnerSupport) {
+        self.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+        self.surfaceView.semanticContentAttribute = self.semanticContentAttribute;
+        self.surfaceView.backgroundColor = PPChatInputBarSurfaceColor();
+        self.surfaceView.layer.cornerRadius = PPSupportMinimumHeight / 2.0;
+        self.surfaceView.layer.cornerCurve = kCACornerCurveContinuous;
+        return;
+    }
     self.surfaceView.backgroundColor = [PPChatInputBarSurfaceColor() colorWithAlphaComponent:0.78];
     self.surfaceView.layer.cornerRadius = 26.0;
     self.surfaceView.layer.cornerCurve = kCACornerCurveContinuous;
@@ -208,8 +237,6 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.surfaceView.layer.shadowOffset = CGSizeMake(0.0, 10.0);
     self.surfaceView.layer.shadowRadius = 24.0;
     self.surfaceView.layer.shadowOpacity = 0.065;
-    [self addSubview:self.surfaceView];
-
     if (@available(iOS 13.0, *)) {
         UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
         blur.translatesAutoresizingMaskIntoConstraints = NO;
@@ -232,7 +259,8 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.textView = [[UITextView alloc] init];
     self.textView.translatesAutoresizingMaskIntoConstraints = NO;
     self.textView.delegate = self;
-    self.textView.font = [Styling fontMedium:15.0];
+    self.textView.font = self.partnerSupport ? PPScaledFont([Styling fontMedium:17.0], UIFontTextStyleBody) : [Styling fontMedium:15.0];
+    if (self.partnerSupport) self.textView.adjustsFontForContentSizeCategory = YES;
     self.textView.textColor = PPChatInputBarPrimaryTextColor();
     self.textView.tintColor = AppPrimaryClr;
     self.textView.backgroundColor = UIColor.clearColor;
@@ -252,6 +280,15 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
 - (void)pp_setupAttachmentButton
 {
+    if (self.partnerSupport) {
+        self.supportPhotoButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        self.supportPhotoButton.translatesAutoresizingMaskIntoConstraints = NO;
+        self.supportPhotoButton.tintColor = AppPrimaryClr;
+        UIImageSymbolConfiguration *photoConfig = [UIImageSymbolConfiguration configurationWithPointSize:19.0 weight:UIImageSymbolWeightMedium];
+        [self.supportPhotoButton setImage:[UIImage systemImageNamed:@"photo" withConfiguration:photoConfig] forState:UIControlStateNormal];
+        self.supportPhotoButton.accessibilityLabel = kLang(@"ch_support_photo");
+        [self.surfaceView addSubview:self.supportPhotoButton];
+    }
     self.attachmentButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.attachmentButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.attachmentButton.tintColor = AppPrimaryClr;
@@ -277,7 +314,7 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.sendButton.translatesAutoresizingMaskIntoConstraints = NO;
     self.sendButton.tintColor = [PPChatInputBarSecondaryTextColor() colorWithAlphaComponent:0.70];
     self.sendButton.backgroundColor = [PPChatInputBarMatteColor() colorWithAlphaComponent:0.92];
-    self.sendButton.layer.cornerRadius = 18.0;
+    self.sendButton.layer.cornerRadius = self.partnerSupport ? PPSupportActionSize / 2.0 : 18.0;
     self.sendButton.layer.cornerCurve = kCACornerCurveContinuous;
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightBold];
     UIImage *sendIcon = [[UIImage systemImageNamed:@"paperplane.fill"] imageByApplyingSymbolConfiguration:config];
@@ -310,6 +347,13 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.placeholderLabel.textAlignment = Language.alignmentForCurrentLanguage;
     self.placeholderLabel.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     self.placeholderLabel.text = kLang(@"ch_provider_reply");
+    if (self.partnerSupport) {
+        self.placeholderLabel.font = self.textView.font;
+        self.placeholderLabel.adjustsFontForContentSizeCategory = YES;
+        self.placeholderLabel.textColor = PPChatInputBarSecondaryTextColor();
+        self.placeholderLabel.isAccessibilityElement = NO;
+        self.textView.accessibilityLabel = self.placeholderLabel.text;
+    }
     [self.surfaceView addSubview:self.placeholderLabel];
 }
 
@@ -348,6 +392,14 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.recordingHintLabel.textAlignment = Language.alignmentForCurrentLanguage;
     self.recordingHintLabel.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     self.recordingHintLabel.text = kLang(@"ch_provider_recording_hint");
+    if (self.partnerSupport) {
+        self.recordingTimerLabel.font = PPScaledFont([Styling fontBold:14.0], UIFontTextStyleSubheadline);
+        self.recordingTimerLabel.adjustsFontForContentSizeCategory = YES;
+        self.recordingHintLabel.font = PPScaledFont([Styling fontMedium:13.0], UIFontTextStyleFootnote);
+        self.recordingHintLabel.adjustsFontForContentSizeCategory = YES;
+        self.recordingHintLabel.textColor = PPChatInputBarSecondaryTextColor();
+        self.recordingHintLabel.numberOfLines = 2;
+    }
     self.recordingHintLabel.alpha = 0.0;
     self.recordingHintLabel.hidden = YES;
     [self.surfaceView addSubview:self.recordingHintLabel];
@@ -358,42 +410,63 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     self.heightConstraint = [self.heightAnchor constraintEqualToConstant:self.minHeight];
     self.heightConstraint.active = YES;
 
+    // The support owner already applies its outer safe-area margins.
+    CGFloat outerX = self.partnerSupport ? 0.0 : 14.0;
+    CGFloat outerY = self.partnerSupport ? 0.0 : 8.0;
+    CGFloat actionSize = self.partnerSupport ? PPSupportActionSize : 36.0;
+    CGFloat innerY = self.partnerSupport ? PPSupportInset : 8.0;
+    self.microphoneLeading = [self.attachmentButton.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor constant:12.0];
+    if (self.partnerSupport) {
+        self.microphoneLeading.constant = PPSupportInset + PPSupportActionSize + 8.0;
+        [NSLayoutConstraint activateConstraints:@[
+            [self.supportPhotoButton.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor constant:PPSupportInset],
+            [self.supportPhotoButton.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor],
+            [self.supportPhotoButton.widthAnchor constraintEqualToConstant:actionSize],
+            [self.supportPhotoButton.heightAnchor constraintEqualToConstant:actionSize],
+            [self.recordingTimerLabel.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor constant:PPSupportInset],
+            [self.recordingWaveformView.centerYAnchor constraintEqualToAnchor:self.recordingTimerLabel.centerYAnchor],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [self.recordingDotView.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor constant:-7.0],
+            [self.recordingWaveformView.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor],
+        ]];
+    }
     [NSLayoutConstraint activateConstraints:@[
-        [self.surfaceView.topAnchor constraintEqualToAnchor:self.topAnchor constant:8.0],
-        [self.surfaceView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14.0],
-        [self.surfaceView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14.0],
-        [self.surfaceView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-8.0],
+        [self.surfaceView.topAnchor constraintEqualToAnchor:self.topAnchor constant:outerY],
+        [self.surfaceView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:outerX],
+        [self.surfaceView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-outerX],
+        [self.surfaceView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-outerY],
         [self.surfaceView.heightAnchor constraintGreaterThanOrEqualToConstant:54.0],
 
-        [self.attachmentButton.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor constant:12.0],
+        self.microphoneLeading,
         [self.attachmentButton.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor],
-        [self.attachmentButton.widthAnchor constraintEqualToConstant:36.0],
-        [self.attachmentButton.heightAnchor constraintEqualToConstant:36.0],
+        [self.attachmentButton.widthAnchor constraintEqualToConstant:actionSize],
+        [self.attachmentButton.heightAnchor constraintEqualToConstant:actionSize],
 
         [self.sendHaloView.centerXAnchor constraintEqualToAnchor:self.sendButton.centerXAnchor],
         [self.sendHaloView.centerYAnchor constraintEqualToAnchor:self.sendButton.centerYAnchor],
         [self.sendHaloView.widthAnchor constraintEqualToConstant:42.0],
         [self.sendHaloView.heightAnchor constraintEqualToConstant:42.0],
 
-        [self.sendButton.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor constant:-8.0],
+        [self.sendButton.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor constant:self.partnerSupport ? -PPSupportInset : -8.0],
         [self.sendButton.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor],
-        [self.sendButton.widthAnchor constraintEqualToConstant:36.0],
-        [self.sendButton.heightAnchor constraintEqualToConstant:36.0],
+        [self.sendButton.widthAnchor constraintEqualToConstant:actionSize],
+        [self.sendButton.heightAnchor constraintEqualToConstant:actionSize],
 
         [self.sendActivityIndicator.centerXAnchor constraintEqualToAnchor:self.sendButton.centerXAnchor],
         [self.sendActivityIndicator.centerYAnchor constraintEqualToAnchor:self.sendButton.centerYAnchor],
 
         [self.textView.leadingAnchor constraintEqualToAnchor:self.attachmentButton.trailingAnchor constant:8.0],
         [self.textView.trailingAnchor constraintEqualToAnchor:self.sendButton.leadingAnchor constant:-8.0],
-        [self.textView.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor constant:8.0],
-        [self.textView.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor constant:-8.0],
+        [self.textView.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor constant:innerY],
+        [self.textView.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor constant:-innerY],
 
-        [self.placeholderLabel.leadingAnchor constraintEqualToAnchor:self.textView.leadingAnchor constant:12.0],
+        [self.placeholderLabel.leadingAnchor constraintEqualToAnchor:self.textView.leadingAnchor constant:self.partnerSupport ? 4.0 : 12.0],
         [self.placeholderLabel.centerYAnchor constraintEqualToAnchor:self.textView.centerYAnchor],
         [self.placeholderLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.textView.trailingAnchor constant:-8.0],
 
         [self.recordingDotView.leadingAnchor constraintEqualToAnchor:self.attachmentButton.trailingAnchor constant:10.0],
-        [self.recordingDotView.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor constant:-7.0],
         [self.recordingDotView.widthAnchor constraintEqualToConstant:8.0],
         [self.recordingDotView.heightAnchor constraintEqualToConstant:8.0],
 
@@ -403,16 +476,17 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
         [self.recordingWaveformView.leadingAnchor constraintEqualToAnchor:self.recordingTimerLabel.trailingAnchor constant:10.0],
         [self.recordingWaveformView.trailingAnchor constraintEqualToAnchor:self.sendButton.leadingAnchor constant:-10.0],
-        [self.recordingWaveformView.centerYAnchor constraintEqualToAnchor:self.surfaceView.centerYAnchor],
-        [self.recordingWaveformView.heightAnchor constraintEqualToConstant:26.0],
+        [self.recordingWaveformView.heightAnchor constraintEqualToConstant:self.partnerSupport ? 18.0 : 26.0],
 
         [self.recordingHintLabel.topAnchor constraintEqualToAnchor:self.recordingTimerLabel.bottomAnchor constant:1.0],
         [self.recordingHintLabel.leadingAnchor constraintEqualToAnchor:self.recordingTimerLabel.leadingAnchor],
         [self.recordingHintLabel.trailingAnchor constraintEqualToAnchor:self.recordingWaveformView.trailingAnchor],
     ]];
 
-    self.textViewHeightConstraint = [self.textView.heightAnchor constraintGreaterThanOrEqualToConstant:self.minHeight - 16.0];
-    self.textViewHeightConstraint.active = YES;
+    if (!self.partnerSupport) {
+        self.textViewHeightConstraint = [self.textView.heightAnchor constraintGreaterThanOrEqualToConstant:self.minHeight - 16.0];
+        self.textViewHeightConstraint.active = YES;
+    }
 }
 
 - (void)pp_setupKeyboardNotifications
@@ -462,7 +536,7 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
 - (void)setMinHeight:(CGFloat)minHeight
 {
-    CGFloat fittingMinHeight = MAX(minHeight, PPChatInputBarMinimumFittingHeight());
+    CGFloat fittingMinHeight = MAX(minHeight, self.partnerSupport ? PPSupportMinimumHeight : PPChatInputBarMinimumFittingHeight());
     _minHeight = fittingMinHeight;
     if (self.heightConstraint) {
         self.currentHeight = MAX(self.currentHeight, fittingMinHeight);
@@ -511,6 +585,7 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 {
     _placeholder = placeholder;
     self.placeholderLabel.text = placeholder.length > 0 ? placeholder : kLang(@"ch_provider_reply");
+    if (self.partnerSupport) self.textView.accessibilityLabel = self.placeholderLabel.text;
 }
 
 #pragma mark - Private Methods
@@ -525,14 +600,23 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 {
     BOOL hasText = [self.textView.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
     BOOL enabled = (hasText && self.inputEnabled && !self.sending) || self.recordingActive;
-    self.sendButton.enabled = enabled || self.sending;
+    self.sendButton.enabled = self.partnerSupport ? (enabled && !self.sending) : (enabled || self.sending);
+    if (self.partnerSupport) {
+        self.supportPhotoButton.enabled = self.inputEnabled && !self.sending && !self.recordingActive;
+        self.supportPhotoButton.hidden = self.recordingActive;
+        self.attachmentButton.enabled = (self.inputEnabled || self.recordingActive) && !self.sending;
+        self.microphoneLeading.constant = self.recordingActive ? PPSupportInset : PPSupportInset + PPSupportActionSize + 8.0;
+        self.sendButton.accessibilityValue = self.sending ? kLang(@"ch_provider_message_sending") : nil;
+    }
 
     UIColor *accent = AppPrimaryClr;
     UIColor *recordAccent = [UIColor ppError];
     UIImageSymbolConfiguration *sendConfig = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightBold];
     UIImageSymbolConfiguration *micConfig = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightMedium];
-    UIImage *sendIcon = [[UIImage systemImageNamed:@"paperplane.fill"] imageByApplyingSymbolConfiguration:sendConfig];
-    UIImage *leadingIcon = [[UIImage systemImageNamed:self.recordingActive ? @"xmark" : @"mic.fill"] imageByApplyingSymbolConfiguration:micConfig];
+    NSString *sendSymbol = self.partnerSupport ? @"arrow.up" : @"paperplane.fill";
+    NSString *recordSymbol = self.partnerSupport ? @"mic" : @"mic.fill";
+    UIImage *sendIcon = [[UIImage systemImageNamed:sendSymbol] imageByApplyingSymbolConfiguration:sendConfig];
+    UIImage *leadingIcon = [[UIImage systemImageNamed:self.recordingActive ? @"xmark" : recordSymbol] imageByApplyingSymbolConfiguration:micConfig];
     [self.sendButton setImage:sendIcon forState:UIControlStateNormal];
     [self.attachmentButton setImage:leadingIcon forState:UIControlStateNormal];
     self.sendButton.accessibilityLabel = self.recordingActive ? kLang(@"ch_provider_record_finish_accessibility") : kLang(@"ch_provider_send_accessibility");
@@ -542,14 +626,14 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
         self.sendButton.alpha = (enabled || self.sending) ? 1.0 : 0.45;
         self.sendButton.backgroundColor = self.recordingActive ? recordAccent : ((enabled || self.sending) ? accent : [PPChatInputBarMatteColor() colorWithAlphaComponent:0.92]);
         self.sendButton.tintColor = (enabled || self.sending) ? UIColor.whiteColor : [PPChatInputBarSecondaryTextColor() colorWithAlphaComponent:0.70];
-        self.sendButton.transform = (enabled || self.sending) ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.92, 0.92);
+        self.sendButton.transform = (self.partnerSupport || enabled || self.sending) ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.92, 0.92);
         self.sendHaloView.backgroundColor = [(self.recordingActive ? recordAccent : accent) colorWithAlphaComponent:self.recordingActive ? 0.16 : 0.10];
-        self.sendHaloView.alpha = enabled ? 1.0 : 0.0;
+        self.sendHaloView.alpha = enabled && !self.partnerSupport ? 1.0 : 0.0;
         self.sendButton.imageView.alpha = self.sending ? 0.0 : 1.0;
         self.attachmentButton.tintColor = self.recordingActive ? recordAccent : accent;
     };
 
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
+    if (!self.partnerSupport && !UIAccessibilityIsReduceMotionEnabled()) {
         [UIView animateWithDuration:0.18 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:updates completion:nil];
     } else {
         updates();
@@ -562,9 +646,43 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
     }
 }
 
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    if (!self.partnerSupport) return;
+    CGFloat width = CGRectGetWidth(self.textView.bounds);
+    CGFloat pointSize = self.textView.font.pointSize;
+    if (width > 0 && (fabs(width - self.measuredWidth) > 0.5 || pointSize != self.measuredPointSize)) {
+        self.measuredWidth = width;
+        self.measuredPointSize = pointSize;
+        [self pp_adjustHeight];
+    }
+}
+
 - (void)pp_adjustHeight
 {
     if (self.isUpdatingHeight) return;
+    if (self.partnerSupport) {
+        CGFloat width = CGRectGetWidth(self.textView.bounds);
+        if (width <= 0) return;
+        CGFloat height;
+        if (self.recordingActive) {
+            CGFloat hintWidth = CGRectGetWidth(self.surfaceView.bounds) - 2.0 * (PPSupportActionSize + PPSupportInset) - 36.0;
+            CGFloat hintHeight = [self.recordingHintLabel sizeThatFits:CGSizeMake(MAX(1.0, hintWidth), CGFLOAT_MAX)].height;
+            height = self.recordingTimerLabel.font.lineHeight + 1.0 + hintHeight;
+        } else {
+            height = [self.textView sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
+        }
+        // A single constrained height keeps the last keystroke and keyboard drag in sync.
+        CGFloat next = MAX(self.minHeight, MIN(ceil(height + 2.0 * PPSupportInset), self.maxHeight));
+        if (fabs(next - self.currentHeight) <= 0.5) return;
+        self.currentHeight = next;
+        self.heightConstraint.constant = next;
+        if ([self.delegate respondsToSelector:@selector(chatInputBar:heightDidChange:)]) {
+            [self.delegate chatInputBar:self heightDidChange:next];
+        }
+        return;
+    }
     self.isUpdatingHeight = YES;
 
     CGFloat minHeight = self.minHeight;
@@ -650,6 +768,8 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
 - (void)pp_beginRecording
 {
+    // A permission request can finish after leaving this conversation or starting a send.
+    if (self.partnerSupport && (!self.window || !self.inputEnabled || self.sending || self.recordingActive)) return;
     [self.textView resignFirstResponder];
 
     AVAudioSession *session = AVAudioSession.sharedInstance;
@@ -833,11 +953,11 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
         self.recordingWaveformView.alpha = active ? 1.0 : 0.0;
         self.recordingHintLabel.alpha = active ? 1.0 : 0.0;
         self.surfaceView.layer.borderColor = [(active ? recordColor : accent) colorWithAlphaComponent:active ? 0.28 : 0.14].CGColor;
-        self.surfaceView.transform = active ? CGAffineTransformMakeScale(1.012, 1.012) : CGAffineTransformIdentity;
+        self.surfaceView.transform = active && !self.partnerSupport ? CGAffineTransformMakeScale(1.012, 1.012) : CGAffineTransformIdentity;
     };
 
     void (^completion)(BOOL) = ^(__unused BOOL finished) {
-        if (!active) {
+        if (!active && (!self.partnerSupport || !self.recordingActive)) {
             self.recordingDotView.hidden = YES;
             self.recordingTimerLabel.hidden = YES;
             self.recordingWaveformView.hidden = YES;
@@ -904,6 +1024,7 @@ static inline CGFloat PPChatInputBarNormalizedPower(float averagePower)
 
 - (void)pp_sendButtonTapped
 {
+    if (self.partnerSupport && (!self.inputEnabled || self.sending)) return;
     if (self.recordingActive) {
         [self pp_performTapResponseOnView:self.sendButton];
         [self pp_finishRecording];

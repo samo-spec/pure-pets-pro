@@ -247,6 +247,7 @@
 - (id)copyWithZone:(NSZone *)zone {
     PPServiceBookingItem *item = [[PPServiceBookingItem allocWithZone:zone] init];
     item.requestID = self.requestID;
+    item.revision = self.revision;
     item.serviceID = self.serviceID;
     item.serviceTitle = self.serviceTitle;
     item.serviceOwnerID = self.serviceOwnerID;

@@ -2,17 +2,7 @@
 //  PPProviderProfileEditorView.swift
 //  PurePetsPro
 //
-//  First-Principles Category-Defining Reinvention: Commercial Company & Facility Studio (NextGen V9).
-//  Built to flagship Apple standards:
-//  - Sovereign Non-Clipping Navigation Bar with live adaptive status & tactile RTL glass back button
-//  - Photorealistic Qatar Consumer Storefront Hologram with artistic branded empty states & live customer simulator
-//  - Integrated Visual Identity & Media Studio unifying Official Brand Logo & Multi-Cover Showcase Reel
-//  - Fluid Commercial Identity Console (Trade Name, Official Hotline, Verified Classification Card)
-//  - Geographic Coverage & Interactive Qatar City Selection Chamber
-//  - Dedicated Personal User Profile Gateway Card (one-tap bridge to operator settings)
-//  - Intelligent Floating Command Dock with radiant primary save action & certified status reassurance
-//  - iPad: 2-Column Spatial Cockpit (46% Media & Identity Studio, 54% Sticky Consumer Hologram)
-//
+//  A provider-scoped draft with an adaptive customer preview.
 
 import SwiftUI
 import UIKit
@@ -29,6 +19,12 @@ public final class PPProviderProfileEditorSnapshot: NSObject {
     @objc public let avatarURL: String?
     @objc public let coverURLs: [String]
     @objc public let hasActiveProfile: Bool
+    @objc public var loadingProfile = false
+    @objc public var companyID = ""
+    @objc public var companyTitles: [String] = []
+    @objc public var companySubtitles: [String] = []
+    @objc public var companySymbols: [String] = []
+    @objc public var companyIDs: [String] = []
     @objc public let statusTitle: String
     @objc public let persistedDisplayName: String
     @objc public let persistedPhone: String
@@ -119,6 +115,25 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
     @Published var isSaving: Bool = false
     @Published var selectedCoverIndex: Int = 0
 
+    struct Cover: Identifiable {
+        let id: String
+        let path: String
+        let index: Int
+    }
+
+    // Legacy profiles may reference one file twice. Retain both entries and
+    // keep the identities of other covers unchanged when a neighbor is removed.
+    var covers: [Cover] {
+        var occurrences: [String: Int] = [:]
+        return snapshot.coverURLs.enumerated().map { index, path in
+            let ordinal = occurrences[path, default: 0]
+            occurrences[path] = ordinal + 1
+            return Cover(id: "\(ordinal):\(path)", path: path, index: index)
+        }
+    }
+
+    var onRetry: (() -> Void)?
+    var onSelectCompany: ((String) -> Void)?
     var onSave: ((String, String, String, String?, [String]) -> Void)?
     var onChangeAvatar: (() -> Void)?
     var onAddCover: (() -> Void)?
@@ -141,7 +156,14 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
         let cityEdited = editedCityID != snapshot.cityID
         let cityChangedInNewSnapshot = newSnapshot.cityID != snapshot.cityID
 
+        let changedCompany = snapshot.companyID != newSnapshot.companyID
+        let currentID = covers.first(where: { $0.index == selectedCoverIndex })?.id
         self.snapshot = newSnapshot
+        if changedCompany {
+            selectedCoverIndex = 0
+            resetDraft()
+            return
+        }
         if !nameEdited {
             self.editedDisplayName = newSnapshot.displayName
         }
@@ -155,7 +177,9 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
             self.editedCityTitle = newSnapshot.cityTitle
         }
 
-        if newSnapshot.coverURLs.isEmpty {
+        if let currentID, let index = covers.firstIndex(where: { $0.id == currentID }) {
+            selectedCoverIndex = index
+        } else if newSnapshot.coverURLs.isEmpty {
             self.selectedCoverIndex = 0
         } else if self.selectedCoverIndex >= newSnapshot.coverURLs.count {
             self.selectedCoverIndex = newSnapshot.coverURLs.count - 1
@@ -175,12 +199,23 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
         return nameChanged || phoneChanged || cityChanged || avatarChanged || coversChanged
     }
 
-    var canSave: Bool {
-        !editedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!snapshot.hasActiveProfile || (!editedPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !editedCityID.isEmpty))
+    func resetDraft() {
+        editedDisplayName = snapshot.displayName
+        editedPhone = snapshot.phone
+        editedCityID = snapshot.cityID
+        editedCityTitle = snapshot.cityTitle
+    }
+
+    var validationMessage: String? {
+        if editedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "ProProfile_TradeRequired" }
+        if editedPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "ProviderProfileEditor_PhoneRequired" }
+        if editedCityID.isEmpty { return "ProviderProfileEditor_CityRequired" }
+        return nil
     }
 
     func saveTriggered() {
-        guard canSave, !isSaving, !isUploadingMedia, let onSave else { return }
+        guard snapshot.hasActiveProfile, !snapshot.companyID.isEmpty, hasEdits, validationMessage == nil,
+              !isSaving, !isUploadingMedia, let onSave else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         isSaving = true
         onSave(
@@ -198,7 +233,17 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
 public struct PPProviderProfileEditorView: View {
     @ObservedObject var viewModel: PPProviderProfileEditorViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.sizeCategory) private var sizeCategory
+    @State private var pendingExit: (() -> Void)?
+    @State private var confirmExit = false
+    @AccessibilityFocusState private var coverFocus: String?
+
+    private func leave(_ action: @escaping () -> Void) {
+        guard !viewModel.isSaving && !viewModel.isUploadingMedia else { return }
+        guard viewModel.hasEdits else { action(); return }
+        pendingExit = action
+        confirmExit = true
+    }
 
     init(viewModel: PPProviderProfileEditorViewModel) {
         self.viewModel = viewModel
@@ -207,77 +252,80 @@ public struct PPProviderProfileEditorView: View {
     public var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                sovereignNavigationBar
-                if UIDevice.current.userInterfaceIdiom == .pad && geometry.size.width > 760 {
-                    iPadSpatialCockpitLayout(geometry: geometry)
+                profileNavigationBar
+                if !viewModel.snapshot.hasActiveProfile {
+                    unavailableCompany
+                } else if UIDevice.current.userInterfaceIdiom == .pad && geometry.size.width > 760 && !sizeCategory.isAccessibilityCategory {
+                    wideLayout(geometry: geometry)
                 } else {
-                    iPhoneSensoryDeckLayout(width: geometry.size.width)
+                    compactLayout(width: geometry.size.width)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { stickyCommandDock }
+            .disabled(viewModel.isSaving || viewModel.isUploadingMedia)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if viewModel.snapshot.hasActiveProfile && (viewModel.hasEdits || viewModel.isSaving || viewModel.isUploadingMedia) {
+                    PPProfileSaveBar(title: "ProProfile_SaveCompany", saving: viewModel.isSaving,
+                                     uploading: viewModel.isUploadingMedia, validation: viewModel.validationMessage,
+                                     save: viewModel.saveTriggered)
+                }
+            }
             .background(Color(uiColor: .ppBackground))
+        }
+        .interactiveDismissDisabled(viewModel.hasEdits || viewModel.isSaving || viewModel.isUploadingMedia)
+        .alert(Language.get("ProProfile_DiscardCompany", alter: nil), isPresented: $confirmExit) {
+            Button(Language.get("ProProfile_KeepEditing", alter: nil), role: .cancel) { pendingExit = nil }
+            Button(Language.get("ProProfile_Discard", alter: nil), role: .destructive) {
+                pendingExit?()
+                pendingExit = nil
+            }
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .onAppear { PPBrandFont.registerIfNeeded() }
     }
 
-    // MARK: - Ambient Atmospheric Lighting
+    // MARK: - Availability and layout
 
-    private func ambientAtmosphericLighting(width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color(uiColor: .ppPrimary).opacity(colorScheme == .dark ? 0.16 : 0.08), Color.clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 200
-                    )
-                )
-                .frame(width: min(width * 0.9, 360), height: min(width * 0.9, 360))
-                .offset(x: Language.isRTL() ? 60 : -60, y: -180)
-                .allowsHitTesting(false)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color.purple.opacity(colorScheme == .dark ? 0.12 : 0.05), Color.clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 180
-                    )
-                )
-                .frame(width: min(width * 0.8, 300), height: min(width * 0.8, 300))
-                .offset(x: Language.isRTL() ? -50 : 50, y: 220)
-                .allowsHitTesting(false)
+    private var unavailableCompany: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if viewModel.snapshot.loadingProfile {
+                    ProgressView(Language.get("ProProfile_Loading", alter: nil))
+                } else {
+                    Image(systemName: "building.2")
+                        .font(.system(size: 38, weight: .medium))
+                        .foregroundStyle(Color(uiColor: .ppAccentText))
+                    Text(Language.get("ProProfile_Unavailable", alter: nil))
+                        .font(PPFont.medium(17, relativeTo: .body))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        .multilineTextAlignment(.center)
+                    Button { viewModel.onRetry?() } label: {
+                        Label(Language.get("ProProfile_Retry", alter: nil), systemImage: "arrow.clockwise")
+                            .font(PPFont.bold(17, relativeTo: .headline))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    userProfileGatewayCard
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
         }
-        .frame(width: width, height: height)
-        .clipped()
     }
 
-    // MARK: - iPhone Sensory Deck Layout
-
-    private func iPhoneSensoryDeckLayout(width: CGFloat) -> some View {
+    private func compactLayout(width: CGFloat) -> some View {
         let cardWidth = max(0, width - 32)
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 18) {
-                // 1. Live Customer Storefront Hologram (Mirrors Consumer App)
-                liveStorefrontMirrorCard
+                companyPreview
                     .padding(.top, 4)
 
-                // 2. Integrated Visual Identity & Media Studio
                 mediaManagementStageCard
 
-                // 3. Commercial Brand Identity & Credentials Deck
                 brandIdentityCard
 
-                // 4. Geographic Coverage & Qatar City Selector
-                geographicPresenceCard
-
-                // 5. Dedicated Personal User Profile Bridge Card
                 userProfileGatewayCard
 
-                // Generous Breathing Space for Sticky Save Dock
                 Spacer().frame(height: 24)
             }
             .frame(width: cardWidth)
@@ -287,16 +335,14 @@ public struct PPProviderProfileEditorView: View {
         .frame(width: width)
     }
 
-    // MARK: - iPad Spatial Cockpit Layout
+    // MARK: - iPad
 
-    private func iPadSpatialCockpitLayout(geometry: GeometryProxy) -> some View {
+    private func wideLayout(geometry: GeometryProxy) -> some View {
         HStack(alignment: .top, spacing: 20) {
-            // Leading Wing: Media Studio, Brand Identity, City & Personal Bridge (46%)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 18) {
                     mediaManagementStageCard
                     brandIdentityCard
-                    geographicPresenceCard
                     userProfileGatewayCard
                     Spacer().frame(height: 24)
                 }
@@ -304,10 +350,9 @@ public struct PPProviderProfileEditorView: View {
             }
             .frame(width: max(geometry.size.width * 0.46, 340))
 
-            // Trailing Wing: Live Customer Storefront Hologram (54%)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 18) {
-                    liveStorefrontMirrorCard
+                    companyPreview
                     Spacer().frame(height: 24)
                 }
                 .padding(.top, 4)
@@ -317,11 +362,11 @@ public struct PPProviderProfileEditorView: View {
         .padding(.horizontal, 24)
     }
 
-    // MARK: - Sovereign Navigation Bar (Resilient, Non-Clipping)
+    // MARK: - Navigation
 
-    private var sovereignNavigationBar: some View {
+    private var profileNavigationBar: some View {
         HStack(spacing: 12) {
-            Button { viewModel.onDismiss?() } label: {
+            Button { leave { viewModel.onDismiss?() } } label: {
                 Image(systemName: "chevron.backward")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
@@ -335,7 +380,7 @@ public struct PPProviderProfileEditorView: View {
                     .font(PPFont.bold(21, relativeTo: .title2))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
                     .accessibilityAddTraits(.isHeader)
-                if !viewModel.snapshot.providerTypeTitle.isEmpty {
+                if viewModel.snapshot.hasActiveProfile && !viewModel.snapshot.providerTypeTitle.isEmpty {
                     Text(viewModel.snapshot.providerTypeTitle)
                         .font(PPFont.medium(13, relativeTo: .footnote))
                         .foregroundStyle(Color(uiColor: .ppTextSecondary))
@@ -343,13 +388,55 @@ public struct PPProviderProfileEditorView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if viewModel.snapshot.companyIDs.count > 1 ||
+                (!viewModel.snapshot.hasActiveProfile && !viewModel.snapshot.companyIDs.isEmpty) {
+                Menu {
+                    let snapshot = viewModel.snapshot
+                    Section(Language.get("ProProfile_Switch", alter: nil)) {
+                        ForEach(Array(snapshot.companyIDs.enumerated()), id: \.element) { index, id in
+                            let title = snapshot.companyTitles.indices.contains(index) ? snapshot.companyTitles[index] : ""
+                            let subtitle = snapshot.companySubtitles.indices.contains(index) ? snapshot.companySubtitles[index] : ""
+                            let symbol = snapshot.companySymbols.indices.contains(index) && !snapshot.companySymbols[index].isEmpty
+                                ? snapshot.companySymbols[index]
+                                : "building.2.fill"
+                            let isSelected = id == snapshot.companyID
+                            Button {
+                                if !isSelected {
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    leave { viewModel.onSelectCompany?(id) }
+                                }
+                            } label: {
+                                Text(title)
+                                if !subtitle.isEmpty {
+                                    Text(subtitle)
+                                }
+                                Image(systemName: isSelected ? "checkmark" : symbol)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        .frame(width: 44, height: 44)
+                        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(0.45), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Language.get("ProProfile_Switch", alter: nil))
+                .accessibilityValue(viewModel.snapshot.displayName)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color(uiColor: .ppBackground))
     }
 
-    // MARK: - 1. Live Customer Storefront Hologram (Mirrors Consumer App)
+    // MARK: - Draft preview
 
     private var storefrontPreviewHeader: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -357,37 +444,41 @@ public struct PPProviderProfileEditorView: View {
                 .font(PPFont.bold(19, relativeTo: .headline))
                 .foregroundStyle(Color(uiColor: .ppTextPrimary))
                 .accessibilityAddTraits(.isHeader)
-            Text(Language.get("ProSettings_StorefrontDraft", alter: nil))
+            Text(Language.get(viewModel.hasEdits ? "ProProfile_Draft" : "ProSettings_StorefrontDraft", alter: nil))
                 .font(PPFont.regular(14, relativeTo: .subheadline))
                 .foregroundStyle(Color(uiColor: .ppTextSecondary))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var liveStorefrontMirrorCard: some View {
+    private var companyPreview: some View {
         VStack(alignment: .leading, spacing: 12) {
             storefrontPreviewHeader
             let covers = viewModel.snapshot.coverURLs
             let activeCover = covers.indices.contains(viewModel.selectedCoverIndex) ? covers[viewModel.selectedCoverIndex] : covers.first
             VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    if let activeCover, let url = URL(string: activeCover), !activeCover.isEmpty {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image): image.resizable().scaledToFill()
-                            case .empty: simulatorCoverArtisticPlaceholder.overlay { ProgressView() }
-                            default: simulatorCoverArtisticPlaceholder
+                Rectangle()
+                    .fill(Color(uiColor: .ppElevatedSurface))
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay {
+                        if let activeCover, let url = URL(string: activeCover), !activeCover.isEmpty {
+                            AsyncImage(url: url) { phase in
+                                switch phase {
+                                case .success(let image): image.resizable().scaledToFill()
+                                case .empty: coverPlaceholder.overlay { ProgressView() }
+                                default: coverPlaceholder
+                                }
                             }
-                        }
-                        .id(activeCover)
-                    } else { simulatorCoverArtisticPlaceholder }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 164)
-                .clipped()
+                            .id(activeCover)
+                        } else { coverPlaceholder }
+                    }
+                    .clipped()
+                    .accessibilityHidden(true)
                 if covers.count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(covers.indices, id: \.self) { index in
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0),
+                                            count: min(covers.count, 5)), spacing: 0) {
+                        ForEach(viewModel.covers) { cover in
+                            let index = cover.index
                             Button { viewModel.selectedCoverIndex = index } label: {
                                 Circle()
                                     .fill(index == viewModel.selectedCoverIndex ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppTextSecondary).opacity(0.25))
@@ -399,20 +490,15 @@ public struct PPProviderProfileEditorView: View {
                             .accessibilityAddTraits(index == viewModel.selectedCoverIndex ? .isSelected : [])
                         }
                     }
+                    .frame(maxWidth: 240)
                     .frame(maxWidth: .infinity)
                 }
-                HStack(alignment: .center, spacing: 12) {
-                    Group {
-                        if let avatar = viewModel.snapshot.avatarURL, let url = URL(string: avatar), !avatar.isEmpty {
-                            AsyncImage(url: url) { phase in
-                                if case .success(let image) = phase { image.resizable().scaledToFill() }
-                                else { facilityAvatarFallback }
-                            }
-                        } else { facilityAvatarFallback }
-                    }
-                    .frame(width: 54, height: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 15))
-                    .accessibilityHidden(true)
+                let layout = sizeCategory.isAccessibilityCategory
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                layout {
+                    companyLogo(side: 54)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(viewModel.editedDisplayName.isEmpty ? Language.get("ProSettings_StorefrontName", alter: nil) : viewModel.editedDisplayName)
                             .font(PPFont.bold(21, relativeTo: .title2))
@@ -429,8 +515,8 @@ public struct PPProviderProfileEditorView: View {
                                 .foregroundStyle(Color(uiColor: .ppTextSecondary))
                         }
                     }
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 if !viewModel.editedPhone.isEmpty {
                     Divider().padding(.horizontal, 14)
@@ -448,9 +534,9 @@ public struct PPProviderProfileEditorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Artistic Empty State for Storefront Cover
+    // MARK: - Cover placeholder
 
-    private var simulatorCoverArtisticPlaceholder: some View {
+    private var coverPlaceholder: some View {
         VStack(spacing: 8) {
             Image(systemName: "photo.on.rectangle")
                 .font(.system(size: 28, weight: .light))
@@ -465,612 +551,178 @@ public struct PPProviderProfileEditorView: View {
         .background(Color(uiColor: .ppElevatedSurface))
     }
 
-    // MARK: - 2. Integrated Visual Identity & Media Studio
+    // MARK: - Company media
+
+    private func companyLogo(side: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(Color(uiColor: .ppElevatedSurface))
+            if let path = viewModel.snapshot.avatarURL, !path.isEmpty, let url = URL(string: path) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFill()
+                    case .empty: ProgressView()
+                    default: Image(systemName: "building.2")
+                    }
+                }
+                .id(path)
+            } else {
+                Image(systemName: "building.2")
+                    .font(.system(size: side * 0.38, weight: .medium))
+            }
+        }
+        .foregroundStyle(Color(uiColor: .ppAccentText))
+        .frame(width: side, height: side)
+        .clipShape(Circle())
+    }
 
     private var mediaManagementStageCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "الهوية البصرية ومعرض المتجر" : "Visual Identity & Showcase",
-                subtitle: Language.isRTL() ? "إدارة الشعار التجاري وصور الغلاف الترويجية" : "Manage official commercial logo and promotional covers",
-                symbol: "photo.stack.fill"
-            )
-
-            // A. Official Commercial Logo Module
-            HStack(spacing: 14) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    viewModel.onChangeAvatar?()
-                } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        ZStack {
-                            Circle()
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [Color(uiColor: .ppPrimary), Color.purple],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 2.2
-                                )
-                                .frame(width: 70, height: 70)
-
-                            if let avatarStr = viewModel.snapshot.avatarURL, let url = URL(string: avatarStr), !avatarStr.isEmpty {
-                                AsyncImage(url: url) { phase in
-                                    switch phase {
-                                    case .success(let img):
-                                        img.resizable().scaledToFill()
-                                    case .empty:
-                                        ZStack {
-                                            facilityAvatarFallback
-                                            ProgressView().scaleEffect(0.8)
-                                        }
-                                    default:
-                                        facilityAvatarFallback
-                                    }
-                                }
-                                .id(avatarStr)
-                                .frame(width: 62, height: 62)
-                                .clipShape(Circle())
-                            } else {
-                                facilityAvatarFallback
-                                    .frame(width: 62, height: 62)
-                            }
-
-                            if viewModel.snapshot.isUploadingAvatar {
-                                Circle()
-                                    .fill(Color.black.opacity(0.45))
-                                    .frame(width: 62, height: 62)
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                    .scaleEffect(0.85)
-                            }
-                        }
-
-                        // Floating Camera Badge
-                        ZStack {
-                            Circle().fill(Color(uiColor: .ppPrimary))
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().stroke(Color(uiColor: .ppSurface), lineWidth: 2))
-                        .offset(x: 2, y: 2)
-                    }
-                }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(viewModel.snapshot.isUploadingAvatar)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(Language.isRTL() ? "الشعار التجاري الرسمي للمنشأة" : "Official Commercial Logo")
-                        .font(PPFont.bold(14, relativeTo: .subheadline))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                    Text(Language.isRTL()
-                         ? "يظهر في بطاقات البحث والواجهة الرئيسية لمتجرك."
-                         : "Appears in search results and customer storefront header."
-                    )
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                    .lineLimit(2)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        viewModel.onChangeAvatar?()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(Language.isRTL() ? "تغيير الشعار" : "Change Logo")
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                        }
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(Color(uiColor: .ppPrimary).opacity(0.10), in: Capsule())
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(viewModel.snapshot.isUploadingAvatar)
-                    .padding(.top, 2)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8)
-            )
-
-            // B. Showcase Covers Reel
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(Language.isRTL() ? "صور الغلاف الترويجية" : "Promotional Cover Photos")
-                        .font(PPFont.bold(13, relativeTo: .subheadline))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                    if viewModel.snapshot.isUploadingCovers {
-                        ProgressView()
-                            .scaleEffect(0.7)
-                    }
-
-                    Spacer()
-
-                    Text(String(format: Language.isRTL() ? "(%d / 5 صور)" : "(%d / 5 photos)", viewModel.snapshot.coverURLs.count))
-                        .font(PPFont.medium(11, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                }
-
-                if !viewModel.snapshot.coverURLs.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(Array(viewModel.snapshot.coverURLs.enumerated()), id: \.offset) { index, urlStr in
-                                ZStack(alignment: .topTrailing) {
-                                    if let url = URL(string: urlStr) {
-                                        AsyncImage(url: url) { phase in
-                                            switch phase {
-                                            case .success(let image):
-                                                image.resizable().scaledToFill()
-                                            case .empty:
-                                                ZStack {
-                                                    coverThumbnailFallback
-                                                    ProgressView().scaleEffect(0.8)
-                                                }
-                                            default:
-                                                coverThumbnailFallback
-                                            }
-                                        }
-                                        .id(urlStr)
-                                        .frame(width: 140, height: 86)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    } else {
-                                        coverThumbnailFallback
-                                            .frame(width: 140, height: 86)
-                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    }
-
-                                    // Delete Cover Badge
-                                    Button {
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                        viewModel.onRemoveCover?(index)
-                                    } label: {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color.red)
-                                                .frame(width: 22, height: 22)
-                                                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 9, weight: .black))
-                                                .foregroundColor(.white)
-                                        }
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    .padding(6)
-                                }
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(
-                                            viewModel.selectedCoverIndex == index
-                                                ? Color(uiColor: .ppPrimary)
-                                                : Color(uiColor: .ppSurfaceBorder).opacity(0.8),
-                                            lineWidth: viewModel.selectedCoverIndex == index ? 2 : 1
-                                        )
-                                )
-                                .onTapGesture {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    viewModel.selectedCoverIndex = index
-                                }
-                            }
-
-                            // Add More Card if under limit
-                            if viewModel.snapshot.coverURLs.count < 5 {
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    viewModel.onAddCover?()
-                                } label: {
-                                    VStack(spacing: 5) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                                                .frame(width: 32, height: 32)
-                                            Image(systemName: "plus")
-                                                .font(.system(size: 14, weight: .bold))
-                                                .foregroundColor(Color(uiColor: .ppPrimary))
-                                        }
-                                        Text(Language.isRTL() ? "إضافة غلاف" : "Add Cover")
-                                            .font(PPFont.bold(11, relativeTo: .caption2))
-                                            .foregroundColor(Color(uiColor: .ppPrimary))
-                                    }
-                                    .frame(width: 110, height: 86)
-                                    .background(Color(uiColor: .ppPrimary).opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(
-                                                Color(uiColor: .ppPrimary).opacity(0.35),
-                                                style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
-                                            )
-                                    )
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .disabled(viewModel.snapshot.isUploadingCovers)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } else {
-                    // Welcoming Hero Add Cover Banner (No duplicate 180pt box!)
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        viewModel.onAddCover?()
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                                    .frame(width: 44, height: 44)
-                                if viewModel.snapshot.isUploadingCovers {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "photo.badge.plus")
-                                        .font(.system(size: 20))
-                                        .foregroundColor(Color(uiColor: .ppPrimary))
-                                }
-                            }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(viewModel.snapshot.isUploadingCovers
-                                     ? Language.get("ProviderProfileEditor_UploadingCovers", alter: Language.isRTL() ? "جارٍ رفع صور الغلاف" : "Uploading cover photos")
-                                     : (Language.isRTL() ? "إضافة أول صورة غلاف للمنشأة" : "Add First Storefront Cover")
-                                )
-                                    .font(PPFont.bold(13.5, relativeTo: .subheadline))
-                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                                Text(Language.isRTL()
-                                     ? "أبعاد الغلاف الموصى بها: 16:9 لعرض جذاب أمام العملاء."
-                                     : "Recommended ratio: 16:9 for optimal customer presentation."
-                                )
-                                .font(PPFont.regular(10.5, relativeTo: .caption2))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                            }
-
-                            Spacer(minLength: 0)
-
-                            Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        }
-                        .padding(12)
-                        .background(Color(uiColor: .ppPrimary).opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(
-                                    Color(uiColor: .ppPrimary).opacity(0.35),
-                                    style: StrokeStyle(lineWidth: 1.2, dash: [6, 4])
-                                )
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(viewModel.snapshot.isUploadingCovers)
-                }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
-    }
-
-    private var coverThumbnailFallback: some View {
-        ZStack {
-            Color(uiColor: .ppElevatedSurface)
-            Image(systemName: "photo")
-                .font(.system(size: 20))
-                .foregroundColor(Color(uiColor: .ppTextSecondary))
-        }
-    }
-
-    private var facilityAvatarFallback: some View {
-        ZStack {
-            Circle()
-                .fill(Color(uiColor: .ppPrimary).opacity(0.15))
-            Image(systemName: "building.2.fill")
-                .font(.system(size: 24))
-                .foregroundColor(Color(uiColor: .ppPrimary))
-        }
-    }
-
-    // MARK: - 3. Commercial Brand Identity & Credentials Deck
-
-    private var brandIdentityCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "الهوية التجارية وبيانات الاتصال" : "Commercial Identity & Contact",
-                subtitle: Language.isRTL() ? "الاسم التجاري المعتمد ورقم هاتف خدمة العملاء" : "Official trade name and public customer service phone",
-                symbol: "briefcase.fill"
-            )
-
-            // Trade Name Input
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "الاسم التجاري المعتمد للمنشأة" : "Official Commercial Trade Name")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    Text("*")
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "building.2.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .frame(width: 20)
-
-                    TextField(
-                        Language.isRTL() ? "مثال: مجمع بيور بتس البيطري" : "e.g. PurePets Veterinary Center",
-                        text: $viewModel.editedDisplayName
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                    if !viewModel.editedDisplayName.isEmpty {
-                        Button {
-                            viewModel.editedDisplayName = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 50)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-            }
-
-            // Public Hotline / Phone Input
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.isRTL() ? "رقم الهاتف المعتمد للتواصل مع العملاء" : "Customer Support Hotline")
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                HStack(spacing: 10) {
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .frame(width: 20)
-
-                    TextField(
-                        "+974 XXXXXXXX",
-                        text: $viewModel.editedPhone
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    .keyboardType(.phonePad)
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 50)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-            }
-
-            // Official Classification Verified Banner
-            if !viewModel.snapshot.providerTypeTitle.isEmpty {
-                HStack(spacing: 10) {
-                    ZStack {
-                        Circle()
-                            .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                            .frame(width: 28, height: 28)
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 13))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                    }
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(Language.isRTL() ? "تصنيف المنشأة" : "Facility classification")
-                            .font(PPFont.medium(10.5, relativeTo: .caption2))
-                            .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        Text(viewModel.snapshot.providerTypeTitle)
-                            .font(PPFont.bold(12.5, relativeTo: .caption))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    }
-                    Spacer()
-                }
-                .padding(10)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
-    }
-
-    // MARK: - 4. Geographic Coverage & Qatar City Selector
-
-    private var geographicPresenceCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "نطاق التغطية والفرع الرئيسي" : "Geographic Location & Main Branch",
-                subtitle: Language.isRTL() ? "المدينة وموقع الفرع الرئيسي داخل دولة قطر" : "Select operating city and delivery coverage in Qatar",
-                symbol: "mappin.and.ellipse"
-            )
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.onChangeCity?()
-            } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: "mappin.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(viewModel.editedCityTitle.isEmpty
-                             ? (Language.isRTL() ? "اختر المدينة في قطر" : "Select City in Qatar")
-                             : viewModel.editedCityTitle
-                        )
-                        .font(PPFont.bold(14.5, relativeTo: .body))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                        Text(Language.isRTL() ? "انقر لاختيار المدينة ونطاق الخدمات المعتمد" : "Tap to change service coverage area")
-                            .font(PPFont.regular(11, relativeTo: .caption2))
-                            .foregroundColor(Color(uiColor: .ppTextSecondary))
-                    }
-
-                    Spacer()
-
-                    Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                }
-                .padding(12)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.8), lineWidth: 0.8))
-            }
-            .buttonStyle(PlainButtonStyle())
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
-    }
-
-    // MARK: - 5. Dedicated Personal User Profile Bridge Card
-
-    private var userProfileGatewayCard: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            viewModel.onOpenUserProfile?()
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                        .frame(width: 44, height: 44)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color(uiColor: .ppPrimary).opacity(0.25), lineWidth: 1)
-                        )
-
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(Language.isRTL() ? "الحساب والإعدادات الشخصية" : "User Profile & Account")
-                            .font(PPFont.bold(14, relativeTo: .subheadline))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                        Text(Language.isRTL() ? "مدخل مستقل" : "Separate Entry")
-                            .font(PPFont.bold(9, relativeTo: .caption2))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(uiColor: .ppPrimary).opacity(0.10), in: Capsule())
-                    }
-
-                    Text(Language.isRTL()
-                         ? "تعديل اسم المشغل، البريد، تفضيلات المظهر واللغة"
-                         : "Manage operator credentials, theme, language and account security")
-                        .font(PPFont.regular(10.5, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity)
-            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.04), radius: 6, y: 2)
-        }
-        .frame(maxWidth: .infinity)
-        .buttonStyle(PlainButtonStyle())
-    }
-
-    // MARK: - Reusable Section Header
-
-    private func sectionHeaderView(title: String, subtitle: String, symbol: String) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                    .frame(width: 30, height: 30)
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppPrimary))
-            }
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(PPFont.bold(14.5, relativeTo: .headline))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                Text(subtitle)
-                    .font(PPFont.regular(10.5, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            Spacer()
-        }
-    }
-
-    // MARK: - Intelligent Sticky Command Save Dock
-
-    private var stickyCommandDock: some View {
-        VStack(spacing: 8) {
-            Divider()
-            if viewModel.isUploadingMedia {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text(Language.get("ProSettings_UploadingMedia", alter: nil))
-                        .font(PPFont.medium(15, relativeTo: .subheadline))
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
-            } else if viewModel.hasEdits || viewModel.isSaving {
-                Button { viewModel.saveTriggered() } label: {
-                    HStack(spacing: 8) {
-                        if viewModel.isSaving { ProgressView().tint(.white) }
-                        Text(Language.get(viewModel.isSaving ? "ProSettings_Saving" : "ProSettings_Save", alter: nil))
+            Button { viewModel.onChangeAvatar?() } label: {
+                HStack(spacing: 14) {
+                    companyLogo(side: 62).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Language.get("ProProfile_Logo", alter: nil))
                             .font(PPFont.bold(17, relativeTo: .headline))
+                            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        Text(Language.get("ProProfile_ChangeLogo", alter: nil))
+                            .font(PPFont.medium(15, relativeTo: .subheadline))
+                            .foregroundStyle(Color(uiColor: .ppAccentText))
                     }
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Color(uiColor: .ppPrimary), in: RoundedRectangle(cornerRadius: 14))
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "camera").foregroundStyle(Color(uiColor: .ppAccentText))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Language.get("ProProfile_ChangeLogo", alter: nil))
+            Divider()
+            let covers = viewModel.snapshot.coverURLs
+            HStack {
+                Text(Language.get("ProProfile_Covers", alter: nil))
+                    .font(PPFont.bold(17, relativeTo: .headline))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(String(format: Language.get("ProProfile_CoverCount", alter: nil), covers.count, max(5, covers.count)))
+                    .font(PPFont.medium(14, relativeTo: .caption))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+            if !covers.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 12)], spacing: 10) {
+                    ForEach(viewModel.covers) { cover in
+                        coverTile(cover)
+                    }
+                }
+            }
+            if covers.count < 5 {
+                Button { viewModel.onAddCover?() } label: {
+                    Label(Language.get("ProProfile_AddCover", alter: nil), systemImage: "photo.badge.plus")
+                        .font(PPFont.bold(16, relativeTo: .body))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .foregroundStyle(Color(uiColor: .ppAccentText))
+                        .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
-                .disabled(!viewModel.canSave || viewModel.isSaving || viewModel.isUploadingMedia)
-            } else {
-                Label(Language.get("ProSettings_NoUnsavedChanges", alter: nil), systemImage: "checkmark.circle")
-                    .font(PPFont.medium(15, relativeTo: .subheadline))
+                .accessibilityFocused($coverFocus, equals: "add")
+                Text(Language.get("ProProfile_CoverHint", alter: nil))
+                    .font(PPFont.regular(14, relativeTo: .footnote))
                     .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .background(Color(uiColor: .ppBackground))
+        .padding(16)
+        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
     }
 
+    private func coverTile(_ cover: PPProviderProfileEditorViewModel.Cover) -> some View {
+        let path = cover.path
+        let index = cover.index
+        let selected = viewModel.selectedCoverIndex == index
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    viewModel.selectedCoverIndex = index
+                }
+            } label: {
+                RoundedRectangle(cornerRadius: 13)
+                    .fill(Color(uiColor: .ppElevatedSurface))
+                    .aspectRatio(16 / 10, contentMode: .fit)
+                    .overlay {
+                        AsyncImage(url: URL(string: path)) { phase in
+                            if case .success(let image) = phase { image.resizable().scaledToFill() }
+                            else { Image(systemName: "photo") }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 13)
+                            .strokeBorder(selected ? Color(uiColor: .ppPrimary) : .clear, lineWidth: 3)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Color(uiColor: .ppPrimary))
+                                .padding(7)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(format: Language.get("ProSettings_CoverNumber", alter: nil), index + 1))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityFocused($coverFocus, equals: cover.id)
+            Button {
+                guard let current = viewModel.covers.firstIndex(where: { $0.id == cover.id }) else { return }
+                viewModel.onRemoveCover?(current)
+                let remaining = viewModel.covers
+                coverFocus = remaining.isEmpty ? "add" : remaining[min(current, remaining.count - 1)].id
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 26, height: 26)
+                    .background(.black.opacity(0.72), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(format: Language.get("ProProfile_RemoveCover", alter: nil), index + 1))
+        }
+    }
+
+    // MARK: - Published contact details
+
+    private var brandIdentityCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Language.get("ProProfile_PublicDetails", alter: nil))
+                .font(PPFont.bold(19, relativeTo: .headline))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
+            PPProfileField(title: "ProProfile_TradeName", symbol: "building.2", value: $viewModel.editedDisplayName)
+            PPProfileField(title: "ProProfile_BusinessPhone", symbol: "phone", value: $viewModel.editedPhone, keyboard: .phonePad)
+            Divider()
+            geographicPresenceCard
+        }
+        .padding(16)
+        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var geographicPresenceCard: some View {
+        PPProfileLink(title: "ProProfile_City",
+                      detail: viewModel.editedCityTitle.isEmpty ? Language.get("ProProfile_SelectCity", alter: nil) : viewModel.editedCityTitle,
+                      symbol: "mappin", inset: 0) {
+            viewModel.onChangeCity?()
+        }
+    }
+
+    private var userProfileGatewayCard: some View {
+        PPProfileLink(title: "ProSettings_ProfileTitle", detail: Language.get("ProProfile_PersonalLink", alter: nil),
+                      symbol: "person.crop.circle") {
+            leave { viewModel.onOpenUserProfile?() }
+        }
+    }
 }
 
 // MARK: - Hosting Controller & Bridge
@@ -1121,17 +773,17 @@ public final class PPProviderProfileEditorHostController: UIViewController {
         viewModel.isSaving = false
     }
 
-    @objc public var currentEditedDisplayName: String {
-        viewModel.editedDisplayName
+    @objc public var onRetry: (() -> Void)? {
+        get { viewModel.onRetry }
+        set { viewModel.onRetry = newValue }
     }
 
-    @objc public var currentEditedPhone: String {
-        viewModel.editedPhone
+    @objc public var onSelectCompany: ((String) -> Void)? {
+        get { viewModel.onSelectCompany }
+        set { viewModel.onSelectCompany = newValue }
     }
 
-    @objc public var currentEditedCityID: String {
-        viewModel.editedCityID
-    }
+    @objc public func resetDraft() { viewModel.resetDraft() }
 }
 
 @objc(PPProviderProfileEditorHostingBridge)

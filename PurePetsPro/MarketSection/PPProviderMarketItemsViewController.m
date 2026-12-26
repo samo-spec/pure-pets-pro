@@ -3991,7 +3991,6 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (BOOL)inventoryCanAct {
-    if ([self.inventoryUID isEqualToString:@"PUIDPOFFICILAL20262214"]) return NO;
     return [self inventoryEpochMatches:self.inventoryEpoch] && self.hasLoaded && !self.loadFailed && !self.inventoryMutating;
 }
 
@@ -4012,8 +4011,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         return;
     }
     self.inventoryUID = uid;
-    BOOL officialCatalog = [uid isEqualToString:@"PUIDPOFFICILAL20262214"];
-    [self.nextgenCockpitVC setInventoryReadOnly:officialCatalog];
+    [self.nextgenCockpitVC setInventoryReadOnly:NO];
     self.inventoryGeneration = session.sessionGeneration;
     NSUUID *epoch = self.inventoryEpoch;
     if ([uid isEqualToString:@"PUIDPOFFICILAL20262214"]) {
@@ -4052,6 +4050,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
                 return;
             }
             self.inventoryBranchID = selected.branchID;
+            PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = selected.branchID;
             NSString *branchTitle = [selected displayName];
             [self.nextgenCockpitVC updateInventoryBranchTitle:branchTitle.length ? branchTitle : selected.branchID];
             [self loadInventoryForUID:uid branchID:selected.branchID epoch:epoch];
@@ -4059,6 +4058,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         return;
     }
     self.inventoryBranchID = nil;
+    PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = nil;
     [self.nextgenCockpitVC updateInventoryBranchTitle:@""];
     [self loadInventoryForUID:uid branchID:nil epoch:epoch];
 }
@@ -4066,7 +4066,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 - (void)loadInventoryForUID:(NSString *)uid branchID:(NSString *)branchID epoch:(NSUUID *)epoch {
     if (![self inventoryEpochMatches:epoch]) return;
     __weak typeof(self) ws = self;
-    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID kindFilter:@"market" onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
+    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID kindFilter:@"all" onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
         __strong typeof(ws) self = ws;
         if (![self inventoryEpochMatches:epoch]) return;
         self.hasLoaded = YES;
@@ -4097,6 +4097,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             if (!branch.branchID.length || [branch.branchID isEqualToString:self.inventoryBranchID]) return;
             self.inventoryBranchID = branch.branchID;
+            PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID = branch.branchID;
             [self startListening];
         }]];
     }
@@ -4167,8 +4168,12 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
             quantity = item.quantity + value;
         }
         if (quantity < 0) { completion(NO, nil, nil); return; }
-        // Existing revision-checked transaction; stale quantities cannot overwrite newer stock.
-        [manager updateMarketItem:item.itemID fields:@{@"quantity": @(quantity), @"expectedRevision": @(item.revision)} completion:completion];
+        // Authoritative stock command: routes to adjustBranchStock v2 for Official UID and providerUpdateMarketStock for partners.
+        [manager updateMarketStock:item.itemID
+                          quantity:quantity
+                   expectedRevision:item.revision
+                         commandID:NSUUID.UUID.UUIDString
+                        completion:completion];
     } else if ([action isEqualToString:@"archive"]) {
         [manager archiveMarketItemWithID:item.itemID completion:completion];
     } else if ([action isEqualToString:@"publish"]) {

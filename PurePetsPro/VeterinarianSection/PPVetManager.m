@@ -6,6 +6,7 @@
 #import "PPVetManager.h"
 #import "PPVetModel.h"
 #import "MainKindsArrayManager.h"
+#import "AppManager.h"
 #import "MainKindsModel.h"
 #import "SubKindModel.h"
 #import "Language.h"
@@ -110,14 +111,68 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"Vet operation failed"}];
 }
 
+// Shared by the editor's working copy and its save attempts.
+@interface PPPharmacyPhotoUpload : NSObject
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic, copy) NSString *url;
+@end
+
+@implementation PPPharmacyPhotoUpload
+@end
+
+@interface PPVetMedicineModel ()
+// Bound only by the pharmacy list or a freshly opened create editor. These
+// properties are local provenance and never form part of the write payload.
+@property (nonatomic, copy) NSString *inventoryOwner;
+@property (nonatomic, copy) NSString *inventoryItemID;
+@property (nonatomic, copy) NSString *inventoryBranch;
+@property (nonatomic) NSUInteger inventoryGeneration;
+@property (nonatomic, readwrite) BOOL usesTrackedStock;
+@property (nonatomic, readwrite) BOOL targetsAllSpecies;
+
+@property (nonatomic, copy) NSString *creationCommandID;
+@property (nonatomic, strong) PPPharmacyPhotoUpload *photoUpload;
+@end
+
 @implementation PPVetMedicineModel
 
++ (instancetype)pharmacyDraft {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
+    PPVetMedicineModel *draft = [[self alloc] init];
+    draft.userId = session.activeUID ?: @"";
+    draft.vetId = draft.userId;
+    draft.inventoryOwner = draft.userId;
+    draft.inventoryItemID = @"";
+    draft.inventoryGeneration = session.sessionGeneration;
+    draft.inventoryBranch = market.isOfficialSuperAdminSession ? (market.activeOfficialBranchID ?: @"") : @"";
+    draft.creationCommandID = NSUUID.UUID.UUIDString;
+    return draft.pharmacyScopeIsCurrent ? draft : nil;
+}
+
+- (BOOL)pharmacyScopeIsCurrent {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    if (session.isTransitionInProgress || session.isSuspendedOrLocked ||
+        self.inventoryGeneration != session.sessionGeneration ||
+        !self.inventoryOwner.length || ![self.inventoryOwner isEqualToString:session.activeUID] ||
+        ![self.inventoryOwner isEqualToString:self.userId] ||
+        ![self.inventoryItemID isEqualToString:self.medicineID]) return NO;
+    PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
+    return market.isOfficialSuperAdminSession
+        ? self.inventoryBranch.length > 0 && [self.inventoryBranch isEqualToString:market.activeOfficialBranchID]
+        : self.inventoryBranch.length == 0;
+}
+
+- (BOOL)usesBranchStock {
+    return self.inventoryBranch.length != 0;
+}
+
 // Existing taxonomy is the only source of species and breed choices.
-+ (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshot {
++ (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshotFromKinds:(NSArray<MainKindsModel *> *)kinds {
     NSMutableArray *result = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
-    for (MainKindsModel *kind in [MainKindsArrayManager.shared.MainKindsArray copy]) {
-        if (kind.ID <= 0) continue;
+    for (MainKindsModel *kind in kinds) {
+        if (kind.ID <= 0 || !kind.isVisibleInUserApp) continue;
         NSString *identifier = [NSString stringWithFormat:@"%ld", (long)kind.ID];
         if ([seen containsObject:identifier]) continue;
         [seen addObject:identifier];
@@ -133,6 +188,35 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         [result addObject:@{@"id":identifier, @"ar":kind.KindNameAr ?: @"", @"en":kind.KindNameEn ?: @"", @"breeds":breeds.copy}];
     }
     return result.copy;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)taxonomySnapshot {
+    NSArray *marketplace = [self taxonomySnapshotFromKinds:[AppManager.shared.MainKindsArray copy]];
+    return marketplace.count ? marketplace : [self taxonomySnapshotFromKinds:[MainKindsArrayManager.shared.MainKindsArray copy]];
+}
+
++ (void)refreshTaxonomyWithCompletion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable, NSError * _Nullable))completion {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = session.activeUID;
+    NSUInteger generation = session.sessionGeneration;
+    if (!uid.length || session.isTransitionInProgress || session.isSuspendedOrLocked) {
+        completion(nil, PPVetError(401, kLang(@"Rx_ScopeChanged")));
+        return;
+    }
+    [AppManager.shared fetchMainKindsWithCompletion:^(NSArray<MainKindsModel *> *kinds, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (session.sessionGeneration != generation || ![session.activeUID isEqualToString:uid] ||
+                session.isTransitionInProgress || session.isSuspendedOrLocked) {
+                completion(nil, PPVetError(401, kLang(@"Rx_ScopeChanged")));
+                return;
+            }
+            if (error || !kinds) {
+                completion(nil, error ?: PPVetError(503, kLang(@"Rx_TaxonomyUnavailable")));
+                return;
+            }
+            completion([self taxonomySnapshotFromKinds:kinds], nil);
+        });
+    }];
 }
 
 + (NSString *)localizedAnimalTarget:(NSString *)target {
@@ -160,7 +244,9 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         _vetId = @"";
         _userId = @"";
         _animalTypes = @[];
+        _targetBreedIDs = @[];
         _category = @"";
+        _catalogCategoryID = @"";
         _currency = @"QAR";
         _isAvailable = YES;
         _isPublished = YES;
@@ -220,7 +306,8 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         @"isPublished": @(self.isPublished),
         @"isDisabled": @(self.isDisabled),
         @"isArchived": @(self.isDisabled),
-        @"condition": @(1),
+        @"condition": @(AccessConditionsNew),
+        @"isNew": @YES,
     } mutableCopy];
     if (self.createdAt) dict[@"createdAt"] = self.createdAt;
     if (self.updatedAt) dict[@"updatedAt"] = self.updatedAt;
@@ -277,10 +364,12 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     model.userId = userId.length > 0 ? userId : ownerID;
     model.animalTypes = PPVetManagerStringArray(dict[@"animalTypes"]);
     model.category = PPVetManagerSafeString(dict[@"category"]);
+    model.catalogCategoryID = PPVetManagerSafeString(dict[@"AccessoryCategoryID"]);
     model.price = [dict[@"price"] respondsToSelector:@selector(doubleValue)] ? [dict[@"price"] doubleValue] : ([dict[@"finalPrice"] respondsToSelector:@selector(doubleValue)] ? [dict[@"finalPrice"] doubleValue] : 0.0);
     model.currency = PPVetManagerSafeString(dict[@"currency"]).length > 0 ? PPVetManagerSafeString(dict[@"currency"]) : @"QAR";
     model.stockQuantity = [dict[@"quantity"] respondsToSelector:@selector(integerValue)] ? [dict[@"quantity"] integerValue] : ([dict[@"stockQuantity"] respondsToSelector:@selector(integerValue)] ? [dict[@"stockQuantity"] integerValue] : 0);
     BOOL noStock = PPVetManagerBoolFromValue(dict[@"noStock"]);
+    model.stockPaused = noStock && model.stockQuantity > 0;
     model.isAvailable = dict[@"isAvailable"] == nil ? (model.stockQuantity > 0 && !noStock) : [dict[@"isAvailable"] boolValue];
     BOOL blocked = PPVetManagerBoolFromValue(dict[@"isBlocked"]);
     BOOL deleted = PPVetManagerBoolFromValue(dict[@"isDeleted"]);
@@ -337,8 +426,20 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     copy.blurHash = self.blurHash;
     copy.vetId = self.vetId;
     copy.userId = self.userId;
+    copy.inventoryOwner = self.inventoryOwner;
+    copy.inventoryItemID = self.inventoryItemID;
+    copy.inventoryBranch = self.inventoryBranch;
+    copy.inventoryGeneration = self.inventoryGeneration;
+    copy.creationCommandID = self.creationCommandID;
+    copy.photoUpload = self.photoUpload ?: [PPPharmacyPhotoUpload new];
+    copy.usesTrackedStock = self.usesTrackedStock;
+    copy.stockPaused = self.stockPaused;
+    copy.targetsAllSpecies = self.targetsAllSpecies;
+    copy.targetBreedIDs = self.targetBreedIDs;
+    copy.targetingChanged = self.targetingChanged;
     copy.animalTypes = self.animalTypes;
     copy.category = self.category;
+    copy.catalogCategoryID = self.catalogCategoryID;
     copy.price = self.price;
     copy.currency = self.currency;
     copy.stockQuantity = self.stockQuantity;
@@ -385,6 +486,8 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     acc.quantity = self.stockQuantity;
     acc.noStock = self.stockQuantity <= 0;
     acc.accessKindType = AccessTypePetMedicine;
+    acc.condition = AccessConditionsNew;
+    acc.isNew = YES;
     acc.ownerID = self.userId ?: (self.vetId ?: @"");
     acc.ownerType = [acc.ownerID isEqualToString:@"PUIDPOFFICILAL20262214"] ? @"official" : @"partner";
     acc.showInAppMarket = self.isPublished && !self.isDisabled;
@@ -409,7 +512,8 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 }
 
 - (void)applyVariantAccessory:(PetAccessory *)accessory {
-    if (!accessory || ![accessory.accessoryID isEqualToString:self.medicineID]) return;
+    if (!self.pharmacyScopeIsCurrent || ![accessory.ownerID isEqualToString:self.userId] ||
+        ![accessory.accessoryID isEqualToString:self.medicineID]) return;
     self.productFamilyId = accessory.productFamilyId;
     self.variantSchemaVersion = accessory.variantSchemaVersion;
     self.isVariant = accessory.isVariant;
@@ -425,7 +529,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     self.barcode = accessory.barcode;
     self.price = accessory.price.doubleValue;
     self.wholesalePrice = accessory.wholesalePrice;
-    self.stockQuantity = accessory.quantity;
+    if (!self.usesBranchStock && !self.usesTrackedStock) self.stockQuantity = accessory.quantity;
     self.imageURLsArray = PPVetManagerStringArray(accessory.imageURLsArray);
     self.imageUrl = self.imageURLsArray.firstObject ?: @"";
     self.imageMeta = accessory.imageMeta;
@@ -878,7 +982,19 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     }];
 }
 
-- (void)uploadMedicineImage:(UIImage *)image medicineID:(NSString *)medicineID completion:(void (^)(NSString *))completion {
+- (void)uploadMedicineImage:(UIImage *)image forMedicine:(PPVetMedicineModel *)medicine
+                 completion:(void (^)(NSString *))completion {
+    if (!medicine.pharmacyScopeIsCurrent) {
+        completion(@"");
+        return;
+    }
+
+    // Reuse a successful upload on retry so the create command's payload stays stable.
+    PPPharmacyPhotoUpload *upload = medicine.photoUpload;
+    if (upload.image == image && upload.url.length) {
+        completion(upload.url);
+        return;
+    }
     NSData *imageData = UIImagePNGRepresentation(image);
     if (!imageData) {
         if (completion) completion(@"");
@@ -889,24 +1005,32 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(@"");
         return;
     }
-    NSString *path = [NSString stringWithFormat:@"petAccessories/%@.png", medicineID ?: @""];
+    // Stage a separate object so a failed revision check cannot replace the live photo.
+    NSString *path = [NSString stringWithFormat:@"petAccessories/%@.png", NSUUID.UUID.UUIDString];
     FIRStorageReference *ref = [[storage reference] child:path];
     FIRStorageMetadata *meta = [[FIRStorageMetadata alloc] init];
     meta.contentType = @"image/png";
     meta.customMetadata = @{
-        @"uploaded_by": [PPProSessionCoordinator.shared activeUID] ?: @"",
+        @"uploaded_by": medicine.userId,
         @"entity_type": @"medicine",
-        @"entity_id": medicineID ?: @""
+        @"entity_id": medicine.medicineID.length ? medicine.medicineID : medicine.creationCommandID
     };
 
     [ref putData:imageData metadata:meta completion:^(FIRStorageMetadata * _Nullable metadata, NSError * _Nullable error) {
         if (error) {
             DLog(@"[PPVetManager] medicine image upload error: %@", error.localizedDescription);
-            if (completion) completion(@"");
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(@""); });
             return;
         }
         [ref downloadURLWithCompletion:^(NSURL * _Nullable URL, NSError * _Nullable error) {
-            if (completion) completion(URL.absoluteString ?: @"");
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString *url = !error && medicine.pharmacyScopeIsCurrent ? (URL.absoluteString ?: @"") : @"";
+                if (url.length) {
+                    upload.image = image;
+                    upload.url = url;
+                }
+                completion(url);
+            });
         }];
     }];
 }
@@ -918,7 +1042,10 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(@[], nil);
         return;
     }
-    [self fetchMedicinesForUserID:activeUID branchID:nil completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
+    NSString *branchID = [activeUID isEqualToString:@"PUIDPOFFICILAL20262214"]
+        ? PPProviderMarketplaceManager.sharedManager.activeOfficialBranchID
+        : nil;
+    [self fetchMedicinesForUserID:activeUID branchID:branchID completion:^(NSArray<PPVetMedicineModel *> * _Nullable medicines, NSError * _Nullable error) {
         if (!completion) return;
         if (error) { completion(nil, error); return; }
         NSMutableArray<PPVetMedicineModel *> *filtered = [NSMutableArray array];
@@ -963,7 +1090,38 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
             if (!itemID.length || ![PPVetManagerSafeString(data[@"ownerID"]) isEqualToString:uid]) continue;
             if ([data[@"accessKindType"] integerValue] != PPVetMedicineAccessKindType) continue;
             if ([data[@"isBlocked"] isEqual:@YES] || [data[@"isDeleted"] isEqual:@YES]) continue;
-            [items addObject:[PPVetMedicineModel fromDictionary:data withID:itemID]];
+            NSString *branch = PPVetManagerSafeString(data[@"branchId"]);
+            if (![branch isEqualToString:branchID ?: @""] ||
+                (branch.length && (![data[@"branchStockConfirmed"] isEqual:@YES] || ![data[@"quantity"] isKindOfClass:NSNumber.class]))) {
+                completion(nil, PPVetError(409, kLang(@"Rx_ScopeChanged")));
+                return;
+            }
+            PPVetMedicineModel *item = [PPVetMedicineModel fromDictionary:data withID:itemID];
+            item.userId = uid; // Only the validated canonical ownerID is authoritative.
+            item.inventoryOwner = uid;
+            item.inventoryItemID = itemID;
+            item.inventoryBranch = branch;
+            item.inventoryGeneration = generation;
+            item.usesTrackedStock = [@[@"unit", @"lot"] containsObject:data[@"inventoryTrackingPolicy"] ?: @""];
+            item.targetsAllSpecies = [data[@"isAllCategories"] boolValue];
+            // Official inventory uses catalog taxonomy. Older partner medicines use animalTypes.
+            if (branch.length || !item.animalTypes.count) {
+                NSArray *ids = PPVetManagerStringArray(data[@"petMainCategoryIDs"]);
+                if (!ids.count && [data[@"petMainCategoryID"] integerValue] > 0) ids = @[PPVetManagerSafeString(data[@"petMainCategoryID"])];
+                if (ids.count) item.animalTypes = ids;
+            }
+            if (![data[@"isAllSubCategories"] boolValue]) {
+                NSArray *breeds = [data[@"petSubCategoryIDs"] isKindOfClass:NSArray.class] ? data[@"petSubCategoryIDs"] : @[];
+                if (!breeds.count && [data[@"petSubCategoryID"] integerValue] > 0) breeds = @[data[@"petSubCategoryID"]];
+                item.targetBreedIDs = breeds;
+            }
+            if ([data[@"showInAppMarket"] isKindOfClass:NSNumber.class] &&
+                (branch.length || !item.productFamilyId.length || item.isDefaultVariant)) {
+                item.isPublished = [data[@"showInAppMarket"] boolValue] && !item.isDisabled &&
+                    (branch.length || !data[@"isPublished"] || [data[@"isPublished"] boolValue]);
+            }
+            if (branch.length) item.isAvailable = item.stockQuantity > 0 && item.isPublished;
+            [items addObject:item];
         }
         completion(items.copy, nil);
     }];
@@ -981,15 +1139,9 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         [self updateMedicine:medicine image:image completion:completion];
         return;
     }
-    NSString *uploadID = NSUUID.UUID.UUIDString;
-    NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (currentUID.length == 0) {
-        if (completion) completion(PPVetError(401, @"Sign in before adding medicine."));
+    if (!medicine.pharmacyScopeIsCurrent || !medicine.creationCommandID.length) {
+        if (completion) completion(PPVetError(403, kLang(@"Rx_ScopeChanged")));
         return;
-    }
-    medicine.userId = currentUID;
-    if (!medicine.vetId.length) {
-        medicine.vetId = currentUID;
     }
     medicine.isAvailable = medicine.isAvailable && medicine.isPublished && !medicine.isDisabled && medicine.stockQuantity > 0;
     medicine.updatedAt = [NSDate date];
@@ -998,15 +1150,23 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     }
 
     void (^saveBlock)(NSString *) = ^(NSString *imageURL) {
+        // Uploads can outlive the editor's account or branch.
+        if (!medicine.pharmacyScopeIsCurrent || (image && !imageURL.length)) {
+            if (completion) completion(PPVetError(409, medicine.pharmacyScopeIsCurrent
+                ? kLang(@"Rx_UploadFailed") : kLang(@"Rx_ScopeChanged")));
+            return;
+        }
         if (imageURL.length > 0) {
             medicine.imageUrl = imageURL;
         }
         NSMutableDictionary *fields = [[self marketFieldsForMedicine:medicine] mutableCopy];
+        fields[@"commandId"] = medicine.creationCommandID;
         fields[@"accessKindType"] = @4;
         fields[@"showInAppMarket"] = @(medicine.isPublished && !medicine.isDisabled);
         [[PPProviderMarketplaceManager sharedManager] createMarketItem:fields completion:^(BOOL success, NSString *itemID, NSString *message, NSError *error) {
             if (success && itemID.length > 0) {
                 medicine.medicineID = itemID;
+                medicine.inventoryItemID = itemID;
                 medicine.revision = 1;
             }
             if (completion) completion(error ?: (success && itemID.length > 0 ? nil : PPVetError(500, kLang(@"ProInventory_SaveFailed"))));
@@ -1014,7 +1174,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     };
 
     if (image) {
-        [self uploadMedicineImage:image medicineID:uploadID completion:saveBlock];
+        [self uploadMedicineImage:image forMedicine:medicine completion:saveBlock];
     } else {
         saveBlock(@"");
     }
@@ -1025,32 +1185,41 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(PPVetError(400, @"Valid medicine model with ID is required."));
         return;
     }
-    NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (currentUID.length == 0) {
-        if (completion) completion(PPVetError(401, @"Sign in before updating medicine."));
+    if (!medicine.pharmacyScopeIsCurrent) {
+        if (completion) completion(PPVetError(403, kLang(@"Rx_ScopeChanged")));
         return;
-    }
-    if (!medicine.userId.length) {
-        medicine.userId = currentUID;
-    }
-    if (!medicine.vetId.length) {
-        medicine.vetId = currentUID;
     }
     medicine.isAvailable = medicine.isAvailable && medicine.isPublished && !medicine.isDisabled && medicine.stockQuantity > 0;
     medicine.updatedAt = [NSDate date];
 
     void (^updateBlock)(NSString *) = ^(NSString *imageURL) {
+        // Uploads can outlive the editor's account or branch.
+        if (!medicine.pharmacyScopeIsCurrent || (image && !imageURL.length)) {
+            if (completion) completion(PPVetError(409, medicine.pharmacyScopeIsCurrent
+                ? kLang(@"Rx_UploadFailed") : kLang(@"Rx_ScopeChanged")));
+            return;
+        }
         if (imageURL.length > 0) {
+            NSMutableArray *images = [medicine.imageURLsArray mutableCopy];
+            [images removeObject:medicine.imageUrl];
+            medicine.imageURLsArray = images.copy;
             medicine.imageUrl = imageURL;
+            medicine.blurHash = @"";
         }
         [[PPProviderMarketplaceManager sharedManager] updateMarketItem:medicine.medicineID fields:[self marketFieldsForMedicine:medicine] completion:^(BOOL success, NSString *message, NSError *error) {
-            if (success) medicine.revision += 1;
+            if (success) {
+                medicine.revision += 1;
+                if (medicine.targetingChanged) {
+                    medicine.targetsAllSpecies = NO;
+                    medicine.targetingChanged = NO;
+                }
+            }
             if (completion) completion(error ?: (success ? nil : PPVetError(500, kLang(@"ProInventory_SaveFailed"))));
         }];
     };
 
     if (image) {
-        [self uploadMedicineImage:image medicineID:medicine.medicineID completion:updateBlock];
+        [self uploadMedicineImage:image forMedicine:medicine completion:updateBlock];
     } else {
         updateBlock(@"");
     }
@@ -1061,6 +1230,10 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         if (completion) completion(PPVetError(400, @"Medicine ID is required for deletion."));
         return;
     }
+    if (!medicine.pharmacyScopeIsCurrent) {
+        if (completion) completion(PPVetError(403, kLang(@"Rx_ScopeChanged")));
+        return;
+    }
     [[PPProviderMarketplaceManager sharedManager] archiveMarketItemWithID:medicine.medicineID completion:^(BOOL success, NSString *message, NSError *error) {
         if (completion) completion(error ?: (success ? nil : PPVetError(500, kLang(@"ProInventory_SaveFailed"))));
     }];
@@ -1069,15 +1242,41 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 - (NSDictionary *)marketFieldsForMedicine:(PPVetMedicineModel *)medicine {
     NSDictionary *model = [medicine toDictionary];
     NSMutableDictionary *fields = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"name", @"nameEn", @"desc", @"descEn", @"price", @"quantity", @"imageURLsArray", @"barcode", @"sku", @"wholesalePrice", @"dosageForm", @"strength", @"packSize", @"volume", @"batchNumber", @"category", @"animalTypes", @"vetId", @"blurHash", @"isPublished", @"isAvailable"]) {
+    for (NSString *key in @[@"name", @"nameEn", @"desc", @"descEn", @"price", @"quantity", @"imageURLsArray", @"barcode", @"sku", @"wholesalePrice", @"dosageForm", @"strength", @"packSize", @"volume", @"batchNumber", @"category", @"animalTypes", @"vetId", @"blurHash", @"isPublished", @"isAvailable", @"condition", @"isNew"]) {
         if (model[key]) fields[key] = model[key];
     }
+    // Pharmacy medicines and care products are always sold as new on both create and edit.
+    fields[@"condition"] = @(AccessConditionsNew);
+    fields[@"isNew"] = @YES;
     for (NSString *key in @[@"barcode", @"sku", @"dosageForm", @"strength", @"packSize", @"volume", @"batchNumber"]) {
         fields[key] = model[key] ?: @"";
     }
+    if (medicine.catalogCategoryID.length) fields[@"AccessoryCategoryID"] = medicine.catalogCategoryID;
     fields[@"wholesalePrice"] = medicine.wholesalePrice ?: NSNull.null;
     fields[@"expiryDate"] = medicine.expiryDate ? @(medicine.expiryDate.timeIntervalSince1970) : NSNull.null;
-    if (medicine.medicineID.length > 0) fields[@"expectedRevision"] = @(medicine.revision);
+    if (medicine.medicineID.length > 0) {
+        fields[@"expectedRevision"] = @(medicine.revision);
+        [fields removeObjectForKey:@"vetId"];
+        // A branch balance or a tracked lot is never a catalog quantity.
+        if (medicine.usesBranchStock || medicine.usesTrackedStock || medicine.stockPaused) [fields removeObjectForKey:@"quantity"];
+    }
+    if (medicine.usesBranchStock) {
+        fields[@"showInAppMarket"] = @(medicine.isPublished && !medicine.isDisabled);
+    }
+    if (!medicine.medicineID.length || medicine.targetingChanged) {
+        NSMutableArray<NSNumber *> *species = [NSMutableArray array];
+        for (NSString *value in medicine.animalTypes) {
+            if (value.integerValue > 0) [species addObject:@(value.integerValue)];
+        }
+        fields[@"petMainCategoryID"] = species.firstObject ?: @0;
+        fields[@"petMainCategoryIDs"] = species;
+        fields[@"isAllCategories"] = @NO;
+        fields[@"petSubCategoryID"] = medicine.targetBreedIDs.firstObject ?: @0;
+        fields[@"petSubCategoryIDs"] = medicine.targetBreedIDs;
+        fields[@"isAllSubCategories"] = @(medicine.targetBreedIDs.count == 0);
+    } else {
+        [fields removeObjectForKey:@"animalTypes"];
+    }
     return fields.copy;
 }
 

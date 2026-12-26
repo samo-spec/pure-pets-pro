@@ -6,6 +6,8 @@
 //
 
 #import "PPServiceManager.h"
+#import <CommonCrypto/CommonDigest.h>
+@import FirebaseFunctions;
 #import "PPServiceModel.h"
 #import "PPFirebaseCompat.h"
 
@@ -373,74 +375,98 @@ static NSString * const kBookingsStoragePrefix = @"pp_provider_service_bookings_
     [[NSUserDefaults standardUserDefaults] setObject:[raw copy] forKey:key];
 }
 
+// The legacy local archive is deliberately isolated. Never promote cached
+// changes to remote commands or replace historical quotes with catalog data.
 - (id<FIRListenerRegistration>)observeBookingsForOwnerID:(NSString *)ownerID onChange:(PPBookingArrayBlock)onChange {
-    if (!onChange) return nil;
-
-    // Immediately emit cached/persisted items
-    NSArray<PPServiceBookingItem *> *cached = [self _loadCachedBookingsForOwner:ownerID];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        onChange(cached, nil);
-    });
-
-    // Also observe serviceOffers for this owner to ensure service titles and active pricing stay synced
-    FIRQuery *servicesQ = [[self col] queryWhereField:@"serviceOwnerID" isEqualTo:ownerID ?: @""];
-    return [servicesQ addSnapshotListener:^(FIRQuerySnapshot * _Nullable snap, NSError * _Nullable error) {
-        // Read fresh cached bookings
-        NSArray<PPServiceBookingItem *> *current = [self _loadCachedBookingsForOwner:ownerID];
-        if (snap.documents.count > 0 && current.count > 0) {
-            NSMutableDictionary *mMap = [NSMutableDictionary dictionary];
-            for (FIRDocumentSnapshot *d in snap.documents) {
-                PPServiceModel *sm = [self _mapDoc:d];
-                if (sm.serviceID.length > 0) {
-                    mMap[sm.serviceID] = sm;
-                }
-            }
-            NSDictionary<NSString *, PPServiceModel *> *serviceMap = [mMap copy];
-
-            BOOL modified = NO;
-            for (PPServiceBookingItem *b in current) {
-                if (b.serviceID.length > 0 && serviceMap[b.serviceID]) {
-                    PPServiceModel *sm = serviceMap[b.serviceID];
-                    if (![b.serviceTitle isEqualToString:sm.title] && sm.title.length > 0) {
-                        b.serviceTitle = sm.title;
-                        modified = YES;
-                    }
-                }
-            }
-            if (modified) {
-                [self _saveBookingsToCache:current forOwner:ownerID];
-            }
+    FIRFirestore *db = self.db;
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSUInteger generation = session.sessionGeneration;
+    if (!db || !ownerID.length || session.isTransitionInProgress || session.isSuspendedOrLocked ||
+        ![ownerID isEqualToString:session.activeUID]) {
+        if (onChange) onChange(nil, PPServiceError(403, kLang(@"svc_signin")));
+        return nil;
+    }
+    FIRQuery *query = [[[db collectionWithPath:@"serviceRequests"] queryWhereField:@"providerUid" isEqualTo:ownerID]
+                       queryOrderedByField:@"updatedAt" descending:YES];
+    return [query addSnapshotListener:^(FIRQuerySnapshot *snap, NSError *error) {
+        if (!onChange) return;
+        if (generation != session.sessionGeneration || session.isTransitionInProgress ||
+            ![ownerID isEqualToString:session.activeUID] ||
+            [PPProSessionCoordinator.shared isSuspendedOrLocked] || error || !snap) {
+            onChange(nil, PPServiceError(403, kLang(@"svc_unavailable")));
+            return;
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            onChange(current, nil);
-        });
+        NSMutableArray *items = [NSMutableArray array];
+        for (FIRDocumentSnapshot *doc in snap.documents) {
+            NSDictionary *d = doc.data;
+            if (![d[@"providerUid"] isEqual:ownerID] || ![d[@"revision"] isKindOfClass:NSNumber.class]) continue;
+            NSString *(^string)(NSString *) = ^NSString *(NSString *key) {
+                return [d[key] isKindOfClass:NSString.class] ? d[key] : @"";
+            };
+            PPServiceBookingItem *item = [PPServiceBookingItem new];
+            item.requestID = doc.documentID;
+            item.revision = [d[@"revision"] integerValue];
+            item.serviceOwnerID = ownerID;
+            item.serviceID = string(@"serviceId");
+            item.serviceTitle = string(@"serviceTitle");
+            item.customerID = string(@"customerUid");
+            item.customerName = string(@"customerName");
+            item.customerPhone = @"";
+            item.petName = string(@"petName");
+            item.petNotes = string(@"notes");
+            item.inclusionsText = string(@"resolutionNote");
+            if (!item.inclusionsText.length) item.inclusionsText = string(@"disputeReason");
+            if (!item.inclusionsText.length) item.inclusionsText = string(@"statusReason");
+            item.petBreed = item.petPhotoURL = item.locationText = item.petAge = @"";
+            item.price = [d[@"quotedPrice"] isKindOfClass:NSNumber.class] ? [d[@"quotedPrice"] doubleValue] : 0;
+            item.currency = string(@"currency").length ? string(@"currency") : @"QAR";
+            item.bookingDateText = @"";
+            if ([d[@"preferredDateMs"] isKindOfClass:NSNumber.class]) {
+                item.bookingDate = [NSDate dateWithTimeIntervalSince1970:[d[@"preferredDateMs"] doubleValue] / 1000.0];
+                item.bookingDateText = [NSDateFormatter localizedStringFromDate:item.bookingDate
+                    dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle];
+            }
+            if ([d[@"createdAt"] isKindOfClass:FIRTimestamp.class]) item.createdAt = [d[@"createdAt"] dateValue];
+            if ([d[@"updatedAt"] isKindOfClass:FIRTimestamp.class]) item.updatedAt = [d[@"updatedAt"] dateValue];
+            NSString *status = string(@"status");
+            // Only the legacy view adapter uses these aliases.
+            item.status = @{@"requested":@"new", @"accepted":@"scheduled"}[status] ?: status;
+            [items addObject:item];
+        }
+        onChange([items copy], nil);
     }];
 }
 
-- (void)updateBookingStatus:(NSString *)requestID status:(NSString *)status completion:(PPServiceVoidBlock)completion {
-    if (requestID.length == 0 || status.length == 0) {
-        if (completion) completion(PPServiceError(400, @"Request ID and status are required."));
+- (void)transitionBooking:(NSString *)requestID owner:(NSString *)owner
+                operation:(NSString *)operation revision:(NSInteger)revision reason:(NSString *)reason
+               completion:(PPServiceVoidBlock)completion {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSUInteger generation = session.sessionGeneration;
+    FIRFunctions *functions = [session activeFunctions];
+    if (!functions || session.isTransitionInProgress || !owner.length || ![owner isEqualToString:[PPProSessionCoordinator.shared activeUID]] ||
+        [PPProSessionCoordinator.shared isSuspendedOrLocked] || revision < 1 || !requestID.length) {
+        completion(PPServiceError(403, kLang(@"svc_signin")));
         return;
     }
-
-    NSString *ownerID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    NSArray<PPServiceBookingItem *> *items = [self _loadCachedBookingsForOwner:ownerID];
-    BOOL found = NO;
-    for (PPServiceBookingItem *item in items) {
-        if ([item.requestID isEqualToString:requestID]) {
-            item.status = status;
-            item.updatedAt = [NSDate date];
-            found = YES;
-            break;
-        }
-    }
-
-    if (found) {
-        [self _saveBookingsToCache:items forOwner:ownerID];
-        if (completion) completion(nil);
-    } else {
-        if (completion) completion(PPServiceError(404, @"Booking request not found."));
-    }
+    NSArray *identity = @[owner, requestID, operation, @(revision), reason ?: @""];
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:identity options:0 error:nil];
+    if (!bytes) { completion(PPServiceError(400, kLang(@"svc_failed"))); return; }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+    NSMutableString *key = [NSMutableString string];
+    for (NSUInteger i = 0; i < sizeof(digest); i++) [key appendFormat:@"%02x", digest[i]];
+    NSDictionary *envelope = @{@"requestId":requestID, @"operation":operation, @"expectedRevision":@(revision),
+        @"commandID":key, @"payload":@{@"reason":reason ?: @""}};
+    [[functions HTTPSCallableWithName:@"serviceRequestCommand"] callWithObject:envelope completion:^(FIRHTTPSCallableResult *result, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *data = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
+            BOOL confirmed = !error && session.sessionGeneration == generation && !session.isTransitionInProgress &&
+                !session.isSuspendedOrLocked && [owner isEqualToString:[PPProSessionCoordinator.shared activeUID]] &&
+                [data[@"ok"] isEqual:@YES] && [data[@"requestId"] isEqual:requestID] &&
+                [data[@"revision"] isEqual:@(revision + 1)];
+            completion(confirmed ? nil : PPServiceError(409, kLang(error.code == 10 ? @"svc_stale" : @"svc_failed")));
+        });
+    }];
 }
 
 - (void)saveBooking:(PPServiceBookingItem *)booking completion:(PPServiceVoidBlock)completion {

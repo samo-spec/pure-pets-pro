@@ -284,10 +284,11 @@
 
     _petNameLabel.text = [NSString stringWithFormat:@"🐾 %@ · %@", item.petName ?: @"—", item.petBreed ?: @""];
     _serviceTitleLabel.text = item.serviceTitle ?: @"";
-    _customerInfoLabel.text = [NSString stringWithFormat:@"👤 %@ · %@", item.customerName ?: (isRTL ? @"عميل PurePets" : @"PurePets Client"), item.customerPhone ?: @""];
+    _callClientBtn.hidden = item.customerPhone.length == 0;
+    _customerInfoLabel.text = item.customerName.length ? item.customerName : kLang(@"svc_customer");
     _dateTimeLabel.text = [NSString stringWithFormat:@"🗓️ %@", item.bookingDateText ?: @""];
     _locationLabel.text = [NSString stringWithFormat:@"📍 %@", item.locationText ?: (isRTL ? @"الدوحة، قطر" : @"Doha, Qatar")];
-    _pricePill.text = [NSString stringWithFormat:@"  %.0f %@  ", item.price, item.currency ?: @"QAR"];
+    _pricePill.text = [NSString stringWithFormat:@"  %.2f %@  ", item.price, item.currency ?: @"QAR"];
 
     if (item.inclusionsText.length > 0) {
         _inclusionsLabel.text = [NSString stringWithFormat:@"✨ %@", item.inclusionsText];
@@ -319,16 +320,16 @@
     } else if ([st isEqualToString:@"scheduled"]) {
         [_primaryActionBtn setTitle:isRTL ? @"بدء تقديم الجلسة" : @"Start Session" forState:UIControlStateNormal];
         _primaryActionBtn.backgroundColor = [UIColor ppPrimary];
-        [_secondaryActionBtn setTitle:isRTL ? @"اتصال بالعميل" : @"Call Client" forState:UIControlStateNormal];
+        [_secondaryActionBtn setTitle:kLang(@"svc_detail") forState:UIControlStateNormal];
     } else if ([st isEqualToString:@"in_progress"]) {
         [_primaryActionBtn setTitle:isRTL ? @"إتمام الخدمة بنجاح" : @"Mark Completed" forState:UIControlStateNormal];
         _primaryActionBtn.backgroundColor = [UIColor ppSuccess];
-        [_secondaryActionBtn setTitle:isRTL ? @"مراسلة العميل" : @"Message Client" forState:UIControlStateNormal];
+        [_secondaryActionBtn setTitle:kLang(@"svc_detail") forState:UIControlStateNormal];
     } else {
         [_primaryActionBtn setTitle:isRTL ? @"تم الإنجاز" : @"Completed" forState:UIControlStateNormal];
         _primaryActionBtn.backgroundColor = [UIColor ppSecondarySurface];
         _primaryActionBtn.enabled = NO;
-        [_secondaryActionBtn setTitle:isRTL ? @"عرض الإيصال" : @"View Receipt" forState:UIControlStateNormal];
+        [_secondaryActionBtn setTitle:kLang(@"svc_detail") forState:UIControlStateNormal];
     }
 
     if (item.petPhotoURL.length > 0) {
@@ -443,7 +444,7 @@
 
     UILabel *priceLabel = [UILabel new];
     priceLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    priceLabel.text = [NSString stringWithFormat:@"%.0f %@", self.item.price, self.item.currency ?: @"QAR"];
+    priceLabel.text = [NSString stringWithFormat:@"%.2f %@", self.item.price, self.item.currency ?: @"QAR"];
     priceLabel.font = [Styling fontBold:15.0];
     priceLabel.textColor = [UIColor ppSuccess];
     [petCard addSubview:priceLabel];
@@ -512,9 +513,9 @@
     custDetails.textAlignment = Language.alignmentForCurrentLanguage;
     custDetails.text = [NSString stringWithFormat:@"%@: %@\n%@: %@\n%@: %@\n%@: %@",
                         isRTL ? @"الاسم" : @"Name", self.item.customerName ?: @"—",
-                        isRTL ? @"الهاتف" : @"Phone", self.item.customerPhone ?: @"—",
-                        isRTL ? @"الموعد" : @"Schedule", self.item.bookingDateText ?: @"—",
-                        isRTL ? @"الموقع" : @"Location", self.item.locationText ?: @"—"];
+                        kLang(@"svc_detail"), self.item.requestID ?: @"—",
+                        kLang(@"svc_time"), self.item.bookingDateText.length ? self.item.bookingDateText : @"—",
+                        kLang(@"svc_notes"), self.item.petNotes.length ? self.item.petNotes : @"—"];
     [custCard addSubview:custDetails];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -556,7 +557,7 @@
     PPApplyContinuousCorners(callBtn, PPCornerMedium);
     [callBtn addTarget:self action:@selector(callClient) forControlEvents:UIControlEventTouchUpInside];
     [NSLayoutConstraint activateConstraints:@[[callBtn.heightAnchor constraintEqualToConstant:46.0]]];
-    [stack addArrangedSubview:callBtn];
+    if (self.item.customerPhone.length) [stack addArrangedSubview:callBtn];
 }
 
 - (UIView *)makeCard {
@@ -653,7 +654,7 @@
 
 @interface PPServiceRequestsViewController () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property (nonatomic, strong) UIView *telemetryCockpitView;
-@property (nonatomic, strong) UILabel *totalRevenueLabel;
+@property (nonatomic, strong) UILabel *requestCountLabel;
 @property (nonatomic, strong) UILabel *activeBookingsCountLabel;
 @property (nonatomic, strong) UISegmentedControl *laneSegment;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -667,6 +668,7 @@
 @property (nonatomic, strong) UIButton *emptyActionBtn;
 @property (nonatomic, assign) NSInteger selectedLaneIndex;
 @property (nonatomic, copy) NSString *searchQuery;
+@property (nonatomic) NSUInteger observationGeneration;
 @property (nonatomic, strong) id<FIRListenerRegistration> bookingsListener;
 @end
 
@@ -712,25 +714,25 @@
     PPApplyCardShadow(_telemetryCockpitView);
     [self.view addSubview:_telemetryCockpitView];
 
-    // Pipeline Revenue Ticker
+    // Scoped bookings
     UILabel *revTitle = [UILabel new];
     revTitle.translatesAutoresizingMaskIntoConstraints = NO;
-    revTitle.text = Language.isRTL ? @"💰 إجمالي إيرادات المسار المتوقعة" : @"💰 Total Pipeline Yield";
+    revTitle.text = kLang(@"svc_requests");
     revTitle.font = [Styling fontMedium:12.0];
     revTitle.textColor = SeconderyTextClr;
     revTitle.textAlignment = Language.alignmentForCurrentLanguage;
     [_telemetryCockpitView addSubview:revTitle];
 
-    _totalRevenueLabel = [UILabel new];
-    _totalRevenueLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _totalRevenueLabel.text = @"0 QAR";
-    _totalRevenueLabel.font = [Styling fontBold:16.0];
-    _totalRevenueLabel.textColor = [UIColor ppSuccess];
-    [_telemetryCockpitView addSubview:_totalRevenueLabel];
+    _requestCountLabel = [UILabel new];
+    _requestCountLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _requestCountLabel.text = @"—";
+    _requestCountLabel.font = [Styling fontBold:16.0];
+    _requestCountLabel.textColor = [UIColor ppSuccess];
+    [_telemetryCockpitView addSubview:_requestCountLabel];
 
     _activeBookingsCountLabel = [UILabel new];
     _activeBookingsCountLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _activeBookingsCountLabel.text = Language.isRTL ? @"4 حجوزات نشطة" : @"4 Active";
+    _activeBookingsCountLabel.text = @"—";
     _activeBookingsCountLabel.font = [Styling fontMedium:12.0];
     _activeBookingsCountLabel.textColor = AppPrimaryClr;
     [_telemetryCockpitView addSubview:_activeBookingsCountLabel];
@@ -757,8 +759,8 @@
         [revTitle.topAnchor constraintEqualToAnchor:_telemetryCockpitView.topAnchor constant:12.0],
         [revTitle.leadingAnchor constraintEqualToAnchor:_telemetryCockpitView.leadingAnchor constant:14.0],
 
-        [_totalRevenueLabel.centerYAnchor constraintEqualToAnchor:revTitle.centerYAnchor],
-        [_totalRevenueLabel.trailingAnchor constraintEqualToAnchor:_telemetryCockpitView.trailingAnchor constant:-14.0],
+        [_requestCountLabel.centerYAnchor constraintEqualToAnchor:revTitle.centerYAnchor],
+        [_requestCountLabel.trailingAnchor constraintEqualToAnchor:_telemetryCockpitView.trailingAnchor constant:-14.0],
 
         [_activeBookingsCountLabel.topAnchor constraintEqualToAnchor:revTitle.bottomAnchor constant:2.0],
         [_activeBookingsCountLabel.leadingAnchor constraintEqualToAnchor:revTitle.leadingAnchor],
@@ -884,12 +886,22 @@
 #pragma mark - Real-Time Observation
 
 - (void)startObservingBookings {
+    NSUInteger generation = ++self.observationGeneration;
+    [self.bookingsListener remove];
+    self.bookingsListener = nil;
     NSString *ownerID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     __weak typeof(self) weakSelf = self;
     self.bookingsListener = [[PPServiceManager sharedManager] observeBookingsForOwnerID:ownerID onChange:^(NSArray<PPServiceBookingItem *> * _Nullable bookings, NSError * _Nullable error) {
-        if (!weakSelf) return;
+        if (!weakSelf || generation != weakSelf.observationGeneration) return;
         [weakSelf.refreshControl endRefreshing];
-        if (bookings) {
+        if (error) {
+            [weakSelf.allBookings removeAllObjects];
+            [weakSelf updateTelemetry];
+            weakSelf.requestCountLabel.text = @"—";
+            weakSelf.activeBookingsCountLabel.text = @"—";
+            [weakSelf filterBookings];
+            [PPHUD showError:kLang(@"svc_unavailable")];
+        } else if (bookings) {
             [weakSelf.allBookings removeAllObjects];
             [weakSelf.allBookings addObjectsFromArray:bookings];
             [weakSelf updateTelemetry];
@@ -907,22 +919,21 @@
     NSInteger schedCount = 0;
     NSInteger progCount = 0;
     NSInteger doneCount = 0;
-    double totalRevenue = 0.0;
+    NSInteger count = 0;
 
     for (PPServiceBookingItem *b in self.allBookings) {
+        if (self.initialServiceID.length && ![self.initialServiceID isEqualToString:b.serviceID]) continue;
+        count++;
         NSString *st = b.status.lowercaseString;
         if ([st isEqualToString:@"new"]) newCount++;
         else if ([st isEqualToString:@"scheduled"]) schedCount++;
         else if ([st isEqualToString:@"in_progress"]) progCount++;
         else if ([st isEqualToString:@"completed"]) doneCount++;
 
-        if (![st isEqualToString:@"declined"]) {
-            totalRevenue += b.price;
-        }
     }
 
-    self.totalRevenueLabel.text = [NSString stringWithFormat:@"%.0f QAR", totalRevenue];
-    self.activeBookingsCountLabel.text = [NSString stringWithFormat:Language.isRTL ? @"%ld حجز نشط ومكتمل" : @"%ld Active Bookings", (long)(newCount + schedCount + progCount)];
+    self.requestCountLabel.text = [NSString localizedStringWithFormat:@"%ld", (long)count];
+    self.activeBookingsCountLabel.text = [NSString localizedStringWithFormat:@"%@ · %ld", kLang(@"svc_active"), (long)(newCount + schedCount + progCount)];
 
     BOOL isRTL = Language.isRTL;
     [self.laneSegment setTitle:[NSString stringWithFormat:@"%@ (%ld)", isRTL ? @"الجديدة" : @"New", (long)newCount] forSegmentAtIndex:0];
@@ -1031,7 +1042,9 @@
     }
 
     if (nextStatus.length > 0) {
-        [[PPServiceManager sharedManager] updateBookingStatus:item.requestID status:nextStatus completion:^(NSError * _Nullable error) {
+        [[PPServiceManager sharedManager] transitionBooking:item.requestID owner:item.serviceOwnerID
+            operation:@{@"scheduled":@"accept", @"in_progress":@"start", @"completed":@"complete"}[nextStatus]
+            revision:item.revision reason:@"" completion:^(NSError * _Nullable error) {
             if (error) {
                 [PPHUD showError:error.localizedDescription];
             } else {
@@ -1050,7 +1063,7 @@
         [alert addAction:[UIAlertAction actionWithTitle:Language.isRTL ? @"تأكيد الاعتذار" : @"Confirm Decline"
                                                   style:UIAlertActionStyleDestructive
                                                 handler:^(UIAlertAction * _Nonnull action) {
-            [[PPServiceManager sharedManager] updateBookingStatus:item.requestID status:@"declined" completion:^(NSError * _Nullable error) {
+            [[PPServiceManager sharedManager] transitionBooking:item.requestID owner:item.serviceOwnerID operation:@"decline" revision:item.revision reason:@"" completion:^(NSError * _Nullable error) {
                 if (error) {
                     [PPHUD showError:error.localizedDescription];
                 } else {
@@ -1061,7 +1074,8 @@
         [alert addAction:[UIAlertAction actionWithTitle:kLang(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
     } else {
-        [self callClientForItem:item];
+        PPServiceBookingDetailSheet *sheet = [[PPServiceBookingDetailSheet alloc] initWithItem:item];
+        [self presentViewController:sheet animated:YES completion:nil];
     }
 }
 

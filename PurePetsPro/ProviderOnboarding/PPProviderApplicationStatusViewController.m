@@ -148,6 +148,10 @@
                                 subtitle:kLang(@"ProSubscription_NoFeaturesAvailable")];
                 return;
             }
+            // A typed application or correction must stay on the requested track.
+            if (type == PPProviderTypePharmacy || type == PPProviderTypeVet) {
+                eligibleTypes = @[@(type)];
+            }
             PPProviderType preferredType = type == PPProviderTypeUnspecified ? eligibleTypes.firstObject.integerValue : type;
             PPBecomeProviderBottomSheetViewController *sheet = [[PPBecomeProviderBottomSheetViewController alloc]
                                                                 initWithState:state

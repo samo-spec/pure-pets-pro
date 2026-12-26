@@ -93,11 +93,14 @@ static NSString *PPProviderNormalizedStatus(NSString *status) {
     return [[PPSafeString(status).lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] copy];
 }
 
-static BOOL PPProviderApplicationStatusAllowsReapply(NSString *status) {
+static BOOL PPProviderApplicationStatusAllowsReapply(NSString *status, PPProviderType type) {
     NSString *normalized = PPProviderNormalizedStatus(status);
     if (normalized.length == 0) {
         return YES;
     }
+    // submitProviderApplication accepts corrections on the same uid/type record.
+    if ((type == PPProviderTypePharmacy || type == PPProviderTypeVet) &&
+        [normalized isEqualToString:kPPProviderStatusChangesRequested]) return YES;
     return [normalized isEqualToString:kPPProviderStatusRejected] ||
            [normalized isEqualToString:kPPProviderStatusArchived] ||
            [normalized isEqualToString:kPPProviderStatusCancelled] ||
@@ -493,10 +496,17 @@ static BOOL PPProviderBool(id value) {
 @end
 
 @interface PPProviderProfile ()
+@property (nonatomic, assign) BOOL allowsCompanyEditing;
 - (void)pp_populateWithDictionary:(NSDictionary *)dictionary documentID:(NSString *)documentID;
 @end
 
 @implementation PPProviderProfile
+
++ (instancetype)profileFromDictionary:(NSDictionary *)dictionary documentID:(NSString *)documentID {
+    PPProviderProfile *profile = [PPProviderProfile new];
+    [profile pp_populateWithDictionary:dictionary documentID:documentID];
+    return profile;
+}
 
 - (BOOL)hasManagedSubscription { return self.subscription[@"schemaVersion"] != nil; }
 - (NSDate *)subscriptionExpiresAt {
@@ -560,13 +570,39 @@ static BOOL PPProviderBool(id value) {
     self.currency = PPSafeString(planSnapshot[@"currency"]).length ? PPSafeString(planSnapshot[@"currency"]) : @"QAR";
     self.operationalState = PPSafeString(dictionary[@"operationalState"]);
     self.setupState = PPSafeString(dictionary[@"setupState"]);
+    NSNumber *active = PPSafeNumber(dictionary[@"isActive"]);
+    BOOL operational = [self.operationalState isEqualToString:@"active"];
+    self.allowsCompanyEditing = ([self.status isEqualToString:kPPProviderProfileStatusActive] &&
+                                 (!dictionary[@"isActive"] || active.boolValue)) ||
+        ([self.status isEqualToString:@"approved"] && operational && active.boolValue);
     self.activationChecklist = [dictionary[@"activationChecklist"] isKindOfClass:NSDictionary.class] ? dictionary[@"activationChecklist"] : @{};
     self.documents = [dictionary[@"documents"] isKindOfClass:NSDictionary.class] ? dictionary[@"documents"] : @{};
     self.profileDomains = [dictionary[@"profileDomains"] isKindOfClass:NSDictionary.class] ? dictionary[@"profileDomains"] : @{};
+    // Legacy records store the public projection alongside the private domains.
+    // Overlay only the public fields supplied by the current provider command.
+    NSMutableDictionary *domains = [self.profileDomains mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *business = [PPSafeDict(domains[@"public"]) mutableCopy] ?: [NSMutableDictionary dictionary];
+    [business addEntriesFromDictionary:PPSafeDict(PPSafeDict(dictionary[@"domainProjections"])[@"public"]) ?: @{}];
+    for (NSString *key in @[@"businessTradeName", @"logoUrl"]) {
+        if (!business[key] && PPSafeString(dictionary[key]).length) business[key] = dictionary[key];
+    }
+    if (business.count) domains[@"public"] = business.copy;
+    self.profileDomains = domains.copy;
     self.userSummary = [dictionary[@"userSummary"] isKindOfClass:NSDictionary.class] ? dictionary[@"userSummary"] : @{};
     self.maskedIban = PPSafeString(dictionary[@"maskedIban"]);
     self.restrictions = [dictionary[@"restrictions"] isKindOfClass:NSArray.class] ? dictionary[@"restrictions"] : @[];
     self.activeRestrictions = [dictionary[@"activeRestrictions"] isKindOfClass:NSArray.class] ? dictionary[@"activeRestrictions"] : @[];
+}
+
+- (NSString *)companyName {
+    NSString *name = PPSafeString(self.publicProfile[@"businessTradeName"]);
+    if (!name.length) name = PPSafeString(self.form[@"tradeName"]);
+    if (!name.length) name = PPSafeString(self.form[@"businessName"]);
+    return name ?: @"";
+}
+
+- (NSString *)companyLogoURL {
+    return PPSafeString(self.publicProfile[@"logoUrl"]) ?: @"";
 }
 
 - (nullable NSDictionary *)publicProfile {
@@ -823,7 +859,7 @@ static BOOL PPProviderBool(id value) {
     }
     for (PPProviderApplication *application in [self applicationsForType:type]) {
         if ([application.planID isEqualToString:normalizedPlanID] &&
-            !PPProviderApplicationStatusAllowsReapply(application.status)) {
+            !PPProviderApplicationStatusAllowsReapply(application.status, application.providerType)) {
             return application;
         }
     }
@@ -832,6 +868,23 @@ static BOOL PPProviderBool(id value) {
 
 - (PPProviderProfile *)profileForType:(PPProviderType)type {
     return self.profilesByType[PPProviderTypeIdentifier(type)];
+}
+
+- (NSArray<PPProviderProfile *> *)editableCompanyProfiles {
+    if (self.isBlocked || !self.uid.length) return @[];
+    NSMutableArray *profiles = [NSMutableArray array];
+    for (NSNumber *number in @[@(PPProviderTypeMarketplace), @(PPProviderTypeService),
+                               @(PPProviderTypePharmacy), @(PPProviderTypeVet),
+                               @(PPProviderTypeDeliveryCompany), @(PPProviderTypeDeliverySubscription)]) {
+        PPProviderType type = number.integerValue;
+        PPProviderProfile *profile = [self profileForType:type];
+        NSString *expectedID = [NSString stringWithFormat:@"%@_%@", self.uid, PPProviderTypeIdentifier(type)];
+        if (profile && profile.providerType == type && [profile.profileID isEqualToString:expectedID] &&
+            profile.allowsCompanyEditing && [self isActiveForType:type]) {
+            [profiles addObject:profile];
+        }
+    }
+    return profiles.copy;
 }
 
 - (BOOL)isActiveForType:(PPProviderType)type {
@@ -873,7 +926,7 @@ static BOOL PPProviderBool(id value) {
     }
     if ([self profileForType:type].hasManagedSubscription) return NO;
     for (PPProviderApplication *application in [self applicationsForType:type]) {
-        if (!PPProviderApplicationStatusAllowsReapply(application.status)) {
+        if (!PPProviderApplicationStatusAllowsReapply(application.status, application.providerType)) {
             return NO;
         }
     }
@@ -1266,7 +1319,7 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
 }
 
 - (void)saveDraft:(PPProviderApplicationDraft *)draft forProviderType:(PPProviderType)providerType {
-    if (!draft) return;
+    if (!draft || draft.providerType != providerType) return;
     if ([PPProSessionCoordinator.shared isSuspendedOrLocked]) return;
     NSString *uid = [PPProSessionCoordinator.shared activeUID];
     NSString *key = PPProviderDraftStorageKey(uid, providerType);
@@ -1282,7 +1335,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     if (key.length == 0) return nil;
     NSDictionary *dict = [[NSUserDefaults standardUserDefaults] objectForKey:key];
     if ([dict isKindOfClass:[NSDictionary class]]) {
-        return [[PPProviderApplicationDraft alloc] initWithDictionary:dict];
+        PPProviderApplicationDraft *draft = [[PPProviderApplicationDraft alloc] initWithDictionary:dict];
+        return draft.providerType == providerType ? draft : nil;
     }
     return nil;
 }
@@ -1701,7 +1755,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     if (!PPProviderTypeIsEnabledInProApp(draft.providerType)) {
         return PPProviderError(kLang(@"ProviderTypeRequired"));
     }
-    if (!selectedPlan) {
+    if (!selectedPlan.planID.length || selectedPlan.providerType != draft.providerType ||
+        (draft.selectedPlanId.length && ![draft.selectedPlanId isEqualToString:selectedPlan.planID])) {
         return PPProviderError(kLang(@"ProviderPlanRequired"));
     }
     if (PPSafeString(draft.fullName).length == 0) {
@@ -1791,12 +1846,14 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         },
     };
 
+    NSUInteger submissionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) {
                 if (!didRefreshAuth && PPProviderFunctionErrorIsUnauthenticated(error)) {
                     [self pp_refreshAuthSessionWithCompletion:^(BOOL refreshed) {
-                        if (refreshed) {
+                        if (refreshed && submissionGeneration == PPProSessionCoordinator.shared.sessionGeneration &&
+                            [authUser.uid isEqualToString:PPProSessionCoordinator.shared.currentUser.uid]) {
                             [self pp_submitDraft:draft selectedPlan:selectedPlan didRefreshAuth:YES completion:completion];
                         } else if (completion) {
                             completion(nil, [self pp_friendlyFunctionsError:error]);
@@ -1887,7 +1944,7 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         NSString *typeIdentifier = PPProviderTypeIdentifier(application.providerType);
         PPProviderApplication *current = applicationsByType[typeIdentifier];
         if (!current ||
-            (!PPProviderApplicationStatusAllowsReapply(application.status) && PPProviderApplicationStatusAllowsReapply(current.status)) ||
+            (!PPProviderApplicationStatusAllowsReapply(application.status, application.providerType) && PPProviderApplicationStatusAllowsReapply(current.status, current.providerType)) ||
             ((application.submittedAt ?: NSDate.distantPast).timeIntervalSince1970 > (current.submittedAt ?: NSDate.distantPast).timeIntervalSince1970)) {
             applicationsByType[typeIdentifier] = application;
         }

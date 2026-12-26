@@ -246,7 +246,12 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 @end
 
+static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
+
 @interface PPUserMessageCell : UITableViewCell
+@property (nonatomic, strong) UILabel *dayLabel;
+@property (nonatomic, strong) NSLayoutConstraint *mediaMinWidth;
+@property (nonatomic, strong) NSLayoutConstraint *voiceMinWidth;
 @property (nonatomic, strong) UIView *bubbleView;
 @property (nonatomic, strong) UILabel *roleLabel;
 @property (nonatomic, strong) UILabel *messageLabel;
@@ -284,6 +289,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_setup
 {
+    BOOL support = [self.reuseIdentifier isEqualToString:PPSupportMessageReuseID];
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     self.backgroundColor = UIColor.clearColor;
     self.contentView.backgroundColor = UIColor.clearColor;
@@ -369,8 +375,40 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.statusDotView.layer.cornerCurve = kCACornerCurveContinuous;
     [self.bubbleView addSubview:self.statusDotView];
 
-    self.bubbleLeadingConstraint = [self.bubbleView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:22.0];
-    self.bubbleTrailingConstraint = [self.bubbleView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-22.0];
+    NSLayoutYAxisAnchor *rowTop = self.contentView.topAnchor;
+    if (support) {
+        self.dayLabel = [UILabel new];
+        self.dayLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        self.dayLabel.font = PPMessageScaledFont([Styling fontMedium:14], UIFontTextStyleFootnote);
+        self.dayLabel.adjustsFontForContentSizeCategory = YES;
+        self.dayLabel.textColor = PPMessageSecondaryTextColor();
+        self.dayLabel.textAlignment = NSTextAlignmentCenter;
+        self.dayLabel.numberOfLines = 0;
+        [self.contentView addSubview:self.dayLabel];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.dayLabel.topAnchor constraintEqualToAnchor:rowTop],
+            [self.dayLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [self.dayLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            [self.audioContainerView.heightAnchor constraintGreaterThanOrEqualToAnchor:self.audioDurationLabel.heightAnchor],
+        ]];
+        rowTop = self.dayLabel.bottomAnchor;
+        self.bubbleView.layer.cornerRadius = 20;
+        self.bubbleView.layer.borderWidth = 0;
+        self.audioPlayButton.layer.cornerRadius = 22;
+        self.messageLabel.font = PPMessageScaledFont([Styling fontMedium:17], UIFontTextStyleBody);
+        self.messageLabel.textAlignment = NSTextAlignmentNatural;
+        self.timeLabel.font = PPMessageScaledFont([Styling fontMedium:14], UIFontTextStyleFootnote);
+        self.timeLabel.textAlignment = Language.isRTL ? NSTextAlignmentLeft : NSTextAlignmentRight;
+        self.timeLabel.numberOfLines = 0;
+        self.statusDotView.hidden = YES;
+        self.voiceMinWidth = [self.audioContainerView.widthAnchor constraintGreaterThanOrEqualToConstant:192];
+        self.voiceMinWidth.priority = UILayoutPriorityDefaultHigh;
+        self.isAccessibilityElement = YES;
+    }
+    self.mediaMinWidth = [self.mediaImageView.widthAnchor constraintGreaterThanOrEqualToConstant:180.0];
+    self.mediaMinWidth.active = !support;
+    self.bubbleLeadingConstraint = [self.bubbleView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:support ? 16 : 22];
+    self.bubbleTrailingConstraint = [self.bubbleView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:support ? -16 : -22];
     self.bubbleMaxWidthConstraint = [self.bubbleView.widthAnchor constraintLessThanOrEqualToAnchor:self.contentView.widthAnchor multiplier:0.80];
     self.timeTopToMessageConstraint = [self.timeLabel.topAnchor constraintEqualToAnchor:self.messageLabel.bottomAnchor constant:8.0];
     self.timeTopToAudioConstraint = [self.timeLabel.topAnchor constraintEqualToAnchor:self.audioContainerView.bottomAnchor constant:8.0];
@@ -378,18 +416,17 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.mediaHeightConstraint = [self.mediaImageView.heightAnchor constraintEqualToConstant:196.0];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.bubbleView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5.0],
+        [self.bubbleView.topAnchor constraintEqualToAnchor:rowTop constant:support ? 7 : 5],
         [self.bubbleView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5.0],
         self.bubbleMaxWidthConstraint,
 
-        [self.roleLabel.topAnchor constraintEqualToAnchor:self.bubbleView.topAnchor constant:10.0],
+        [self.roleLabel.topAnchor constraintEqualToAnchor:self.bubbleView.topAnchor constant:support ? 4 : 10],
         [self.roleLabel.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:14.0],
         [self.roleLabel.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-14.0],
 
         [self.mediaImageView.topAnchor constraintEqualToAnchor:self.roleLabel.bottomAnchor constant:7.0],
         [self.mediaImageView.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:10.0],
         [self.mediaImageView.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-10.0],
-        [self.mediaImageView.widthAnchor constraintGreaterThanOrEqualToConstant:180.0],
         self.mediaHeightConstraint,
 
         [self.messageLabel.topAnchor constraintEqualToAnchor:self.roleLabel.bottomAnchor constant:7.0],
@@ -399,12 +436,12 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [self.audioContainerView.topAnchor constraintEqualToAnchor:self.roleLabel.bottomAnchor constant:7.0],
         [self.audioContainerView.leadingAnchor constraintEqualToAnchor:self.bubbleView.leadingAnchor constant:12.0],
         [self.audioContainerView.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-12.0],
-        [self.audioContainerView.heightAnchor constraintGreaterThanOrEqualToConstant:38.0],
+        [self.audioContainerView.heightAnchor constraintGreaterThanOrEqualToConstant:support ? 44 : 38],
 
         [self.audioPlayButton.leadingAnchor constraintEqualToAnchor:self.audioContainerView.leadingAnchor],
         [self.audioPlayButton.centerYAnchor constraintEqualToAnchor:self.audioContainerView.centerYAnchor],
-        [self.audioPlayButton.widthAnchor constraintEqualToConstant:34.0],
-        [self.audioPlayButton.heightAnchor constraintEqualToConstant:34.0],
+        [self.audioPlayButton.widthAnchor constraintEqualToConstant:support ? 44 : 34],
+        [self.audioPlayButton.heightAnchor constraintEqualToConstant:support ? 44 : 34],
 
         [self.audioDurationLabel.trailingAnchor constraintEqualToAnchor:self.audioContainerView.trailingAnchor],
         [self.audioDurationLabel.centerYAnchor constraintEqualToAnchor:self.audioContainerView.centerYAnchor],
@@ -424,6 +461,10 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [self.timeLabel.trailingAnchor constraintEqualToAnchor:self.bubbleView.trailingAnchor constant:-14.0],
         [self.timeLabel.bottomAnchor constraintEqualToAnchor:self.bubbleView.bottomAnchor constant:-10.0],
     ]];
+    if (support) {
+        self.timeTopToMessageConstraint.constant = 3;
+        self.mediaMinWidth.priority = UILayoutPriorityDefaultHigh;
+    }
     self.timeTopToMessageConstraint.active = YES;
     self.timeTopToAudioConstraint.active = NO;
     self.timeTopToMediaConstraint.active = NO;
@@ -454,7 +495,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 - (void)configureWithMessage:(NSDictionary *)message currentUserID:(NSString *)currentUserID senderParticipantType:(NSString *)senderParticipantType formatter:(NSDateFormatter *)formatter playingAudioMessageID:(NSString *)playingAudioMessageID loadingAudioMessageID:(NSString *)loadingAudioMessageID
 {
     NSString *text = PPMessageTrimmedString(message[@"text"]);
-    NSString *senderID = PPMessageTrimmedString(message[@"senderID"]);
+    NSString *senderID = PPMessageTrimmedString(message[@"senderID"] ?: message[@"senderId"]);
     BOOL isOutgoing = senderID.length > 0 && [senderID isEqualToString:currentUserID];
     id deletedVal = message[@"isDeleted"] ?: message[@"is_deleted"];
     BOOL isDeleted = [deletedVal respondsToSelector:@selector(boolValue)] && [deletedVal boolValue];
@@ -465,11 +506,19 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     BOOL isImageOrSticker = !isDeleted && !isAudio && fileURL.length > 0 && (msgType == 1 || msgType == 10 || [PPMessageTrimmedString(message[@"kind"]).lowercaseString isEqualToString:@"sticker"]);
     self.audioMessageID = messageID;
     self.audioFileURL = fileURL;
-    self.roleLabel.text = PPMessageLocalizedParticipantType(senderParticipantType);
+    self.roleLabel.text = self.dayLabel ? nil : PPMessageLocalizedParticipantType(senderParticipantType);
+    // Hidden media must not impose its minimum width on a short text reply.
+    if (self.dayLabel) {
+        self.mediaMinWidth.active = isImageOrSticker;
+        self.voiceMinWidth.active = isAudio;
+    }
 
     self.messageLabel.hidden = isAudio || isImageOrSticker;
     self.audioContainerView.hidden = !isAudio;
     self.mediaImageView.hidden = !isImageOrSticker;
+    self.timeTopToMessageConstraint.active = NO;
+    self.timeTopToAudioConstraint.active = NO;
+    self.timeTopToMediaConstraint.active = NO;
     self.timeTopToMessageConstraint.active = !isAudio && !isImageOrSticker;
     self.timeTopToAudioConstraint.active = isAudio;
     self.timeTopToMediaConstraint.active = isImageOrSticker;
@@ -506,6 +555,8 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     NSString *statusText = isOutgoing ? PPMessageStatusText(message[@"status"]) : @"";
     self.timeLabel.text = isOutgoing && statusText.length > 0 ? [NSString stringWithFormat:@"%@  %@", statusText, timeText] : timeText;
 
+    self.bubbleLeadingConstraint.active = NO;
+    self.bubbleTrailingConstraint.active = NO;
     self.bubbleLeadingConstraint.active = !isOutgoing;
     self.bubbleTrailingConstraint.active = isOutgoing;
 
@@ -547,11 +598,38 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         }
     }
 
-    if (isAudio) {
+    if (self.dayLabel) {
+        self.bubbleView.layer.shadowOpacity = 0;
+        self.timeLabel.textColor = isOutgoing ? UIColor.whiteColor : PPMessageSecondaryTextColor();
+        NSString *sender = isOutgoing ? kLang(@"ch_support_me") : kLang(@"ch_partner_support_title");
+        NSString *body = self.messageLabel.text;
+        if (isImageOrSticker) body = kLang(@"ch_support_image");
+        if (isAudio) body = [NSString stringWithFormat:@"%@ %@", self.audioPlayButton.accessibilityLabel, self.audioDurationLabel.text];
+        NSMutableArray *parts = [NSMutableArray array];
+        if (self.dayLabel.text.length) [parts addObject:self.dayLabel.text];
+        [parts addObject:sender];
+        if (body.length) [parts addObject:body];
+        if (self.timeLabel.text.length) [parts addObject:self.timeLabel.text];
+        self.accessibilityLabel = [parts componentsJoinedByString:@", "];
+        self.accessibilityTraits = isImageOrSticker || isAudio ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    } else if (isAudio) {
         self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@, %@", PPMessageLocalizedParticipantType(senderParticipantType), kLang(@"ch_provider_voice_message"), self.audioDurationLabel.text ?: @"", self.timeLabel.text ?: @""];
     } else {
         self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", PPMessageLocalizedParticipantType(senderParticipantType), text ?: @"", self.timeLabel.text ?: @""];
     }
+}
+
+- (BOOL)accessibilityActivate
+{
+    if (self.dayLabel && !self.audioContainerView.hidden && self.audioPlayButton.enabled) {
+        [self pp_audioButtonTapped];
+        return YES;
+    }
+    if (self.dayLabel && !self.mediaImageView.hidden) {
+        [self pp_mediaImageTapped];
+        return YES;
+    }
+    return [super accessibilityActivate];
 }
 
 - (void)pp_audioButtonTapped
@@ -572,6 +650,28 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 @interface PPUserMessagesViewController () <UITableViewDataSource, UITableViewDelegate, PPChatInputBarDelegate, AVAudioPlayerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIButton *attachPhotoButton;
+@property (nonatomic, strong) NSDateFormatter *supportDayFormatter;
+@property (nonatomic, strong) UIButton *latestButton;
+@property (nonatomic, strong) UIButton *historyRetryButton;
+@property (nonatomic, strong) UIStackView *supportActions;
+@property (nonatomic, strong) FIRStorageUploadTask *supportImageTask;
+@property (nonatomic, copy) NSString *supportSessionUID;
+@property (nonatomic, copy) NSString *retryText;
+@property (nonatomic, copy) NSString *retryMessageID;
+@property (nonatomic) NSUInteger messageGeneration;
+@property (nonatomic) NSUInteger threadGeneration;
+@property (nonatomic) BOOL historyLoading;
+@property (nonatomic) BOOL historyFailed;
+@property (nonatomic) BOOL hasNewSupportMessages;
+@property (nonatomic) BOOL applyingSupportSnapshot;
+@property (nonatomic) BOOL followingLatest;
+@property (nonatomic) BOOL supportSessionEnded;
+@property (nonatomic) BOOL previousNavigationBarHidden;
+@property (nonatomic) CGSize previousTranscriptSize;
+- (BOOL)pp_isPartnerSupportThread;
+- (BOOL)pp_supportSessionActive;
+- (void)pp_configureSupportActions;
+- (void)pp_updateSupportActions;
 @property (nonatomic, strong) ChatThreadModel *chatThread;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *messages;
@@ -643,13 +743,27 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.dateFormatter.timeStyle = NSDateFormatterShortStyle;
     self.participantIdentityType = [self pp_defaultParticipantIdentityType];
     self.currentIdentityType = PPChatParticipantTypeProvider;
+    BOOL support = [self pp_isPartnerSupportThread];
+    if (support) {
+        self.supportSessionUID = PPProSessionCoordinator.shared.activeUID;
+        self.previousNavigationBarHidden = self.navigationController.navigationBarHidden;
+        self.followingLatest = YES;
+        self.dateFormatter.locale = [NSLocale localeWithLocaleIdentifier:Language.isRTL ? @"ar" : @"en"];
+        self.supportDayFormatter = [NSDateFormatter new];
+        self.supportDayFormatter.locale = self.dateFormatter.locale;
+        self.supportDayFormatter.dateStyle = NSDateFormatterMediumStyle;
+        self.supportDayFormatter.doesRelativeDateFormatting = YES;
+        self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    }
     [self pp_configureAppearance];
-    [self pp_buildAmbientBackgroundIfNeeded];
+    if (!support) [self pp_buildAmbientBackgroundIfNeeded];
     [self pp_configureTableView];
     [self pp_configureInput];
-    [self pp_prepareEntranceState];
+    if (!support) {
+        [self pp_prepareEntranceState];
+        [self pp_loadConversationIdentities];
+    }
     [self pp_registerKeyboardNotifications];
-    [self pp_loadConversationIdentities];
     [self pp_startObservingMessages];
     [self pp_startObservingThread];
     [self pp_updateEmptyState];
@@ -663,15 +777,30 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.previousToolbarEnabled = [IQKeyboardManager sharedManager].enableAutoToolbar;
     [IQKeyboardManager sharedManager].enable = NO;
     [IQKeyboardManager sharedManager].enableAutoToolbar = NO;
-    
- 
+    if ([self pp_isPartnerSupportThread]) {
+        [self.navigationController setNavigationBarHidden:YES animated:NO];
+        if ([self pp_supportSessionActive]) {
+            [self pp_startObservingMessages];
+            [self pp_startObservingThread];
+        }
+    }
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    if ([self pp_isPartnerSupportThread] && (self.isMovingFromParentViewController || self.isBeingDismissed)) {
+        [self.navigationController setNavigationBarHidden:self.previousNavigationBarHidden animated:animated];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-    [self pp_startAmbientMotionIfNeeded];
-    [self pp_runEntranceAnimationIfNeeded];
+    if (![self pp_isPartnerSupportThread]) {
+        [self pp_startAmbientMotionIfNeeded];
+        [self pp_runEntranceAnimationIfNeeded];
+    }
     [self pp_markIncomingMessagesAsRead];
 }
 
@@ -686,6 +815,8 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     [self pp_setTypingActive:NO];
     [self.typingDebounceTimer invalidate];
     self.typingDebounceTimer = nil;
+    self.messageGeneration++;
+    self.threadGeneration++;
     [self.messagesListener remove];
     self.messagesListener = nil;
     [self.threadListener remove];
@@ -724,6 +855,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_cancelActiveWorkForSessionReset
 {
+    [self.supportImageTask cancel];
     [self.audioUploadTask cancel];
     self.audioUploadTask = nil;
     if (self.activeVoiceUploadURL) {
@@ -735,6 +867,21 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     [self pp_stopAudioPlaybackAndRefresh:NO];
     [self pp_setTypingActive:NO];
     [self.typingDebounceTimer invalidate];
+    if ([self pp_isPartnerSupportThread]) {
+        self.supportSessionEnded = YES;
+        self.messageGeneration++;
+        self.threadGeneration++;
+        self.retryText = nil;
+        self.retryMessageID = nil;
+        [self.chatInputBar clearInput];
+        [self.chatInputBar setInputEnabled:NO];
+        [self.messages removeAllObjects];
+        [self.tableView reloadData];
+        self.historyLoading = NO;
+        self.historyFailed = NO;
+        self.conversationSubtitleLabel.text = nil;
+        [self pp_updateEmptyState];
+    }
     [self.messagesListener remove];
     self.messagesListener = nil;
     [self.threadListener remove];
@@ -748,6 +895,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [[PPProSessionCoordinator shared] unregisterActiveWorkBlockerForKey:self.sessionCoordinatorKey];
         [[PPProSessionCoordinator shared] unregisterAsyncSessionTeardownHandlerForKey:self.sessionCoordinatorKey];
     }
+    [self.supportImageTask cancel];
     [self.audioUploadTask cancel];
     if (self.activeVoiceUploadURL) {
         [NSFileManager.defaultManager removeItemAtURL:self.activeVoiceUploadURL error:nil];
@@ -765,7 +913,7 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_configureAppearance
 {
-    self.view.backgroundColor = PPMessageBackgroundColor();
+    self.view.backgroundColor = [self pp_isPartnerSupportThread] ? PPMessageMatteColor() : PPMessageBackgroundColor();
     self.title = @"";
     self.navigationItem.title = @"";
     self.navigationItem.hidesBackButton = YES;
@@ -824,7 +972,14 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     [self.tableView registerClass:PPUserMessageCell.class forCellReuseIdentifier:@"PPUserMessageCell"];
     [self.view addSubview:self.tableView];
 
-    self.fixedConversationHeroView = [self pp_makeConversationHeaderView];
+    BOOL support = [self pp_isPartnerSupportThread];
+    if (support) {
+        self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.tableView.contentInset = UIEdgeInsetsMake(8, 0, 8, 0);
+        self.tableView.accessibilityIdentifier = @"support.history";
+        [self.tableView registerClass:PPUserMessageCell.class forCellReuseIdentifier:PPSupportMessageReuseID];
+    }
+    self.fixedConversationHeroView = support ? [self pp_supportHeader] : [self pp_makeConversationHeaderView];
     self.fixedConversationHeroView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.fixedConversationHeroView];
 
@@ -833,7 +988,11 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     self.emptyLabel.font = [Styling fontMedium:15.0];
     self.emptyLabel.textColor = PPMessageSecondaryTextColor();
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
-    self.emptyLabel.numberOfLines = 2;
+    self.emptyLabel.numberOfLines = support ? 0 : 2;
+    if (support) {
+        self.emptyLabel.font = PPMessageScaledFont([Styling fontMedium:17], UIFontTextStyleBody);
+        self.emptyLabel.adjustsFontForContentSizeCategory = YES;
+    }
     self.emptyLabel.text = kLang(@"ch_provider_no_messages");
     [self.view addSubview:self.emptyLabel];
 
@@ -841,14 +1000,16 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
         [self.fixedConversationHeroView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.fixedConversationHeroView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.fixedConversationHeroView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.fixedConversationHeroView.heightAnchor constraintEqualToConstant:132.0],
+        support ? [self.fixedConversationHeroView.heightAnchor constraintGreaterThanOrEqualToConstant:64.0]
+                : [self.fixedConversationHeroView.heightAnchor constraintEqualToConstant:132.0],
 
         [self.tableView.topAnchor constraintEqualToAnchor:self.fixedConversationHeroView.bottomAnchor constant:2.0],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
 
         [self.emptyLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-22.0],
+        support ? [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.tableView.centerYAnchor]
+                : [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-22.0],
         [self.emptyLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:34.0],
         [self.emptyLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-34.0],
     ]];
@@ -861,6 +1022,62 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     if (scrollView.contentOffset.y <= topThreshold) {
         [self pp_loadOlderMessagesIfNeeded];
     }
+}
+
+- (UIView *)pp_supportHeader
+{
+    UIView *header = [UIView new];
+    header.backgroundColor = PPMessageSurfaceColor();
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.tintColor = AppPrimaryClr;
+    back.backgroundColor = PPMessageMatteColor();
+    back.layer.cornerRadius = 22;
+    [back setImage:[UIImage systemImageNamed:Language.isRTL ? @"chevron.right" : @"chevron.left"] forState:UIControlStateNormal];
+    back.accessibilityLabel = kLang(@"Back");
+    [back addTarget:self action:@selector(pp_handlePremiumBackButton) forControlEvents:UIControlEventTouchUpInside];
+    self.premiumBackButton = back;
+
+    UIImageView *mark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"headset"] ?: [UIImage systemImageNamed:@"headphones"]];
+    mark.contentMode = UIViewContentModeCenter;
+    mark.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium];
+    mark.tintColor = UIColor.whiteColor;
+    mark.backgroundColor = AppPrimaryClr;
+    mark.layer.cornerRadius = 22;
+    mark.isAccessibilityElement = NO;
+
+    UILabel *title = [UILabel new];
+    title.text = kLang(@"ch_partner_support_title");
+    title.textColor = PPMessagePrimaryTextColor();
+    title.font = PPMessageScaledFont([Styling fontBold:19], UIFontTextStyleHeadline);
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
+    self.conversationTitleLabel = title;
+
+    UILabel *status = [UILabel new];
+    status.textColor = PPMessageSecondaryTextColor();
+    status.font = PPMessageScaledFont([Styling fontMedium:14], UIFontTextStyleFootnote);
+    status.hidden = YES;
+    self.conversationSubtitleLabel = status;
+    for (UILabel *label in @[title, status]) {
+        label.numberOfLines = 0;
+        label.textAlignment = Language.alignmentForCurrentLanguage;
+        label.adjustsFontForContentSizeCategory = YES;
+    }
+    UIStackView *identity = [[UIStackView alloc] initWithArrangedSubviews:@[title, status]];
+    identity.axis = UILayoutConstraintAxisVertical;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[back, mark, identity]];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 10;
+    [header addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [row.trailingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [row.topAnchor constraintEqualToAnchor:header.topAnchor constant:10],
+        [row.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-10],
+        [back.widthAnchor constraintEqualToConstant:44], [back.heightAnchor constraintEqualToConstant:44],
+        [mark.widthAnchor constraintEqualToConstant:44], [mark.heightAnchor constraintEqualToConstant:44],
+    ]];
+    return header;
 }
 
 - (UIView *)pp_makeConversationHeaderView
@@ -1031,6 +1248,14 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_handlePremiumBackButton
 {
+    if ([self pp_isPartnerSupportThread]) {
+        if (self.navigationController.viewControllers.count > 1) {
+            [self.navigationController popViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled()];
+        } else {
+            [self dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+        }
+        return;
+    }
     [UIView animateWithDuration:0.08 delay:0.0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
         self.premiumBackButton.transform = CGAffineTransformMakeScale(0.94, 0.94);
     } completion:^(__unused BOOL finished) {
@@ -1048,11 +1273,16 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
 
 - (void)pp_configureInput
 {
-    self.chatInputBar = [[PPChatInputBar alloc] init];
+    BOOL support = [self pp_isPartnerSupportThread];
+    self.chatInputBar = support ? [[PPChatInputBar alloc] initForPartnerSupport] : [[PPChatInputBar alloc] init];
+    if (support) {
+        self.attachPhotoButton = self.chatInputBar.supportPhotoButton;
+        [self.attachPhotoButton addTarget:self action:@selector(pp_presentImageAttachmentPicker) forControlEvents:UIControlEventTouchUpInside];
+    }
     self.chatInputBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.chatInputBar.delegate = self;
-    self.chatInputBar.placeholder = kLang(@"ch_provider_reply");
-    self.chatInputBar.minHeight = 64.0;
+    self.chatInputBar.placeholder = support ? kLang(@"ch_provider_reply_hint") : kLang(@"ch_provider_reply");
+    self.chatInputBar.minHeight = support ? 58.0 : 64.0;
     self.chatInputBar.maxHeight = 140.0;
     [self.view addSubview:self.chatInputBar];
 
@@ -1080,11 +1310,107 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     }
     [NSLayoutConstraint activateConstraints:constraints];
     
+    if (support) {
+        [self pp_configureSupportActions];
+        return;
+    }
     // Set initial content inset to account for input bar
     UIEdgeInsets inset = self.tableView.contentInset;
     inset.bottom = self.chatInputBar.minHeight + 8.0;
     self.tableView.contentInset = inset;
     self.tableView.scrollIndicatorInsets = inset;
+}
+
+- (void)pp_configureSupportActions
+{
+    if (self.supportActions) {
+        [self pp_updateSupportActions];
+        return;
+    }
+
+    UIButton * (^makeActionButton)(NSString *, SEL, UIColor *, UIColor *) = ^UIButton *(NSString *title, SEL action, UIColor *bgColor, UIColor *fgColor) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        if (@available(iOS 15.0, *)) {
+            UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+            config.title = title;
+            config.baseBackgroundColor = bgColor;
+            config.baseForegroundColor = fgColor;
+            config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+            config.contentInsets = NSDirectionalEdgeInsetsMake(8.0, 14.0, 8.0, 14.0);
+            config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
+                NSMutableDictionary<NSAttributedStringKey, id> *attrs = [incoming mutableCopy];
+                attrs[NSFontAttributeName] = PPMessageScaledFont([Styling fontBold:13.0], UIFontTextStyleFootnote);
+                return attrs;
+            };
+            button.configuration = config;
+        } else {
+            [button setTitle:title forState:UIControlStateNormal];
+            [button setTitleColor:fgColor forState:UIControlStateNormal];
+            button.backgroundColor = bgColor;
+            button.titleLabel.font = PPMessageScaledFont([Styling fontBold:13.0], UIFontTextStyleFootnote);
+            button.layer.cornerRadius = 18.0;
+            button.layer.cornerCurve = kCACornerCurveContinuous;
+        }
+        button.hidden = YES;
+        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        return button;
+    };
+
+    self.latestButton = makeActionButton(Language.isRTL ? @"أحدث الرسائل" : @"Latest messages",
+                                         @selector(pp_jumpToLatestSupportMessage),
+                                         AppPrimaryClr,
+                                         UIColor.whiteColor);
+    self.historyRetryButton = makeActionButton(Language.isRTL ? @"إعادة المحاولة" : @"Retry",
+                                               @selector(pp_retrySupportHistory),
+                                               PPMessageSurfaceColor(),
+                                               AppPrimaryClr);
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.historyRetryButton, self.latestButton]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 8.0;
+    stack.hidden = YES;
+    self.supportActions = stack;
+    [self.view addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.chatInputBar.topAnchor constant:-8.0],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:16.0],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-16.0],
+    ]];
+
+    [self pp_updateSupportActions];
+}
+
+- (void)pp_updateSupportActions
+{
+    if (!self.supportActions) return;
+    BOOL showLatest = self.hasNewSupportMessages && !self.followingLatest;
+    BOOL showRetry = self.historyFailed;
+    self.latestButton.hidden = !showLatest;
+    self.historyRetryButton.hidden = !showRetry;
+    self.supportActions.hidden = !(showLatest || showRetry);
+}
+
+- (void)pp_jumpToLatestSupportMessage
+{
+    self.hasNewSupportMessages = NO;
+    self.followingLatest = YES;
+    [self pp_updateSupportActions];
+    [self pp_scrollToBottomAnimated:!UIAccessibilityIsReduceMotionEnabled()];
+}
+
+- (void)pp_retrySupportHistory
+{
+    if (![self pp_supportSessionActive]) return;
+    self.historyFailed = NO;
+    [self pp_updateSupportActions];
+    [self.messagesListener remove];
+    self.messagesListener = nil;
+    [self pp_startObservingMessages];
 }
 
 #pragma mark - Conversation Identity
@@ -1321,6 +1647,15 @@ static UIColor *PPMessageParticipantTypeColor(NSString *participantType)
     NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
     return [conversationType isEqualToString:@"provider_support"] ||
            [self.chatThread.ID hasPrefix:@"provider_support_"];
+}
+
+- (BOOL)pp_supportSessionActive
+{
+    if (self.supportSessionEnded || [PPProSessionCoordinator.shared isSuspendedOrLocked]) return NO;
+    NSString *activeUID = PPProSessionCoordinator.shared.activeUID;
+    if (activeUID.length == 0) return NO;
+    if (self.supportSessionUID.length > 0 && ![activeUID isEqualToString:self.supportSessionUID]) return NO;
+    return YES;
 }
 
 - (void)pp_markIncomingMessagesAsRead

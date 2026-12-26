@@ -2,10 +2,7 @@
 //  PPProviderProfileEditorViewController.m
 //  PurePetsPro
 //
-//  Reinvented & Refactored from first principles (NextGen V9).
-//  Hosts the category-defining SwiftUI Commercial Company & Facility Studio (PPProviderProfileEditorView).
-//  Completely decoupled from the personal user account profile.
-//
+//  Provider-scoped editor. Media remains a draft until the company save succeeds.
 
 #import "PPProviderProfileEditorViewController.h"
 
@@ -30,10 +27,6 @@ typedef NS_ENUM(NSInteger, PPProviderProfileEditorPickerMode) {
     PPProviderProfileEditorPickerModeAvatar = 1,
     PPProviderProfileEditorPickerModeCovers = 2,
 };
-
-static void PPProviderProfileEditorLog(NSString *message) {
-    NSLog(@"[Provider_Editor] %@", message ?: @"");
-}
 
 static NSDictionary *PPProviderProfileEditorCityOption(NSString *value, NSString *titleKey) {
     return @{
@@ -67,21 +60,6 @@ static BOOL PPProviderProfileEditorStorageErrorLooksFinalized(NSError *error) {
     if (!error) return NO;
     NSString *desc = PPSafeString(error.localizedDescription);
     return [desc containsString:@"already completed"] || [desc containsString:@"finalized"];
-}
-
-static BOOL PPProviderProfileEditorFunctionErrorIsUnauthenticated(NSError *error) {
-    if (!error) return NO;
-    return [error.domain isEqualToString:@"FIRFunctionsErrorDomain"] && error.code == 16;
-}
-
-static BOOL PPProviderProfileEditorFunctionErrorIsPermissionDenied(NSError *error) {
-    if (!error) return NO;
-    return [error.domain isEqualToString:@"FIRFunctionsErrorDomain"] && error.code == 7;
-}
-
-static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
-    if (!error) return NO;
-    return [error.domain isEqualToString:@"FIRFunctionsErrorDomain"] && error.code == 5;
 }
 
 #pragma mark - Qatar City Selection Sheet Modal
@@ -140,7 +118,9 @@ static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
 
     UILabel *titleLabel = [[UILabel alloc] init];
     titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    titleLabel.font = [Styling fontBold:20.0];
+    titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[Styling fontBold:20.0]];
+    titleLabel.adjustsFontForContentSizeCategory = YES;
+    titleLabel.numberOfLines = 0;
     titleLabel.textColor = PrimaryTextClr;
     titleLabel.textAlignment = [Language alignmentForCurrentLanguage];
     titleLabel.text = kLang(@"ProviderProfileEditor_CitySheetTitle");
@@ -148,7 +128,8 @@ static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
 
     UILabel *subtitleLabel = [[UILabel alloc] init];
     subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    subtitleLabel.font = [Styling fontRegular:13.5];
+    subtitleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[Styling fontRegular:15.0]];
+    subtitleLabel.adjustsFontForContentSizeCategory = YES;
     subtitleLabel.textColor = SeconderyTextClr;
     subtitleLabel.textAlignment = [Language alignmentForCurrentLanguage];
     subtitleLabel.numberOfLines = 0;
@@ -161,7 +142,8 @@ static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
     _tableView.dataSource = self;
     _tableView.backgroundColor = UIColor.clearColor;
     _tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    _tableView.rowHeight = 56.0;
+    _tableView.rowHeight = UITableViewAutomaticDimension;
+    _tableView.estimatedRowHeight = 56.0;
     [self.view addSubview:_tableView];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -189,12 +171,15 @@ static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"cityCell"];
         cell.backgroundColor = [UIColor ppSurface];
-        cell.textLabel.font = [Styling fontMedium:15.0];
+        cell.textLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[Styling fontMedium:17.0]];
+        cell.textLabel.adjustsFontForContentSizeCategory = YES;
+        cell.textLabel.numberOfLines = 0;
         cell.textLabel.textColor = PrimaryTextClr;
     }
     NSDictionary *option = _options[indexPath.row];
     cell.textLabel.text = option[@"titleKey"];
     BOOL selected = [PPSafeString(option[@"value"]) isEqualToString:_selectedCity];
+    cell.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : UIAccessibilityTraitNone);
     cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     cell.tintColor = AppPrimaryClr;
     return cell;
@@ -212,8 +197,6 @@ static BOOL PPProviderProfileEditorFunctionErrorIsNotFound(NSError *error) {
 @end
 
 #pragma mark - Main Provider Profile Editor Controller
-
-static NSString * const kPPProviderEditorProfileDidUpdateNotification = @"PPProUserProfileDidUpdateNotification";
 
 static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     if (![raw isKindOfClass:NSArray.class]) return @[];
@@ -243,18 +226,23 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 @property (nonatomic, copy) NSString *persistedAvatarURLString;
 @property (nonatomic, assign) PPProviderType providerType;
 @property (nonatomic, copy) NSString *providerProfileID;
+@property (nonatomic, copy) NSString *logoPickerProfileID;
 
 @property (nonatomic, assign) BOOL isSaving;
 @property (nonatomic, assign) BOOL isUploadingAvatar;
 @property (nonatomic, assign) BOOL isUploadingCovers;
-@property (nonatomic, assign) BOOL didHydrateData;
+@property (nonatomic, copy) NSString *editorUID;
+@property (nonatomic, assign) NSUInteger editorGeneration;
+@property (nonatomic, assign) NSUInteger observationGeneration;
+@property (nonatomic, assign) BOOL profileAvailable;
+@property (nonatomic, assign) BOOL loadingProfile;
+@property (nonatomic, copy) NSArray<PPProviderProfile *> *companies;
 @property (nonatomic, assign) BOOL didHydrateProviderProfile;
 @property (nonatomic, assign) BOOL didUserModifyAvatar;
 @property (nonatomic, assign) BOOL didUserModifyCovers;
 @property (nonatomic, assign) PPProviderProfileEditorPickerMode pickerMode;
 
 @property (nonatomic, strong) id<FIRListenerRegistration> providerStateListener;
-@property (nonatomic, strong) id<FIRListenerRegistration> userDocumentListener;
 @property (nonatomic, strong, nullable) FIRStorageUploadTask *activeAvatarUploadTask;
 @property (nonatomic, strong) NSHashTable<FIRStorageUploadTask *> *activeCoverUploadTasks;
 @end
@@ -286,7 +274,9 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                                                  name:PPProSessionDidSuspendNotification
                                                object:nil];
 
-    [self pp_bindCurrentUserFallbacks];
+    self.editorUID = [self pp_currentAuthUID];
+    self.editorGeneration = PPProSessionCoordinator.shared.sessionGeneration;
+    self.loadingProfile = YES;
 
     __weak typeof(self) weakSelf = self;
     PPProviderProfileEditorSnapshot *snapshot = [self pp_currentSnapshot];
@@ -331,6 +321,10 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
         }
     }];
 
+    self.hostingController.onRetry = ^{ [weakSelf pp_startListening]; };
+    self.hostingController.onSelectCompany = ^(NSString *profileID) {
+        [weakSelf pp_selectCompanyWithID:profileID];
+    };
     [self addChildViewController:self.hostingController];
     [self.view addSubview:self.hostingController.view];
     self.hostingController.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -345,6 +339,14 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
     [self.hostingController didMoveToParentViewController:self];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_resumeSession:)
+                                                 name:PPProSessionDidCommitNotification object:nil];
+    [self pp_startListening];
+}
+
+- (void)pp_resumeSession:(NSNotification *)note {
+    if (![[self pp_currentAuthUID] isEqualToString:self.editorUID]) return;
+    self.editorGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     [self pp_startListening];
 }
 
@@ -367,9 +369,13 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     self.isUploadingCovers = NO;
     [self.providerStateListener remove];
     self.providerStateListener = nil;
-    [self.userDocumentListener remove];
-    self.userDocumentListener = nil;
     self.isSaving = NO;
+    self.profileAvailable = NO;
+    self.observationGeneration++;
+    self.companies = @[];
+    self.logoPickerProfileID = nil;
+    self.loadingProfile = NO;
+    [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
     [self.hostingController didFinishSaving];
     [PPHUD dismiss];
 }
@@ -383,14 +389,19 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     }
     [self.providerStateListener remove];
     self.providerStateListener = nil;
-    [self.userDocumentListener remove];
-    self.userDocumentListener = nil;
 }
 
 #pragma mark - Navigation to User Profile
 
 - (void)pp_openUserProfileSettings {
     [PPFunc pp_playTapEffect];
+    [self pp_restoreDraft];
+    for (UIViewController *existing in self.navigationController.viewControllers.reverseObjectEnumerator) {
+        if ([existing isKindOfClass:PPProProfileSettingsViewController.class]) {
+            [self.navigationController popToViewController:existing animated:YES];
+            return;
+        }
+    }
     PPProProfileSettingsViewController *controller = [[PPProProfileSettingsViewController alloc] init];
     [self.navigationController pushViewController:controller animated:YES];
 }
@@ -401,31 +412,22 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     return [PPProSessionCoordinator.shared activeUID] ?: @"";
 }
 
-- (void)pp_bindCurrentUserFallbacks {
-    UserModel *user = UsrMgr.currentUser;
-    if (!user) return;
-    self.currentDisplayName = PPSafeString(user.displayName.length ? user.displayName : user.UserName);
-    self.currentPhone = PPSafeString(user.MobileNo);
-    NSString *photoURL = PPSafeString(user.photoURL.length ? user.photoURL : user.UserImageUrl.absoluteString);
-    if (photoURL.length == 0) {
-        photoURL = PPSafeString([PPProSessionCoordinator.shared currentUser].photoURL.absoluteString);
-    }
-    self.currentAvatarURLString = photoURL;
-    self.persistedDisplayName = self.currentDisplayName;
-    self.persistedPhone = self.currentPhone;
-    self.persistedAvatarURLString = photoURL;
+- (BOOL)pp_ownsSession {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    return self.editorUID.length && self.editorGeneration == session.sessionGeneration &&
+        [session.activeUID isEqualToString:self.editorUID] && [session.currentUser.uid isEqualToString:self.editorUID] &&
+        !session.isSuspendedOrLocked;
 }
 
 - (PPProviderProfileEditorSnapshot *)pp_currentSnapshot {
-    UserModel *user = UsrMgr.currentUser;
-    NSString *displayName = self.currentDisplayName.length ? self.currentDisplayName : ([user PPBestDisplayName] ?: @"");
-    NSString *phone = self.currentPhone.length ? self.currentPhone : (user.MobileNo ?: @"");
+    NSString *displayName = self.currentDisplayName;
+    NSString *phone = self.currentPhone;
     NSString *cityID = self.selectedCityID ?: @"";
     NSString *cityTitle = [self pp_localizedCityTitleForID:cityID];
     NSString *providerTypeTitle = [PPProviderApplicationManager localizedTitleForProviderType:self.providerType];
-    BOOL hasActiveProfile = (self.providerType != PPProviderTypeUnspecified);
+    BOOL hasActiveProfile = self.profileAvailable && [self pp_ownsSession];
 
-    return [[PPProviderProfileEditorSnapshot alloc] initWithDisplayName:displayName ?: @""
+    PPProviderProfileEditorSnapshot *snapshot = [[PPProviderProfileEditorSnapshot alloc] initWithDisplayName:displayName ?: @""
                                                                   phone:phone ?: @""
                                                                  cityID:cityID ?: @""
                                                               cityTitle:cityTitle ?: @""
@@ -441,6 +443,25 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                                                      persistedCoverURLs:self.persistedCoverImageURLs.copy ?: @[]
                                                       isUploadingAvatar:self.isUploadingAvatar
                                                       isUploadingCovers:self.isUploadingCovers];
+    snapshot.loadingProfile = self.loadingProfile;
+    snapshot.companyID = self.providerProfileID ?: @"";
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    NSMutableArray<NSString *> *subtitles = [NSMutableArray array];
+    NSMutableArray<NSString *> *symbols = [NSMutableArray array];
+    for (PPProviderProfile *company in self.companies) {
+        NSString *type = [PPProviderApplicationManager localizedTitleForProviderType:company.providerType] ?: @"";
+        NSString *name = company.companyName.length ? company.companyName : type;
+        NSString *subtitle = company.companyName.length ? type : @"";
+        NSString *symbol = [PPProviderApplicationManager symbolNameForProviderType:company.providerType] ?: @"building.2.fill";
+        [titles addObject:name ?: @""];
+        [subtitles addObject:subtitle ?: @""];
+        [symbols addObject:symbol];
+    }
+    snapshot.companyTitles = titles;
+    snapshot.companySubtitles = subtitles;
+    snapshot.companySymbols = symbols;
+    snapshot.companyIDs = [self.companies valueForKey:@"profileID"] ?: @[];
+    return snapshot;
 }
 
 - (NSString *)pp_localizedCityTitleForID:(NSString *)cityID {
@@ -450,168 +471,100 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
             return PPSafeString(option[@"titleKey"]);
         }
     }
-    return @"";
+    // Legacy profiles can contain a city name instead of a directory identifier.
+    return [cityID rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound ? cityID : @"";
 }
 
 - (void)pp_removeCoverAtIndex:(NSInteger)index {
+    if (!self.profileAvailable || self.isUploadingCovers || self.isSaving) return;
     if (index >= 0 && index < self.coverImageURLs.count) {
         self.didUserModifyCovers = YES;
         [self.coverImageURLs removeObjectAtIndex:index];
         [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
-        [self pp_persistMediaChangeWithSuccessToast:kLang(@"ProviderProfileEditor_Saved")];
     }
 }
 
 - (void)pp_startListening {
+    [self.providerStateListener remove];
+    NSUInteger token = ++self.observationGeneration;
+    self.loadingProfile = YES;
+    self.profileAvailable = NO;
+    [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
     __weak typeof(self) weakSelf = self;
-    self.providerStateListener = [[PPProviderApplicationManager shared] observeProviderStateForCurrentUser:^(PPProviderOnboardingState * _Nullable state, NSError * _Nullable error) {
+    self.providerStateListener = [[PPProviderApplicationManager shared] observeProviderStateForCurrentUser:^(PPProviderOnboardingState *state, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        if (error) {
-            PPProviderProfileEditorLog([NSString stringWithFormat:@"Provider state error: %@", error.localizedDescription]);
+        if (!self || token != self.observationGeneration) return;
+        self.loadingProfile = NO;
+        BOOL trusted = !error && [self pp_ownsSession] && [state.uid isEqualToString:self.editorUID] && state.initialDataAuthoritative;
+        self.companies = trusted ? state.editableCompanyProfiles : @[];
+        PPProviderProfile *match = nil;
+        for (PPProviderProfile *candidate in self.companies) {
+            if (!self.selectedProfileID.length || [candidate.profileID isEqualToString:self.selectedProfileID]) {
+                match = candidate;
+                break;
+            }
+        }
+        if (!match) {
+            self.profileAvailable = NO;
+            [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
             return;
         }
-        [self pp_applyProviderState:state];
-    }];
-
-    NSString *uid = [self pp_currentAuthUID];
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (uid.length == 0 || !db) return;
-    self.userDocumentListener = [[[db collectionWithPath:@"UsersCol"] documentWithPath:uid]
-                                 addSnapshotListener:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        if (error || !snapshot.exists) return;
-        NSDictionary *data = [snapshot.data isKindOfClass:NSDictionary.class] ? snapshot.data : @{};
-        [self pp_applyUserDocument:data];
+        [self pp_applyCompany:match];
     }];
 }
 
-- (void)pp_applyProviderState:(PPProviderOnboardingState *)state {
-    PPProviderProfile *profile = [self pp_primaryProfileFromState:state];
-    if (!profile) {
-        [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
+- (void)pp_selectCompanyWithID:(NSString *)profileID {
+    if (self.isSaving || self.isUploadingCovers || self.isUploadingAvatar || ![self pp_ownsSession]) return;
+    for (PPProviderProfile *profile in self.companies) {
+        if ([profile.profileID isEqualToString:profileID]) {
+            self.didHydrateProviderProfile = NO;
+            [self pp_applyCompany:profile];
+            return;
+        }
+    }
+}
+
+- (void)pp_restoreDraft {
+    self.currentDisplayName = self.persistedDisplayName;
+    self.currentPhone = self.persistedPhone;
+    self.selectedCityID = self.persistedCityID;
+    self.currentAvatarURLString = self.persistedAvatarURLString;
+    self.coverImageURLs = self.persistedCoverImageURLs.mutableCopy;
+    self.didUserModifyCovers = NO;
+    self.didUserModifyAvatar = NO;
+    [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
+    [self.hostingController resetDraft];
+}
+
+- (void)pp_applyCompany:(PPProviderProfile *)profile {
+    self.profileAvailable = YES;
+    self.selectedProfileID = profile.profileID;
+    self.providerType = profile.providerType;
+    self.providerProfileID = profile.profileID;
+    if (self.isSaving) return; // Only the callable receipt can confirm this draft.
+    NSDictionary *business = profile.publicProfile ?: @{};
+    NSDictionary *form = profile.form ?: @{};
+    BOOL keepCity = self.didHydrateProviderProfile && ![self.selectedCityID isEqualToString:self.persistedCityID];
+    self.persistedDisplayName = profile.companyName;
+    self.persistedPhone = PPSafeString(business[@"contactPhone"]);
+    if (!self.persistedPhone.length) self.persistedPhone = PPSafeString(form[@"phone"]);
+    self.persistedCityID = PPSafeString(form[@"city"]);
+    self.persistedAvatarURLString = profile.companyLogoURL;
+    id covers = [business[@"coverImageUrls"] isKindOfClass:NSArray.class] ? business[@"coverImageUrls"] : form[@"imageRefs"];
+    self.persistedCoverImageURLs = [PPProviderProfileEditorCleanStringArray(covers) mutableCopy];
+    if (!self.didHydrateProviderProfile) {
+        self.didHydrateProviderProfile = YES;
+        [self pp_restoreDraft];
         return;
     }
-
-    self.providerType = profile.providerType;
-    self.providerProfileID = PPSafeString(profile.profileID);
-
-    NSDictionary *form = [profile.form isKindOfClass:NSDictionary.class] ? profile.form : @{};
-    NSDictionary *userSummary = [profile.userSummary isKindOfClass:NSDictionary.class] ? profile.userSummary : @{};
-    NSDictionary *publicProfile = [profile publicProfile] ?: @{};
-
-    NSString *displayName = PPSafeString(form[@"fullName"]);
-    if (displayName.length == 0) displayName = PPSafeString(publicProfile[@"businessTradeName"]);
-    if (displayName.length == 0) displayName = PPSafeString(form[@"tradeName"]);
-    if (displayName.length == 0) displayName = PPSafeString(form[@"businessName"]);
-    if (displayName.length == 0) displayName = PPSafeString(userSummary[@"displayName"]);
-    if (displayName.length == 0) displayName = PPSafeString(state.displayName);
-
-    NSString *phone = PPSafeString(form[@"phone"]);
-    if (phone.length == 0) phone = PPSafeString(publicProfile[@"contactPhone"]);
-    if (phone.length == 0) phone = PPSafeString(userSummary[@"phone"]);
-    if (phone.length == 0) phone = PPSafeString(state.phone);
-
-    NSString *city = PPSafeString(form[@"city"]);
-
-    NSArray<NSString *> *imageRefs = PPProviderProfileEditorCleanStringArray(form[@"imageRefs"]);
-    if (imageRefs.count == 0) {
-        imageRefs = PPProviderProfileEditorCleanStringArray(publicProfile[@"coverImageUrls"]);
-    }
-
-    NSString *avatarURL = PPSafeString(userSummary[@"photoURL"]);
-    if (avatarURL.length == 0) avatarURL = PPSafeString(publicProfile[@"logoUrl"]);
-
-    self.persistedDisplayName = displayName;
-    self.persistedPhone = phone;
-    self.persistedCityID = city;
-    if (avatarURL.length > 0) {
-        self.persistedAvatarURLString = avatarURL;
-    }
-    if (imageRefs.count > 0 || self.persistedCoverImageURLs.count == 0) {
-        [self.persistedCoverImageURLs removeAllObjects];
-        [self.persistedCoverImageURLs addObjectsFromArray:imageRefs];
-    }
-
-    if (!self.didHydrateProviderProfile) {
-        if (displayName.length > 0) self.currentDisplayName = displayName;
-        if (phone.length > 0) self.currentPhone = phone;
-        if (city.length > 0) self.selectedCityID = city;
-        if (!self.didUserModifyAvatar && avatarURL.length > 0) {
-            self.currentAvatarURLString = avatarURL;
-        }
-        self.didHydrateProviderProfile = YES;
-        self.didHydrateData = YES;
-    }
-
-    if (!self.didUserModifyAvatar && avatarURL.length > 0 && self.currentAvatarURLString.length == 0) {
-        self.currentAvatarURLString = avatarURL;
-    }
-    if (!self.didUserModifyCovers && imageRefs.count > 0) {
-        [self.coverImageURLs removeAllObjects];
-        [self.coverImageURLs addObjectsFromArray:imageRefs];
-    }
-
+    // SwiftUI retains dirty text while accepting clean-field updates.
+    self.currentDisplayName = self.persistedDisplayName;
+    self.currentPhone = self.persistedPhone;
+    if (!keepCity) self.selectedCityID = self.persistedCityID;
+    if (!self.didUserModifyAvatar) self.currentAvatarURLString = self.persistedAvatarURLString;
+    if (!self.didUserModifyCovers) self.coverImageURLs = self.persistedCoverImageURLs.mutableCopy;
     [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
 }
-
-- (PPProviderProfile *)pp_primaryProfileFromState:(PPProviderOnboardingState *)state {
-    NSArray<NSNumber *> *priority = @[
-        @(PPProviderTypeMarketplace),
-        @(PPProviderTypeService),
-        @(PPProviderTypePharmacy),
-        @(PPProviderTypeVet),
-        @(PPProviderTypeDeliveryCompany),
-        @(PPProviderTypeDeliverySubscription),
-    ];
-    for (NSNumber *wrappedType in priority) {
-        if (!PPProviderTypeIsEnabledInProApp(wrappedType.integerValue)) continue;
-        PPProviderProfile *profile = [state profileForType:wrappedType.integerValue];
-        if (profile) return profile;
-    }
-    return nil;
-}
-
-- (void)pp_applyUserDocument:(NSDictionary *)data {
-    NSArray<NSString *> *coverURLs = PPProviderProfileEditorCleanStringArray(data[@"coverImageUrls"]);
-    NSString *photoURL = PPSafeString(data[@"UserImageUrl"]).length ? PPSafeString(data[@"UserImageUrl"]) : PPSafeString(data[@"photoURL"]);
-
-    if (photoURL.length > 0 && self.persistedAvatarURLString.length == 0) {
-        self.persistedAvatarURLString = photoURL;
-    }
-    if (!self.didUserModifyAvatar && photoURL.length > 0) {
-        self.currentAvatarURLString = photoURL;
-        self.persistedAvatarURLString = photoURL;
-    }
-
-    if (coverURLs.count > 0 && self.persistedCoverImageURLs.count == 0) {
-        [self.persistedCoverImageURLs removeAllObjects];
-        [self.persistedCoverImageURLs addObjectsFromArray:coverURLs];
-    }
-    if (!self.didUserModifyCovers && self.coverImageURLs.count == 0 && coverURLs.count > 0) {
-        [self.coverImageURLs removeAllObjects];
-        [self.coverImageURLs addObjectsFromArray:coverURLs];
-    }
-
-    NSString *displayName = PPSafeString(data[@"displayName"]).length ? PPSafeString(data[@"displayName"]) : PPSafeString(data[@"UserName"]);
-    NSString *phone = PPSafeString(data[@"MobileNo"]);
-    if (displayName.length > 0 && self.persistedDisplayName.length == 0) {
-        self.persistedDisplayName = displayName;
-    }
-    if (phone.length > 0 && self.persistedPhone.length == 0) {
-        self.persistedPhone = phone;
-    }
-    if (!self.didHydrateData) {
-        if (displayName.length > 0 && self.currentDisplayName.length == 0) self.currentDisplayName = displayName;
-        if (phone.length > 0 && self.currentPhone.length == 0) self.currentPhone = phone;
-        self.didHydrateData = YES;
-    }
-
-    [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
-}
-
-#pragma mark - City Selection
 
 - (void)pp_changeCityTapped {
     [PPFunc pp_playTapEffect];
@@ -630,13 +583,15 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
 - (void)pp_changeAvatarTapped {
     [PPFunc pp_playTapEffect];
+    self.logoPickerProfileID = self.providerProfileID;
     self.pickerMode = PPProviderProfileEditorPickerModeAvatar;
     [self pp_presentPhotoPickerWithSelectionLimit:1];
 }
 
 - (void)pp_addCoverTapped {
     [PPFunc pp_playTapEffect];
-    NSInteger remaining = MAX(1, 5 - self.coverImageURLs.count);
+    if (self.coverImageURLs.count >= 5) return;
+    NSInteger remaining = 5 - self.coverImageURLs.count;
     self.pickerMode = PPProviderProfileEditorPickerModeCovers;
     [self pp_presentPhotoPickerWithSelectionLimit:remaining];
 }
@@ -655,7 +610,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results API_AVAILABLE(ios(14)) {
     [picker dismissViewControllerAnimated:YES completion:nil];
-    if (results.count == 0) return;
+    if (results.count == 0 || ![self pp_ownsSession] || !self.profileAvailable) return;
 
     if (self.pickerMode == PPProviderProfileEditorPickerModeAvatar) {
         NSItemProvider *provider = results.firstObject.itemProvider;
@@ -667,11 +622,14 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 [PPToast toast:kLang(@"ProviderProfileEditor_ImageLoadFailed") style:PPToastStyleError haptic:YES duration:1.4];
                 return;
             }
-            [PPFunc pp_presentCircularCropperWithImage:image fromController:strongSelf];
+            if ([strongSelf pp_ownsSession] && [strongSelf.logoPickerProfileID isEqualToString:strongSelf.providerProfileID]) {
+                [PPFunc pp_presentCircularCropperWithImage:image fromController:strongSelf];
+            }
         }];
         return;
     }
 
+    NSUInteger uploadGeneration = self.editorGeneration;
     self.isUploadingCovers = YES;
     [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
     [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_UploadingCovers") subtitle:nil];
@@ -687,7 +645,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
         dispatch_group_enter(group);
         NSItemProvider *provider = results[index].itemProvider;
         [self pp_loadImageFromProvider:provider completion:^(UIImage * _Nullable image) {
-            if (!image) {
+            if (!image || self.editorGeneration != uploadGeneration || ![self pp_ownsSession]) {
                 if (!firstError) firstError = [NSError errorWithDomain:@"PPProviderProfileEditor" code:-1 userInfo:nil];
                 dispatch_group_leave(group);
                 return;
@@ -708,9 +666,11 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     __weak typeof(self) weakSelf = self;
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || strongSelf.editorGeneration != uploadGeneration) return;
         strongSelf.isUploadingCovers = NO;
         [PPHUD dismiss];
+        [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
+        if (![strongSelf pp_ownsSession] || !strongSelf.profileAvailable) return;
 
         NSMutableArray<NSString *> *uploadedURLs = [NSMutableArray array];
         for (id item in orderedSlots) {
@@ -726,7 +686,6 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 strongSelf.coverImageURLs = [[strongSelf.coverImageURLs subarrayWithRange:NSMakeRange(0, 5)] mutableCopy];
             }
             [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-            [strongSelf pp_persistMediaChangeWithSuccessToast:firstError ? nil : kLang(@"ProviderProfileEditor_CoverUploaded")];
         }
         if (firstError) {
             [PPToast toast:kLang(@"ProviderProfileEditor_CoverUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
@@ -776,14 +735,16 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
 - (void)pp_uploadAvatarImage:(UIImage *)image {
     NSString *uid = [self pp_currentAuthUID];
-    if (uid.length == 0 || !image) {
-        [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
+    if (![self.logoPickerProfileID isEqualToString:self.providerProfileID] ||
+        uid.length == 0 || ![self pp_ownsSession] || !self.profileAvailable || !image) {
+        [PPToast toast:kLang(@"ProProfile_LogoFailed") style:PPToastStyleError haptic:YES duration:1.5];
         return;
     }
 
+    NSUInteger uploadGeneration = self.editorGeneration;
     self.isUploadingAvatar = YES;
     [self.hostingController updateSnapshot:[self pp_currentSnapshot]];
-    [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_UploadingAvatar") subtitle:nil];
+    [PPHUD showIndeterminateIn:self.view title:kLang(@"ProProfile_UploadLogo") subtitle:nil];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -806,7 +767,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 strongSelf.isUploadingAvatar = NO;
                 [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
                 [PPHUD dismiss];
-                [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
+                [PPToast toast:kLang(@"ProProfile_LogoFailed") style:PPToastStyleError haptic:YES duration:1.5];
             });
             return;
         }
@@ -819,13 +780,12 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 strongSelf.isUploadingAvatar = NO;
                 [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
                 [PPHUD dismiss];
-                [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
+                [PPToast toast:kLang(@"ProProfile_LogoFailed") style:PPToastStyleError haptic:YES duration:1.5];
             });
             return;
         }
-        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/avatar_%lld.jpg",
-                          uid,
-                          (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/company_logo_%@.jpg",
+                          uid, NSUUID.UUID.UUIDString];
         FIRStorageReference *ref = [[storage reference] child:path];
         FIRStorageMetadata *metadata = [[FIRStorageMetadata alloc] init];
         metadata.contentType = @"image/jpeg";
@@ -847,24 +807,24 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf) return;
+                if (strongSelf.editorGeneration != uploadGeneration) return;
                 if (strongSelf.activeAvatarUploadTask == task) {
                     strongSelf.activeAvatarUploadTask = nil;
                 }
                 strongSelf.isUploadingAvatar = NO;
                 [PPHUD dismiss];
-                if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
+                if (![strongSelf pp_ownsSession] || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
                     [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
                     return;
                 }
                 if (urlString.length == 0 || error) {
                     [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-                    [PPToast toast:kLang(@"ProviderProfileEditor_AvatarUploadFailed") style:PPToastStyleError haptic:YES duration:1.5];
+                    [PPToast toast:kLang(@"ProProfile_LogoFailed") style:PPToastStyleError haptic:YES duration:1.5];
                     return;
                 }
                 strongSelf.didUserModifyAvatar = YES;
                 strongSelf.currentAvatarURLString = urlString;
                 [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-                [strongSelf pp_persistMediaChangeWithSuccessToast:kLang(@"ProviderProfileEditor_AvatarUploaded")];
             });
         };
 
@@ -897,7 +857,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 indexOffset:(NSInteger)indexOffset
                  completion:(void(^)(NSString * _Nullable urlString, NSError * _Nullable error))completion {
     NSString *uid = [self pp_currentAuthUID];
-    if (uid.length == 0 || !image) {
+    if (uid.length == 0 || ![self pp_ownsSession] || !self.profileAvailable || !image) {
         if (completion) completion(nil, [NSError errorWithDomain:@"PPProviderProfileEditor" code:-2 userInfo:nil]);
         return;
     }
@@ -929,10 +889,8 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
             });
             return;
         }
-        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/cover_%lld_%ld.jpg",
-                          uid,
-                          (long long)([[NSDate date] timeIntervalSince1970] * 1000),
-                          (long)indexOffset];
+        NSString *path = [NSString stringWithFormat:@"uploads/users/%@/profile/company_cover_%@_%ld.jpg",
+                          uid, NSUUID.UUID.UUIDString, (long)indexOffset];
         FIRStorageReference *ref = [[storage reference] child:path];
         FIRStorageMetadata *metadata = [[FIRStorageMetadata alloc] init];
         metadata.contentType = @"image/jpeg";
@@ -956,7 +914,7 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 if (strongSelf) {
                     [strongSelf.activeCoverUploadTasks removeObject:task];
                 }
-                if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
+                if (![strongSelf pp_ownsSession] || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
                     [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
                     if (completion) completion(nil, [NSError errorWithDomain:@"PPProviderProfileEditor" code:-5 userInfo:nil]);
                     return;
@@ -992,118 +950,35 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
 
 #pragma mark - Save Operation
 
-- (void)pp_syncLocalEditsFromHost {
-    NSString *liveName = [PPSafeString(self.hostingController.currentEditedDisplayName) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *livePhone = [PPSafeString(self.hostingController.currentEditedPhone) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *liveCity = PPSafeString(self.hostingController.currentEditedCityID);
-    if (liveName.length > 0) self.currentDisplayName = liveName;
-    if (livePhone.length > 0) self.currentPhone = livePhone;
-    if (liveCity.length > 0) self.selectedCityID = liveCity;
-}
-
-- (void)pp_persistAvatarMirrorOnlyWithSuccessToast:(nullable NSString *)successToast {
-    NSString *uid = [self pp_currentAuthUID];
-    NSString *avatarURL = PPSafeString(self.currentAvatarURLString);
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (uid.length == 0 || avatarURL.length == 0 || !db) return;
-
-    FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-    NSURL *url = [NSURL URLWithString:avatarURL];
-    if (authUser && url) {
-        FIRUserProfileChangeRequest *req = [authUser profileChangeRequest];
-        req.photoURL = url;
-        [req commitChangesWithCompletion:nil];
-    }
-
-    FIRDocumentReference *userRef = [[db collectionWithPath:@"UsersCol"] documentWithPath:uid];
-    NSDictionary *patch = @{
-        @"UserImageUrl": avatarURL,
-        @"photoURL": avatarURL,
-        @"updatedAt": [FIRFieldValue fieldValueForServerTimestamp]
-    };
-
-    __weak typeof(self) weakSelf = self;
-    [userRef setData:patch merge:YES completion:^(NSError * _Nullable error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            if (error) {
-                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
-                return;
-            }
-            strongSelf.persistedAvatarURLString = avatarURL;
-            strongSelf.didUserModifyAvatar = NO;
-            UserModel *user = UsrMgr.currentUser;
-            if (user) {
-                user.photoURL = avatarURL;
-                [UsrMgr p_cacheUser:user];
-            }
-            [[NSNotificationCenter defaultCenter] postNotificationName:kPPProviderEditorProfileDidUpdateNotification object:nil];
-            [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-            if (successToast.length > 0) {
-                [PPToast toast:successToast style:PPToastStyleSuccess haptic:YES duration:1.5];
-            }
-        });
-    }];
-}
-
-- (void)pp_persistMediaChangeWithSuccessToast:(nullable NSString *)successToast {
-    [self pp_syncLocalEditsFromHost];
-
-    if (self.providerType != PPProviderTypeUnspecified) {
-        if (self.currentDisplayName.length > 0 && self.currentPhone.length > 0 && self.selectedCityID.length > 0) {
-            [self pp_saveViaCallableWithSuccessToast:successToast showHUD:NO];
-            return;
-        }
-        // Keep media dirty in ViewModel so Save button stays enabled once missing required fields are filled.
-        NSString *hint = self.currentDisplayName.length == 0
-            ? kLang(@"ProfileSettings_NameRequired")
-            : (self.currentPhone.length == 0 ? kLang(@"ProviderProfileEditor_PhoneRequired") : kLang(@"ProviderProfileEditor_CityRequired"));
-        [PPToast toast:hint style:PPToastStyleWarning haptic:YES duration:2.0];
-        return;
-    }
-
-    if (self.didUserModifyAvatar && self.currentAvatarURLString.length > 0 && !self.didUserModifyCovers) {
-        [self pp_persistAvatarMirrorOnlyWithSuccessToast:successToast];
-        return;
-    }
-
-    [PPToast toast:kLang(@"ProviderProfileEditor_NoProfile") style:PPToastStyleWarning haptic:YES duration:2.0];
-}
-
 - (void)pp_saveWithDisplayName:(NSString *)displayName
                          phone:(NSString *)phone
                         cityID:(NSString *)cityID
                      avatarURL:(NSString *)avatarURL
                      coverURLs:(NSArray<NSString *> *)coverURLs {
-    self.currentDisplayName = [PPSafeString(displayName) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    self.currentPhone = [PPSafeString(phone) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    self.selectedCityID = PPSafeString(cityID);
-    if (avatarURL.length > 0) self.currentAvatarURLString = avatarURL;
-    if (coverURLs) {
-        [self.coverImageURLs removeAllObjects];
-        [self.coverImageURLs addObjectsFromArray:coverURLs];
-    }
+    // Keep the last confirmed snapshot intact until this exact request is acknowledged.
+    NSString *submittedDisplayName = [PPSafeString(displayName) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *submittedPhone = [PPSafeString(phone) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *submittedCity = PPSafeString(cityID);
+    NSString *submittedAvatar = PPSafeString(avatarURL);
+    NSArray<NSString *> *submittedCovers = coverURLs.copy ?: @[];
 
-    if (self.providerType != PPProviderTypeUnspecified) {
-        [self pp_saveViaCallableWithSuccessToast:kLang(@"ProviderProfileEditor_Saved") showHUD:YES];
-    } else {
-        [self pp_saveDirectToUserCollection];
-    }
-}
-
-- (void)pp_saveViaCallableWithSuccessToast:(nullable NSString *)successToast showHUD:(BOOL)showHUD {
-    if (self.currentDisplayName.length == 0) {
+    if (!self.profileAvailable || ![self pp_ownsSession] || self.isUploadingCovers || self.isUploadingAvatar ||
+        self.providerType == PPProviderTypeUnspecified || ![self.selectedProfileID isEqualToString:self.providerProfileID]) {
         [self.hostingController didFinishSaving];
-        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProfileSettings_NameRequired")];
+        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProProfile_Unavailable")];
         return;
     }
-    if (self.currentPhone.length == 0) {
+    if (submittedDisplayName.length == 0) {
+        [self.hostingController didFinishSaving];
+        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProProfile_TradeRequired")];
+        return;
+    }
+    if (submittedPhone.length == 0) {
         [self.hostingController didFinishSaving];
         [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_PhoneRequired")];
         return;
     }
-    if (self.selectedCityID.length == 0) {
+    if (submittedCity.length == 0) {
         [self.hostingController didFinishSaving];
         [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_CityRequired")];
         return;
@@ -1114,19 +989,12 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     NSUInteger saveGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     NSString *submittedProviderType = PPProviderTypeIdentifier(self.providerType);
     self.isSaving = YES;
-    if (showHUD) {
-        [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_Saving") subtitle:nil];
-    }
-
-    NSString *submittedDisplayName = PPSafeString(self.currentDisplayName);
-    NSString *submittedPhone = PPSafeString(self.currentPhone);
-    NSString *submittedCity = PPSafeString(self.selectedCityID);
-    NSString *submittedAvatar = PPSafeString(self.currentAvatarURLString);
-    NSArray<NSString *> *submittedCovers = self.coverImageURLs.copy ?: @[];
+    [self.view endEditing:YES];
 
     NSDictionary *payload = @{
         @"providerType": submittedProviderType,
-        @"displayName": submittedDisplayName,
+        @"tradeName": submittedDisplayName,
+        @"profileId": self.providerProfileID,
         @"phone": submittedPhone,
         @"city": submittedCity,
         @"avatarURL": submittedAvatar,
@@ -1136,9 +1004,6 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
     if (!functions || !saveUID.length || ![[PPProSessionCoordinator.shared currentUser].uid isEqualToString:saveUID]) {
         self.isSaving = NO;
-        if (showHUD) {
-            [PPHUD dismiss];
-        }
         [self.hostingController didFinishSaving];
         [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_SessionExpired")];
         return;
@@ -1155,143 +1020,40 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
                 ![[strongSelf pp_currentAuthUID] isEqualToString:saveUID] ||
                 ![PPProviderTypeIdentifier(strongSelf.providerType) isEqualToString:submittedProviderType]) return;
             strongSelf.isSaving = NO;
-            if (showHUD) {
-                [PPHUD dismiss];
-            }
             [strongSelf.hostingController didFinishSaving];
 
             NSDictionary *response = PPSafeDict(result.data);
+            NSString *confirmedLogo = PPSafeString(response[@"avatarURL"]);
             BOOL validReceipt = [response[@"ok"] isKindOfClass:NSNumber.class] && [response[@"ok"] boolValue] &&
                 [response[@"providerType"] isEqual:submittedProviderType] &&
                 [response[@"profileId"] isEqual:[NSString stringWithFormat:@"%@_%@", saveUID, submittedProviderType]] &&
                 [response[@"displayName"] isEqual:submittedDisplayName] &&
                 [response[@"phone"] isEqual:submittedPhone] && [response[@"city"] isEqual:submittedCity] &&
+                [response[@"avatarURL"] isKindOfClass:NSString.class] &&
+                (!submittedAvatar.length || [confirmedLogo isEqualToString:submittedAvatar]) &&
                 [response[@"coverImageUrls"] isEqual:submittedCovers];
             if (!error && !validReceipt) {
                 [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:kLang(@"ProSettings_SaveUnconfirmed")];
                 return;
             }
             if (error) {
-                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
+                BOOL unavailable = error.code == 5 || error.code == 7 || error.code == 16;
+                if (unavailable) {
+                    strongSelf.profileAvailable = NO;
+                    [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
+                }
+                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error")
+                                  subtitle:kLang(unavailable ? @"ProProfile_Unavailable" : @"ProProfile_SaveFailed")];
                 return;
             }
 
             strongSelf.persistedDisplayName = submittedDisplayName;
             strongSelf.persistedPhone = submittedPhone;
             strongSelf.persistedCityID = submittedCity;
-            if (submittedAvatar.length > 0) {
-                strongSelf.persistedAvatarURLString = submittedAvatar;
-            }
-            [strongSelf.persistedCoverImageURLs removeAllObjects];
-            [strongSelf.persistedCoverImageURLs addObjectsFromArray:submittedCovers];
-            strongSelf.didUserModifyAvatar = NO;
-            strongSelf.didUserModifyCovers = NO;
-
-            FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-            if (authUser) {
-                FIRUserProfileChangeRequest *req = [authUser profileChangeRequest];
-                req.displayName = submittedDisplayName;
-                if (submittedAvatar.length > 0) {
-                    NSURL *avatarURLObj = [NSURL URLWithString:submittedAvatar];
-                    if (avatarURLObj) {
-                        req.photoURL = avatarURLObj;
-                    }
-                }
-                [req commitChangesWithCompletion:nil];
-            }
-
-            UserModel *user = UsrMgr.currentUser;
-            if (user) {
-                user.displayName = submittedDisplayName;
-                user.UserName = submittedDisplayName;
-                user.MobileNo = submittedPhone;
-                if (submittedAvatar.length > 0) {
-                    user.photoURL = submittedAvatar;
-                }
-                [UsrMgr p_cacheUser:user];
-            }
-
-            [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-            [[NSNotificationCenter defaultCenter] postNotificationName:kPPProviderEditorProfileDidUpdateNotification object:nil];
-            if (successToast.length > 0) {
-                [PPToast toast:successToast style:PPToastStyleSuccess haptic:YES duration:1.7];
-            }
-        });
-    }];
-}
-
-- (void)pp_saveDirectToUserCollection {
-    NSString *uid = [self pp_currentAuthUID];
-    UserModel *user = UsrMgr.currentUser;
-    FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (self.isSaving) return;
-    if (uid.length == 0 || !user || !db || ![[PPProSessionCoordinator.shared currentUser].uid isEqualToString:uid]) {
-        [self.hostingController didFinishSaving];
-        [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:kLang(@"ProviderProfileEditor_SessionExpired")];
-        return;
-    }
-
-    NSUInteger saveGeneration = PPProSessionCoordinator.shared.sessionGeneration;
-    self.isSaving = YES;
-    [PPHUD showIndeterminateIn:self.view title:kLang(@"ProviderProfileEditor_Saving") subtitle:nil];
-
-    NSMutableDictionary *patch = [NSMutableDictionary dictionary];
-    if (self.currentDisplayName.length > 0) {
-        patch[@"displayName"] = self.currentDisplayName;
-        patch[@"UserName"] = self.currentDisplayName;
-    }
-    if (self.currentPhone.length > 0) {
-        patch[@"MobileNo"] = self.currentPhone;
-    }
-    if (self.currentAvatarURLString.length > 0) {
-        patch[@"UserImageUrl"] = self.currentAvatarURLString;
-        patch[@"photoURL"] = self.currentAvatarURLString;
-    }
-    patch[@"updatedAt"] = [FIRFieldValue fieldValueForServerTimestamp];
-
-    BOOL attemptedProviderOnlyFields =
-        ![self.coverImageURLs isEqualToArray:self.persistedCoverImageURLs] ||
-        ![self.selectedCityID isEqualToString:self.persistedCityID ?: @""];
-
-    FIRDocumentReference *userRef = [[db collectionWithPath:@"UsersCol"] documentWithPath:uid];
-    __weak typeof(self) weakSelf = self;
-    [userRef setData:patch merge:YES completion:^(NSError * _Nullable error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || saveGeneration != PPProSessionCoordinator.shared.sessionGeneration || ![[strongSelf pp_currentAuthUID] isEqualToString:uid]) return;
-            strongSelf.isSaving = NO;
-            [PPHUD dismiss];
-            [strongSelf.hostingController didFinishSaving];
-            if (error) {
-                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
-                return;
-            }
-            if (patch[@"displayName"]) { user.displayName = patch[@"displayName"]; user.UserName = patch[@"UserName"]; }
-            if (patch[@"MobileNo"]) user.MobileNo = patch[@"MobileNo"];
-            if (patch[@"photoURL"]) user.photoURL = patch[@"photoURL"];
-            strongSelf.persistedDisplayName = strongSelf.currentDisplayName;
-            strongSelf.persistedPhone = strongSelf.currentPhone;
-            if (strongSelf.currentAvatarURLString.length > 0) {
-                strongSelf.persistedAvatarURLString = strongSelf.currentAvatarURLString;
-            }
-            strongSelf.didUserModifyAvatar = NO;
-            [UsrMgr p_cacheUser:user];
-
-            FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-            if (authUser && strongSelf.currentAvatarURLString.length > 0) {
-                FIRUserProfileChangeRequest *req = [authUser profileChangeRequest];
-                req.displayName = strongSelf.currentDisplayName;
-                req.photoURL = [NSURL URLWithString:strongSelf.currentAvatarURLString];
-                [req commitChangesWithCompletion:nil];
-            }
-
-            [strongSelf.hostingController updateSnapshot:[strongSelf pp_currentSnapshot]];
-            [[NSNotificationCenter defaultCenter] postNotificationName:kPPProviderEditorProfileDidUpdateNotification object:nil];
-            if (attemptedProviderOnlyFields) {
-                [PPToast toast:kLang(@"ProviderProfileEditor_NoProfile") style:PPToastStyleWarning haptic:YES duration:2.0];
-            } else {
-                [PPToast toast:kLang(@"ProfileUpdated") style:PPToastStyleSuccess haptic:YES duration:1.8];
-            }
+            strongSelf.persistedAvatarURLString = confirmedLogo;
+            strongSelf.persistedCoverImageURLs = submittedCovers.mutableCopy;
+            [strongSelf pp_restoreDraft];
+            [PPToast toast:kLang(@"ProviderProfileEditor_Saved") style:PPToastStyleSuccess haptic:YES duration:1.7];
         });
     }];
 }

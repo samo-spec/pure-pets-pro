@@ -2,18 +2,7 @@
 //  PPProProfileSettingsView.swift
 //  PurePetsPro
 //
-//  First-Principles Invention: Category-Defining Personal Operator Profile & Account Governance Studio (NextGen V9).
-//  Completely separated from the commercial company profile:
-//  - Sovereign Command Cockpit with Pro tier beacon & adaptive dirty-state save trigger
-//  - Living Operator Identity Hero with glowing avatar halo & verified clearance tags
-//  - Dedicated Commercial Company & Facility Gateway Card (direct launch into Provider Studio)
-//  - Tactile Personal Credentials Deck with instant inline validation & haptics
-//  - Fluid 3-Way Segmented Appearance Switcher with spring sliding thumb (Auto/Light/Dark)
-//  - Instant Regional Language Selection Chamber (Arabic RTL primary, English secondary)
-//  - Push Notifications Channel Status Hub
-//  - Sovereign Security & Safe Session Governance with dual-confirmation logout
-//  - iPad: 2-Column Spatial Cockpit (42% Identity & Governance, 58% Credentials & Regional Preferences)
-//
+//  Personal identity, preferences and signed-in account controls.
 
 import SwiftUI
 import UIKit
@@ -27,6 +16,8 @@ public final class PPProProfileSnapshot: NSObject {
     @objc public let phone: String
     @objc public let roleName: String
     @objc public let avatarURL: String?
+    @objc public var pendingPhotoURL: String?
+    @objc public var companyName = ""
     @objc public let coverURLs: [String]
     @objc public let workspaceTitle: String
     @objc public let statusTitle: String
@@ -72,8 +63,6 @@ final class PPProProfileSettingsViewModel: ObservableObject {
     @Published var editedPhone: String
     @Published var isSaving: Bool = false
     @Published var isUploadingAvatar: Bool = false
-    @Published var showAppearanceSheet: Bool = false
-    @Published var showLanguageAlert: Bool = false
     @Published var showLogoutAlert: Bool = false
     @Published var multiAccountEnabled: Bool = false
     @Published var activeUID: String = ""
@@ -81,6 +70,7 @@ final class PPProProfileSettingsViewModel: ObservableObject {
     @Published var showSignOutAllAlert: Bool = false
     @Published var accountPendingRemoval: [String: String]? = nil
 
+    var onDiscard: (() -> Void)?
     var onSave: ((String, String, String) -> Void)?
     var onChangeAvatar: (() -> Void)?
     var onEditProviderProfile: (() -> Void)?
@@ -115,15 +105,25 @@ final class PPProProfileSettingsViewModel: ObservableObject {
         let nameChanged = editedName.trimmingCharacters(in: .whitespacesAndNewlines) != snapshot.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let emailChanged = editedEmail.trimmingCharacters(in: .whitespacesAndNewlines) != snapshot.email.trimmingCharacters(in: .whitespacesAndNewlines)
         let phoneChanged = editedPhone.trimmingCharacters(in: .whitespacesAndNewlines) != snapshot.phone.trimmingCharacters(in: .whitespacesAndNewlines)
-        return nameChanged || emailChanged || phoneChanged
+        return nameChanged || emailChanged || phoneChanged || snapshot.pendingPhotoURL != nil
     }
 
-    var canSave: Bool {
-        !editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    var validationMessage: String? {
+        if editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "ProfileSettings_NameRequired" }
+        if !snapshot.email.isEmpty && editedEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "ProProfile_EmailRequired"
+        }
+        return nil
+    }
+
+    func resetDraft() {
+        editedName = snapshot.displayName
+        editedEmail = snapshot.email
+        editedPhone = snapshot.phone
     }
 
     func saveTriggered() {
-        guard canSave, !isSaving, let onSave else { return }
+        guard validationMessage == nil, hasEdits, !isUploadingAvatar, !isSaving, let onSave else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         isSaving = true
         onSave(
@@ -134,13 +134,146 @@ final class PPProProfileSettingsViewModel: ObservableObject {
     }
 }
 
+// MARK: - Shared editor controls
+
+struct PPProfileField: View {
+    let title: String
+    let symbol: String
+    @Binding var value: String
+    var keyboard: UIKeyboardType = .default
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Language.get(title, alter: nil))
+                .font(PPFont.medium(15, relativeTo: .subheadline))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .accessibilityHidden(true)
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .foregroundStyle(Color(uiColor: .ppAccentText))
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                TextField(Language.get(title, alter: nil), text: $value)
+                    .accessibilityLabel(Language.get(title, alter: nil))
+                    .font(PPFont.medium(17, relativeTo: .body))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .keyboardType(keyboard)
+                    .textInputAutocapitalization(keyboard == .default ? .words : .never)
+                    .autocorrectionDisabled()
+                    .environment(\.layoutDirection, keyboard == .default ? direction : .leftToRight)
+                    .padding(.vertical, 11)
+                if keyboard == .default && !value.isEmpty {
+                    Button { value = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Language.get("ProProfile_ClearName", alter: nil))
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, keyboard == .default && !value.isEmpty ? 0 : 14)
+            .frame(minHeight: 50)
+            .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
+struct PPProfileSaveBar: View {
+    let title: String
+    let saving: Bool
+    let uploading: Bool
+    let validation: String?
+    let save: () -> Void
+    var body: some View {
+        VStack(spacing: 8) {
+            Divider()
+            if let validation, !uploading {
+                Label(Language.get(validation, alter: nil), systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(14, relativeTo: .subheadline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: save) {
+                HStack(spacing: 10) {
+                    if saving || uploading { ProgressView().tint(.white) }
+                    Text(Language.get(uploading ? "ProSettings_UploadingMedia" : saving ? "ProSettings_Saving" : title, alter: nil))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(validation == nil || uploading ? Color.white : Color(uiColor: .ppTextSecondary))
+                .background(validation == nil || uploading ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppElevatedSurface),
+                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(validation != nil || saving || uploading)
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .ppBackground))
+    }
+}
+
+struct PPProfileLink: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    var inset: CGFloat = 16
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(Color(uiColor: .ppAccentText))
+                    .frame(width: 42, height: 42)
+                    .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Language.get(title, alter: nil))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    Text(detail)
+                        .font(PPFont.regular(15, relativeTo: .subheadline))
+                        .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.forward")
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+            }
+            .padding(inset)
+            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Root View
 
 public struct PPProProfileSettingsView: View {
     @ObservedObject var viewModel: PPProProfileSettingsViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.sizeCategory) private var sizeCategory
+
+    @State private var pendingExit: (() -> Void)?
+    @State private var confirmExit = false
+
+    private func leave(_ action: @escaping () -> Void) {
+        guard !viewModel.isSaving && !viewModel.isUploadingAvatar else { return }
+        guard viewModel.hasEdits else { action(); return }
+        pendingExit = action
+        confirmExit = true
+    }
 
     init(viewModel: PPProProfileSettingsViewModel) {
         self.viewModel = viewModel
@@ -149,39 +282,50 @@ public struct PPProProfileSettingsView: View {
     public var body: some View {
         GeometryReader { geometry in
             let screenWidth = geometry.size.width
-            let screenHeight = geometry.size.height
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad && screenWidth > 680
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad && screenWidth > 740 && !sizeCategory.isAccessibilityCategory
 
             ZStack(alignment: .top) {
                 Color(uiColor: .ppBackground)
                     .ignoresSafeArea()
 
-                // Ambient Radial Atmospheric Lighting
-                // Quiet canvas: no decorative compositing in settings.
-
                 if isPad {
-                    iPadSpatialCockpitLayout(geometry: geometry)
+                    wideLayout(geometry: geometry)
                 } else {
-                    iPhoneSensoryDeckLayout(width: screenWidth)
+                    compactLayout(width: screenWidth)
                 }
             }
-            .frame(width: screenWidth, height: screenHeight, alignment: .top)
-            .clipped()
+            .frame(width: screenWidth, alignment: .top)
+        }
+        .disabled(viewModel.isSaving || viewModel.isUploadingAvatar)
+        .interactiveDismissDisabled(viewModel.hasEdits || viewModel.isSaving || viewModel.isUploadingAvatar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if viewModel.hasEdits || viewModel.isUploadingAvatar || viewModel.isSaving {
+                PPProfileSaveBar(title: "ProProfile_SavePersonal", saving: viewModel.isSaving,
+                                 uploading: viewModel.isUploadingAvatar, validation: viewModel.validationMessage,
+                                 save: viewModel.saveTriggered)
+            }
+        }
+        .alert(Language.get("ProProfile_DiscardPersonal", alter: nil), isPresented: $confirmExit) {
+            Button(Language.get("ProProfile_KeepEditing", alter: nil), role: .cancel) { pendingExit = nil }
+            Button(Language.get("ProProfile_Discard", alter: nil), role: .destructive) {
+                viewModel.onDiscard?()
+                viewModel.resetDraft()
+                pendingExit?()
+                pendingExit = nil
+            }
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .confirmationDialog(
-            Language.isRTL() ? "تأكيد تسجيل الخروج" : "Confirm Sign Out",
+            Language.get("ProProfile_SignOutTitle", alter: nil),
             isPresented: $viewModel.showLogoutAlert,
             titleVisibility: .visible
         ) {
-            Button(Language.isRTL() ? "تسجيل الخروج" : "Sign Out", role: .destructive) {
+            Button(Language.get("ProBusiness_Account_SignOut", alter: nil), role: .destructive) {
                 viewModel.onLogout?()
             }
-            Button(Language.isRTL() ? "إلغاء" : "Cancel", role: .cancel) {}
+            Button(Language.get("Cancel", alter: nil), role: .cancel) {}
         } message: {
-            Text(Language.isRTL()
-                 ? "هل أنت متأكد من تسجيل الخروج من جلسة المشغل الحالية في بيور بتس برو؟"
-                 : "Are you sure you want to sign out from your active PurePets Pro operator session?")
+            Text(Language.get(viewModel.hasEdits ? "ProProfile_SignOutDraft" : "ProBusiness_Account_SignOutSubtitle", alter: nil))
         }
         .confirmationDialog(
             Language.get("ProIdentitySignOutAllTitle", alter: nil),
@@ -194,6 +338,7 @@ public struct PPProProfileSettingsView: View {
             Button(Language.get("Cancel", alter: nil), role: .cancel) {}
         } message: {
             Text(Language.get("ProIdentitySignOutAllMessage", alter: nil))
+            if viewModel.hasEdits { Text(Language.get("ProProfile_SignOutDraft", alter: nil)) }
         }
         .confirmationDialog(
             Language.get("ProIdentityRemoveAccountTitle", alter: nil),
@@ -218,56 +363,19 @@ public struct PPProProfileSettingsView: View {
         }
     }
 
-    // MARK: - Ambient Atmospheric Lighting
+    // MARK: - Adaptive layout
 
-    private func ambientAtmosphericLighting(width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color(uiColor: .ppPrimary).opacity(colorScheme == .dark ? 0.16 : 0.08), Color.clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 200
-                    )
-                )
-                .frame(width: 320, height: 320)
-                .offset(x: Language.isRTL() ? 100 : -100, y: -180)
-                .allowsHitTesting(false)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color.blue.opacity(colorScheme == .dark ? 0.12 : 0.05), Color.clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 180
-                    )
-                )
-                .frame(width: 280, height: 280)
-                .offset(x: Language.isRTL() ? -90 : 90, y: 240)
-                .allowsHitTesting(false)
-        }
-        .frame(width: width, height: height)
-        .clipped()
-    }
-
-    // MARK: - iPhone Sensory Deck Layout
-
-    private func iPhoneSensoryDeckLayout(width: CGFloat) -> some View {
+    private func compactLayout(width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            sovereignNavigationBar
+            profileNavigationBar
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    operatorIdentityHeroCard
-                    credentialsDeckCard
+                    personalHeader
+                    personalFields
                     companyFacilityGatewayCard
-                    VStack(spacing: 1) {
-                        languagePreferencesCard
-                        appearanceSwitcherCard
-                        notificationsChannelCard
-                    }
-                    .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    appearanceSwitcherCard
+                    languagePreferencesCard
+                    notificationsChannelCard
                     sessionSecurityCard
                 }
                 .padding(16)
@@ -279,20 +387,20 @@ public struct PPProProfileSettingsView: View {
         .frame(width: width)
     }
 
-    // MARK: - iPad Spatial Cockpit Layout
+    // MARK: - iPad
 
-    private func iPadSpatialCockpitLayout(geometry: GeometryProxy) -> some View {
+    private func wideLayout(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let col1Width = max(min(width * 0.40, 400), 320)
         return VStack(spacing: 0) {
-            sovereignNavigationBar
+            profileNavigationBar
                 .frame(width: width)
 
             HStack(alignment: .top, spacing: 20) {
                 // Leading Column: Identity, Company Bridge & Security (40%)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 18) {
-                        operatorIdentityHeroCard
+                        personalHeader
                         companyFacilityGatewayCard
                         sessionSecurityCard
                         Spacer().frame(height: 40)
@@ -305,7 +413,7 @@ public struct PPProProfileSettingsView: View {
                 // Trailing Column: Personal Credentials & Preferences (60%)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 18) {
-                        credentialsDeckCard
+                        personalFields
                         appearanceSwitcherCard
                         languagePreferencesCard
                         notificationsChannelCard
@@ -323,9 +431,9 @@ public struct PPProProfileSettingsView: View {
 
     // MARK: - Sovereign Navigation Bar
 
-    private var sovereignNavigationBar: some View {
+    private var profileNavigationBar: some View {
         HStack(alignment: .center, spacing: 12) {
-            Button { viewModel.onDismiss?() } label: {
+            Button { leave { viewModel.onDismiss?() } } label: {
                 Image(systemName: "chevron.backward")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
@@ -340,646 +448,183 @@ public struct PPProProfileSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            Button { viewModel.saveTriggered() } label: {
-                Group {
-                    if viewModel.isSaving { ProgressView().tint(.white) }
-                    else { Text(Language.get(viewModel.hasEdits ? "ProSettings_Save" : "ProSettings_Saved", alter: nil))
-                        .font(PPFont.bold(15, relativeTo: .subheadline)) }
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .foregroundStyle(viewModel.hasEdits ? Color.white : Color(uiColor: .ppTextSecondary))
-                .background(viewModel.hasEdits ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurface),
-                            in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
-            .disabled(!viewModel.canSave || !viewModel.hasEdits || viewModel.isSaving)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color(uiColor: .ppBackground))
     }
 
-    // MARK: - 1. Living Operator Identity Hero
-
-    private var operatorIdentityHeroCard: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                // Tappable Operator Avatar with Halo Ring & Camera Badge
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    viewModel.onChangeAvatar?()
-                } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        ZStack {
-                            Circle()
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [Color(uiColor: .ppPrimary), Color.blue.opacity(0.6), Color.purple.opacity(0.5)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 2.2
-                                )
-                                .frame(width: 68, height: 68)
-
-                            if let avatar = viewModel.snapshot.avatarURL, let url = URL(string: avatar), !avatar.isEmpty {
-                                AsyncImage(url: url) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().scaledToFill()
-                                    case .empty:
-                                        ZStack {
-                                            avatarInitialsFallback
-                                            ProgressView()
-                                                .scaleEffect(0.75)
-                                        }
-                                    default:
-                                        avatarInitialsFallback
-                                    }
-                                }
-                                .id(avatar)
-                                .frame(width: 60, height: 60)
-                                .clipShape(Circle())
-                            } else {
-                                avatarInitialsFallback
+    private var personalHeader: some View {
+        let name = viewModel.editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let arrangement = sizeCategory.isAccessibilityCategory
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        return arrangement {
+            Button { viewModel.onChangeAvatar?() } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    Group {
+                        if let photo = viewModel.snapshot.pendingPhotoURL ?? viewModel.snapshot.avatarURL,
+                           !photo.isEmpty, let url = URL(string: photo) {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let image) = phase { image.resizable().scaledToFill() }
+                                else { avatarInitialsFallback }
                             }
-
-                            if viewModel.isUploadingAvatar {
-                                Circle()
-                                    .fill(Color.black.opacity(0.45))
-                                    .frame(width: 60, height: 60)
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                    .scaleEffect(0.85)
-                            }
-                        }
-
-                        // Camera Edit Badge
-                        ZStack {
-                            Circle()
-                                .fill(Color(uiColor: .ppPrimary))
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                        .frame(width: 24, height: 24)
+                            .id(photo)
+                        } else { avatarInitialsFallback }
+                    }
+                    .frame(width: 82, height: 82)
+                    .clipShape(Circle())
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color(uiColor: .ppPrimary), in: Circle())
                         .overlay(Circle().stroke(Color(uiColor: .ppSurface), lineWidth: 2))
-                        .offset(x: 2, y: 2)
-                    }
-                    .frame(width: 68, height: 68)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(viewModel.isUploadingAvatar)
-                .accessibilityLabel(Language.get("PulseCommand_Action_ChangePhoto", alter: Language.isRTL() ? "تغيير الصورة الشخصية" : "Change Profile Photo"))
-
-                // Operator Text Info Stack
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 4) {
-                            Text(viewModel.snapshot.displayName.isEmpty
-                                 ? (Language.isRTL() ? "مشغل بيور بتس" : "PurePets Operator")
-                                 : viewModel.snapshot.displayName
-                            )
-                            .font(PPFont.bold(16.5, relativeTo: .headline))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-
-                        }
-
-                        Spacer(minLength: 4)
-
-                        // Role Tag
-                        HStack(spacing: 4) {
-                            Text(viewModel.snapshot.roleName.isEmpty ? (Language.isRTL() ? "مشغل معتمد" : "Operator") : viewModel.snapshot.roleName)
-                                .font(PPFont.bold(10, relativeTo: .caption2))
-                                .foregroundColor(Color(uiColor: .ppPrimary))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color(uiColor: .ppPrimary).opacity(0.12), in: Capsule())
-                        .overlay(Capsule().stroke(Color(uiColor: .ppPrimary).opacity(0.24), lineWidth: 0.8))
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Text(Language.isRTL()
-                         ? "حسابك الشخصي والوصول إلى مساحة العمل."
-                         : "Your personal account and workspace access."
-                    )
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    // Contact Meta Lines (compact vertical stack to prevent overflow)
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        if !viewModel.snapshot.phone.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "phone.fill")
-                                    .font(.system(size: 8.5))
-                                    .foregroundColor(Color(uiColor: .ppPrimary))
-                                Text(viewModel.snapshot.phone)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                            }
-                            .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        }
-
-                        if !viewModel.snapshot.email.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "envelope.fill")
-                                    .font(.system(size: 8.5))
-                                    .foregroundColor(Color(uiColor: .ppPrimary))
-                                Text(viewModel.snapshot.email)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        }
-                    }
-                    .padding(.top, 2)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        viewModel.onChangeAvatar?()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(Language.get("PulseCommand_Action_ChangePhoto", alter: Language.isRTL() ? "تغيير الصورة الشخصية" : "Change Profile Photo"))
-                                .font(PPFont.bold(11, relativeTo: .caption2))
-                        }
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(uiColor: .ppPrimary).opacity(0.10), in: Capsule())
-                        .overlay(Capsule().stroke(Color(uiColor: .ppPrimary).opacity(0.2), lineWidth: 0.8))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(viewModel.isUploadingAvatar)
-                    .padding(.top, 4)
                 }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Language.get("PulseCommand_Action_ChangePhoto", alter: nil))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name.isEmpty ? Language.get("ProSettings_ProfileTitle", alter: nil) : name)
+                    .font(PPFont.bold(24, relativeTo: .title2))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .accessibilityAddTraits(.isHeader)
+                if !viewModel.snapshot.roleName.isEmpty {
+                    Text(viewModel.snapshot.roleName)
+                        .font(PPFont.medium(15, relativeTo: .subheadline))
+                        .foregroundStyle(Color(uiColor: .ppAccentText))
+                }
+                Text(Language.get("ProProfile_PersonalScope", alter: nil))
+                    .font(PPFont.regular(15, relativeTo: .subheadline))
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(uiColor: .ppSurface),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5)
-        )
-
+        .padding(18)
+        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22))
     }
 
     private var avatarInitialsFallback: some View {
         ZStack {
-            Circle()
-                .fill(Color(uiColor: .ppPrimary).opacity(0.14))
-                .frame(width: 60, height: 60)
-
-            let initial = viewModel.snapshot.displayName.prefix(1)
-            Text(initial.isEmpty ? "P" : String(initial).uppercased())
-                .font(PPFont.bold(22, relativeTo: .title3))
-                .foregroundColor(Color(uiColor: .ppPrimary))
+            Circle().fill(Color(uiColor: .ppElevatedSurface))
+            let initial = viewModel.editedName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
+            if initial.isEmpty { Image(systemName: "person.fill") }
+            else { Text(String(initial)).font(PPFont.bold(28, relativeTo: .title)).minimumScaleFactor(0.5) }
         }
+        .foregroundStyle(Color(uiColor: .ppAccentText))
     }
-
-    // MARK: - 2. Dedicated Company & Facility Profile Gateway Card
 
     private var companyFacilityGatewayCard: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            viewModel.onEditProviderProfile?()
-        } label: {
-            HStack(spacing: 12) {
-                // Facility Plate Icon
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(uiColor: .ppPrimary).opacity(0.18), Color.blue.opacity(0.12)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 46, height: 46)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color(uiColor: .ppPrimary).opacity(0.3), lineWidth: 1)
-                        )
-
-                    Image(systemName: "building.2.crop.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(Language.isRTL() ? "ملف المنشأة والمركز التجاري" : "Company & Facility Profile")
-                            .font(PPFont.bold(14.5, relativeTo: .subheadline))
-                            .foregroundColor(Color(uiColor: .ppTextPrimary))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.9)
-
-                        Text(Language.isRTL() ? "مدخل مستقل" : "Separate Entry")
-                            .font(PPFont.bold(9, relativeTo: .caption2))
-                            .foregroundColor(Color(uiColor: .ppPrimary))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(uiColor: .ppPrimary).opacity(0.10), in: Capsule())
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Text(Language.isRTL()
-                         ? "تعديل الاسم التجاري، الشعار، صور المعرض، ونطاق الخدمة في قطر"
-                         : "Manage trade name, company logo, cover showcase and Qatar location")
-                        .font(PPFont.regular(11, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color(uiColor: .ppSurface),
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color(uiColor: .ppPrimary).opacity(0.35), Color(uiColor: .ppSurfaceBorder).opacity(0.6)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .shadow(color: Color(uiColor: .ppPrimary).opacity(0.08), radius: 8, y: 2)
+        PPProfileLink(title: "ProSettings_FacilityTitle",
+                      detail: viewModel.snapshot.companyName.isEmpty ? Language.get("ProProfile_CompanyLink", alter: nil) : viewModel.snapshot.companyName,
+                      symbol: "building.2") {
+            leave { viewModel.onEditProviderProfile?() }
         }
-        .buttonStyle(PlainButtonStyle())
-        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - 3. Personal Credentials Deck
-
-    private var credentialsDeckCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "بيانات الاعتماد الشخصية" : "Operator Credentials",
-                subtitle: Language.isRTL() ? "اسم المشغل ورقم الهاتف المسجل للجلسة" : "Your personal name and direct contact mobile",
-                symbol: "person.text.rectangle.fill"
-            )
-
-            // Operator Display Name
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(Language.isRTL() ? "اسم المشغل الكامل" : "Operator Full Name")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    Text("*")
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .frame(width: 20)
-
-                    TextField(
-                        Language.isRTL() ? "الاسم الشخصي للمشغل" : "Operator Full Name",
-                        text: $viewModel.editedName
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                    if !viewModel.editedName.isEmpty {
-                        Button {
-                            viewModel.editedName = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Mobile Number
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.isRTL() ? "رقم الهاتف الشخصي للمشغل" : "Personal Mobile Number")
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                HStack(spacing: 10) {
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .frame(width: 20)
-
-                    TextField(
-                        "+974 XXXXXXXX",
-                        text: $viewModel.editedPhone
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    .keyboardType(.phonePad)
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Email (Read-only / Auth bound)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(Language.isRTL() ? "البريد الإلكتروني المسجل" : "Registered Account Email")
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    Spacer()
-                    Text(Language.get("ProSettings_AccountEmail", alter: nil))
-                        .font(PPFont.medium(10, relativeTo: .caption2))
-                        .foregroundColor(Color.green)
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "envelope.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                        .frame(width: 20)
-
-                    TextField(
-                        "operator@purepets.qa",
-                        text: $viewModel.editedEmail
-                    )
-                    .font(PPFont.medium(14, relativeTo: .body))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    .keyboardType(.emailAddress)
-                    .autocapitalization(.none)
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.8))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var personalFields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PPProfileField(title: "ProProfile_Name", symbol: "person", value: $viewModel.editedName)
+            PPProfileField(title: "ProProfile_Mobile", symbol: "phone", value: $viewModel.editedPhone, keyboard: .phonePad)
+            PPProfileField(title: "ProProfile_Email", symbol: "envelope", value: $viewModel.editedEmail, keyboard: .emailAddress)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
+        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22))
     }
 
-    // MARK: - 4. Appearance & Theme Switcher
-
+    // Preferences are applied independently of the personal draft.
     private var appearanceSwitcherCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "المظهر ونمط الواجهة" : "Appearance & Theme",
-                subtitle: Language.isRTL() ? "التبديل بين الوضع الداكن، الفاتح وتلقائي النظام" : "Choose your desired visual theme",
-                symbol: "circle.righthalf.filled"
-            )
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                appearanceSegmentButton(title: Language.isRTL() ? "تلقائي" : "System", key: "system", icon: "gearshape")
-                appearanceSegmentButton(title: Language.isRTL() ? "نهاري" : "Light", key: "light", icon: "sun.max.fill")
-                appearanceSegmentButton(title: Language.isRTL() ? "ليلي" : "Dark", key: "dark", icon: "moon.fill")
-                }
-                VStack(spacing: 8) {
-                    appearanceSegmentButton(title: Language.isRTL() ? "تلقائي" : "System", key: "system", icon: "gearshape")
-                    appearanceSegmentButton(title: Language.isRTL() ? "نهاري" : "Light", key: "light", icon: "sun.max.fill")
-                    appearanceSegmentButton(title: Language.isRTL() ? "ليلي" : "Dark", key: "dark", icon: "moon.fill")
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            Label(Language.get("ProProfile_Appearance", alter: nil), systemImage: "circle.lefthalf.filled")
+                .font(PPFont.bold(17, relativeTo: .headline))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
+            let layout = sizeCategory.isAccessibilityCategory
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                themeOption("system", "ProProfile_System", "gearshape")
+                themeOption("light", "ProProfile_Light", "sun.max")
+                themeOption("dark", "ProProfile_Dark", "moon")
             }
-            .frame(maxWidth: .infinity)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
+        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
     }
 
-    private func appearanceSegmentButton(title: String, key: String, icon: String) -> some View {
-        let isSelected = viewModel.snapshot.currentThemeKey.lowercased() == key.lowercased()
-
+    private func themeOption(_ key: String, _ title: String, _ symbol: String) -> some View {
+        let selected = viewModel.snapshot.currentThemeKey.lowercased() == key
         return Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            guard !selected else { return }
             viewModel.onSelectTheme?(key)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .bold))
-                Text(title)
-                    .font(PPFont.bold(12, relativeTo: .caption))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+            VStack(spacing: 4) {
+                Image(systemName: selected ? "checkmark.circle.fill" : symbol)
+                    .font(.system(size: 16, weight: .medium))
+                Text(Language.get(title, alter: nil))
+                    .font(PPFont.medium(15, relativeTo: .subheadline))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundColor(isSelected ? .white : Color(uiColor: .ppTextPrimary))
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(
-                isSelected
-                    ? Color(uiColor: .ppPrimary)
-                    : Color(uiColor: .ppElevatedSurface),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isSelected ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: isSelected ? 1.5 : 0.8)
-            )
-            .shadow(color: isSelected ? Color(uiColor: .ppPrimary).opacity(0.25) : .clear, radius: 4, y: 2)
+            .padding(.vertical, 10)
+            .foregroundStyle(selected ? Color.white : Color(uiColor: .ppTextPrimary))
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color(uiColor: selected ? .ppPrimary : .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(PlainButtonStyle())
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
-
-    // MARK: - 5. Language & Regional Preferences
 
     private var languagePreferencesCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeaderView(
-                title: Language.isRTL() ? "لغة المنظومة والمنطقة" : "Language & Region",
-                subtitle: Language.isRTL() ? "اختر لغة واجهة بيور بتس برو" : "Select language for PurePets Pro",
-                symbol: "globe"
-            )
-
-            let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                let isArabic = Language.isRTL()
-
-                // Arabic Option
+        Menu {
+            ForEach(["ar", "en"], id: \.self) { code in
+                let current = (code == "ar") == Language.isRTL()
+                let title = Language.get(code == "ar" ? "ProProfile_Arabic" : "ProProfile_English", alter: nil)
                 Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    if !isArabic { viewModel.onSelectLanguage?("ar") }
+                    if !current { leave { viewModel.onSelectLanguage?(code) } }
                 } label: {
-                    HStack(spacing: 7) {
-                        Text("🇶🇦")
-                            .font(.system(size: 17))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("العربية")
-                                .font(PPFont.bold(13, relativeTo: .body))
-                                .lineLimit(1)
-                            Text("قطر • RTL")
-                                .font(PPFont.regular(9.5, relativeTo: .caption2))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 2)
-                        if isArabic {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundColor(Color(uiColor: .ppPrimary))
-                                .font(.system(size: 13))
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity)
-                    .background(isArabic ? Color(uiColor: .ppPrimary).opacity(0.12) : Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.5))
+                    if current { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
                 }
-                .buttonStyle(PlainButtonStyle())
-                .frame(maxWidth: .infinity)
-                .foregroundColor(Color(uiColor: .ppTextPrimary))
-
-                // English Option
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    if isArabic { viewModel.onSelectLanguage?("en") }
-                } label: {
-                    HStack(spacing: 7) {
-                        Text("🇺🇸")
-                            .font(.system(size: 17))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("English")
-                                .font(PPFont.bold(13, relativeTo: .body))
-                                .lineLimit(1)
-                            Text("US • LTR")
-                                .font(PPFont.regular(9.5, relativeTo: .caption2))
-                                .foregroundColor(Color(uiColor: .ppTextSecondary))
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 2)
-                        if !isArabic {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundColor(Color(uiColor: .ppPrimary))
-                                .font(.system(size: 13))
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity)
-                    .background(!isArabic ? Color(uiColor: .ppPrimary).opacity(0.12) : Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(!isArabic ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 0.5))
-                }
-                .buttonStyle(PlainButtonStyle())
-                .frame(maxWidth: .infinity)
-                .foregroundColor(Color(uiColor: .ppTextPrimary))
             }
-            .frame(maxWidth: .infinity)
+        } label: {
+            HStack(spacing: 10) {
+                Label(Language.get("ProBusiness_Account_LanguageTitle", alter: nil), systemImage: "globe")
+                    .font(PPFont.bold(17, relativeTo: .headline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                Spacer(minLength: 0)
+                Text(Language.get(Language.isRTL() ? "ProProfile_Arabic" : "ProProfile_English", alter: nil))
+                    .font(PPFont.medium(16, relativeTo: .body))
+                Image(systemName: "chevron.up.chevron.down")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(Color(uiColor: .ppAccentText))
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+            .contentShape(Rectangle())
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
     }
-
-    // MARK: - 6. Push Notifications Channel Hub
 
     private var notificationsChannelCard: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        PPProfileLink(title: "ProProfile_Notifications",
+                      detail: Language.get("ProProfile_Alerts", alter: nil),
+                      symbol: "bell") {
             viewModel.onOpenNotifications?()
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.orange.opacity(0.12))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "bell.badge.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.orange)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "قنوات الإشعارات والتنبيهات الفورية" : "Push Notification Channels")
-                        .font(PPFont.bold(14, relativeTo: .subheadline))
-                        .foregroundColor(Color(uiColor: .ppTextPrimary))
-                    Text(Language.isRTL() ? "ضبط أصوات وتنبيهات الطلبات والرسائل" : "Configure audible alerts and order alerts")
-                        .font(PPFont.regular(11.5, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                }
-
-                Spacer()
-
-                Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
         }
-        .buttonStyle(PlainButtonStyle())
-        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - 7. Session Governance & Security
-
     private var sessionSecurityCard: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppPrimary))
-                Text(Language.isRTL() ? "أمان الجلسة والسيادة الرقمية" : "Session Security & Digital Governance")
-                    .font(PPFont.bold(13, relativeTo: .subheadline))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                Spacer()
-                Text(Language.get("ProSettings_SessionControls", alter: nil))
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Label(Language.get("ProProfile_Security", alter: nil), systemImage: "shield")
+                .font(PPFont.bold(17, relativeTo: .headline))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
 
             if viewModel.multiAccountEnabled {
                 multiAccountGovernanceSection
             }
 
-            // Sign Out Button
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 viewModel.showLogoutAlert = true
@@ -987,12 +632,12 @@ public struct PPProProfileSettingsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .font(.system(size: 15, weight: .bold))
-                    Text(Language.isRTL() ? "تسجيل الخروج من برو" : "Sign Out from PurePets Pro")
+                    Text(Language.get("ProBusiness_Account_SignOut", alter: nil))
                         .font(PPFont.bold(14, relativeTo: .subheadline))
                 }
                 .foregroundColor(.red)
                 .frame(maxWidth: .infinity)
-                .frame(height: 48)
+                .frame(minHeight: 48)
                 .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.red.opacity(0.24), lineWidth: 0.8))
             }
@@ -1027,7 +672,7 @@ public struct PPProProfileSettingsView: View {
                     .font(PPFont.bold(13, relativeTo: .subheadline))
                     .foregroundColor(Color(uiColor: .ppTextPrimary))
                 Text(Language.get("ProIdentityMultiAccountSubtitle", alter: nil))
-                    .font(PPFont.regular(11.5, relativeTo: .caption))
+                    .font(PPFont.regular(14, relativeTo: .footnote))
                     .foregroundColor(Color(uiColor: .ppTextSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1045,7 +690,7 @@ public struct PPProProfileSettingsView: View {
             layout {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    viewModel.onAddAccount?()
+                    leave { viewModel.onAddAccount?() }
                 } label: {
                     Label(Language.get("ProIdentityAddAccountTitle", alter: nil), systemImage: "person.badge.plus")
                         .font(PPFont.bold(13, relativeTo: .subheadline))
@@ -1097,7 +742,7 @@ public struct PPProProfileSettingsView: View {
                     .font(PPFont.medium(13, relativeTo: .footnote))
                     .foregroundStyle(Color(uiColor: .ppTextSecondary))
                 if !isCurrent {
-                    Button { viewModel.onSwitchAccount?(uid) } label: {
+                    Button { leave { viewModel.onSwitchAccount?(uid) } } label: {
                         Label(Language.get(isReady ? "ProIdentitySwitchAction" : "ProIdentityVerifyAction", alter: nil), systemImage: "chevron.forward")
                             .font(PPFont.bold(14, relativeTo: .subheadline))
                             .foregroundStyle(Color(uiColor: .ppAccentText))
@@ -1124,30 +769,7 @@ public struct PPProProfileSettingsView: View {
         .background(isCurrent ? Color(uiColor: .ppPrimary).opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: - Reusable Section Header
 
-    private func sectionHeaderView(title: String, subtitle: String, symbol: String) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(uiColor: .ppPrimary).opacity(0.12))
-                    .frame(width: 32, height: 32)
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color(uiColor: .ppPrimary))
-            }
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(PPFont.bold(15, relativeTo: .headline))
-                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                Text(subtitle)
-                    .font(PPFont.regular(11, relativeTo: .caption2))
-                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-            }
-            Spacer()
-        }
-    }
 }
 
 // MARK: - Hosting Controller & Bridge
@@ -1191,6 +813,15 @@ public final class PPProProfileSettingsHostController: UIViewController {
     @objc public func updateSnapshot(_ snapshot: PPProProfileSnapshot) {
         viewModel.updateSnapshot(snapshot)
     }
+
+    @objc public var savedName: String { viewModel.snapshot.displayName }
+
+    @objc public var onDiscard: (() -> Void)? {
+        get { viewModel.onDiscard }
+        set { viewModel.onDiscard = newValue }
+    }
+
+    @objc public func resetDraft() { viewModel.resetDraft() }
 
     @objc public func didFinishSaving() {
         viewModel.isSaving = false

@@ -31,8 +31,17 @@ public struct PPProviderArchetypeItem: Identifiable, Hashable, Sendable {
     public let badgeEn: String
     public let accentColorHex: String
 
-    public var localizedTitle: String { Language.isRTL() ? titleAr : titleEn }
-    public var localizedSubtitle: String { Language.isRTL() ? subtitleAr : subtitleEn }
+    public var localizedTitle: String {
+        if providerType == .vet { return Language.get("ProApply_Vet_Activity", alter: nil) }
+        if providerType == .pharmacy { return Language.get("ProviderTypePharmacyTitle", alter: nil) }
+        return Language.isRTL() ? titleAr : titleEn
+    }
+    public var localizedSubtitle: String {
+        if providerType == .pharmacy || providerType == .vet {
+            return Language.get(providerType == .pharmacy ? "ProviderTypePharmacySubtitle" : "ProviderTypeVetSubtitle", alter: nil)
+        }
+        return Language.isRTL() ? subtitleAr : subtitleEn
+    }
     public var localizedBadge: String { Language.isRTL() ? badgeAr : badgeEn }
 }
 
@@ -232,15 +241,104 @@ public enum PPPartnerStudioStep: Int, CaseIterable, Identifiable {
 public struct PPBecomePartnerStudioSheet: View {
     private let state: PPProviderOnboardingState?
     private let eligibleTypes: [PPProviderType]
-    private let preferredType: PPProviderType
     private let onSubmitted: () -> Void
     private let onDismiss: () -> Void
+    private let sessionGeneration: UInt
+    @State private var activityChoice: PPProviderType
+    @State private var activeType: PPProviderType
 
-    // Navigation & Step State
-    @State private var currentStep: PPPartnerStudioStep = .archetype
+    public init(
+        state: PPProviderOnboardingState?,
+        eligibleTypes: [PPProviderType],
+        preferredType: PPProviderType,
+        onSubmitted: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.state = state
+        self.eligibleTypes = eligibleTypes
+        let choice = eligibleTypes.contains(preferredType) ? preferredType : (eligibleTypes.first ?? .unspecified)
+        let direct = eligibleTypes.count == 1 && (choice == .pharmacy || choice == .vet)
+        _activityChoice = State(initialValue: choice)
+        _activeType = State(initialValue: direct ? choice : .unspecified)
+        sessionGeneration = PPProSessionCoordinator.shared().sessionGeneration
+        self.onSubmitted = onSubmitted
+        self.onDismiss = onDismiss
+    }
 
-    // Archetype Selection
-    @State private var selectedType: PPProviderType = .unspecified
+    public var body: some View {
+        // A new provider gets its own form, plan request, scanner and image previews.
+        PPPartnerApplicationFlow(state: state, eligibleTypes: eligibleTypes, selectedType: activeType,
+                                 sessionGeneration: sessionGeneration, activityChoice: $activityChoice,
+                                 onOpenType: { activeType = $0 }, onSubmitted: onSubmitted, onDismiss: onDismiss)
+            .id(activeType.rawValue)
+    }
+}
+
+private struct PPPartnerApplicationFlow: View {
+    let state: PPProviderOnboardingState?
+    let eligibleTypes: [PPProviderType]
+    let selectedType: PPProviderType
+    let sessionGeneration: UInt
+    @Binding var activityChoice: PPProviderType
+    let onOpenType: (PPProviderType) -> Void
+    let onSubmitted: () -> Void
+    let onDismiss: () -> Void
+
+    init(state: PPProviderOnboardingState?, eligibleTypes: [PPProviderType], selectedType: PPProviderType,
+         sessionGeneration: UInt, activityChoice: Binding<PPProviderType>,
+         onOpenType: @escaping (PPProviderType) -> Void, onSubmitted: @escaping () -> Void,
+         onDismiss: @escaping () -> Void) {
+        self.state = state
+        self.eligibleTypes = eligibleTypes
+        self.selectedType = selectedType
+        self.sessionGeneration = sessionGeneration
+        self._activityChoice = activityChoice
+        self.onOpenType = onOpenType
+        self.onSubmitted = onSubmitted
+        self.onDismiss = onDismiss
+    }
+
+    @State private var formStep: PPPartnerStudioStep = .plan
+    private var currentStep: PPPartnerStudioStep { selectedType == .unspecified ? .archetype : formStep }
+    private var fixedTrack: Bool {
+        eligibleTypes.count == 1 && (selectedType == .pharmacy || selectedType == .vet)
+    }
+    private var steps: [PPPartnerStudioStep] {
+        PPPartnerStudioStep.allCases.filter { !fixedTrack || $0 != .archetype }
+    }
+    private var sessionIsCurrent: Bool {
+        let session = PPProSessionCoordinator.shared()
+        guard let uid = state?.uid, !uid.isEmpty else { return false }
+        return uid == session.activeUID && uid == session.currentUser()?.uid &&
+            sessionGeneration == session.sessionGeneration
+    }
+
+    private func trackText(_ field: String, fallback: @autoclosure () -> String) -> String {
+        switch selectedType {
+        case .pharmacy: return Language.get("ProApply_Pharmacy_" + field, alter: nil)
+        case .vet: return Language.get("ProApply_Vet_" + field, alter: nil)
+        default: return fallback()
+        }
+    }
+
+    private var trackSymbol: String {
+        switch selectedType {
+        case .pharmacy: return "pills.fill"
+        case .vet: return "stethoscope"
+        default: return "person.text.rectangle"
+        }
+    }
+
+    private func go(to step: PPPartnerStudioStep) {
+        guard !isSubmitting, !documentWorkInProgress, steps.contains(step) else { return }
+        if step == .archetype {
+            planRequestID = UUID()
+            saveCurrentDraftLocally()
+            onOpenType(.unspecified)
+        } else {
+            formStep = step
+        }
+    }
 
     // Plans State
     @State private var availablePlans: [PPProviderPlan] = []
@@ -248,6 +346,7 @@ public struct PPBecomePartnerStudioSheet: View {
     @State private var isLoadingPlans: Bool = false
     @State private var plansError: String? = nil
     @State private var planRequestID = UUID()
+    @State private var restoredPlanID: String?
 
     // Identity Fields
     @State private var fullName: String = ""
@@ -285,28 +384,12 @@ public struct PPBecomePartnerStudioSheet: View {
     // Submission & UI State
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String? = nil
-    @State private var duplicateWarning: String? = nil
-    @State private var showSuccessBanner: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
     private var palette: PPProPalette { .resolve(colorScheme) }
 
-    public init(
-        state: PPProviderOnboardingState?,
-        eligibleTypes: [PPProviderType],
-        preferredType: PPProviderType,
-        onSubmitted: @escaping () -> Void,
-        onDismiss: @escaping () -> Void
-    ) {
-        self.state = state
-        self.eligibleTypes = eligibleTypes
-        self.preferredType = preferredType
-        self.onSubmitted = onSubmitted
-        self.onDismiss = onDismiss
-    }
-
-    public var body: some View {
+    var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 onboardingHeader
@@ -389,10 +472,22 @@ public struct PPBecomePartnerStudioSheet: View {
         .tint(palette.accentText)
     }
 
+    private func stepTitle(_ step: PPPartnerStudioStep) -> String {
+        switch step {
+        case .identity: return trackText("Details", fallback: step.localizedTitle)
+        case .credentials: return trackText("Documents", fallback: step.localizedTitle)
+        default: return step.localizedTitle
+        }
+    }
+
     private var onboardingHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Button(action: onDismiss) {
+                Button {
+                    planRequestID = UUID()
+                    if currentStep != .archetype { saveCurrentDraftLocally() }
+                    onDismiss()
+                } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 46, height: 46)
@@ -402,19 +497,19 @@ public struct PPBecomePartnerStudioSheet: View {
                 .disabled(documentWorkInProgress || isSubmitting)
                 .accessibilityLabel(Language.get("Close", alter: nil))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "طلب الشراكة" : "Partner application")
+                    Text(trackText("Title", fallback: Language.isRTL() ? "طلب الشراكة" : "Partner application"))
                         .font(PPBrandFont.bold(17, relativeTo: .headline))
-                    Text(currentStep.localizedTitle)
+                    Text(stepTitle(currentStep))
                         .font(PPBrandFont.medium(13, relativeTo: .subheadline))
                         .foregroundStyle(palette.secondary)
                 }
                 Spacer(minLength: 0)
-                Text(String(format: Language.isRTL() ? "%d من %d" : "%d of %d", currentStep.rawValue + 1, PPPartnerStudioStep.allCases.count))
+                Text(String(format: Language.isRTL() ? "%d من %d" : "%d of %d", (steps.firstIndex(of: currentStep) ?? 0) + 1, steps.count))
                     .font(PPBrandFont.bold(13, relativeTo: .caption))
                     .foregroundStyle(palette.accentText)
                     .monospacedDigit()
             }
-            PPStudioStepBar(currentStep: $currentStep)
+            PPStudioStepBar(steps: steps, currentStep: currentStep)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -443,55 +538,57 @@ public struct PPBecomePartnerStudioSheet: View {
     // MARK: - Initial Prefill
 
     private func setupInitialData() {
-        if eligibleTypes.contains(preferredType) {
-            selectedType = preferredType
-        } else if let first = eligibleTypes.first {
-            selectedType = first
-        } else {
-            selectedType = .deliverySubscription
+        guard sessionIsCurrent, let state else {
+            errorMessage = Language.get("ProviderSubmitSessionFailed", alter: nil)
+            return
         }
+        guard eligibleTypes.contains(selectedType) else { return }
+        fullName = state.displayName
+        email = state.email
+        restorePhone(state.phone)
 
-        if let state = state {
-            fullName = state.displayName
-            email = state.email
-            let phone = state.phone
-            if !phone.isEmpty {
-                if phone.hasPrefix("+974") {
-                    selectedCountryCode = "+974"
-                    phoneLocalNumber = String(phone.dropFirst(4))
-                } else {
-                    phoneLocalNumber = phone
-                }
-            }
-
-            // Check if existing application form or profile has details to prefill
-            if let existingApp = state.application(for: selectedType) {
-                prefillFromForm(existingApp.form)
-            } else if let profile = state.profile(for: selectedType) {
-                prefillFromForm(profile.form)
-            }
-        }
-
-        // Load saved draft if present
-        if let draft = PPProviderApplicationManager.shared().savedDraft(for: selectedType) {
-            if !draft.fullName.isEmpty { fullName = draft.fullName }
-            if !draft.businessName.isEmpty { businessName = draft.businessName }
-            if !draft.companyName.isEmpty { companyName = draft.companyName }
-            if !draft.legalName.isEmpty { legalName = draft.legalName }
-            if !draft.address.isEmpty { address = draft.address }
+        if let draft = PPProviderApplicationManager.shared().savedDraft(for: selectedType),
+           draft.providerType == selectedType {
+            // Empty values in a draft can represent deliberate removal of a document.
+            fullName = draft.fullName
+            restorePhone(draft.phone)
+            email = draft.email
+            businessName = draft.businessName
+            companyName = draft.companyName
+            legalName = draft.legalName
+            address = draft.address
             if !draft.city.isEmpty { selectedCityID = draft.city }
-            if !draft.licenseNumber.isEmpty { licenseNumber = draft.licenseNumber }
-            if !draft.commercialRegistrationNumber.isEmpty { commercialRegistrationNumber = draft.commercialRegistrationNumber }
-            if !draft.licenseDocumentURL.isEmpty { licenseDocURL = draft.licenseDocumentURL }
-            if !draft.commercialRegistrationDocumentURL.isEmpty { crDocURL = draft.commercialRegistrationDocumentURL }
-            if !draft.notes.isEmpty { notes = draft.notes }
+            selectedAreas = Set(draft.coverageAreas)
+            licenseNumber = draft.licenseNumber
+            commercialRegistrationNumber = draft.commercialRegistrationNumber
+            licenseDocURL = draft.licenseDocumentURL
+            crDocURL = draft.commercialRegistrationDocumentURL
+            notes = draft.notes
+            restoredPlanID = draft.selectedPlanId
+        } else if let application = state.application(for: selectedType), application.providerType == selectedType {
+            prefillFromForm(application.form)
+            restoredPlanID = application.planID
+        } else if let profile = state.profile(for: selectedType), profile.providerType == selectedType {
+            prefillFromForm(profile.form)
         }
-
         reloadPlansForSelectedType()
+    }
+
+    private func restorePhone(_ phone: String) {
+        if let country = PPCountryDialCatalog.defaults.first(where: { phone.hasPrefix($0.code) }) {
+            selectedCountryCode = country.code
+            phoneLocalNumber = String(phone.dropFirst(country.code.count))
+        } else {
+            phoneLocalNumber = phone
+        }
     }
 
     private func prefillFromForm(_ form: [AnyHashable: Any]) {
         if let name = form["fullName"] as? String, !name.isEmpty { fullName = name }
+        if let phone = form["phone"] as? String, !phone.isEmpty { restorePhone(phone) }
+        if let value = form["email"] as? String, !value.isEmpty { email = value }
+        if let areas = form["coverageAreas"] as? [String] { selectedAreas = Set(areas) }
+        if let value = form["notes"] as? String { notes = value }
         if let bName = form["businessName"] as? String, !bName.isEmpty { businessName = bName }
         if let cName = form["companyName"] as? String, !cName.isEmpty { companyName = cName }
         if let lName = form["legalName"] as? String, !lName.isEmpty { legalName = lName }
@@ -504,31 +601,36 @@ public struct PPBecomePartnerStudioSheet: View {
     }
 
     private func reloadPlansForSelectedType() {
-        guard eligibleTypes.contains(selectedType) else { return }
+        guard eligibleTypes.contains(selectedType), sessionIsCurrent else { onDismiss(); return }
         isLoadingPlans = true
         plansError = nil
-        let previousPlanID = selectedPlan?.planID
+        let previousPlanID = selectedPlan?.planID ?? restoredPlanID
         availablePlans = []
         selectedPlan = nil
         let requestID = UUID()
         planRequestID = requestID
         let requestedType = selectedType
-        let uid = PPDeliveryCompanyService.currentAccountUID()
         // The manager's declared main-actor completion matches its main-queue
         // delivery contract, so mutable plan models remain on that actor.
         PPProviderApplicationManager.shared().fetchPlans(for: requestedType) { plans, error in
-                guard planRequestID == requestID, selectedType == requestedType,
-                      PPDeliveryCompanyService.currentAccountUID() == uid else { return }
-                self.isLoadingPlans = false
-                if let error = error {
-                    self.plansError = error.localizedDescription
-                } else if let plans = plans, !plans.isEmpty {
-                    self.availablePlans = plans
-                    self.selectedPlan = plans.first(where: { $0.planID == previousPlanID }) ?? plans.first(where: { $0.recommended }) ?? plans.first
-                } else {
-                    self.availablePlans = []
-                    self.plansError = Language.isRTL() ? "لا توجد باقات متاحة لهذا المسار حالياً" : "No plans currently available for this category"
-                }
+            guard planRequestID == requestID, selectedType == requestedType else { return }
+            guard sessionIsCurrent else { onDismiss(); return }
+            isLoadingPlans = false
+            if let error {
+                plansError = error.localizedDescription
+                return
+            }
+            availablePlans = (plans ?? []).filter { $0.providerType == requestedType && !$0.planID.isEmpty }
+            guard !availablePlans.isEmpty else {
+                plansError = Language.isRTL() ? "لا توجد باقات متاحة لهذا المسار حالياً" : "No plans currently available for this category"
+                return
+            }
+            if let previousPlanID, !previousPlanID.isEmpty {
+                // A retired plan needs a new choice before the applicant can continue.
+                selectedPlan = availablePlans.first { $0.planID == previousPlanID }
+            } else {
+                selectedPlan = availablePlans.first(where: { $0.recommended }) ?? availablePlans.first
+            }
         }
     }
 
@@ -539,15 +641,11 @@ public struct PPBecomePartnerStudioSheet: View {
             stepHeading(Language.isRTL() ? "ما نشاطك التجاري؟" : "What does your business do?",
                         Language.isRTL() ? "اختر نشاطاً متاحاً لحسابك لعرض الباقات المناسبة." : "Choose an eligible activity to explore its available plans.", symbol: "building.2")
             ForEach(PPProviderArchetypeCatalog.allItems.filter { eligibleTypes.contains($0.providerType) }) { item in
-                let selected = selectedType == item.providerType
+                let selected = activityChoice == item.providerType
                 Button {
                     guard eligibleTypes.contains(item.providerType) else { return }
                     UISelectionFeedbackGenerator().selectionChanged()
-                    if selectedType != item.providerType {
-                        selectedPlan = nil
-                        selectedType = item.providerType
-                        reloadPlansForSelectedType()
-                    }
+                    activityChoice = item.providerType
                 } label: {
                     HStack(alignment: .top, spacing: 14) {
                         Image(systemName: item.symbol)
@@ -582,8 +680,13 @@ public struct PPBecomePartnerStudioSheet: View {
     // MARK: - Step 2: Plan Selection
     private var planStepView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            stepHeading(Language.isRTL() ? "اختر الباقة المناسبة" : "Choose your plan",
+            stepHeading(trackText("Plans", fallback: Language.isRTL() ? "اختر الباقة المناسبة" : "Choose your plan"),
                         Language.isRTL() ? "راجع التكلفة والمزايا قبل الاختيار." : "Compare the actual price, billing terms and included features.", symbol: "rectangle.stack")
+            if !isLoadingPlans, !availablePlans.isEmpty, selectedPlan == nil {
+                Label(Language.get("ProApply_ReselectPlan", alter: nil), systemImage: "info.circle")
+                    .font(PPBrandFont.medium(15, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            }
             if isLoadingPlans {
                 ProgressView().frame(maxWidth: .infinity).padding(32)
             } else if let error = plansError, availablePlans.isEmpty {
@@ -650,8 +753,8 @@ public struct PPBecomePartnerStudioSheet: View {
 
     private var identityStepView: some View {
         VStack(alignment: .leading, spacing: 20) {
-            stepHeading(Language.isRTL() ? "عرّفنا بمنشأتك" : "Tell us about your business",
-                        Language.isRTL() ? "بيانات المسؤول والمنشأة ومناطق العمل." : "Your representative, business and service coverage.", symbol: "person.text.rectangle")
+            stepHeading(trackText("Details", fallback: Language.isRTL() ? "عرّفنا بمنشأتك" : "Tell us about your business"),
+                        Language.isRTL() ? "بيانات المسؤول والمنشأة ومناطق العمل." : "Your representative, business and service coverage.", symbol: trackSymbol)
 
             // Section 1: Contact
             VStack(alignment: .leading, spacing: 14) {
@@ -726,15 +829,15 @@ public struct PPBecomePartnerStudioSheet: View {
 
             // Section 2: Business & Legal Entity
             VStack(alignment: .leading, spacing: 14) {
-                Text(Language.isRTL() ? "الكيان التجاري والمنشأة" : "Business & Entity")
+                Text(trackText("Details", fallback: Language.isRTL() ? "الكيان التجاري والمنشأة" : "Business & Entity"))
                     .font(PPBrandFont.bold(14, relativeTo: .subheadline))
                     .foregroundStyle(Color(.secondaryLabel))
 
                 PPStudioTextField(
-                    title: Language.isRTL() ? "اسم النشاط التجاري *" : "Business Trade Name *",
-                    placeholder: Language.isRTL() ? "مثال: صيدلية بيور كير أو صالون الأليف" : "e.g. Pure Care Veterinary",
+                    title: trackText("Name", fallback: Language.isRTL() ? "اسم النشاط التجاري *" : "Business Trade Name *"),
+                    placeholder: trackText("NameHint", fallback: Language.get("ProApply_BusinessNameHint", alter: nil)),
                     text: $businessName,
-                    symbol: "storefront.fill"
+                    symbol: selectedType == .pharmacy || selectedType == .vet ? trackSymbol : "storefront.fill"
                 )
 
                 if selectedType == .deliveryCompany || selectedType == .service {
@@ -859,7 +962,7 @@ public struct PPBecomePartnerStudioSheet: View {
 
     private var credentialsStepView: some View {
         VStack(alignment: .leading, spacing: 20) {
-            stepHeading(Language.isRTL() ? "مستندات المنشأة" : "Business documents",
+            stepHeading(trackText("Documents", fallback: Language.isRTL() ? "مستندات المنشأة" : "Business documents"),
                         Language.isRTL() ? "أرفق صوراً واضحة للسجل والترخيص. يخضع الاعتماد لمراجعة الفريق." : "Attach clear registration and license documents for the team's review.", symbol: "doc.viewfinder")
 
             // CR Card
@@ -882,7 +985,7 @@ public struct PPBecomePartnerStudioSheet: View {
 
             // License Card
             PPStudioDocumentUploadCard(
-                title: Language.isRTL() ? "رخصة النشاط أو المزاولة الطبية" : "Trade / Medical License",
+                title: trackText("License", fallback: Language.isRTL() ? "رخصة النشاط أو المزاولة الطبية" : "Trade / Medical License"),
                 numberPlaceholder: Language.isRTL() ? "رقم الترخيص الرسمي" : "Enter License Number",
                 number: $licenseNumber,
                 documentURL: $licenseDocURL,
@@ -922,7 +1025,7 @@ public struct PPBecomePartnerStudioSheet: View {
 
     private var reviewStepView: some View {
         VStack(alignment: .leading, spacing: 18) {
-            stepHeading(Language.isRTL() ? "راجع طلب الشراكة" : "Review your application",
+            stepHeading(trackText("Review", fallback: Language.isRTL() ? "راجع طلب الشراكة" : "Review your application"),
                         Language.isRTL() ? "تأكد من بياناتك قبل إرسال الطلب للمراجعة." : "Confirm your details before submitting for review.", symbol: "checklist")
             reviewSection(.archetype) {
                 PPReviewRow(title: currentActivityLabel, value: PPProviderArchetypeCatalog.item(for: selectedType)?.localizedTitle ?? "")
@@ -934,7 +1037,7 @@ public struct PPBecomePartnerStudioSheet: View {
                 PPReviewRow(title: Language.isRTL() ? "المسؤول" : "Representative", value: fullName)
                 PPReviewRow(title: Language.isRTL() ? "الجوال" : "Phone", value: phoneLocalNumber.hasPrefix("+") ? phoneLocalNumber : selectedCountryCode + phoneLocalNumber)
                 PPReviewRow(title: Language.isRTL() ? "البريد" : "Email", value: email)
-                PPReviewRow(title: Language.isRTL() ? "النشاط" : "Business", value: businessName)
+                PPReviewRow(title: trackText("Name", fallback: Language.isRTL() ? "النشاط" : "Business"), value: businessName)
                 if !companyName.isEmpty { PPReviewRow(title: Language.isRTL() ? "الشركة" : "Company", value: companyName) }
                 if !legalName.isEmpty { PPReviewRow(title: Language.isRTL() ? "الاسم القانوني" : "Legal name", value: legalName) }
                 PPReviewRow(title: Language.isRTL() ? "العنوان" : "Address", value: address)
@@ -944,7 +1047,7 @@ public struct PPBecomePartnerStudioSheet: View {
             reviewSection(.credentials) {
                 PPReviewRow(title: Language.isRTL() ? "رقم السجل التجاري" : "CR number", value: commercialRegistrationNumber)
                 PPReviewRow(title: Language.isRTL() ? "مرفق السجل" : "CR attachment", value: attachmentStatus(crDocURL))
-                PPReviewRow(title: Language.isRTL() ? "رقم الترخيص" : "License number", value: licenseNumber)
+                PPReviewRow(title: trackText("License", fallback: Language.isRTL() ? "رقم الترخيص" : "License number"), value: licenseNumber)
                 PPReviewRow(title: Language.isRTL() ? "مرفق الترخيص" : "License attachment", value: attachmentStatus(licenseDocURL))
                 if !notes.isEmpty { PPReviewRow(title: Language.isRTL() ? "ملاحظات" : "Notes", value: notes) }
             }
@@ -961,12 +1064,14 @@ public struct PPBecomePartnerStudioSheet: View {
     private func reviewSection<Content: View>(_ step: PPPartnerStudioStep, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(step.localizedTitle).font(PPBrandFont.bold(18, relativeTo: .headline))
+                Text(stepTitle(step)).font(PPBrandFont.bold(18, relativeTo: .headline))
                 Spacer()
-                Button(Language.isRTL() ? "تعديل" : "Edit") { currentStep = step }
-                    .font(PPBrandFont.bold(15, relativeTo: .body))
-                    .frame(minHeight: 44)
-                    .disabled(documentWorkInProgress || isSubmitting)
+                if steps.contains(step) {
+                    Button(Language.isRTL() ? "تعديل" : "Edit") { go(to: step) }
+                        .font(PPBrandFont.bold(15, relativeTo: .body))
+                        .frame(minHeight: 44)
+                        .disabled(documentWorkInProgress || isSubmitting)
+                }
             }
             Divider()
             content()
@@ -981,13 +1086,12 @@ public struct PPBecomePartnerStudioSheet: View {
     private var bottomActionBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
-                // Back button if past step 0
-                if currentStep.rawValue > 0 {
+                if currentStep != steps.first {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             if let prev = PPPartnerStudioStep(rawValue: currentStep.rawValue - 1) {
-                                currentStep = prev
+                                go(to: prev)
                             }
                         }
                     } label: {
@@ -999,6 +1103,7 @@ public struct PPBecomePartnerStudioSheet: View {
                             .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(Language.get("PulseCommand_Back", alter: nil))
                     .disabled(documentWorkInProgress || isSubmitting)
                 }
 
@@ -1046,7 +1151,7 @@ public struct PPBecomePartnerStudioSheet: View {
 
     private var primaryButtonTitle: String {
         if currentStep == .review {
-            return Language.isRTL() ? "إرسال طلب الاعتماد الآن" : "Submit Partner Application"
+            return trackText("Submit", fallback: Language.isRTL() ? "إرسال طلب الاعتماد الآن" : "Submit Partner Application")
         } else {
             return Language.isRTL() ? "المتابعة للخطوة التالية" : "Continue"
         }
@@ -1060,12 +1165,17 @@ public struct PPBecomePartnerStudioSheet: View {
         }
     }
 
+    private var hasCurrentPlan: Bool {
+        guard !isLoadingPlans, let plan = selectedPlan, plan.providerType == selectedType else { return false }
+        return availablePlans.contains { $0 === plan }
+    }
+
     private var isCurrentStepValid: Bool {
         switch currentStep {
         case .archetype:
-            return eligibleTypes.contains(selectedType)
+            return eligibleTypes.contains(activityChoice)
         case .plan:
-            return !isLoadingPlans && availablePlans.contains { $0.planID == selectedPlan?.planID }
+            return hasCurrentPlan
         case .identity:
             let hasName = !fullName.trimmingCharacters(in: .whitespaces).isEmpty
             let hasPhone = !phoneLocalNumber.trimmingCharacters(in: .whitespaces).isEmpty
@@ -1074,8 +1184,7 @@ public struct PPBecomePartnerStudioSheet: View {
         case .credentials:
             return true // licenses are strongly encouraged but draft can save partials
         case .review:
-            return eligibleTypes.contains(selectedType) && !isLoadingPlans &&
-                availablePlans.contains { $0.planID == selectedPlan?.planID } &&
+            return eligibleTypes.contains(selectedType) && hasCurrentPlan &&
                 !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 !phoneLocalNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -1084,12 +1193,19 @@ public struct PPBecomePartnerStudioSheet: View {
     private func handlePrimaryAction() {
         guard !documentWorkInProgress, !isSubmitting else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if currentStep == .review {
+        guard sessionIsCurrent else {
+            errorMessage = Language.get("ProviderSubmitSessionFailed", alter: nil)
+            return
+        }
+        if currentStep == .archetype {
+            guard eligibleTypes.contains(activityChoice) else { return }
+            onOpenType(activityChoice)
+        } else if currentStep == .review {
             submitApplication()
         } else {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                 if let next = PPPartnerStudioStep(rawValue: currentStep.rawValue + 1) {
-                    currentStep = next
+                    go(to: next)
                 }
             }
             saveCurrentDraftLocally()
@@ -1101,13 +1217,14 @@ public struct PPBecomePartnerStudioSheet: View {
     private func buildCurrentDraft() -> PPProviderApplicationDraft {
         let draft = PPProviderApplicationDraft()
         draft.providerType = selectedType
+        draft.selectedPlanId = selectedPlan?.planID ?? restoredPlanID
         draft.fullName = fullName.trimmingCharacters(in: .whitespaces)
 
         let cleanPhone = phoneLocalNumber.trimmingCharacters(in: .whitespaces)
         if cleanPhone.hasPrefix("+") {
             draft.phone = cleanPhone
         } else {
-            draft.phone = "\(selectedCountryCode)\(cleanPhone)"
+            draft.phone = cleanPhone.isEmpty ? "" : "\(selectedCountryCode)\(cleanPhone)"
         }
 
         draft.email = email.trimmingCharacters(in: .whitespaces)
@@ -1126,6 +1243,7 @@ public struct PPBecomePartnerStudioSheet: View {
     }
 
     private func saveCurrentDraftLocally() {
+        guard sessionIsCurrent, eligibleTypes.contains(selectedType), didSetupInitialData else { return }
         let draft = buildCurrentDraft()
         PPProviderApplicationManager.shared().save(draft, for: selectedType)
     }
@@ -1133,7 +1251,7 @@ public struct PPBecomePartnerStudioSheet: View {
     private func submitApplication() {
         guard !documentWorkInProgress, !isSubmitting, eligibleTypes.contains(selectedType),
               !isLoadingPlans else { return }
-        guard let plan = selectedPlan, availablePlans.contains(where: { $0.planID == plan.planID }) else {
+        guard hasCurrentPlan, let plan = selectedPlan else {
             errorMessage = Language.isRTL() ? "يرجى اختيار باقة قبل الإرسال." : "Please select a plan before submitting."
             return
         }
@@ -1157,6 +1275,7 @@ public struct PPBecomePartnerStudioSheet: View {
         PPProviderApplicationManager.shared().submitDraft(draft, selectedPlan: plan) { response, error in
             DispatchQueue.main.async {
                 self.isSubmitting = false
+                guard self.sessionIsCurrent else { self.onDismiss(); return }
                 if let error = error {
                     self.errorMessage = error.localizedDescription
                 } else {
@@ -1178,7 +1297,7 @@ public struct PPBecomePartnerStudioSheet: View {
     private func makeDocumentRequest(tag: Int) -> PPPartnerDocumentRequest? {
         guard !documentWorkInProgress, !isSubmitting, tag == 100 || tag == 200 else { return nil }
         let session = PPProSessionCoordinator.shared()
-        guard let uid = session.activeUID, !uid.isEmpty,
+        guard sessionIsCurrent, let uid = session.activeUID, !uid.isEmpty,
               session.currentUser()?.uid == uid, state?.uid == nil || state?.uid == uid else {
             errorMessage = Language.get("ProDocumentSessionChanged", alter: nil)
             return nil
@@ -1417,10 +1536,11 @@ private struct PPPartnerNativeDocumentScanner: UIViewControllerRepresentable {
 // MARK: - Reusable Studio Subviews
 
 private struct PPStudioStepBar: View {
-    @Binding var currentStep: PPPartnerStudioStep
+    let steps: [PPPartnerStudioStep]
+    let currentStep: PPPartnerStudioStep
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(PPPartnerStudioStep.allCases) { step in
+            ForEach(steps) { step in
                 Capsule()
                     .fill(step.rawValue <= currentStep.rawValue ? Color(uiColor: .ppPrimary) : Color(.tertiarySystemFill))
                     .frame(height: step == currentStep ? 7 : 4)

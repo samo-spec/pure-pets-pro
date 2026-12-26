@@ -90,6 +90,7 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @end
 
 @interface PPProviderProfile : NSObject
++ (instancetype)profileFromDictionary:(NSDictionary *)dictionary documentID:(NSString *)documentID;
 
 @property (nonatomic, copy) NSDictionary *subscription;
 - (BOOL)hasManagedSubscription;
@@ -98,6 +99,8 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 - (NSString *)localizedSubscriptionSummary;
 
 @property (nonatomic, copy) NSString *profileID;
+@property (nonatomic, copy, readonly) NSString *companyName;
+@property (nonatomic, copy, readonly) NSString *companyLogoURL;
 @property (nonatomic, assign) PPProviderType providerType;
 @property (nonatomic, copy) NSString *status;
 @property (nonatomic, copy) NSString *planID;
@@ -208,6 +211,8 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 - (nullable PPProviderApplication *)applicationForType:(PPProviderType)type;
 - (NSArray<PPProviderApplication *> *)applicationsForType:(PPProviderType)type;
 - (nullable PPProviderApplication *)blockingApplicationForType:(PPProviderType)type planID:(NSString *)planID;
+/// Shared by the Business header and both profile entry points.
+- (NSArray<PPProviderProfile *> *)editableCompanyProfiles;
 - (nullable PPProviderProfile *)profileForType:(PPProviderType)type;
 - (BOOL)isActiveForType:(PPProviderType)type;
 - (BOOL)canApplyForType:(PPProviderType)type;

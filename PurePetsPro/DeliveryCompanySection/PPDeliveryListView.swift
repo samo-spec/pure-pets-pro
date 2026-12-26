@@ -450,6 +450,8 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
         orderAcceptanceErrorText = nil
         let requestedUID = PPDeliveryCompanyService.currentAccountUID()
         PPDeliveryCompanyService.shared().setOrderAcceptance(accepting, forCompanyID: cleanID) { [weak self] result, error in
+            let confirmed = (result?["acceptingOrders"] as? Bool) ?? accepting
+            let errorMessage: String? = error.map { $0.localizedDescription }
             MainActor.assumeIsolated {
                 guard let self else { return }
                 guard PPDeliveryCompanyService.currentAccountUID() == requestedUID else {
@@ -457,13 +459,12 @@ private final class DeliveryCommandCenterViewModel: ObservableObject {
                     return
                 }
                 self.updatingOrderAcceptanceCompanyID = nil
-                if let error {
-                    self.orderAcceptanceErrorText = error.localizedDescription.isEmpty
+                if let errorMessage {
+                    self.orderAcceptanceErrorText = errorMessage.isEmpty
                         ? deliveryText("DeliveryCompany_OrderAcceptance_UpdateFailed")
-                        : error.localizedDescription
+                        : errorMessage
                     return
                 }
-                let confirmed = (result?["acceptingOrders"] as? Bool) ?? accepting
                 for profile in self.authorizedFleetProfiles where profile.companyID == cleanID {
                     profile.acceptingOrders = confirmed
                 }

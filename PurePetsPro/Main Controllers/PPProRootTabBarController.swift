@@ -2530,9 +2530,8 @@ private struct PPProBusinessHubView: View {
     private var hasProviderWorkspace: Bool { !snapshot.capabilities.isEmpty }
 
     private var resolvedDisplayName: String {
-        let trimmed = snapshot.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
-        return Language.get("ProBusiness_Verified_Badge", alter: "Verified Provider")
+        guard hasProviderWorkspace else { return snapshot.displayName }
+        return snapshot.companyName.isEmpty ? Language.get("ProSettings_FacilityTitle", alter: nil) : snapshot.companyName
     }
 
     private var roleTags: [String] {
@@ -2584,25 +2583,25 @@ private struct PPProBusinessHubView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 PPProBusinessAvatarBadge(
-                    urlString: snapshot.avatarURLString,
+                    urlString: hasProviderWorkspace ? snapshot.companyLogoURL : snapshot.avatarURLString,
                     displayName: resolvedDisplayName,
                     palette: palette,
                     size: 58
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(Language.get("ProBusiness_Eyebrow", alter: "Facility & Governance"))
+                    Text(Language.get(hasProviderWorkspace ? "ProSettings_FacilityTitle" : "ProSettings_ProfileTitle", alter: nil))
                         .font(PPProType.medium(12, relativeTo: .caption))
                         .foregroundStyle(palette.accent)
                     Text(resolvedDisplayName)
                         .font(PPProType.bold(22, relativeTo: .title2))
                         .foregroundStyle(palette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !snapshot.workspaceEyebrow.isEmpty {
-                        Text(snapshot.workspaceEyebrow)
+                    if hasProviderWorkspace && !snapshot.displayName.isEmpty {
+                        Text(String(format: Language.get("ProProfile_Operator", alter: nil), snapshot.displayName))
                             .font(PPProType.regular(13, relativeTo: .footnote))
                             .foregroundStyle(palette.secondary)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2630,7 +2629,7 @@ private struct PPProBusinessHubView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "building.2.crop.circle.fill")
                             .font(.system(size: 15, weight: .semibold))
-                        Text(Language.get("ProBusiness_EditFacility", alter: "Edit Profile"))
+                        Text(Language.get("ProBusiness_EditFacility", alter: nil))
                             .font(PPProType.bold(14, relativeTo: .subheadline))
                     }
                     .foregroundStyle(palette.accentText)

@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) PPParallax *parallax;
 
 - (instancetype)initWithDeliveryCompanyProfile:(nullable PPDeliveryCompanyProfile *)profile;
+- (BOOL)openServiceRequestWithID:(NSString *)requestID;
 - (void)configureDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile;
 
 @end

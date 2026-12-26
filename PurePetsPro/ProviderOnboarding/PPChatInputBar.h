@@ -2,7 +2,7 @@
 //  PPChatInputBar.h
 //  PurePetsPro
 //
-//  ChatGPT-style floating input bar with auto-growing UITextView
+//  Growing message composer with a partner support presentation.
 //
 
 #import <UIKit/UIKit.h>
@@ -29,8 +29,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) CGFloat minHeight;
 @property (nonatomic, assign) CGFloat maxHeight;
 @property (nonatomic, strong, readonly) UITextView *textView;
+/// Only created by initForPartnerSupport. The host owns the picker and upload.
+@property (nonatomic, strong, readonly, nullable) UIButton *supportPhotoButton;
 @property (nonatomic, assign) BOOL isRecording;
 
+- (instancetype)initForPartnerSupport;
 - (instancetype)initWithFrame:(CGRect)frame;
 - (void)clearInput;
 - (void)setInputEnabled:(BOOL)enabled;

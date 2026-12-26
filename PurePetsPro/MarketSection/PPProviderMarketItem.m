@@ -13,6 +13,44 @@ static NSArray<NSString *> *PPMarketImageURLs(id value) {
     return urls.copy;
 }
 
+// Legacy records can also contain the movie or poster in the photo projection.
+// Keep both out of the photo carousel, including when editing via PetAccessory.
+static void PPApplyMarketMedia(PPProviderMarketItem *item, id rawURLs, id rawMeta) {
+    NSMutableArray<NSDictionary<NSString *, id> *> *media = [NSMutableArray array];
+    NSMutableSet<NSString *> *videoURLs = [NSMutableSet set];
+    for (id entry in PPSafeArray(rawMeta)) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *record = entry;
+        NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+        NSString *kind = [PPSafeString(record[@"media_type"] ?: record[@"mediaType"]) stringByTrimmingCharactersInSet:spaces];
+        BOOL video = [kind.lowercaseString isEqualToString:@"video"];
+        NSString *url = [PPSafeString(record[@"url"]) stringByTrimmingCharactersInSet:spaces];
+        NSString *alias = [PPSafeString(record[@"video_url"]) stringByTrimmingCharactersInSet:spaces];
+        if (video && !url.length) url = alias;
+        if (![url hasPrefix:@"https://"]) continue;
+        NSMutableDictionary *normalized = record.mutableCopy;
+        normalized[@"url"] = url;
+        normalized[@"media_type"] = video ? @"video" : @"image";
+        if (video) {
+            [videoURLs addObject:url];
+            if (alias.length) {
+                [videoURLs addObject:alias];
+                normalized[@"video_url"] = url;
+            }
+            NSString *poster = [PPSafeString(record[@"thumbnail_url"]) stringByTrimmingCharactersInSet:spaces];
+            if (poster.length) {
+                [videoURLs addObject:poster];
+                normalized[@"thumbnail_url"] = poster;
+            }
+        }
+        [media addObject:normalized.copy];
+    }
+    NSMutableArray<NSString *> *photos = [PPMarketImageURLs(rawURLs) mutableCopy];
+    [photos removeObjectsInArray:videoURLs.allObjects];
+    item.imageURLsArray = photos.copy;
+    item.imageMeta = media.copy;
+}
+
 static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger condition, BOOL isNew) {
     // Match Consumer PetAccessory normalization: Used wins if either field says Used.
     BOOL normalizedIsNew = condition != AccessConditionsUsed && isNew;
@@ -25,6 +63,8 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _imageURLsArray = @[];
+        _imageMeta = @[];
         self.hasCondition = YES;
         PPApplyMarketItemCondition(self, AccessConditionsNew, YES);
     }
@@ -38,7 +78,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     item.nameEn = PPSafeString(dict[@"nameEn"]);
     item.desc = PPSafeString(dict[@"desc"]);
     item.descEn = PPSafeString(dict[@"descEn"]);
-    item.imageURLsArray = PPMarketImageURLs(dict[@"imageURLsArray"]);
+    PPApplyMarketMedia(item, dict[@"imageURLsArray"], dict[@"imageMeta"]);
     item.price = PPSafeNumber(dict[@"price"]).doubleValue;
     item.finalPrice = PPSafeNumber(dict[@"finalPrice"]).doubleValue;
     item.quantity = PPSafeNumber(dict[@"quantity"]).integerValue;
@@ -133,6 +173,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     dict[@"isArchived"] = @(self.isArchived);
 
     if (self.imageURLsArray) dict[@"imageURLsArray"] = self.imageURLsArray;
+    if (self.imageMeta.count) dict[@"imageMeta"] = self.imageMeta;
     if (self.ownerID) dict[@"ownerID"] = self.ownerID;
     if (self.ownerType) dict[@"ownerType"] = self.ownerType;
 
@@ -290,6 +331,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     acc.desc = self.desc ?: @"";
     acc.descEn = self.descEn;
     acc.imageURLsArray = PPMarketImageURLs(self.imageURLsArray);
+    acc.imageMeta = self.imageMeta;
     acc.price = @(self.price);
     acc.quantity = self.quantity;
     acc.noStock = self.noStock || self.quantity <= 0;
@@ -338,7 +380,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     item.nameEn = accessory.nameEn;
     item.desc = accessory.desc ?: @"";
     item.descEn = accessory.descEn;
-    item.imageURLsArray = accessory.imageURLsArray ?: @[];
+    PPApplyMarketMedia(item, accessory.imageURLsArray, accessory.imageMeta);
     item.price = accessory.price.doubleValue;
     item.finalPrice = accessory.finalPrice.doubleValue;
     item.quantity = accessory.quantity;

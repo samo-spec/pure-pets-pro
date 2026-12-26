@@ -1226,6 +1226,7 @@ extern BOOL PP_TouchDotsEnabled;
                                                                       token:safeToken
                                                              installationId:safeInstallationId
                                                                 hostedStaff:officialOrders applicantOnly:NO sellerOnly:sellerOnly officialOrders:officialOrders
+                                                           organizationOnly:[userDoc[@"ppOrganizationOnly"] isEqual:@YES]
                                                          deliveryCompanyIDs:@[]
                                                                      reason:safeReason
                                                                       epoch:registrationEpoch];
@@ -1250,7 +1251,7 @@ extern BOOL PP_TouchDotsEnabled;
                                 }
                             }
                             [self pp_sendNotificationV2RegistrationForUID:uid token:safeToken installationId:safeInstallationId
-                                hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0) sellerOnly:NO officialOrders:NO deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
+                                hostedStaff:hostedStaff applicantOnly:(!hostedStaff && companyIDs.count == 0) sellerOnly:NO officialOrders:NO organizationOnly:NO deliveryCompanyIDs:(hostedStaff ? @[] : companyIDs.copy)
                                 reason:safeReason epoch:registrationEpoch];
                         }];
                     });
@@ -1267,6 +1268,7 @@ extern BOOL PP_TouchDotsEnabled;
                                   applicantOnly:(BOOL)applicantOnly
                                      sellerOnly:(BOOL)sellerOnly
                                  officialOrders:(BOOL)officialOrders
+                                organizationOnly:(BOOL)organizationOnly
                              deliveryCompanyIDs:(NSArray<NSString *> *)deliveryCompanyIDs
                                          reason:(NSString *)safeReason
                                           epoch:(NSUInteger)registrationEpoch {
@@ -1290,6 +1292,9 @@ extern BOOL PP_TouchDotsEnabled;
         ? @[@"staff.delivery"]
         : (deliveryCompanyIDs.count > 0 ? @[@"provider.orders", @"provider.onboarding"]
             : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements", @"provider.onboarding", @"provider.community"]);
+    if (organizationOnly && !applicantOnly && !hostedStaff && !sellerOnly && !officialOrders) {
+        notificationScopes = @[@"provider.community", @"provider.chat"];
+    }
     NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
     // Functions checks capabilities using strict JavaScript Boolean equality.
     // Objective-C logical expressions can box as numeric 0/1; emit CFBoolean

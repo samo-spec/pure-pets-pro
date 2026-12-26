@@ -97,6 +97,7 @@ public enum PPAdoptSpecies: String, CaseIterable, Identifiable, Sendable {
 
 public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
     case all = ""
+    case draft = "draft"
     case published = "published"
     case pendingReview = "pending_review"
     case needsChanges = "needs_changes"
@@ -112,6 +113,7 @@ public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
     public var titleAr: String {
         switch self {
         case .all: return "كل الحالات"
+        case .draft: return orgText("draft")
         case .published: return "منشور نشط"
         case .pendingReview: return "بانتظار المراجعة"
         case .needsChanges: return "يتطلب تعديل"
@@ -127,6 +129,7 @@ public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
     public var titleEn: String {
         switch self {
         case .all: return "All Statuses"
+        case .draft: return orgText("draft")
         case .published: return "Published"
         case .pendingReview: return "Under Review"
         case .needsChanges: return "Needs Changes"
@@ -146,6 +149,7 @@ public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
     public var symbol: String {
         switch self {
         case .all: return "square.grid.2x2"
+        case .draft: return "pencil"
         case .published: return "checkmark.seal.fill"
         case .pendingReview: return "clock.badge.exclamationmark.fill"
         case .needsChanges: return "pencil.and.list.clipboard"
@@ -161,6 +165,7 @@ public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
     public var tone: Color {
         switch self {
         case .all: return AdminSurface.primary
+        case .draft: return AdminSurface.secondaryText
         case .published: return Color("#10B981") // Emerald
         case .pendingReview: return Color("#F59E0B") // Amber
         case .needsChanges: return Color("#8B5CF6") // Purple
@@ -177,7 +182,8 @@ public enum PPAdoptListingStatus: String, CaseIterable, Identifiable, Sendable {
         let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch lowered {
         case "published", "active", "available": return .published
-        case "pending_review", "pending", "draft": return .pendingReview
+        case "draft": return .draft
+        case "pending_review", "pending": return .pendingReview
         case "needs_changes": return .needsChanges
         case "paused", "hidden": return .paused
         case "applications_closed", "closed": return .applicationsClosed
@@ -230,6 +236,13 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
     public var ownerName: String
     public var ownerPhone: String
     public var organizationName: String
+    public var organizationID = ""
+    public var organizationProtocol = 0
+    public var petName = ""
+    public var petSize = ""
+    public var petColors: [String] = []
+    public var marks = ""
+    public var organizationCorrection = ""
     public var selectedApplicationId: String?
     public var version: Int
     public var createdAt: Date?
@@ -354,17 +367,18 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
 
     /// Initializes from canonical Firestore dictionary (supports `adoptionListings` & legacy `adopt_pets`).
     public init?(dict: [String: Any], documentID: String) {
-        let pet = (dict["pet"] as? [String: Any]) ?? [:]
+        let pet = (dict["pet"] as? [String: Any]) ?? (dict["profile"] as? [String: Any]) ?? [:]
         let owner = (dict["owner"] as? [String: Any]) ?? [:]
         let area = (dict["location"] as? [String: Any]) ?? (dict["area"] as? [String: Any]) ?? [:]
         let health = (dict["health"] as? [String: Any]) ?? [:]
         let compatibility = (dict["compatibility"] as? [String: Any]) ?? [:]
 
-        let titleStr = (pet["name"] as? String)
+        let fallbackTitle = (pet["name"] as? String)
             ?? (pet["displayName"] as? String)
             ?? (dict["title"] as? String)
             ?? (dict["name"] as? String)
             ?? ""
+        let titleStr = (dict["organizationProtocol"] as? Int == 1 ? dict["title"] as? String : nil) ?? fallbackTitle
 
         let descStr = (dict["description"] as? String)
             ?? (dict["details"] as? String)
@@ -418,6 +432,16 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
                 ?? (variants["thumbnail"] as? String)
                 ?? (item["thumbnailUrl"] as? String), !url.isEmpty {
                 urls.append(url)
+            }
+        }
+        if dict["organizationProtocol"] as? Int == 1 {
+            // Keep media indices aligned even when a variant is pending review.
+            urls = assetIDs.map { id in
+                let item = mediaList.first { $0.orgString("assetId") == id } ?? [:]
+                let variants = item.orgMap("variants")
+                let url = ["thumbnail", "medium", "large"].map { variants[$0] as? String ?? variants.orgMap($0).orgString("url") }
+                    .first { $0.hasPrefix("https://") } ?? item.orgString("url")
+                return url.hasPrefix("https://") ? url : ""
             }
         }
         if urls.isEmpty, let petMedia = pet["media"] as? [[String: Any]] {
@@ -501,7 +525,7 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["adopterContact"] as? String)
             ?? ""
 
-        let orgStr = (organization["displayName"] as? String) ?? (dict["organizationName"] as? String) ?? ""
+        let orgStr = (organization["name"] as? String) ?? (organization["displayName"] as? String) ?? (dict["organizationName"] as? String) ?? ""
         let selectedApp = dict["selectedApplicationId"] as? String
 
         let ver = (dict["version"] as? Int) ?? 1
@@ -523,7 +547,17 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.descriptionText = descStr
         self.status = PPAdoptListingStatus.from(raw: rawStatus)
         self.moderationStatus = modStatus
-        self.species = PPAdoptSpecies.from(raw: rawSpecies)
+        if dict["organizationProtocol"] as? Int == 1 {
+            switch pet["categoryId"] as? Int {
+            case 1: self.species = .dog
+            case 2: self.species = .cat
+            case 3: self.species = .bird
+            case 4: self.species = .other
+            default: self.species = .all
+            }
+        } else {
+            self.species = PPAdoptSpecies.from(raw: rawSpecies)
+        }
         self.breed = breedStr
         self.gender = genderStr
         self.age = ageStr
@@ -555,6 +589,13 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.ownerName = ownerNameStr
         self.ownerPhone = ownerPhoneStr
         self.organizationName = orgStr
+        self.organizationID = dict["organizationId"] as? String ?? organization["organizationId"] as? String ?? ""
+        self.organizationProtocol = dict["organizationProtocol"] as? Int ?? 0
+        self.petName = pet["name"] as? String ?? ""
+        self.petSize = pet["size"] as? String ?? ""
+        self.petColors = pet["colors"] as? [String] ?? []
+        self.marks = pet["distinctiveMarks"] as? String ?? ""
+        self.organizationCorrection = dict.orgString("correction")
         self.selectedApplicationId = selectedApp
         self.version = ver
         self.createdAt = createdDate
@@ -611,6 +652,8 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             "ownerUid": ownerUid,
             "ownerName": ownerName,
             "ownerPhone": ownerPhone,
+            "organizationId": organizationID,
+            "organizationProtocol": organizationProtocol,
             "organizationName": organizationName
         ]
         if let selectedApp = selectedApplicationId {
@@ -656,6 +699,7 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
 
     public var statusDisplay: String {
         switch status.lowercased() {
+        case "unavailable": return orgText("unavailable")
         case "submitted": return Language.isRTL() ? "طلب جديد" : "Submitted"
         case "under_review": return Language.isRTL() ? "قيد المراجعة" : "Under Review"
         case "questions": return Language.isRTL() ? "استفسارات" : "Questions"
@@ -791,6 +835,8 @@ public struct PPAdoptListingDraft: Sendable {
     public var status: PPAdoptListingStatus = .published
     public var ownerPhone: String = ""
     public var organizationName: String = ""
+    public var organizationID = ""
+    public var petName = ""
 
     public init() {}
 
@@ -828,5 +874,13 @@ public struct PPAdoptListingDraft: Sendable {
         self.status = listing.status
         self.ownerPhone = listing.ownerPhone
         self.organizationName = listing.organizationName
+        self.organizationID = listing.organizationID
+        self.petName = listing.petName
+        if listing.organizationProtocol == 1 {
+            self.countryCode = listing.countryCode
+            self.size = listing.petSize
+            self.colors = listing.petColors
+            self.distinctiveMarks = listing.marks
+        }
     }
 }

@@ -29,6 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Completes on the main queue; coalesces App Check setup and permits retry on failure.
 - (void)prepareGoogleSignInWithCompletion:(void (^ _Nullable)(NSError * _Nullable error))completion;
 
+/// Resolve inventory entitlements from the same server document used for Pro login.
++ (BOOL)allowsMarketplaceForUserDocument:(NSDictionary *)root;
++ (BOOL)allowsPharmacyForUserDocument:(NSDictionary *)root;
+
 /// Current user
 @property (nonatomic, strong, nullable) FIRUser *currentUser;
 
@@ -41,6 +45,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)checkIfCurrentUserCanAccessPro:(void(^)(BOOL allowed))completion;
 - (void)checkIfUserWithUID:(NSString *)uid
               canAccessPro:(void(^)(BOOL allowed, NSDictionary * _Nullable userDoc, NSError * _Nullable error))completion;
+
+/// Session-bound presentation hints from the authenticated Community projection.
+/// No member grant is persisted to the account or used as a provider feature.
+@property (nonatomic, readonly) BOOL hasOrganizationWorkspace;
+@property (nonatomic, readonly) BOOL ownsActiveOrganization;
+@property (nonatomic, readonly) BOOL organizationWorkspaceOnly;
+@property (nonatomic, readonly) BOOL hasOrganizationOnboarding;
+@property (nonatomic, readonly) BOOL canApplyForOrganization;
+- (void)resolveOrganizationAccessForUID:(NSString *)uid
+                            completion:(void (^)(NSDictionary * _Nullable access, NSError * _Nullable error))completion;
 
 /// Shared restriction check for interactive login and restored-session routing.
 + (BOOL)isProAccountBlocked:(NSDictionary *)userDoc;

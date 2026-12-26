@@ -1,0 +1,77 @@
+// Source-only guardrails. Runtime authorization and retries belong to Infra and the native test matrix.
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..', 'PurePetsPro');
+const read = name => fs.readFileSync(path.resolve(root, name), 'utf8');
+const onboarding = name => read('ProviderOnboarding/PP' + name);
+const adoption = name => read('AdminCore/AdoptSection/PP' + name + '.swift');
+const gate = read('AppManager.m');
+const manager = onboarding('ProviderApplicationManager.m');
+const form = onboarding('OrganizationApplication.swift');
+const workspace = adoption('OrganizationWorkspace');
+const review = adoption('OrganizationCase');
+const store = adoption('AdoptProStore');
+const editor = adoption('AdoptProEditSheet');
+const route = read('NotificationsSection/NotificationManager+Targets.m');
+const project = read('../PurePetsPro.xcodeproj/project.pbxproj');
+const contains = (source, ...terms) => {
+  for (const term of terms) assert(source.includes(term), 'Missing ' + term);
+};
+
+contains(onboarding('ProviderApplicationManager.h'), 'PPProviderTypeDeliveryCompany = 5', 'PPProviderTypeOrganization = 6');
+contains(manager, 'return @"organization"', 'isEqualToString:@"organization"', 'ownsActiveOrganization',
+  'organizationPlanFromDictionary', 'draft.providerType == PPProviderTypeOrganization', 'canApplyForOrganization');
+contains(gate, 'bootstrapFunctionsForStagedSlot', 'session.activeFunctions', '@"organization_access"',
+  'session.sessionGeneration', 'workspaceAvailable', 'ownerApproved', 'recoveryOnly', 'application.review', 'listing.manage');
+contains(read('AppDelegate.m'), 'notificationScopes = @[@"provider.community", @"provider.chat"]', 'ppOrganizationOnly');
+contains(read('SceneDelegate.m'), 'community/organization', 'provider.onboarding', 'isEqual:expectedID');
+contains(route, 'caseChat', 'provider.chat', 'provider.community', 'controller.expectedOrganizationID', 'controller.openCaseChat');
+contains(adoption('AdoptProApplicationsView'), 'expectedOrganizationID == id', 'organization_operator', 'scope.check()');
+console.log('PASS typed plan, scoped membership, staged authentication, V2 case and status routes');
+
+contains(form, 'PPProviderSubscriptionStudioView', 'expectedPlanHash', 'subscriptionPlanHash', 'termsAccepted',
+  'reservedApplicationID', 'refreshed.summary.orgRows("documents")', 'draft.removeExpiredEvidence()', 'uploadIntents' , 'required.allSatisfy', 'organization_logo',
+  '"reserve"', '"submit"', '"activate"', '"upload_document"', 'teamReady', '2 * 1024 * 1024', 'session.check()');
+const draft = form.slice(form.indexOf('private struct PPOrganizationDraft'), form.indexOf('struct PPOrganizationApplicationView'));
+assert(draft.includes('completeFileProtection') && draft.includes('isExcludedFromBackup'));
+assert.doesNotMatch(draft, /var (line1|phone|email|privateCity|privateAddress|contactInfo|contentBase64)\b/);
+assert.doesNotMatch(form + workspace + review, /downloadURL\(|Firestore\.firestore|Storage\.storage|create_or_get|print\(|NSLog\(/);
+contains(store, 'idempotencyKey', 'request["protocolVersion"] = 1', 'stableCommandID(prefix: "org-v1"',
+  'prepare["organizationId"]', 'finalize["organizationId"]', 'prepare["protocolVersion"] = 1', 'finalize["protocolVersion"] = 1',
+  'prior?.organizationID == draft.organizationID', 'prior?.organizationProtocol == 1', 'payload["persistToPetProfiles"] = false',
+  'saveAdoptionListingDraft', 'organizationEpoch', 'pendingMedia.values.forEach', 'featureDisabled');
+contains(editor, 'draft.organizationID == organization.id', 'draft.species != .all', 'confirmedFacts', 'submitLinked(true)', 'organizationCorrection');
+console.log('PASS consent, protected evidence, scoped photo upload, server drafts and listing revisions');
+
+contains(workspace, 'organization_workspace', 'communityOrganizationMemberCommand', 'organization.manage',
+  'record["recoveryOnly"]', 'organizationProtocol', 'item.orgString("organizationId") == selection.id',
+  'item.orgString("status") == "draft"', 'request["cursor"]', 'token == revision', 'invalidateOrganizationScope()');
+contains(review, 'member.canReview', 'item.orgString("organizationId") == organizationID', 'permittedActions',
+  'expectedListingVersion', 'expectedVersion', 'appointmentRevision', 'TimeZone.current.identifier', 'start_handover',
+  'record_release', 'listing.manage', 'released', 'held', 'report_handover_issue', 'chatHistoryAvailable', 'readOnly',
+  'adoption_case', 'chatMessageCommand', 'nextCursor', 'unreadCount', 'session.current', 'request("read")');
+assert.doesNotMatch(review + workspace, /confirm_receipt|import_adopted_pet|complete_handover|createChatThread/);
+console.log('PASS paged queues, versioned review, release boundary, disputes and case-only messaging');
+
+for (const name of ['PPOrganizationWorkspace', 'PPOrganizationCase', 'PPOrganizationApplication']) {
+  contains(project, name + '.swift in Sources', 'path = ' + name + '.swift;');
+}
+const localized = language => {
+  const data = read(language + '.lproj/Localizable.strings');
+  const keys = [...data.matchAll(/^"OrgAdopt_(\w+)"\s*=\s*"(.+)";$/gm)].map(row => row[1]);
+  assert.equal(keys.length, new Set(keys).size, 'Duplicate organization strings in ' + language);
+  return keys.sort();
+};
+const ar = localized('ar');
+assert.deepEqual(ar, localized('en'));
+const literals = [...(form + workspace + review + editor + adoption('AdoptProModels')).matchAll(/orgText\("(\w+)"\)/g)];
+for (const key of [...literals.map(row => row[1]), 'owner','manager','reviewer','coordinator',
+  'next_submit','next_correct','next_wait','next_active','next_term','next_activate','next_restricted',
+  'pickup_proposed','pickup_reschedule_requested','pickup_accepted','pickup_handover','pickup_released',
+  'pickup_completed','pickup_cancelled','record_release','report_handover_issue','schedule_meet_and_greet']) {
+  assert(ar.includes(key), 'Missing organization localization ' + key);
+}
+console.log('PASS project source entries and Arabic/English parity for ' + ar.length + ' organization strings');

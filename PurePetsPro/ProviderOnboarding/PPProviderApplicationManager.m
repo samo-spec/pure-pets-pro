@@ -1,4 +1,5 @@
 #import "PPProviderApplicationManager.h"
+#import "AppManager.h"
 #import <math.h>
 #import "PPFirebaseCompat.h"
 #if __has_include(<FirebaseAppCheck/FirebaseAppCheck.h>)
@@ -36,6 +37,8 @@ NSString *PPProviderTypeIdentifier(PPProviderType type) {
     switch (type) {
         case PPProviderTypeUnspecified:
             return @"";
+        case PPProviderTypeOrganization:
+            return @"organization";
         case PPProviderTypePharmacy:
             return @"pharmacy";
         case PPProviderTypeVet:
@@ -57,6 +60,7 @@ PPProviderType PPProviderTypeFromIdentifier(NSString *value) {
     if (safeValue.length == 0) {
         return PPProviderTypeUnspecified;
     }
+    if ([safeValue isEqualToString:@"organization"]) return PPProviderTypeOrganization;
     if ([safeValue isEqualToString:@"pharmacy"]) {
         return PPProviderTypePharmacy;
     }
@@ -303,6 +307,19 @@ static BOOL PPProviderBool(id value) {
 @end
 
 @implementation PPProviderPlan
+
++ (nullable PPProviderPlan *)organizationPlanFromDictionary:(NSDictionary *)dictionary {
+    if (![dictionary[@"providerType"] isEqual:@"organization"] || !PPSafeString(dictionary[@"id"]).length ||
+        PPSafeString(dictionary[@"planHash"]).length != 64 || !PPSafeString(dictionary[@"currency"]).length ||
+        ![@[@"monthly", @"yearly", @"one_time"] containsObject:dictionary[@"billingInterval"] ?: @""] ||
+        (dictionary[@"status"] && ![dictionary[@"status"] isEqual:@"active"])) return nil;
+    NSNumber *amount = dictionary[@"priceAmount"] ?: dictionary[@"costValue"];
+    if (![amount isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)amount) == CFBooleanGetTypeID() ||
+        !isfinite(amount.doubleValue) || amount.doubleValue < 0) return nil;
+    PPProviderPlan *plan = [[self alloc] init];
+    [plan pp_populateWithDictionary:dictionary documentID:dictionary[@"id"]];
+    return plan.localizedName.length ? plan : nil;
+}
 
 - (instancetype)init {
     self = [super init];
@@ -891,6 +908,11 @@ static BOOL PPProviderBool(id value) {
     if (!PPProviderTypeIsEnabledInProApp(type)) {
         return NO;
     }
+    // The organization projection owns its independent approvals, activation and term.
+    if (type == PPProviderTypeOrganization) {
+        return !self.isBlocked && [self.uid isEqualToString:PPProSessionCoordinator.shared.activeUID] &&
+               AppManager.shared.ownsActiveOrganization;
+    }
     PPProviderProfile *profile = [self profileForType:type];
     if (profile.hasManagedSubscription && ![profile.effectiveSubscriptionStatus isEqualToString:@"active"]) return NO;
     if (profile.hasManagedSubscription && profile.isSetupRequired) return NO;
@@ -924,6 +946,9 @@ static BOOL PPProviderBool(id value) {
     if (self.isBlocked || [self isActiveForType:type]) {
         return NO;
     }
+    if (type == PPProviderTypeOrganization) {
+        return [self.uid isEqualToString:PPProSessionCoordinator.shared.activeUID] && AppManager.shared.canApplyForOrganization;
+    }
     if ([self profileForType:type].hasManagedSubscription) return NO;
     for (PPProviderApplication *application in [self applicationsForType:type]) {
         if (!PPProviderApplicationStatusAllowsReapply(application.status, application.providerType)) {
@@ -942,7 +967,7 @@ static BOOL PPProviderBool(id value) {
 
 - (NSArray<NSNumber *> *)eligibleProviderTypes {
     NSMutableArray<NSNumber *> *types = [NSMutableArray array];
-    for (NSNumber *value in @[@(PPProviderTypeMarketplace), @(PPProviderTypeDeliveryCompany), @(PPProviderTypeVet), @(PPProviderTypePharmacy), @(PPProviderTypeDeliverySubscription), @(PPProviderTypeService)]) {
+    for (NSNumber *value in @[@(PPProviderTypeMarketplace), @(PPProviderTypeDeliveryCompany), @(PPProviderTypeVet), @(PPProviderTypePharmacy), @(PPProviderTypeDeliverySubscription), @(PPProviderTypeService), @(PPProviderTypeOrganization)]) {
         PPProviderType type = value.integerValue;
         if (!PPProviderTypeIsEnabledInProApp(type)) {
             continue;
@@ -959,7 +984,7 @@ static BOOL PPProviderBool(id value) {
         return YES;
     }
     for (PPProviderApplication *app in self.applications) {
-        if (app.isApproved && app.isSetupRequired) {
+        if (app.providerType != PPProviderTypeOrganization && app.isApproved && app.isSetupRequired) {
             return YES;
         }
     }
@@ -976,7 +1001,7 @@ static BOOL PPProviderBool(id value) {
         return YES;
     }
     for (PPProviderApplication *app in self.applications) {
-        if (app.isApproved && app.isReadyForActivation) {
+        if (app.providerType != PPProviderTypeOrganization && app.isApproved && app.isReadyForActivation) {
             return YES;
         }
     }
@@ -1348,10 +1373,23 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
 }
 
++ (void)organizationAccessWithCompletion:(void (^)(NSDictionary *, NSError *))completion {
+    [AppManager.shared resolveOrganizationAccessForUID:PPProSessionCoordinator.shared.activeUID ?: @"" completion:completion];
+}
+
++ (BOOL)hasOrganizationWorkspace { return AppManager.shared.hasOrganizationWorkspace; }
++ (BOOL)canOpenPersonalAdoption {
+    UserModel *user = UserManager.shared.currentUser;
+    return !AppManager.shared.organizationWorkspaceOnly && user.canAdoption &&
+           [user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID];
+}
+
 + (NSString *)localizedTitleForProviderType:(PPProviderType)type {
     switch (type) {
         case PPProviderTypeUnspecified:
             return kLang(@"ProviderTypeSelect");
+        case PPProviderTypeOrganization:
+            return kLang(@"OrgAdopt_activity");
         case PPProviderTypePharmacy:
             return kLang(@"ProviderTypePharmacyTitle");
         case PPProviderTypeVet:
@@ -1372,6 +1410,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     switch (type) {
         case PPProviderTypeUnspecified:
             return kLang(@"ProviderTypeSelectSubtitle");
+        case PPProviderTypeOrganization:
+            return kLang(@"OrgAdopt_activityHint");
         case PPProviderTypePharmacy:
             return kLang(@"ProviderTypePharmacySubtitle");
         case PPProviderTypeVet:
@@ -1421,6 +1461,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     switch (type) {
         case PPProviderTypeUnspecified:
             return @"questionmark.circle.fill";
+        case PPProviderTypeOrganization:
+            return @"person.3.fill";
         case PPProviderTypePharmacy:
             return @"pills.fill";
         case PPProviderTypeVet:
@@ -1453,6 +1495,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     NSMutableDictionary<NSString *, NSDictionary *> *profileDocs = [NSMutableDictionary dictionary];
     __block NSDictionary *userRoot = nil;
     // Resume application intent only after every required initial snapshot.
+    // Managed organizations use organization_access and the typed subscription callable.
+    // Do not opt this offering into legacy client-side profile or setup listeners.
     NSMutableSet<NSString *> *awaitingInitial = [NSMutableSet setWithArray:@[@"user", @"applications"]];
     NSMutableSet<NSString *> *awaitingServer = [NSMutableSet setWithArray:@[@"user", @"applications"]];
     for (NSNumber *value in @[@(PPProviderTypeVet), @(PPProviderTypePharmacy), @(PPProviderTypeDeliverySubscription), @(PPProviderTypeDeliveryCompany), @(PPProviderTypeService), @(PPProviderTypeMarketplace)]) {
@@ -1720,13 +1764,49 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     }];
 }
 
-// Force-refreshes the App Check token so a transient App Check failure (expired
-// or not-yet-minted attestation) can be recovered by the single submit retry.
-// Reports NO gracefully when FirebaseAppCheck is unavailable at compile time or
-// no default app exists, so the caller still retries on a fresh ID token.
+- (void)refreshActiveAuthSessionWithCompletion:(void(^)(BOOL refreshed))completion {
+    PPProSessionCoordinator *coordinator = [PPProSessionCoordinator shared];
+    NSString *uid = [coordinator activeUID] ?: @"";
+    NSUInteger generation = coordinator.sessionGeneration;
+    if (uid.length == 0) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(NO);
+            });
+        }
+        return;
+    }
+
+    __block BOOL delivered = NO;
+    void (^deliver)(BOOL) = ^(BOOL refreshed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (delivered) return;
+            delivered = YES;
+            BOOL stillCurrent = (coordinator.sessionGeneration == generation &&
+                                 [[coordinator activeUID] isEqualToString:uid] &&
+                                 [[coordinator currentUser].uid isEqualToString:uid]);
+            if (completion) {
+                completion(stillCurrent && refreshed);
+            }
+        });
+    };
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        deliver(NO);
+    });
+
+    [self pp_refreshAuthSessionWithCompletion:^(BOOL refreshed) {
+        deliver(refreshed);
+    }];
+}
+
+// Force-refreshes the App Check token on the active account slot's named FIRApp
+// (falling back to defaultApp only in non-slot mode) so a transient App Check
+// failure (expired or not-yet-minted attestation) can be recovered on retry.
 - (void)pp_refreshAppCheckTokenWithCompletion:(void(^)(BOOL refreshed))completion {
 #if defined(PP_FIREBASE_APP_CHECK_IMPORTED)
-    FIRAppCheck *appCheck = [FIRAppCheck appCheck];
+    FIRApp *targetApp = [PPProSessionCoordinator.shared activeAuth].app ?: [FIRApp defaultApp];
+    FIRAppCheck *appCheck = targetApp ? [FIRAppCheck appCheckWithApp:targetApp] : nil;
     if (!appCheck) {
         if (completion) { completion(NO); }
         return;
@@ -1749,6 +1829,7 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
 
 - (NSError * _Nullable)validateDraft:(PPProviderApplicationDraft *)draft
                         selectedPlan:(PPProviderPlan * _Nullable)selectedPlan {
+    if (draft.providerType == PPProviderTypeOrganization) return PPProviderError(kLang(@"OrgAdopt_unavailable"));
     if (draft.providerType == PPProviderTypeUnspecified) {
         return PPProviderError(kLang(@"ProviderTypeRequired"));
     }
@@ -1905,8 +1986,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     state.canDelivery = [PPSafeNumber(features[@"canDelivery"]) boolValue] || [PPSafeNumber(features[@"delivery"]) boolValue] || cachedUser.canDelivery || cachedUser.canDeliveryFeature;
     state.canDeliveryCompany = [PPSafeNumber(features[@"canDeliveryCompany"]) boolValue];
     state.canVet = [PPSafeNumber(features[@"canVet"]) boolValue] || [PPSafeNumber(features[@"vet"]) boolValue] || [PPSafeNumber(features[@"veterinarians"]) boolValue] || cachedUser.canVetFeature;
-    state.canPharmacy = [PPSafeNumber(features[@"canPharmacy"]) boolValue] || [PPSafeNumber(features[@"pharmacy"]) boolValue] || cachedUser.canPharmacyFeature;
-    state.canAccessProviderMarketplace = [PPSafeNumber(features[@"canAccessProviderMarketplace"]) boolValue] || [PPSafeNumber(features[@"production"]) boolValue] || cachedUser.canAccessProviderMarketplaceFeature;
+    state.canPharmacy = [AppManager allowsPharmacyForUserDocument:safeRoot];
+    state.canAccessProviderMarketplace = [AppManager allowsMarketplaceForUserDocument:safeRoot];
     NSDictionary *onboarding = [safeRoot[@"onboarding"] isKindOfClass:NSDictionary.class] ? safeRoot[@"onboarding"] : @{};
     NSDictionary *partnerRoot = onboarding.count > 0 ? onboarding : safeRoot;
     state.partnerOnboardingVisible = [PPSafeNumber(partnerRoot[@"partnerOnboardingVisible"]) boolValue] || cachedUser.partnerOnboardingVisible;
@@ -1968,6 +2049,7 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     NSDictionary *rootChecklist = [safeRoot[@"activationChecklist"] isKindOfClass:NSDictionary.class] ? safeRoot[@"activationChecklist"] : nil;
 
     for (PPProviderApplication *app in state.applications) {
+        if (app.providerType == PPProviderTypeOrganization) continue;
         if (rootOpState.length == 0 && app.operationalState.length > 0) {
             rootOpState = app.operationalState;
         }

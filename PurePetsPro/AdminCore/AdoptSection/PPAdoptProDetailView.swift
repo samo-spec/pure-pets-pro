@@ -37,11 +37,11 @@ public struct PPAdoptProDetailView: View {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         mediaGallerySection
                         lifecycleStatusBar
-                        quickActionBar
+                        if currentListing.organizationProtocol != 1 { quickActionBar }
                         petProfileCard
                         healthPassportCard
                         locationAndPublisherCard
-                        applicationsPreviewCard
+                        if currentListing.organizationProtocol != 1 { applicationsPreviewCard }
                     }
                     .padding(16)
                     .padding(.bottom, 30)
@@ -57,6 +57,7 @@ public struct PPAdoptProDetailView: View {
                     .font(AdminType.calloutBold)
                     .foregroundStyle(AdminSurface.primary)
                 }
+                if currentListing.organizationProtocol != 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
@@ -84,6 +85,7 @@ public struct PPAdoptProDetailView: View {
                             .font(.system(size: 20))
                             .foregroundStyle(AdminSurface.primary)
                     }
+                }
                 }
             }
             .sheet(isPresented: $showingEditSheet) {
@@ -234,7 +236,7 @@ public struct PPAdoptProDetailView: View {
                     }
                 }
 
-                if currentListing.status == .matchInProgress {
+                if currentListing.status == .matchInProgress && currentListing.organizationProtocol != 1 {
                     Button {
                         performTransition("complete_adoption")
                     } label: {

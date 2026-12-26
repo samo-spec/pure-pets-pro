@@ -15,7 +15,7 @@ public final class PPAdoptProBridge: NSObject {
 
     /// Creates and returns a UIHostingController embedding the NextGen V10 Adoption Control Center
     public static func makeControlCenterController() -> UIViewController {
-        let view = PPAdoptProControlCenterView()
+        let view = PPAdoptionEntry(close: nil)
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = UIColor.ppBackground
         return host
@@ -23,7 +23,10 @@ public final class PPAdoptProBridge: NSObject {
 
     /// Embeds the NextGen V10 Adoption Control Center into any parent UIViewController
     public static func embedControlCenter(in parent: UIViewController) {
-        let view = PPAdoptProControlCenterView()
+        let view = PPAdoptionEntry { [weak parent] in
+            if let navigation = parent?.navigationController { navigation.popViewController(animated: true) }
+            else { parent?.dismiss(animated: true) }
+        }
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = UIColor.ppBackground
 
@@ -62,5 +65,20 @@ public final class PPAdoptProBridge: NSObject {
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = UIColor.ppBackground
         return host
+    }
+}
+
+@MainActor
+private struct PPAdoptionEntry: View {
+    let close: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        if PPProviderApplicationManager.hasOrganizationWorkspace() {
+            PPOrganizationWorkspace {
+                if let close { close() } else { dismiss() }
+            }
+        } else {
+            PPAdoptProControlCenterView()
+        }
     }
 }

@@ -806,6 +806,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     if (UsrMgr.currentUser.canVetFeature && (UsrMgr.currentUser.canEditVetInfoPermission || UsrMgr.currentUser.canManageVetPermission || UsrMgr.currentUser.canPostVetProfilePermission)) return kLang(@"Vet_Manage_Title");
     if (UsrMgr.currentUser.canDeliveryCompanyFeature || self.providerState.canDeliveryCompany) return kLang(@"DeliveryCompany_Title");
     if (PPProviderTypeIsEnabledInProApp(PPProviderTypeDeliverySubscription) && (UsrMgr.currentUser.canDelivery || UsrMgr.currentUser.canDeliveryFeature) && UsrMgr.currentUser.canManageDeliveryPermission) return kLang(@"DeliveryManagement");
+    if (AppMgr.hasOrganizationWorkspace) return kLang(@"OrgAdopt_activity");
     if (self.providerState.partnerOnboardingVisible || self.providerState.hasAnyLifecycleRecord) return kLang(@"ProviderSubscriptionCardTitle");
     return @"";
 }
@@ -820,7 +821,8 @@ static void PPProApplyThemePreference(NSString *preference) {
         @(PPProviderTypeVet),
         @(PPProviderTypePharmacy),
         @(PPProviderTypeDeliverySubscription),
-        @(PPProviderTypeService)
+        @(PPProviderTypeService),
+        @(PPProviderTypeOrganization)
     ];
     for (NSNumber *typeValue in types) {
         PPProviderType type = typeValue.integerValue;
@@ -834,6 +836,7 @@ static void PPProApplyThemePreference(NSString *preference) {
             return kLang(@"ProviderStatusUnderReview");
         }
     }
+    if (AppMgr.hasOrganizationOnboarding && !AppMgr.hasOrganizationWorkspace) return kLang(@"OrgAdopt_checkStatus");
     if ([self pp_primaryProviderWorkspaceTitle].length > 0) {
         return kLang(@"ProfileSettings_ProviderPreviewStatusReady");
     }
@@ -854,7 +857,8 @@ static void PPProApplyThemePreference(NSString *preference) {
         @(PPProviderTypeVet),
         @(PPProviderTypePharmacy),
         @(PPProviderTypeDeliverySubscription),
-        @(PPProviderTypeService)
+        @(PPProviderTypeService),
+        @(PPProviderTypeOrganization)
     ];
     for (NSNumber *typeValue in types) {
         PPProviderType type = typeValue.integerValue;

@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *desc;
 @property (nonatomic, copy, nullable) NSString *descEn;
 @property (nonatomic, copy) NSArray<NSString *> *imageURLsArray;
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, id> *> *imageMeta;
 @property (nonatomic, assign) double price;
 @property (nonatomic, assign) double finalPrice;
 @property (nonatomic, assign) NSInteger quantity;

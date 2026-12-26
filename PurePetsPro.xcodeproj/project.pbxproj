@@ -166,6 +166,8 @@
 		F2A9D1AC30AA73F200A6E2D7 /* RecaptchaEnterprise in Frameworks */ = {isa = PBXBuildFile; productRef = F2A9D1AB30AA73F200A6E2D7 /* RecaptchaEnterprise */; };
 		F2ADOPT001MODELS0000002 /* PPAdoptProModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT001MODELS0000001 /* PPAdoptProModels.swift */; };
 		F2ADOPT002STORE00000002 /* PPAdoptProStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT002STORE00000001 /* PPAdoptProStore.swift */; };
+		3649DFFB11FAA2C732497712 /* PPOrganizationCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61C54E81F772CA250D32F2E /* PPOrganizationCase.swift */; };
+		5073AD396107CED86E7FCB5A /* PPOrganizationWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1DA570789FBD2A684E6EC68 /* PPOrganizationWorkspace.swift */; };
 		F2ADOPT003CTRL000000002 /* PPAdoptProControlCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */; };
 		F2ADOPT004DETAIL0000002 /* PPAdoptProDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */; };
 		F2ADOPT005EDIT000000002 /* PPAdoptProEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */; };
@@ -262,6 +264,7 @@
 		F4B100100000000000000001 /* PPMarketplaceBranchesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200100000000000000001 /* PPMarketplaceBranchesView.swift */; };
 		F4B100110000000000000001 /* PPMarketplaceBranchLocationPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */; };
 		F4B100200000000000000001 /* PPItemEditorHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200200000000000000001 /* PPItemEditorHeroView.swift */; };
+		F4B100200000000000000002 /* PPMarketCatalogVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200200000000000000002 /* PPMarketCatalogVideo.swift */; };
 		F4B10020000000000000000A /* PPProviderMarketInventoryReinventionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */; };
 		F4B10020000000000000000B /* PPProviderMarketItemDetailReinventionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000B /* PPProviderMarketItemDetailReinventionView.swift */; };
 		F4B10020000000000000000C /* PPProviderServicesReinventionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000C /* PPProviderServicesReinventionView.swift */; };
@@ -277,6 +280,7 @@
 		F4B100300000000000000008 /* PPAccessoryVariantSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000008 /* PPAccessoryVariantSection.swift */; };
 		F4B100300000000000000009 /* PPInventoryFamilyGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200300000000000000009 /* PPInventoryFamilyGrouping.swift */; };
 		F4B100400000000000000001 /* PPBecomePartnerStudioSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200400000000000000001 /* PPBecomePartnerStudioSheet.swift */; };
+		EFAC56B4802006AB331FBE34 /* PPOrganizationApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6A1D2EC5259C8E0A7AEEAC7 /* PPOrganizationApplication.swift */; };
 		F4B100400000000000000002 /* PPProviderApplicationStatusStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200400000000000000002 /* PPProviderApplicationStatusStudioView.swift */; };
 		F4B100400000000000000003 /* PPProviderSubscriptionStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200400000000000000003 /* PPProviderSubscriptionStudioView.swift */; };
 		F4D000100000000000000001 /* PPDeliveryDriverModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D000200000000000000001 /* PPDeliveryDriverModels.swift */; };
@@ -640,6 +644,8 @@
 		F2A91B162FA94D7E00A6D2C0 /* PPProviderCompaniesBottomSearchBar.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPProviderCompaniesBottomSearchBar.m; sourceTree = "<group>"; };
 		F2ADOPT001MODELS0000001 /* PPAdoptProModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProModels.swift; sourceTree = "<group>"; };
 		F2ADOPT002STORE00000001 /* PPAdoptProStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProStore.swift; sourceTree = "<group>"; };
+		F61C54E81F772CA250D32F2E /* PPOrganizationCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOrganizationCase.swift; sourceTree = "<group>"; };
+		F1DA570789FBD2A684E6EC68 /* PPOrganizationWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOrganizationWorkspace.swift; sourceTree = "<group>"; };
 		F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProControlCenterView.swift; sourceTree = "<group>"; };
 		F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProDetailView.swift; sourceTree = "<group>"; };
 		F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProEditSheet.swift; sourceTree = "<group>"; };
@@ -810,6 +816,7 @@
 		F4B200100000000000000001 /* PPMarketplaceBranchesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketplaceBranchesView.swift; sourceTree = "<group>"; };
 		F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketplaceBranchLocationPicker.swift; sourceTree = "<group>"; };
 		F4B200200000000000000001 /* PPItemEditorHeroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPItemEditorHeroView.swift; sourceTree = "<group>"; };
+		F4B200200000000000000002 /* PPMarketCatalogVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketCatalogVideo.swift; sourceTree = "<group>"; };
 		F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderMarketInventoryReinventionView.swift; sourceTree = "<group>"; };
 		F4B20020000000000000000B /* PPProviderMarketItemDetailReinventionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderMarketItemDetailReinventionView.swift; sourceTree = "<group>"; };
 		F4B20020000000000000000C /* PPProviderServicesReinventionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderServicesReinventionView.swift; sourceTree = "<group>"; };
@@ -825,6 +832,7 @@
 		F4B200300000000000000008 /* PPAccessoryVariantSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAccessoryVariantSection.swift; sourceTree = "<group>"; };
 		F4B200300000000000000009 /* PPInventoryFamilyGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPInventoryFamilyGrouping.swift; sourceTree = "<group>"; };
 		F4B200400000000000000001 /* PPBecomePartnerStudioSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPBecomePartnerStudioSheet.swift; sourceTree = "<group>"; };
+		E6A1D2EC5259C8E0A7AEEAC7 /* PPOrganizationApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOrganizationApplication.swift; sourceTree = "<group>"; };
 		F4B200400000000000000002 /* PPProviderApplicationStatusStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderApplicationStatusStudioView.swift; sourceTree = "<group>"; };
 		F4B200400000000000000003 /* PPProviderSubscriptionStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderSubscriptionStudioView.swift; sourceTree = "<group>"; };
 		F4D000200000000000000001 /* PPDeliveryDriverModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPDeliveryDriverModels.swift; sourceTree = "<group>"; };
@@ -1608,6 +1616,7 @@
 				F4B200100000000000000001 /* PPMarketplaceBranchesView.swift */,
 				F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */,
 				F4B200200000000000000001 /* PPItemEditorHeroView.swift */,
+				F4B200200000000000000002 /* PPMarketCatalogVideo.swift */,
 				F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */,
 				F4B20020000000000000000B /* PPProviderMarketItemDetailReinventionView.swift */,
 				F2CCF4562F8CA17F007FBAD4 /* PPProviderMarketItemsViewController.h */,
@@ -1724,6 +1733,8 @@
 			children = (
 				F2ADOPT001MODELS0000001 /* PPAdoptProModels.swift */,
 				F2ADOPT002STORE00000001 /* PPAdoptProStore.swift */,
+				F61C54E81F772CA250D32F2E /* PPOrganizationCase.swift */,
+				F1DA570789FBD2A684E6EC68 /* PPOrganizationWorkspace.swift */,
 				F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */,
 				F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */,
 				F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */,
@@ -1776,6 +1787,7 @@
 				F310A1032FC1000100111001 /* PPBecomeProviderBottomSheetViewController.h */,
 				F310A1042FC1000100111001 /* PPBecomeProviderBottomSheetViewController.m */,
 				F4B200400000000000000001 /* PPBecomePartnerStudioSheet.swift */,
+				E6A1D2EC5259C8E0A7AEEAC7 /* PPOrganizationApplication.swift */,
 				F310A1012FC1000100111001 /* PPProviderApplicationManager.h */,
 				F310A1022FC1000100111001 /* PPProviderApplicationManager.m */,
 				F310A1052FC1000100111001 /* PPProviderApplicationStatusViewController.h */,
@@ -2071,6 +2083,8 @@
 				F2E112422FDD8B8E00F83E77 /* PPAdoptPetsListViewController.m in Sources */,
 				F2ADOPT001MODELS0000002 /* PPAdoptProModels.swift in Sources */,
 				F2ADOPT002STORE00000002 /* PPAdoptProStore.swift in Sources */,
+				3649DFFB11FAA2C732497712 /* PPOrganizationCase.swift in Sources */,
+				5073AD396107CED86E7FCB5A /* PPOrganizationWorkspace.swift in Sources */,
 				F2ADOPT003CTRL000000002 /* PPAdoptProControlCenterView.swift in Sources */,
 				F2ADOPT004DETAIL0000002 /* PPAdoptProDetailView.swift in Sources */,
 				F2ADOPT005EDIT000000002 /* PPAdoptProEditSheet.swift in Sources */,
@@ -2182,11 +2196,13 @@
 				F4B100100000000000000001 /* PPMarketplaceBranchesView.swift in Sources */,
 				F4B100110000000000000001 /* PPMarketplaceBranchLocationPicker.swift in Sources */,
 				F4B100200000000000000001 /* PPItemEditorHeroView.swift in Sources */,
+				F4B100200000000000000002 /* PPMarketCatalogVideo.swift in Sources */,
 				F4B10020000000000000000A /* PPProviderMarketInventoryReinventionView.swift in Sources */,
 				F4B10020000000000000000B /* PPProviderMarketItemDetailReinventionView.swift in Sources */,
 				F4B10020000000000000000C /* PPProviderServicesReinventionView.swift in Sources */,
 				F4B10020000000000000000D /* PPAddEditVetStudioScreen.swift in Sources */,
 				F4B100400000000000000001 /* PPBecomePartnerStudioSheet.swift in Sources */,
+				EFAC56B4802006AB331FBE34 /* PPOrganizationApplication.swift in Sources */,
 				F4B100400000000000000002 /* PPProviderApplicationStatusStudioView.swift in Sources */,
 				F4B100400000000000000003 /* PPProviderSubscriptionStudioView.swift in Sources */,
 				F4B100300000000000000001 /* PPAdminDesignCompat.swift in Sources */,

@@ -180,6 +180,29 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
         return PPProNotificationTargetKindUnknown;
     }
 
+    // A scoped chat notification belongs to its authorized case, never the general message inbox.
+    NSString *caseRoute = PPProNotificationTargetsTrimmedString(safePayload[@"route"]).lowercaseString;
+    NSString *caseScope = PPProNotificationTargetsTrimmedString(safePayload[@"scope"]).lowercaseString;
+    NSString *organizationID = PPProNotificationTargetsTrimmedString(safePayload[@"organizationId"]);
+    if ([caseRoute isEqualToString:@"community/organization"]) {
+        return [caseScope isEqualToString:@"provider.onboarding"] && PPProNotificationDocumentIDIsValid(organizationID) &&
+            [PPProNotificationTargetsTrimmedString(safePayload[@"providerType"]) isEqualToString:@"organization"]
+            ? PPProNotificationTargetKindPartnerLifecycle : PPProNotificationTargetKindUnknown;
+    }
+    if ([caseRoute isEqualToString:@"adoption/application"] || [caseRoute isEqualToString:@"community/adoption/application"]) {
+        if (caseScope.length && ![caseScope isEqualToString:@"provider.community"] && ![caseScope isEqualToString:@"provider.chat"]) {
+            return PPProNotificationTargetKindUnknown;
+        }
+        BOOL chat = [PPProNotificationTargetsTrimmedString(safePayload[@"caseChat"]) isEqual:@"1"];
+        if (organizationID.length || chat || [caseScope isEqualToString:@"provider.chat"]) {
+            if (!PPProNotificationDocumentIDIsValid(organizationID) ||
+                ![caseScope isEqualToString:(chat ? @"provider.chat" : @"provider.community")]) {
+                return PPProNotificationTargetKindUnknown;
+            }
+        }
+        return PPProNotificationDocumentIDIsValid(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"applicationId", @"applicationID"]))
+            ? PPProNotificationTargetKindAdoptionApplication : PPProNotificationTargetKindUnknown;
+    }
     if (PPProNotificationTargetsIsCompanyDeliveryPayload(safePayload) &&
         PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"requestId"]).length > 0) {
         return PPProNotificationTargetKindCompanyDelivery;
@@ -214,13 +237,6 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
         [type isEqualToString:@"request"] ||
         [type hasPrefix:@"order"]) {
         return PPProNotificationTargetKindDeliveryOrder;
-    }
-
-    NSString *applicationID = PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"applicationId", @"applicationID"]);
-    NSString *route = PPProNotificationTargetsTrimmedString(safePayload[@"route"]).lowercaseString;
-    if (applicationID.length > 0 &&
-        ([route isEqualToString:@"adoption/application"] || [route isEqualToString:@"community/adoption/application"])) {
-        return PPProNotificationTargetKindAdoptionApplication;
     }
 
     NSString *lifecycleEvent = PPProNotificationTargetsNormalizedString(PPProNotificationTargetsFirstStringForKeys(safePayload, @[@"lifecycleEvent"]));
@@ -459,12 +475,16 @@ fromNavigationController:(UINavigationController *)navigationController
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 NSString *activeUID = PPProSessionCoordinator.shared.activeUID ?: @"";
-                if (![activeUID isEqualToString:routeUID]) {
+                NSString *providerID = PPProNotificationTargetsTrimmedString(safePayload[@"providerId"]);
+                if (![activeUID isEqualToString:routeUID] || !orderRouteIsCurrent() ||
+                    (providerID.length && ![providerID isEqualToString:routeUID])) {
                     PPProNotificationTargetsComplete(NO, completion);
                     return;
                 }
                 PPAdoptProApplicationRouteHostController *controller =
                     [[PPAdoptProApplicationRouteHostController alloc] initWithApplicationID:applicationID];
+                controller.expectedOrganizationID = PPProNotificationTargetsTrimmedString(safePayload[@"organizationId"]);
+                controller.openCaseChat = [PPProNotificationTargetsTrimmedString(safePayload[@"caseChat"]) isEqualToString:@"1"];
                 controller.hidesBottomBarWhenPushed = YES;
                 [navigationController pushViewController:controller animated:YES];
                 PPProNotificationTargetsComplete(YES, completion);

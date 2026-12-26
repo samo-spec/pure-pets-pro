@@ -141,20 +141,38 @@ struct PPProfileField: View {
     let symbol: String
     @Binding var value: String
     var keyboard: UIKeyboardType = .default
+    var personalPrompt: String? = nil
     @Environment(\.layoutDirection) private var direction
+    @FocusState private var isFocused: Bool
+
+    // The company editor shares this control and keeps its own field treatment.
+    @ViewBuilder private var input: some View {
+        let label = Language.get(title, alter: nil)
+        if let personalPrompt {
+            let prompt = Text(Language.get(personalPrompt, alter: nil))
+                .foregroundColor(Color(uiColor: .ppTextSecondary))
+            TextField(label, text: $value, prompt: prompt)
+                .focused($isFocused)
+                // Phone and email read LTR, even when aligned to the Arabic label.
+                .multilineTextAlignment(keyboard != .default && direction == .rightToLeft ? .trailing : .leading)
+        } else {
+            TextField(label, text: $value)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(Language.get(title, alter: nil))
                 .font(PPFont.medium(15, relativeTo: .subheadline))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .foregroundStyle(Color(uiColor: isFocused ? .ppAccentText : .ppTextSecondary))
                 .accessibilityHidden(true)
             HStack(spacing: 10) {
                 Image(systemName: symbol)
+                    .font(personalPrompt == nil ? nil : .system(size: 17, weight: .medium))
                     .foregroundStyle(Color(uiColor: .ppAccentText))
                     .frame(width: 20)
                     .accessibilityHidden(true)
-                TextField(Language.get(title, alter: nil), text: $value)
+                input
                     .accessibilityLabel(Language.get(title, alter: nil))
                     .font(PPFont.medium(17, relativeTo: .body))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
@@ -177,7 +195,16 @@ struct PPProfileField: View {
             .padding(.leading, 14)
             .padding(.trailing, keyboard == .default && !value.isEmpty ? 0 : 14)
             .frame(minHeight: 50)
-            .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color(uiColor: personalPrompt == nil ? .ppElevatedSurface : .ppBackground),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                if personalPrompt != nil {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color(uiColor: isFocused ? .ppAccentText : .ppSurfaceBorder),
+                                      lineWidth: isFocused ? 1.5 : 0.75)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 }
@@ -228,6 +255,7 @@ struct PPProfileLink: View {
     let detail: String
     let symbol: String
     var inset: CGFloat = 16
+    var iconBackground = Color(uiColor: .ppElevatedSurface)
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -236,7 +264,7 @@ struct PPProfileLink: View {
                     .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(Color(uiColor: .ppAccentText))
                     .frame(width: 42, height: 42)
-                    .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 13))
+                    .background(iconBackground, in: RoundedRectangle(cornerRadius: 13))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Language.get(title, alter: nil))
                         .font(PPFont.bold(17, relativeTo: .headline))
@@ -260,6 +288,14 @@ struct PPProfileLink: View {
 }
 
 // MARK: - Root View
+
+private extension View {
+    func personalProfileCard() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
 
 public struct PPProProfileSettingsView: View {
     @ObservedObject var viewModel: PPProProfileSettingsViewModel
@@ -369,20 +405,24 @@ public struct PPProProfileSettingsView: View {
         VStack(spacing: 0) {
             profileNavigationBar
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    personalHeader
-                    personalFields
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        personalHeader
+                        Divider()
+                        personalFields
+                    }
+                    .personalProfileCard()
                     companyFacilityGatewayCard
-                    appearanceSwitcherCard
-                    languagePreferencesCard
-                    notificationsChannelCard
+                    preferencesCard
                     sessionSecurityCard
                 }
-                .padding(16)
-                .padding(.bottom, 50)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
                 .frame(maxWidth: 620)
                 .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .frame(width: width)
     }
@@ -400,7 +440,7 @@ public struct PPProProfileSettingsView: View {
                 // Leading Column: Identity, Company Bridge & Security (40%)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 18) {
-                        personalHeader
+                        personalHeader.personalProfileCard()
                         companyFacilityGatewayCard
                         sessionSecurityCard
                         Spacer().frame(height: 40)
@@ -413,14 +453,13 @@ public struct PPProProfileSettingsView: View {
                 // Trailing Column: Personal Credentials & Preferences (60%)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 18) {
-                        personalFields
-                        appearanceSwitcherCard
-                        languagePreferencesCard
-                        notificationsChannelCard
+                        personalFields.personalProfileCard()
+                        preferencesCard
                         Spacer().frame(height: 40)
                     }
                     .padding(.top, 4)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 24)
@@ -457,8 +496,8 @@ public struct PPProProfileSettingsView: View {
     private var personalHeader: some View {
         let name = viewModel.editedName.trimmingCharacters(in: .whitespacesAndNewlines)
         let arrangement = sizeCategory.isAccessibilityCategory
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         return arrangement {
             Button { viewModel.onChangeAvatar?() } label: {
                 ZStack(alignment: .bottomTrailing) {
@@ -472,84 +511,99 @@ public struct PPProProfileSettingsView: View {
                             .id(photo)
                         } else { avatarInitialsFallback }
                     }
-                    .frame(width: 82, height: 82)
+                    .frame(width: 76, height: 76)
                     .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color(uiColor: .ppAccentText).opacity(0.15), lineWidth: 1))
                     Image(systemName: "camera.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .frame(width: 30, height: 30)
                         .background(Color(uiColor: .ppPrimary), in: Circle())
-                        .overlay(Circle().stroke(Color(uiColor: .ppSurface), lineWidth: 2))
+                        .overlay(Circle().stroke(Color(uiColor: .ppSurface), lineWidth: 2.5))
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Language.get("PulseCommand_Action_ChangePhoto", alter: nil))
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(name.isEmpty ? Language.get("ProSettings_ProfileTitle", alter: nil) : name)
                     .font(PPFont.bold(24, relativeTo: .title2))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
                     .accessibilityAddTraits(.isHeader)
                 if !viewModel.snapshot.roleName.isEmpty {
                     Text(viewModel.snapshot.roleName)
-                        .font(PPFont.medium(15, relativeTo: .subheadline))
+                        .font(PPFont.bold(15, relativeTo: .subheadline))
                         .foregroundStyle(Color(uiColor: .ppAccentText))
                 }
                 Text(Language.get("ProProfile_PersonalScope", alter: nil))
                     .font(PPFont.regular(15, relativeTo: .subheadline))
                     .foregroundStyle(Color(uiColor: .ppTextSecondary))
             }
+            .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(18)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22))
     }
 
     private var avatarInitialsFallback: some View {
         ZStack {
-            Circle().fill(Color(uiColor: .ppElevatedSurface))
+            Circle().fill(Color(uiColor: .ppSoftRose))
             let initial = viewModel.editedName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
             if initial.isEmpty { Image(systemName: "person.fill") }
-            else { Text(String(initial)).font(PPFont.bold(28, relativeTo: .title)).minimumScaleFactor(0.5) }
+            else {
+                Text(String(initial))
+                    .font(PPFont.bold(32, relativeTo: .title))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(8)
+            }
         }
         .foregroundStyle(Color(uiColor: .ppAccentText))
     }
 
     private var companyFacilityGatewayCard: some View {
-        PPProfileLink(title: "ProSettings_FacilityTitle",
-                      detail: viewModel.snapshot.companyName.isEmpty ? Language.get("ProProfile_CompanyLink", alter: nil) : viewModel.snapshot.companyName,
-                      symbol: "building.2") {
+        let detail = viewModel.snapshot.companyName.isEmpty
+            ? Language.get("ProProfile_CompanyLink", alter: nil) : viewModel.snapshot.companyName
+        return PPProfileLink(title: "ProSettings_FacilityTitle", detail: detail,
+                             symbol: "building.2", iconBackground: Color(uiColor: .ppSoftRose)) {
             leave { viewModel.onEditProviderProfile?() }
         }
+        .accessibilityLabel(Language.get("ProSettings_FacilityTitle", alter: nil))
+        .accessibilityValue(detail)
     }
 
     private var personalFields: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            PPProfileField(title: "ProProfile_Name", symbol: "person", value: $viewModel.editedName)
-            PPProfileField(title: "ProProfile_Mobile", symbol: "phone", value: $viewModel.editedPhone, keyboard: .phonePad)
-            PPProfileField(title: "ProProfile_Email", symbol: "envelope", value: $viewModel.editedEmail, keyboard: .emailAddress)
+        VStack(alignment: .leading, spacing: 12) {
+            PPProfileField(title: "ProProfile_Name", symbol: "person", value: $viewModel.editedName,
+                           personalPrompt: "ProviderFullNamePlaceholder")
+            PPProfileField(title: "ProProfile_Mobile", symbol: "phone", value: $viewModel.editedPhone,
+                           keyboard: .phonePad, personalPrompt: "ProviderPhonePlaceholder")
+            PPProfileField(title: "ProProfile_Email", symbol: "envelope", value: $viewModel.editedEmail,
+                           keyboard: .emailAddress, personalPrompt: "ProviderEmailPlaceholder")
         }
-        .padding(16)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22))
     }
 
     // Preferences are applied independently of the personal draft.
-    private var appearanceSwitcherCard: some View {
+    private var preferencesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(Language.get("ProProfile_Appearance", alter: nil), systemImage: "circle.lefthalf.filled")
                 .font(PPFont.bold(17, relativeTo: .headline))
                 .foregroundStyle(Color(uiColor: .ppTextPrimary))
                 .accessibilityAddTraits(.isHeader)
             let layout = sizeCategory.isAccessibilityCategory
-                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
             layout {
                 themeOption("system", "ProProfile_System", "gearshape")
                 themeOption("light", "ProProfile_Light", "sun.max")
                 themeOption("dark", "ProProfile_Dark", "moon")
             }
+            .padding(4)
+            .background(Color(uiColor: .ppBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Divider()
+            languagePreferencesRow
+            Divider()
+            notificationsChannelRow
         }
-        .padding(16)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+        .personalProfileCard()
     }
 
     private func themeOption(_ key: String, _ title: String, _ symbol: String) -> some View {
@@ -558,23 +612,33 @@ public struct PPProProfileSettingsView: View {
             guard !selected else { return }
             viewModel.onSelectTheme?(key)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: selected ? "checkmark.circle.fill" : symbol)
                     .font(.system(size: 16, weight: .medium))
+                    .accessibilityHidden(true)
                 Text(Language.get(title, alter: nil))
                     .font(PPFont.medium(15, relativeTo: .subheadline))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 10)
-            .foregroundStyle(selected ? Color.white : Color(uiColor: .ppTextPrimary))
+            .padding(.vertical, 7)
+            .foregroundStyle(Color(uiColor: selected ? .ppAccentText : .ppTextSecondary))
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(Color(uiColor: selected ? .ppPrimary : .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
+            .background(selected ? Color(uiColor: .ppSurface) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color(uiColor: .ppAccentText).opacity(0.35), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var languagePreferencesCard: some View {
+    private var languagePreferencesRow: some View {
         Menu {
             ForEach(["ar", "en"], id: \.self) { code in
                 let current = (code == "ar") == Language.isRTL()
@@ -587,31 +651,46 @@ public struct PPProProfileSettingsView: View {
                 }
             }
         } label: {
-            HStack(spacing: 10) {
-                Label(Language.get("ProBusiness_Account_LanguageTitle", alter: nil), systemImage: "globe")
-                    .font(PPFont.bold(17, relativeTo: .headline))
-                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                Spacer(minLength: 0)
-                Text(Language.get(Language.isRTL() ? "ProProfile_Arabic" : "ProProfile_English", alter: nil))
-                    .font(PPFont.medium(16, relativeTo: .body))
-                Image(systemName: "chevron.up.chevron.down")
+            HStack(spacing: 14) {
+                Image(systemName: "globe")
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 42, height: 42)
+                    .background(Color(uiColor: .ppBackground), in: RoundedRectangle(cornerRadius: 13))
+                    .accessibilityHidden(true)
+                let layout = sizeCategory.isAccessibilityCategory
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    Text(Language.get("ProBusiness_Account_LanguageTitle", alter: nil))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        Text(Language.get(Language.isRTL() ? "ProProfile_Arabic" : "ProProfile_English", alter: nil))
+                            .font(PPFont.medium(16, relativeTo: .body))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
             }
+            .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(Color(uiColor: .ppAccentText))
             .frame(minHeight: 44)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
-    private var notificationsChannelCard: some View {
+    private var notificationsChannelRow: some View {
         PPProfileLink(title: "ProProfile_Notifications",
                       detail: Language.get("ProProfile_Alerts", alter: nil),
-                      symbol: "bell") {
+                      symbol: "bell", inset: 1, iconBackground: Color(uiColor: .ppBackground)) {
             viewModel.onOpenNotifications?()
         }
+        .accessibilityLabel(Language.get("ProProfile_Notifications", alter: nil))
+        .accessibilityValue(Language.get("ProProfile_Alerts", alter: nil))
     }
 
     private var sessionSecurityCard: some View {
@@ -644,11 +723,7 @@ public struct PPProProfileSettingsView: View {
             .buttonStyle(PlainButtonStyle())
             .frame(maxWidth: .infinity)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(uiColor: .ppSurfaceBorder).opacity(0.25), lineWidth: 0.5))
-
+        .personalProfileCard()
     }
 
     private func ppProAccountMethodSymbol(_ method: String?) -> String {

@@ -9,6 +9,7 @@
 
 //  FUManager.m
 #import "FUManager.h"
+#import "AppManager.h"
 #import "PPFirebaseCompat.h"
 
 #import <CommonCrypto/CommonCrypto.h>
@@ -782,12 +783,8 @@ static inline BOOL FUShouldTreatAuthErrorAsTransient(NSError * _Nullable error) 
                       [FUNumber(features[@"canVet"]) boolValue] ||
                       [FUNumber(features[@"vet"]) boolValue] ||
                       [FUNumber(features[@"veterinarians"]) boolValue];
-    m.canPharmacyFeature = [FUNumber(raw[@"canPharmacy"]) boolValue] ||
-                           [FUNumber(features[@"canPharmacy"]) boolValue] ||
-                           [FUNumber(features[@"pharmacy"]) boolValue];
-    m.canAccessProviderMarketplaceFeature = [FUNumber(raw[@"canAccessProviderMarketplace"]) boolValue] ||
-                                            [FUNumber(features[@"canAccessProviderMarketplace"]) boolValue] ||
-                                            [FUNumber(features[@"production"]) boolValue];
+    m.canPharmacyFeature = [AppManager allowsPharmacyForUserDocument:raw];
+    m.canAccessProviderMarketplaceFeature = [AppManager allowsMarketplaceForUserDocument:raw];
 
     NSDictionary *partnerRoot = onboarding ?: raw;
     m.partnerOnboardingVisible = [FUNumber(partnerRoot[@"partnerOnboardingVisible"]) boolValue];

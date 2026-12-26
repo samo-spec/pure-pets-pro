@@ -553,7 +553,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                                                     userDoc:userDoc ?: @{}
                                                           hasProviderAccess:NO
                                                                fallbackRoot:AppRootProviderStatus
-                                                    autoPresentOnboarding:!PPSceneUserDocHasPartnerApplicationInReview(userDoc ?: @{})
+                                                    autoPresentOnboarding:!AppMgr.hasOrganizationOnboarding && !PPSceneUserDocHasPartnerApplicationInReview(userDoc ?: @{})
                                                                    animated:animated];
                      return;
                 }
@@ -966,17 +966,37 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      NSString *eventType = PPSceneTrimmed(safePayload[@"eventType"] ?: meta[@"eventType"] ?: safePayload[@"notificationType"] ?: meta[@"notificationType"]).lowercaseString;
      NSString *route = PPSceneTrimmed(safePayload[@"route"]).lowercaseString;
      if (route.length == 0) route = PPSceneTrimmed(meta[@"route"]).lowercaseString;
+     BOOL isOrganizationCase = [route isEqualToString:@"community/organization"] &&
+          [PPSceneTrimmed(safePayload[@"providerType"] ?: meta[@"providerType"]) isEqualToString:@"organization"] &&
+          [PPSceneTrimmed(safePayload[@"scope"] ?: meta[@"scope"]) isEqualToString:@"provider.onboarding"];
      BOOL isPartnerLifecycle = [lifecycleEvent hasPrefix:@"partner."] &&
          [@[@"onboarding", @"dashboard", @"restrictions", @"offboarding"] containsObject:route];
      BOOL isDeliveryAccessUpdate = [route isEqualToString:@"pro_access_request"] ||
          [eventType isEqualToString:@"applicant.access.updated"];
-     if (!isPartnerLifecycle && !isDeliveryAccessUpdate) return;
+     if (!isPartnerLifecycle && !isDeliveryAccessUpdate && !isOrganizationCase) return;
 
      FIRUser *currentUser = PPProSessionCoordinator.shared.currentUser;
      NSString *activeUID = PPSceneTrimmed(PPProSessionCoordinator.shared.activeUID);
      if (!currentUser.uid.length || ![currentUser.uid isEqualToString:activeUID]) return;
 
      [self cancelPendingProAccessRouting];
+     if (isOrganizationCase) {
+          NSString *expectedID = PPSceneTrimmed(safePayload[@"organizationId"] ?: meta[@"organizationId"]);
+          if (!expectedID.length) return;
+          NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+          [AppMgr resolveOrganizationAccessForUID:activeUID completion:^(NSDictionary *access, NSError *error) {
+               if (generation != PPProSessionCoordinator.shared.sessionGeneration || ![PPProSessionCoordinator.shared.activeUID isEqual:activeUID]) return;
+               NSDictionary *summary = [access[@"onboarding"] isKindOfClass:NSDictionary.class] ? access[@"onboarding"] : nil;
+               if (error || ![summary[@"organizationId"] isEqual:expectedID]) {
+                    [PPAlertHelper showErrorIn:self.window.rootViewController title:kLang(@"Notifications") subtitle:kLang(@"OrgAdopt_unavailable")];
+                    return;
+               }
+               self.pp_autoPresentProviderStatusOnNextRoot = NO;
+               [self setRoot:AppRootProviderStatus animated:YES];
+               [NSNotificationCenter.defaultCenter postNotificationName:@"PPOrganizationCaseChanged" object:nil];
+          }];
+          return;
+     }
      if ([route isEqualToString:@"dashboard"] ||
          [lifecycleEvent isEqualToString:@"partner.approved"] ||
          [PPSceneTrimmed(safePayload[@"kind"] ?: meta[@"kind"]).uppercaseString isEqualToString:@"ACTIVE"]) {
@@ -1394,13 +1414,13 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                                                                              userDoc:userDoc ?: @{}
                                                                    hasProviderAccess:NO
                                                                         fallbackRoot:AppRootProviderStatus
-                                                             autoPresentOnboarding:!(shouldShowProviderStatus || PPSceneUserDocHasPartnerApplicationInReview(userDoc ?: @{}))
+                                                             autoPresentOnboarding:!(AppMgr.hasOrganizationOnboarding || shouldShowProviderStatus || PPSceneUserDocHasPartnerApplicationInReview(userDoc ?: @{}))
                                                                             animated:YES];
                          } else {
                               [weakSelf pp_routeAfterDeliveryCompanyPreflightForUID:authUID
                                                                              userDoc:userDoc ?: @{}
                                                                    hasProviderAccess:YES
-                                                                        fallbackRoot:(shouldShowProviderStatus ? AppRootProviderStatus : AppRootDashboard)
+                                                                        fallbackRoot:(shouldShowProviderStatus && !AppMgr.hasOrganizationWorkspace && !AppMgr.hasOrganizationOnboarding ? AppRootProviderStatus : AppRootDashboard)
                                                              autoPresentOnboarding:NO
                                                                             animated:YES];
                          }

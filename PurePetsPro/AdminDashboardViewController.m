@@ -612,8 +612,9 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     // Provider Support Chats section - for all active providers to see customer messages
 
 
-    if (canManageServices || canManageMarketplace) {
-        XLFormSectionDescriptor *serviceSection = [XLFormSectionDescriptor formSectionWithTitle:kLang(@"ManageServices")];
+    if ([self pp_canManageFulfillment]) {
+        NSString *sectionTitle = canManageServices ? kLang(@"ManageServices") : kLang(@"Fulfillment_Title");
+        XLFormSectionDescriptor *serviceSection = [XLFormSectionDescriptor formSectionWithTitle:sectionTitle];
         [form addFormSection:serviceSection];
 
         if (canManageServices) {
@@ -842,7 +843,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
-    return user.canAdoption;
+    return AppMgr.hasOrganizationWorkspace || (!AppMgr.organizationWorkspaceOnly && user.canAdoption);
 }
 
 - (BOOL)pp_canManageMarketplace {
@@ -1332,14 +1333,14 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         incomingUser.canVetFeature ||
         incomingUser.canAccessProviderMarketplaceFeature ||
         incomingUser.canPharmacyFeature ||
-        incomingUser.canAdoption;
+        AppMgr.hasOrganizationWorkspace || incomingUser.canAdoption;
         BOOL blocked = incomingUser.isBlocked;
         BOOL hasReviewApplication = PPProDashboardUserHasPartnerApplicationInReview(incomingUser);
 
         NSLog(@"👂 Role update: role=%@ admin=%d pro=%d blocked=%d review=%d",
               [PPRolePermission roleName:incomingUser.role], incomingUser.isAdmin, canAccessPro, blocked, hasReviewApplication);
 
-        if ((blocked || !canAccessPro || (hasReviewApplication && !hasResolvedDeliveryMembership)) && !strongSelf.didForceLogoutForAccess) {
+        if ((blocked || !canAccessPro || (hasReviewApplication && !hasResolvedDeliveryMembership && !AppMgr.hasOrganizationWorkspace && !AppMgr.hasOrganizationOnboarding)) && !strongSelf.didForceLogoutForAccess) {
             strongSelf.didForceLogoutForAccess = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (blocked) {
@@ -3095,7 +3096,6 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     NSMutableArray<PPProQuickActionData *> *items = [NSMutableArray array];
     UserModel *dashboardUser = [self pp_activeDashboardUser];
 
-    BOOL canManageServices = [self pp_canManageServices];
     BOOL canManageMarketplace = [self pp_canManageMarketplace];
     BOOL canManagePharmacy = [self pp_canManagePharmacy];
     BOOL canManageDelivery = [self pp_canManageDelivery];
@@ -3123,7 +3123,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     }
 
     // 2. Fulfillment Orders & Requests
-    if (canManageServices || canManageMarketplace) {
+    if ([self pp_canManageFulfillment]) {
         NSInteger pendingCount = self.fulfillmentNewRequestsCount;
         NSString *badge = pendingCount > 0 ? [NSString stringWithFormat:@"%ld", (long)pendingCount] : nil;
         BOOL breathing = (pendingCount > 0) || self.hasUnseenFulfillmentQuickAction;
@@ -3135,6 +3135,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:breathing
                                                              domainKey:@"fulfillment"
                                                                handler:^{
+            if (![weakSelf pp_canManageFulfillment]) return;
             [PPFunc pp_playTapEffect];
             [weakSelf pp_markQuickActionKindSeen:PPAdminQuickActionSignalFulfillment];
             PPFulfillmentListViewController *vc = [[PPFulfillmentListViewController alloc] init];
@@ -3222,6 +3223,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:NO
                                                              domainKey:@"market"
                                                                handler:^{
+            if (![weakSelf pp_canManageMarketplace]) return;
             [PPFunc pp_playTapEffect];
             PPProviderMarketItemsViewController *vc = [[PPProviderMarketItemsViewController alloc] init];
             [weakSelf.navigationController pushViewController:vc animated:YES];
@@ -3238,6 +3240,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:NO
                                                              domainKey:@"pharmacy"
                                                                handler:^{
+            if (![weakSelf pp_canManagePharmacy]) return;
             [PPFunc pp_playTapEffect];
             PPPharmacyMedicinesViewController *vc = [[PPPharmacyMedicinesViewController alloc] init];
             [weakSelf.navigationController pushViewController:vc animated:YES];
@@ -5572,7 +5575,11 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         return;
     }
 
-    if ([route isEqualToString:@"fulfillmentOrders"] && [self pp_canManageFulfillment]) {
+    // A retained shortcut or row can outlive an entitlement change.
+    if ([route isEqualToString:@"marketItems"] && ![self pp_canManageMarketplace]) return;
+    if ([route isEqualToString:@"managePharmacy"] && ![self pp_canManagePharmacy]) return;
+    if ([route isEqualToString:@"fulfillmentOrders"]) {
+        if (![self pp_canManageFulfillment]) return;
         [self pp_markQuickActionKindSeen:PPAdminQuickActionSignalFulfillment];
     } else if ([route isEqualToString:@"delivery"] || [route isEqualToString:@"deliveryCompany"] ||
                [route isEqualToString:@"deliveryCockpit"] || [route isEqualToString:@"driverCockpit"]) {
@@ -6404,6 +6411,13 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    NSString *activeUID = PPProSessionCoordinator.shared.activeUID;
+    if (activeUID.length) {
+        __weak typeof(self) weakSelf = self;
+        [AppMgr resolveOrganizationAccessForUID:activeUID completion:^(__unused NSDictionary *access, __unused NSError *error) {
+            if ([PPProSessionCoordinator.shared.activeUID isEqual:activeUID]) [weakSelf pp_requestDebouncedDashboardRebuild];
+        }];
+    }
     [self pp_installCommandCenterSurfaceIfNeeded];
     [self pp_refreshDeliveryCompanyDashboardSummary];
     [self pp_refreshDeliveryCompanyMembership];

@@ -15,6 +15,7 @@ import FirebaseAuth
 import FirebaseFirestore
 @preconcurrency import FirebaseFunctions
 import FirebaseStorage
+import ImageIO
 
 private struct PPAdoptProCallableResponse: @unchecked Sendable {
     let value: [String: Any]
@@ -65,6 +66,15 @@ public final class PPAdoptProStore: ObservableObject {
         }
     }
 
+    @Published private(set) var organizationEpoch = UUID()
+    private var pendingMedia: [UUID: StorageUploadTask] = [:]
+
+    func invalidateOrganizationScope() {
+        organizationEpoch = UUID()
+        pendingMedia.values.forEach { $0.cancel() }
+        pendingMedia.removeAll()
+    }
+
     private var hasStarted = false
     private var selectedListingID: String?
     private let sessionCoordinatorKey = "PPAdoptProStore.\(UUID().uuidString)"
@@ -82,6 +92,7 @@ public final class PPAdoptProStore: ObservableObject {
     }
 
     public func resetForSessionSwitch() {
+        invalidateOrganizationScope()
         hasStarted = false
         selectedListingID = nil
         listings = []
@@ -250,7 +261,7 @@ public final class PPAdoptProStore: ObservableObject {
 
     public func loadApplicationDetail(id: String) async throws -> [String: Any] {
         let response = try await call("communityBrowse", payload: [
-            "action": "adoption_application_detail",
+            "action": "adoption_application_detail", "protocolVersion": 1,
             "id": id
         ])
         return response
@@ -311,6 +322,7 @@ public final class PPAdoptProStore: ObservableObject {
         let rawApplications = activity["adoptionApplications"] as? [[String: Any]] ?? []
 
         let parsedListings = rawListings.compactMap { item -> PPAdoptListingModel? in
+            guard item["organizationProtocol"] as? Int != 1 else { return nil }
             let id = (item["id"] as? String)
                 ?? (item["listingId"] as? String)
                 ?? ""
@@ -323,7 +335,7 @@ public final class PPAdoptProStore: ObservableObject {
         // the applicant; organization reviewers are included by the server.
         let receivedApplications = rawApplications.filter {
             let applicantUID = $0["applicantUid"] as? String ?? ""
-            return !applicantUID.isEmpty && applicantUID != uid
+            return $0["organizationProtocol"] as? Int != 1 && !applicantUID.isEmpty && applicantUID != uid
         }
         let parsedApplications = receivedApplications.compactMap { item -> PPAdoptApplicationModel? in
             let id = (item["id"] as? String)
@@ -375,7 +387,7 @@ public final class PPAdoptProStore: ObservableObject {
         }
 
         let profile: [String: Any] = [
-            "name": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            "name": (draft.organizationID.isEmpty ? draft.title : draft.petName).trimmingCharacters(in: .whitespacesAndNewlines),
             "species": draft.species.rawValue,
             "categoryName": draft.species.localizedTitle,
             "categoryId": categoryID,
@@ -394,7 +406,7 @@ public final class PPAdoptProStore: ObservableObject {
             "adoptionReason": draft.adoptionReason.trimmingCharacters(in: .whitespacesAndNewlines),
             "requirements": Array(requirements),
             "location": [
-                "countryCode": draft.countryCode.isEmpty ? "EG" : draft.countryCode,
+                "countryCode": draft.countryCode.isEmpty && draft.organizationID.isEmpty ? "EG" : draft.countryCode.uppercased(),
                 "city": draft.city.trimmingCharacters(in: .whitespacesAndNewlines),
                 "district": draft.district.trimmingCharacters(in: .whitespacesAndNewlines)
             ],
@@ -421,13 +433,39 @@ public final class PPAdoptProStore: ObservableObject {
 
     // MARK: - Canonical community media pipeline
 
-    private func uploadMedia(_ rawData: [Data], contextID: String) async throws -> [String] {
+    // Decode bounded, orientation-correct images away from the main actor.
+    nonisolated static func organizationPhoto(_ data: Data) async throws -> Data {
+        guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { throw PPOrgError.photo }
+        try Task.checkCancellation()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let bytes = NSMutableData()
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let output = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else {
+            throw PPOrgError.photo
+        }
+        CGImageDestinationAddImage(output, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        guard CGImageDestinationFinalize(output), bytes.length > 0 && bytes.length <= 10 * 1024 * 1024 else {
+            throw PPOrgError.photo
+        }
+        return bytes as Data
+    }
+
+    func uploadMedia(_ rawData: [Data], contextID: String, organizationID: String? = nil,
+                     contextType: String = "adoption_listing") async throws -> [String] {
+        let scope = PPOrgSession()
         guard !rawData.isEmpty else { return [] }
         guard rawData.count <= 8 else {
             throw PPAdoptProStoreError.validation(localized("Choose up to eight photos.", "اختر حتى ٨ صور."))
         }
 
         let normalized = try rawData.map { data -> Data in
+            if organizationID != nil { return data }
             guard let image = UIImage(data: data),
                   let jpeg = image.jpegData(compressionQuality: 0.88),
                   !jpeg.isEmpty,
@@ -446,17 +484,14 @@ public final class PPAdoptProStore: ObservableObject {
                 "sha256": sha256(data)
             ]
         }
-        let prepareFingerprint = [
-            "contextType": "adoption_listing",
-            "contextId": contextID,
-            "media": descriptors
-        ] as [String: Any]
-        let prepared = try await call("prepareCommunityMediaUpload", payload: [
-            "commandId": stableCommandID(prefix: "pro-adopt-media-prepare", payload: prepareFingerprint),
-            "contextType": "adoption_listing",
-            "contextId": contextID,
-            "media": descriptors
-        ])
+        var prepare: [String: Any] = ["contextType": contextType, "contextId": contextID, "media": descriptors]
+        if let organizationID {
+            prepare["organizationId"] = organizationID
+            prepare["protocolVersion"] = 1
+        }
+        prepare["commandId"] = stableCommandID(prefix: "pro-adopt-media-prepare", payload: ["uid": uid, "request": prepare])
+        let prepared = try await call("prepareCommunityMediaUpload", payload: prepare)
+        try scope.check()
 
         guard let sessionID = prepared["sessionId"] as? String,
               let remoteAssets = prepared["assets"] as? [[String: Any]],
@@ -467,7 +502,8 @@ public final class PPAdoptProStore: ObservableObject {
         for index in normalized.indices {
             let asset = remoteAssets[index]
             guard let assetID = asset["assetId"] as? String,
-                  let storagePath = asset["storagePath"] as? String else {
+                  let storagePath = asset["storagePath"] as? String,
+                  organizationID == nil || storagePath.hasPrefix("community-media-staging/\(uid)/\(sessionID)/\(assetID).") else {
                 throw PPAdoptProStoreError.invalidResponse
             }
             let metadata = StorageMetadata()
@@ -478,15 +514,29 @@ public final class PPAdoptProStore: ObservableObject {
                 "session_id": sessionID,
                 "content_sha256": descriptors[index]["sha256"] as? String ?? ""
             ]
-            try await put(normalized[index], at: storage.reference(withPath: storagePath), metadata: metadata)
+            try scope.check()
+            do {
+                try await put(normalized[index], at: storage.reference(withPath: storagePath), metadata: metadata)
+            } catch {
+                try scope.check()
+                // An earlier finalize may have committed while its reply was lost.
+                // A replay can only recover the existing server-bound session.
+                guard organizationID != nil, prepared["idempotent"] as? Bool == true else { throw error }
+                break
+            }
+            try scope.check()
         }
 
-        let finalized = try await call("finalizeCommunityMediaUpload", payload: [
-            "commandId": "pro-adopt-media-finalize-" + sessionID,
-            "sessionId": sessionID
-        ], timeout: 330)
+        var finalize: [String: Any] = ["commandId": "pro-adopt-media-finalize-" + sessionID, "sessionId": sessionID]
+        if let organizationID {
+            finalize["organizationId"] = organizationID
+            finalize["protocolVersion"] = 1
+        }
+        let finalized = try await call("finalizeCommunityMediaUpload", payload: finalize, timeout: 330)
+        try scope.check()
 
         if finalized["rejected"] as? Bool == true || finalized["requiresManualReview"] as? Bool == true {
+            if organizationID != nil { throw PPOrgError.review }
             throw PPAdoptProStoreError.validation(localized("A selected photo needs review before it can be published.", "إحدى الصور تحتاج إلى مراجعة قبل النشر."))
         }
 
@@ -499,8 +549,10 @@ public final class PPAdoptProStore: ObservableObject {
     }
 
     private func put(_ data: Data, at reference: StorageReference, metadata: StorageMetadata) async throws {
+        let key = UUID()
+        defer { pendingMedia.removeValue(forKey: key) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            reference.putData(data, metadata: metadata) { _, error in
+            pendingMedia[key] = reference.putData(data, metadata: metadata) { _, error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -510,6 +562,58 @@ public final class PPAdoptProStore: ObservableObject {
         }
     }
 
+    // MARK: - Organization adoption v1
+
+    func organizationRequest(_ function: String, _ fields: [String: Any], session: PPOrgSession,
+                             mutation: Bool = false, intent: String? = nil) async throws -> [String: Any] {
+        try session.check()
+        var request = fields
+        request["protocolVersion"] = 1
+        if function == "submitProviderApplication" { request["providerType"] = "organization" }
+        if mutation {
+            // Reconstruct the same id after a restart from immutable command inputs.
+            // For repeatable chat sends, bind the persisted compose intent as well.
+            guard JSONSerialization.isValidJSONObject(request) else { throw PPOrgError.invalid }
+            let key = function == "submitProviderApplication" ? "idempotencyKey" : "commandId"
+            request[key] = stableCommandID(prefix: "org-v1", payload: [
+                "uid": session.uid, "function": function, "request": request, "intent": intent ?? ""
+            ])
+        }
+        let result = try await call(function, payload: request)
+        try session.check()
+        guard result["ok"] as? Bool == true, result["featureDisabled"] as? Bool != true else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+        return result
+    }
+
+    func saveOrganizationListing(_ draft: PPAdoptListingDraft, prior: PPAdoptListingModel?,
+                                 saveAsDraft: Bool, media: [Data], session: PPOrgSession) async throws {
+        try session.check()
+        guard let listingID = draft.id, !listingID.isEmpty, let petID = draft.petId, !petID.isEmpty,
+              !draft.organizationID.isEmpty, prior == nil || (prior?.organizationID == draft.organizationID &&
+                prior?.id == listingID && prior?.organizationProtocol == 1),
+              !saveAsDraft || prior == nil || prior?.status == .draft else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+        let uploaded = try await uploadMedia(media, contextID: listingID, organizationID: draft.organizationID)
+        try session.check()
+        let assets = uniqueStrings(draft.mediaAssetIDs + uploaded)
+        guard assets.count <= 8 && (saveAsDraft || !assets.isEmpty) else {
+            throw PPAdoptProStoreError.validation(orgText("photoRequired"))
+        }
+        var payload = listingPayload(draft, mediaAssetIDs: assets)
+        payload["listingId"] = listingID
+        payload["petId"] = petID
+        payload["organizationId"] = draft.organizationID
+        payload["persistToPetProfiles"] = false
+        payload["health"] = nil
+        payload["expectedVersion"] = prior?.version ?? 0
+        let function = saveAsDraft ? "saveAdoptionListingDraft" :
+            (prior == nil || prior?.status == .draft ? "createAdoptionListing" : "updateAdoptionListing")
+        _ = try await organizationRequest(function, payload, session: session, mutation: true)
+    }
+
     // MARK: - Firebase / command helpers
 
     private func call(
@@ -517,9 +621,14 @@ public final class PPAdoptProStore: ObservableObject {
         payload: [String: Any],
         timeout: TimeInterval = 45
     ) async throws -> [String: Any] {
+        let uid = try requireUID()
+        let generation = PPProSessionCoordinator.shared().sessionGeneration
         let client = PPAdoptProCallableClient(functions: try requireFunctions())
         let request = PPAdoptProCallablePayload(value: payload)
         let response = try await Self.performCallable(client: client, name: name, request: request, timeout: timeout)
+        guard generation == PPProSessionCoordinator.shared().sessionGeneration,
+              uid == PPProSessionCoordinator.shared().activeUID else { throw CancellationError() }
+        try Task.checkCancellation()
         return response.value
     }
 

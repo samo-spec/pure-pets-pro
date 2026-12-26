@@ -32,11 +32,13 @@ public struct PPProviderArchetypeItem: Identifiable, Hashable, Sendable {
     public let accentColorHex: String
 
     public var localizedTitle: String {
+        if providerType == .organization { return orgText("activity") }
         if providerType == .vet { return Language.get("ProApply_Vet_Activity", alter: nil) }
         if providerType == .pharmacy { return Language.get("ProviderTypePharmacyTitle", alter: nil) }
         return Language.isRTL() ? titleAr : titleEn
     }
     public var localizedSubtitle: String {
+        if providerType == .organization { return orgText("activityHint") }
         if providerType == .pharmacy || providerType == .vet {
             return Language.get(providerType == .pharmacy ? "ProviderTypePharmacySubtitle" : "ProviderTypeVetSubtitle", alter: nil)
         }
@@ -118,6 +120,11 @@ public enum PPProviderArchetypeCatalog {
             badgeAr: "إدارة أسطول",
             badgeEn: "Fleet Dispatch",
             accentColorHex: "#6366F1"
+        ),
+        PPProviderArchetypeItem(
+            id: 6, providerType: .organization, titleAr: "", titleEn: "",
+            subtitleAr: "", subtitleEn: "", symbol: "person.3.fill",
+            badgeAr: "", badgeEn: "", accentColorHex: ""
         )
     ]
 
@@ -257,7 +264,7 @@ public struct PPBecomePartnerStudioSheet: View {
         self.state = state
         self.eligibleTypes = eligibleTypes
         let choice = eligibleTypes.contains(preferredType) ? preferredType : (eligibleTypes.first ?? .unspecified)
-        let direct = eligibleTypes.count == 1 && (choice == .pharmacy || choice == .vet)
+        let direct = eligibleTypes.count == 1 && (choice == .pharmacy || choice == .vet || choice == .organization)
         _activityChoice = State(initialValue: choice)
         _activeType = State(initialValue: direct ? choice : .unspecified)
         sessionGeneration = PPProSessionCoordinator.shared().sessionGeneration
@@ -266,11 +273,17 @@ public struct PPBecomePartnerStudioSheet: View {
     }
 
     public var body: some View {
+        if activeType == .organization {
+            PPOrganizationApplicationView(onBack: {
+                if eligibleTypes.count == 1 { onDismiss() } else { activeType = .unspecified }
+            }, onSubmitted: { onSubmitted(); onDismiss() })
+        } else {
         // A new provider gets its own form, plan request, scanner and image previews.
         PPPartnerApplicationFlow(state: state, eligibleTypes: eligibleTypes, selectedType: activeType,
                                  sessionGeneration: sessionGeneration, activityChoice: $activityChoice,
                                  onOpenType: { activeType = $0 }, onSubmitted: onSubmitted, onDismiss: onDismiss)
             .id(activeType.rawValue)
+        }
     }
 }
 
@@ -1366,6 +1379,68 @@ private struct PPPartnerApplicationFlow: View {
         }
     }
 
+    private nonisolated static func encodeBoundedDocumentJPEG(_ image: UIImage) -> Data? {
+        let maxUploadBytes = 7_500_000
+        let maxStorageBytes = 8 * 1024 * 1024
+        let pixelWidth = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
+        let pixelHeight = CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale))
+        let longestEdge = max(pixelWidth, pixelHeight)
+        let pointEdge = max(image.size.width, image.size.height)
+        guard longestEdge > 0, pointEdge > 0 else { return nil }
+
+        for maxEdge: CGFloat in [2400, 1800] {
+            let targetEdge = min(longestEdge, maxEdge)
+            let scale = targetEdge / pointEdge
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
+            let normalized = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            for quality: CGFloat in [0.88, 0.78, 0.68, 0.56] {
+                if let data = normalized.jpegData(compressionQuality: quality),
+                   !data.isEmpty,
+                   data.count < maxUploadBytes {
+                    return data
+                }
+            }
+            if maxEdge == 1800,
+               let fallback = normalized.jpegData(compressionQuality: 0.45),
+               !fallback.isEmpty,
+               fallback.count < maxStorageBytes {
+                return fallback
+            }
+        }
+        return nil
+    }
+
+    private static func isRetryableDocumentStorageAuthError(_ error: Error?) -> Bool {
+        guard let nsError = error as NSError? else { return false }
+        if nsError.domain == StorageErrorDomain,
+           let code = StorageErrorCode(rawValue: nsError.code) {
+            switch code {
+            case .unauthenticated, .unauthorized, .unknown, .retryLimitExceeded:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    private static func logSanitizedDocumentUploadFailure(stage: String, error: Error?) {
+        #if DEBUG
+        if let nsError = error as NSError? {
+            print("[PartnerOnboardingUpload] stage=\(stage) domain=\(nsError.domain) code=\(nsError.code)")
+        } else {
+            print("[PartnerOnboardingUpload] stage=\(stage) reason=missing_session_or_payload")
+        }
+        #endif
+    }
+
     private func uploadDocumentImage(_ image: UIImage, request: PPPartnerDocumentRequest) {
         guard isCurrentDocumentRequest(request) else {
             errorMessage = Language.get("ProDocumentSessionChanged", alter: nil)
@@ -1374,29 +1449,9 @@ private struct PPPartnerApplicationFlow: View {
         let isLicense = request.tag == 100
         if isLicense { isUploadingLicense = true } else { isUploadingCR = true }
 
-        // Preserve fine print and seals: normalize to a bounded 2400-pixel JPEG.
+        // Preserve fine print and seals: normalize to a bounded <=2400-pixel JPEG (<8 MB).
         DispatchQueue.global(qos: .userInitiated).async {
-            let pixelWidth = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
-            let pixelHeight = CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale))
-            let longestEdge = max(pixelWidth, pixelHeight)
-            let pointEdge = max(image.size.width, image.size.height)
-            let targetEdge = min(longestEdge, 2400)
-            let jpegData: Data?
-            if targetEdge > 0, pointEdge > 0 {
-                let scale = targetEdge / pointEdge
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                format.opaque = true
-                let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
-                let normalized = UIGraphicsImageRenderer(size: size, format: format).image { context in
-                    UIColor.white.setFill()
-                    context.fill(CGRect(origin: .zero, size: size))
-                    image.draw(in: CGRect(origin: .zero, size: size))
-                }
-                jpegData = normalized.jpegData(compressionQuality: 0.90)
-            } else {
-                jpegData = nil
-            }
+            let jpegData = Self.encodeBoundedDocumentJPEG(image)
 
             DispatchQueue.main.async {
                 guard documentRequest?.id == request.id else { return }
@@ -1404,50 +1459,18 @@ private struct PPPartnerApplicationFlow: View {
                 // after returning to the main actor. Never capture it in the encoder.
                 guard isCurrentDocumentRequest(request), let jpegData,
                       let activeStorage = PPProSessionCoordinator.shared().activeStorage() else {
+                    Self.logSanitizedDocumentUploadFailure(stage: "preflight", error: nil)
                     finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
                     return
                 }
-                let suffix = isLicense ? "license" : "commercial_reg"
-                let path = "provider_applications/\(request.uid)/\(suffix)_\(UUID().uuidString).jpg"
-                let storageRef = activeStorage.reference().child(path)
-                let meta = StorageMetadata()
-                meta.contentType = "image/jpeg"
-                documentUploadTask = storageRef.putData(jpegData, metadata: meta) { _, error in
-                    DispatchQueue.main.async {
-                        guard documentRequest?.id == request.id else { return }
-                        guard isCurrentDocumentRequest(request), error == nil,
-                              let currentStorage = PPProSessionCoordinator.shared().activeStorage() else {
-                            finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
-                            return
-                        }
-                        // Re-resolve after the account fence instead of capturing
-                        // a non-Sendable StorageReference in the SDK callback.
-                        currentStorage.reference().child(path).downloadURL { url, error in
-                            DispatchQueue.main.async {
-                                guard documentRequest?.id == request.id else { return }
-                                guard isCurrentDocumentRequest(request), error == nil else {
-                                    finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
-                                    return
-                                }
-                                guard let abs = url?.absoluteString, !abs.isEmpty else {
-                                    finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
-                                    return
-                                }
-                                // A local image is not a ready attachment until Storage confirms the URL.
-                                if isLicense {
-                                    self.licenseLocalImage = image
-                                    self.licenseDocURL = abs
-                                } else {
-                                    self.crLocalImage = image
-                                    self.crDocURL = abs
-                                }
-                                finishDocumentUpload(request, errorKey: nil)
-                                saveCurrentDraftLocally()
-                                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                            }
-                        }
-                    }
-                }
+                _ = activeStorage
+                performDocumentStoragePut(
+                    jpegData: jpegData,
+                    image: image,
+                    request: request,
+                    isLicense: isLicense,
+                    didRefreshSession: false
+                )
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
@@ -1455,6 +1478,130 @@ private struct PPPartnerApplicationFlow: View {
                   isUploadingLicense || isUploadingCR else { return }
             documentUploadTask?.cancel()
             finishDocumentUpload(request, errorKey: "ProDocumentUploadTimeout")
+        }
+    }
+
+    private func performDocumentStoragePut(
+        jpegData: Data,
+        image: UIImage,
+        request: PPPartnerDocumentRequest,
+        isLicense: Bool,
+        didRefreshSession: Bool
+    ) {
+        guard documentRequest?.id == request.id,
+              isCurrentDocumentRequest(request),
+              let activeStorage = PPProSessionCoordinator.shared().activeStorage() else {
+            Self.logSanitizedDocumentUploadFailure(stage: "put_resolve_storage", error: nil)
+            finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
+            return
+        }
+        let suffix = isLicense ? "license" : "commercial_reg"
+        let path = "provider_applications/\(request.uid)/\(suffix)_\(UUID().uuidString).jpg"
+        let storageRef = activeStorage.reference().child(path)
+        let meta = StorageMetadata()
+        meta.contentType = "image/jpeg"
+        meta.customMetadata = ["uploaded_by": request.uid]
+
+        documentUploadTask = storageRef.putData(jpegData, metadata: meta) { _, error in
+            DispatchQueue.main.async {
+                guard documentRequest?.id == request.id else { return }
+                guard isCurrentDocumentRequest(request) else {
+                    finishDocumentUpload(request, errorKey: "ProDocumentSessionChanged")
+                    return
+                }
+                if let error {
+                    Self.logSanitizedDocumentUploadFailure(stage: didRefreshSession ? "put_retry" : "put", error: error)
+                    if !didRefreshSession, Self.isRetryableDocumentStorageAuthError(error) {
+                        PPProviderApplicationManager.shared().refreshActiveAuthSession { _ in
+                            guard documentRequest?.id == request.id, isCurrentDocumentRequest(request) else {
+                                finishDocumentUpload(request, errorKey: "ProDocumentSessionChanged")
+                                return
+                            }
+                            performDocumentStoragePut(
+                                jpegData: jpegData,
+                                image: image,
+                                request: request,
+                                isLicense: isLicense,
+                                didRefreshSession: true
+                            )
+                        }
+                        return
+                    }
+                    finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
+                    return
+                }
+                resolveUploadedDocumentDownloadURL(
+                    path: path,
+                    image: image,
+                    request: request,
+                    isLicense: isLicense,
+                    didRefreshSession: didRefreshSession
+                )
+            }
+        }
+    }
+
+    private func resolveUploadedDocumentDownloadURL(
+        path: String,
+        image: UIImage,
+        request: PPPartnerDocumentRequest,
+        isLicense: Bool,
+        didRefreshSession: Bool
+    ) {
+        guard documentRequest?.id == request.id,
+              isCurrentDocumentRequest(request),
+              let currentStorage = PPProSessionCoordinator.shared().activeStorage() else {
+            Self.logSanitizedDocumentUploadFailure(stage: "url_resolve_storage", error: nil)
+            finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
+            return
+        }
+        // Re-resolve after the account fence instead of capturing
+        // a non-Sendable StorageReference in the SDK callback.
+        currentStorage.reference().child(path).downloadURL { url, error in
+            DispatchQueue.main.async {
+                guard documentRequest?.id == request.id else { return }
+                guard isCurrentDocumentRequest(request) else {
+                    finishDocumentUpload(request, errorKey: "ProDocumentSessionChanged")
+                    return
+                }
+                if let error {
+                    Self.logSanitizedDocumentUploadFailure(stage: didRefreshSession ? "url_retry" : "url", error: error)
+                    if !didRefreshSession, Self.isRetryableDocumentStorageAuthError(error) {
+                        PPProviderApplicationManager.shared().refreshActiveAuthSession { _ in
+                            guard documentRequest?.id == request.id, isCurrentDocumentRequest(request) else {
+                                finishDocumentUpload(request, errorKey: "ProDocumentSessionChanged")
+                                return
+                            }
+                            resolveUploadedDocumentDownloadURL(
+                                path: path,
+                                image: image,
+                                request: request,
+                                isLicense: isLicense,
+                                didRefreshSession: true
+                            )
+                        }
+                        return
+                    }
+                    finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
+                    return
+                }
+                guard let abs = url?.absoluteString, !abs.isEmpty else {
+                    Self.logSanitizedDocumentUploadFailure(stage: "url_empty", error: nil)
+                    finishDocumentUpload(request, errorKey: "ProDocumentUploadFailed")
+                    return
+                }
+                // A local image is not a ready attachment until Storage confirms the URL.
+                if isLicense {
+                    self.licenseLocalImage = image
+                    self.licenseDocURL = abs
+                } else {
+                    self.crLocalImage = image
+                    self.crDocURL = abs
+                }
+                finishDocumentUpload(request, errorKey: nil)
+                saveCurrentDraftLocally()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
         }
     }
 
@@ -1481,7 +1628,7 @@ private struct PPPartnerDocumentRequest {
 
 private enum PPPartnerDocumentError: Error { case invalidImage }
 
-private enum PPPartnerDocumentScanResult {
+enum PPPartnerDocumentScanResult {
     case cancelled
     case failure(String)
     case scanned(UIImage)
@@ -1489,7 +1636,7 @@ private enum PPPartnerDocumentScanResult {
 
 // VisionKit supplies edge detection, automatic/manual capture, crop correction,
 // page review and document filters. SwiftUI owns presentation and dismissal.
-private struct PPPartnerNativeDocumentScanner: UIViewControllerRepresentable {
+struct PPPartnerNativeDocumentScanner: UIViewControllerRepresentable {
     let onResult: (PPPartnerDocumentScanResult) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onResult: onResult) }

@@ -1395,7 +1395,7 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                                     BOOL inReview = [@[@"pending", @"under_review"] containsObject:applicationStatus];
                                     gateSelf.hasProviderApplicationInReview = inReview;
 
-                                    if (allowed || inReview || gateSelf.resumePartnerApplicationAfterAuth) {
+                                    if (allowed || inReview || [userDoc[@"ppOrganizationApplicant"] isEqual:@YES] || gateSelf.resumePartnerApplicationAfterAuth) {
                                         commitAuthorizedSessionAndRoute();
                                         return;
                                     }
@@ -1595,6 +1595,11 @@ static BOOL PPProLoginUserDocIsBlocked(NSDictionary *root) {
                     return;
                 }
 
+                if ([userDoc[@"ppOrganizationApplicant"] isEqual:@YES]) {
+                    self.resumePartnerApplicationAfterAuth = NO;
+                    [self pp_continueToProviderOnboarding];
+                    return;
+                }
                 if (self.resumePartnerApplicationAfterAuth) {
                     [self pp_continueToProviderOnboarding];
                     return;

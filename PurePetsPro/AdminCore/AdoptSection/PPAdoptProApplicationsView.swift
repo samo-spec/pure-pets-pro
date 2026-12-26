@@ -798,6 +798,8 @@ private struct PPAdoptProApplicationTimelineSheet: View {
 @objc(PPAdoptProApplicationRouteHostController)
 public final class PPAdoptProApplicationRouteHostController: UIViewController {
     private let applicationID: String
+    @objc public var expectedOrganizationID = ""
+    @objc public var openCaseChat = false
     private let activityIndicator = UIActivityIndicatorView(style: .large)
     private let messageLabel = UILabel()
     private let retryButton = UIButton(type: .system)
@@ -861,6 +863,7 @@ public final class PPAdoptProApplicationRouteHostController: UIViewController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let requestingUID = PPProSessionCoordinator.shared().activeUID ?? ""
+            let scope = PPOrgSession()
             do {
                 guard !requestingUID.isEmpty else { throw NSError(domain: "PPAdoptProApplicationRoute", code: 1) }
                 let response = try await PPAdoptProStore.shared.loadApplicationDetail(id: applicationID)
@@ -868,6 +871,27 @@ public final class PPAdoptProApplicationRouteHostController: UIViewController {
                     throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)
                 }
                 let application = response["item"] as? [String: Any] ?? [:]
+                try scope.check()
+                if application["organizationProtocol"] as? Int == 1 || !expectedOrganizationID.isEmpty {
+                    let id = application.orgString("organizationId")
+                    guard application["organizationProtocol"] as? Int == 1, !id.isEmpty,
+                          expectedOrganizationID.isEmpty || expectedOrganizationID == id,
+                          application.orgString("id") == applicationID,
+                          response.orgString("accessRole") == "organization_operator" else { throw PPOrgError.unavailable }
+                    PPAdoptProStore.shared.invalidateOrganizationScope()
+                    let screen = PPOrganizationCaseView(applicationID: applicationID, organizationID: id,
+                        openChat: openCaseChat, close: { [weak self] in self?.navigationController?.popViewController(animated: true) })
+                    let host = UIHostingController(rootView: screen)
+                    self.isLoadingApplication = false
+                    self.activityIndicator.stopAnimating()
+                    self.messageLabel.isHidden = true
+                    self.addChild(host)
+                    host.view.frame = self.view.bounds
+                    host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    self.view.addSubview(host.view)
+                    host.didMove(toParent: self)
+                    return
+                }
                 let listingData = response["listing"] as? [String: Any] ?? [:]
                 let listingID = (application["listingId"] as? String)
                     ?? (listingData["id"] as? String)

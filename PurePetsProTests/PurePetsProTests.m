@@ -10,9 +10,11 @@
 #import "PPRolePermission.h"
 #import "PPStaffAuth.h"
 #import "PPProviderMarketplaceManager.h"
+#import "PPProviderMarketItem.h"
 #import "PPFulfillmentModel.h"
 #import "NotificationManager+Targets.h"
 #import "AppDelegate.h"
+#import "AppManager.h"
 
 @interface PurePetsProTests : XCTestCase
 
@@ -20,12 +22,70 @@
 
 @implementation PurePetsProTests
 
+- (void)testIndependentPharmacyAndProductAccess {
+    NSDictionary *pharmacy = @{@"features": @{@"canPharmacy": @YES, @"canAccessProviderMarketplace": @NO},
+                               @"canAccessProviderMarketplace": @YES};
+    XCTAssertTrue([AppManager allowsPharmacyForUserDocument:pharmacy]);
+    XCTAssertFalse([AppManager allowsMarketplaceForUserDocument:pharmacy]);
+    NSDictionary *dual = @{@"features": @{@"pharmacy": @YES, @"production": @YES}};
+    XCTAssertTrue([AppManager allowsMarketplaceForUserDocument:dual]);
+    XCTAssertTrue([AppManager allowsPharmacyForUserDocument:dual]);
+    NSDictionary *market = @{@"features": @{@"canAccessProviderMarketplace": @YES}};
+    XCTAssertTrue([AppManager allowsMarketplaceForUserDocument:market]);
+    XCTAssertFalse([AppManager allowsPharmacyForUserDocument:market]);
+    NSDictionary *paused = @{@"features": dual[@"features"], @"subscriptions": @{
+        @"marketplace": @{@"schemaVersion": @1, @"status": @"paused"}}};
+    XCTAssertFalse([AppManager allowsMarketplaceForUserDocument:paused]);
+    XCTAssertTrue([AppManager allowsPharmacyForUserDocument:paused]);
+    NSDictionary *expired = @{@"features": dual[@"features"], @"subscriptions": @{
+        @"pharmacy": @{@"schemaVersion": @1, @"status": @"active", @"expiresAt": @1}}};
+    XCTAssertTrue([AppManager allowsMarketplaceForUserDocument:expired]);
+    XCTAssertFalse([AppManager allowsPharmacyForUserDocument:expired]);
+}
+
 - (void)setUp {
     // Put setup code here. This method is called before the invocation of each test method in the class.
 }
 
 - (void)tearDown {
     // Put teardown code here. This method is called after the invocation of each test method in the class.
+}
+
+- (void)testInventoryVideoSurvivesReopeningAndAccessoryConversion {
+    NSString *photo = @"https://example.test/item.jpg";
+    NSString *clip = @"https://example.test/item.mp4";
+    NSString *poster = @"https://example.test/item_poster.jpg";
+    // The provider inventory projection can omit video_url and duration.
+    NSArray *metadata = @[
+        @{@"media_type": @"image", @"url": photo, @"order": @0, @"width": @800},
+        @{@"media_type": @"video", @"url": clip, @"thumbnail_url": poster, @"order": @1}
+    ];
+    PPProviderMarketItem *item = [PPProviderMarketItem fromDictionary:@{
+        @"imageURLsArray": @[photo, poster, clip], @"imageMeta": metadata, @"accessKindType": @1
+    } itemID:@"item"];
+    XCTAssertEqualObjects(item.imageURLsArray, @[photo]);
+    XCTAssertEqualObjects(item.imageMeta, metadata);
+    XCTAssertEqualObjects([item toFirestoreDictionary][@"imageMeta"], metadata);
+    PPProviderMarketItem *reopened = [PPProviderMarketItem fromPetAccessory:[item asPetAccessory]];
+    XCTAssertEqualObjects(reopened.imageMeta, metadata);
+    XCTAssertEqualObjects(reopened.imageURLsArray, @[photo]);
+}
+
+- (void)testInventoryVideoLegacyAliasAndInvalidRecords {
+    NSString *clip = @"https://example.test/only.mp4";
+    PPProviderMarketItem *item = [PPProviderMarketItem fromDictionary:@{
+        @"imageURLsArray": @[NSNull.null, clip],
+        @"imageMeta": @[NSNull.null, @"bad", @{@"media_type": @"video", @"url": @"file:///private"},
+                        @{@"mediaType": @" Video ", @"video_url": clip}]
+    } itemID:@"video-only"];
+    XCTAssertEqual(item.imageURLsArray.count, 0U);
+    XCTAssertEqual(item.imageMeta.count, 1U);
+    XCTAssertEqualObjects(item.imageMeta.firstObject[@"url"], clip);
+    PPProviderMarketItem *legacy = [PPProviderMarketItem fromDictionary:@{
+        @"imageURLsArray": @[@"https://example.test/legacy.jpg"]
+    } itemID:@"photos-only"];
+    XCTAssertEqual(legacy.imageURLsArray.count, 1U);
+    XCTAssertEqual(legacy.imageMeta.count, 0U);
 }
 
 - (void)testStoreReadinessRequiresAChildDriverAndNeverRecordsPickup {

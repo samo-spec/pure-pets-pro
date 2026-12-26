@@ -198,7 +198,7 @@ public struct PPProviderApplicationStatusStudioView: View {
         // Active when there's an active profile and setup is not required
         guard state.initialDataAuthoritative, !state.isBlocked, !state.isSetupRequired(),
               !isCurrentUnderReview else { return false }
-        return hasActiveProfile(state)
+        return !state.applications.contains(where: { $0.providerType == .organization }) && hasActiveProfile(state)
     }
 
     private var isCurrentUnderReview: Bool {
@@ -207,7 +207,7 @@ public struct PPProviderApplicationStatusStudioView: View {
         if partnerStatus == "pending" || partnerStatus == "under_review" || partnerStatus == "resubmitted" {
             return true
         }
-        for app in state.applications {
+        for app in state.applications where app.providerType != .organization {
             let s = app.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             if s == "pending" || s == "under_review" || s == "resubmitted" {
                 return true
@@ -220,12 +220,12 @@ public struct PPProviderApplicationStatusStudioView: View {
 
     private var approvedApplications: [PPProviderApplication] {
         guard let state = state else { return [] }
-        return state.applications.filter { isApplicationApproved($0) }
+        return state.applications.filter { $0.providerType != .organization && isApplicationApproved($0) }
     }
 
     private var nonApprovedApplications: [PPProviderApplication] {
         guard let state = state else { return [] }
-        return state.applications.filter { !isApplicationApproved($0) }
+        return state.applications.filter { $0.providerType != .organization && !isApplicationApproved($0) }
     }
 
     private func isApplicationApproved(_ app: PPProviderApplication) -> Bool {
@@ -243,6 +243,10 @@ public struct PPProviderApplicationStatusStudioView: View {
     private var mainContentScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if let state, !state.isBlocked {
+                    PPOrganizationStatusSection(uid: state.uid, onApply: { onPresentApply(.organization) },
+                                                onWorkspace: onTransitionToDashboard)
+                }
                 if let state, !state.isBlocked, isCurrentUnderReview {
                     reviewTimelineCard
                 }
@@ -273,7 +277,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                                 applicationGateway(providerReady: false)
                             }
                         }
-                        ForEach(state.applications.filter { $0.status.lowercased() == "changes_requested" }, id: \.applicationID) { application in
+                        ForEach(state.applications.filter { $0.providerType != .organization && $0.status.lowercased() == "changes_requested" }, id: \.applicationID) { application in
                             changesRequestedCard(application)
                                 .disabled(!state.initialDataAuthoritative || errorMessage != nil || isActivating)
                         }

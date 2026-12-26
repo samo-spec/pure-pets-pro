@@ -20,6 +20,7 @@ typedef NS_ENUM(NSInteger, PPProviderType) {
     PPProviderTypePharmacy = 3,
     PPProviderTypeMarketplace = 4,
     PPProviderTypeDeliveryCompany = 5,
+    PPProviderTypeOrganization = 6,
 };
 
 FOUNDATION_EXPORT NSString *PPProviderTypeIdentifier(PPProviderType type);
@@ -27,6 +28,7 @@ FOUNDATION_EXPORT PPProviderType PPProviderTypeFromIdentifier(NSString *value);
 FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 
 @interface PPProviderPlan : NSObject
++ (nullable PPProviderPlan *)organizationPlanFromDictionary:(NSDictionary *)dictionary NS_SWIFT_NAME(organizationPlan(_:));
 
 @property (nonatomic, copy) NSString *planID;
 /// Present only for server-normalized subscription options.
@@ -229,6 +231,10 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @interface PPProviderApplicationManager : NSObject
 
 + (instancetype)shared;
++ (void)organizationAccessWithCompletion:(void (^ NS_SWIFT_UI_ACTOR)(NSDictionary * _Nullable access, NSError * _Nullable error))completion NS_SWIFT_NAME(organizationAccess(completion:));
++ (BOOL)hasOrganizationWorkspace;
++ (BOOL)canOpenPersonalAdoption;
+
 
 + (NSString *)localizedTitleForProviderType:(PPProviderType)type;
 + (NSString *)localizedSubtitleForProviderType:(PPProviderType)type;
@@ -303,6 +309,7 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 - (void)saveDraft:(PPProviderApplicationDraft *)draft forProviderType:(PPProviderType)providerType;
 - (nullable PPProviderApplicationDraft *)savedDraftForProviderType:(PPProviderType)providerType;
 - (void)clearDraftForProviderType:(PPProviderType)providerType;
+- (void)refreshActiveAuthSessionWithCompletion:(void(^ NS_SWIFT_UI_ACTOR)(BOOL refreshed))completion NS_SWIFT_NAME(refreshActiveAuthSession(completion:));
 
 @end
 

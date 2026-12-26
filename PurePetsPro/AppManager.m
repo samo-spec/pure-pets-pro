@@ -163,6 +163,19 @@ static BOOL PPProSubscriptionIsActive(id value) {
            [@[@"active", @"approved", @"trial"] containsObject:status];
 }
 
+// Product and pharmacy access are independent, even for the same owner.
+// An explicit nested denial takes precedence over a cached legacy root flag.
+static BOOL PPProInventoryEntitled(NSDictionary *root, NSString *canonical, NSString *legacy, NSString *activity) {
+    if (![root isKindOfClass:NSDictionary.class] || PPProAccountIsBlocked(root)) return NO;
+    NSDictionary *features = [root[@"features"] isKindOfClass:NSDictionary.class] ? root[@"features"] : @{};
+    NSDictionary *terms = [root[@"subscriptions"] isKindOfClass:NSDictionary.class] ? root[@"subscriptions"] : @{};
+    BOOL projected = features[canonical] != nil || features[legacy] != nil || features[activity] != nil;
+    BOOL grant = projected ? (PPProStrictTrue(features[canonical]) || PPProStrictTrue(features[legacy]))
+                           : PPProStrictTrue(root[legacy]);
+    return grant && PPProSubscriptionIsActive(root[@"subscription"]) && PPProSubscriptionIsActive(terms[@"pro"]) &&
+           PPProSubscriptionIsActive(terms[canonical]) && PPProSubscriptionIsActive(terms[activity]);
+}
+
 static BOOL PPUserDocAllowsProAccess(NSDictionary *root) {
     if (![root isKindOfClass:NSDictionary.class] || PPProAccountIsBlocked(root)) return NO;
     for (NSString *key in @[@"status", @"accountStatus"]) {
@@ -187,6 +200,10 @@ static BOOL PPUserDocAllowsProAccess(NSDictionary *root) {
         @[@"delivery", @"canDeliveryCompany", @"canDeliveryCompany", @"delivery_company"]
     ];
     for (NSArray<NSString *> *feature in providerFeatures) {
+        if ([feature[0] isEqualToString:@"production"] || [feature[0] isEqualToString:@"pharmacy"]) {
+            if (PPProInventoryEntitled(root, feature[0], feature[1], feature[3])) return YES;
+            continue;
+        }
         BOOL hasFeatureProjection = features[feature[0]] != nil || features[feature[1]] != nil || features[feature[2]] != nil;
         BOOL enabled = PPProStrictTrue(features[feature[0]]) || PPProStrictTrue(features[feature[1]]) ||
                        PPProStrictTrue(features[feature[2]]);
@@ -418,6 +435,15 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 
 
 @interface AppManager ()
+@property (nonatomic, copy) NSString *organizationUID;
+@property (nonatomic, assign) NSUInteger organizationGeneration;
+@property (nonatomic, assign) BOOL organizationMember;
+@property (nonatomic, assign) BOOL organizationApplicant;
+@property (nonatomic, assign) BOOL organizationOwnerActive;
+@property (nonatomic, assign) BOOL organizationApply;
+@property (nonatomic, assign) BOOL organizationOnly;
+@property (nonatomic, assign) NSUInteger organizationRequest;
+
 @property (nonatomic, assign) BOOL googleSignInAppCheckReady;
 @property (nonatomic, assign) BOOL googleSignInAppCheckConfiguring;
 @property (nonatomic, assign) NSUInteger googleSignInAppCheckGeneration;
@@ -425,6 +451,14 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 @end
 
 @implementation AppManager
+
++ (BOOL)allowsMarketplaceForUserDocument:(NSDictionary *)root {
+    return PPProInventoryEntitled(root, @"production", @"canAccessProviderMarketplace", @"marketplace");
+}
+
++ (BOOL)allowsPharmacyForUserDocument:(NSDictionary *)root {
+    return PPProInventoryEntitled(root, @"pharmacy", @"canPharmacy", @"pharmacy");
+}
 
 - (void)pp_logAndProbeDebugAppCheckIfNeeded {
     if (!PPShouldUseDebugAppCheckProvider()) {
@@ -614,6 +648,84 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
     }];
 }
 
+- (BOOL)pp_organizationSessionMatches {
+    return self.organizationGeneration == PPProSessionCoordinator.shared.sessionGeneration &&
+           [self.organizationUID isEqualToString:PPProSessionCoordinator.shared.activeUID];
+}
+
+- (BOOL)hasOrganizationWorkspace { return [self pp_organizationSessionMatches] && self.organizationMember; }
+- (BOOL)ownsActiveOrganization { return self.hasOrganizationWorkspace && self.organizationOwnerActive; }
+- (BOOL)hasOrganizationOnboarding { return [self pp_organizationSessionMatches] && self.organizationApplicant; }
+- (BOOL)canApplyForOrganization { return [self pp_organizationSessionMatches] && self.organizationApply; }
+- (BOOL)organizationWorkspaceOnly { return self.hasOrganizationWorkspace && self.organizationOnly; }
+
+- (void)resolveOrganizationAccessForUID:(NSString *)uid
+                            completion:(void (^)(NSDictionary *, NSError *))completion {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    BOOL staged = !session.activeUID.length && [session.stagedAuthenticatedUID isEqualToString:uid];
+    FIRFunctions *functions = staged ? session.bootstrapFunctionsForStagedSlot : session.activeFunctions;
+    if (!functions || !uid.length || (!staged && ![uid isEqualToString:session.activeUID])) {
+        completion(nil, nil);
+        return;
+    }
+    NSUInteger generation = session.sessionGeneration;
+    NSUInteger request = ++self.organizationRequest;
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"communityBrowse"];
+    callable.timeoutInterval = 12;
+    [callable callWithObject:@{@"action": @"organization_access", @"protocolVersion": @1}
+                   completion:^(FIRHTTPSCallableResult *result, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *current = staged ? session.stagedAuthenticatedUID : session.activeUID;
+            if (generation != session.sessionGeneration || ![current isEqualToString:uid]) {
+                completion(nil, nil);
+                return;
+            }
+            NSDictionary *access = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
+            if (error || !PPProStrictTrue(access[@"ok"])) access = nil;
+            NSDictionary *summary = [access[@"onboarding"] isKindOfClass:NSDictionary.class] ? access[@"onboarding"] : nil;
+            BOOL member = NO;
+            BOOL activeOwner = NO;
+            NSMutableArray *usableMemberships = [NSMutableArray array];
+            NSArray *memberships = [access[@"memberships"] isKindOfClass:NSArray.class] ? access[@"memberships"] : @[];
+            for (NSDictionary *item in memberships) {
+                if (![item isKindOfClass:NSDictionary.class] || !PPSafeString(item[@"organizationId"]).length ||
+                    ![item[@"permissions"] isKindOfClass:NSArray.class]) continue;
+                NSArray *permissions = item[@"permissions"];
+                BOOL owner = [item[@"role"] isEqual:@"owner"];
+                BOOL ownerApproved = [summary[@"organizationId"] isEqual:item[@"organizationId"]] &&
+                    [summary[@"providerStatus"] isEqual:@"approved"];
+                if (owner && !ownerApproved) continue;
+                BOOL operational = PPProStrictTrue(item[@"operational"]) && (!owner || [summary[@"nextAction"] isEqual:@"active"]);
+                BOOL recovery = PPProStrictTrue(item[@"recoveryOnly"]) && !PPProStrictTrue(item[@"operational"]);
+                if (recovery || (operational && ([permissions containsObject:@"application.review"] ||
+                                                 [permissions containsObject:@"listing.manage"] ||
+                                                 [permissions containsObject:@"organization.manage"]))) {
+                    member = YES;
+                    activeOwner = activeOwner || (owner && operational);
+                    [usableMemberships addObject:item];
+                }
+            }
+            if (!staged && request == self.organizationRequest) {
+                BOOL previous = self.hasOrganizationWorkspace;
+                self.organizationUID = uid;
+                self.organizationGeneration = generation;
+                self.organizationMember = member;
+                self.organizationOwnerActive = activeOwner;
+                self.organizationApplicant = PPSafeString(summary[@"organizationId"]).length > 0;
+                self.organizationApply = PPProStrictTrue(access[@"enabled"]) &&
+                    (!self.organizationApplicant || [@[@"submit", @"correct"] containsObject:summary[@"nextAction"] ?: @""]);
+                if (previous != member) {
+                    [NSNotificationCenter.defaultCenter postNotificationName:@"PPProOrganizationAccessChanged" object:self];
+                }
+            }
+            NSMutableDictionary *projection = [access mutableCopy];
+            projection[@"workspaceAvailable"] = member ? @YES : @NO;
+            projection[@"memberships"] = usableMemberships.copy;
+            completion(projection, error);
+        });
+    }];
+}
+
 - (void)checkIfUserWithUID:(NSString *)uid
               canAccessPro:(void(^)(BOOL allowed, NSDictionary * _Nullable userDoc, NSError * _Nullable error))completion
 {
@@ -658,7 +770,26 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
             }];
             return;
         }
-        if (completion) completion(PPUserDocAllowsProAccess(root), root, nil);
+        BOOL provider = PPUserDocAllowsProAccess(root);
+        if (!root || PPProAccountIsBlocked(root) || [root[@"accountType"] isEqual:@"staff"]) {
+            if (completion) completion(provider, root, nil);
+            return;
+        }
+        NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+        [self resolveOrganizationAccessForUID:safeUID completion:^(NSDictionary *access, __unused NSError *accessError) {
+            NSString *current = isStagedPending ? PPProSessionCoordinator.shared.stagedAuthenticatedUID : PPProSessionCoordinator.shared.activeUID;
+            if (generation != PPProSessionCoordinator.shared.sessionGeneration || ![current isEqualToString:safeUID]) {
+                if (completion) completion(NO, nil, nil);
+                return;
+            }
+            // The applicant may resume the protected status screen, never the dashboard.
+            BOOL member = PPProStrictTrue(access[@"workspaceAvailable"]);
+            if (!isStagedPending) self.organizationOnly = member && !provider;
+            NSMutableDictionary *sessionDoc = [root mutableCopy];
+            sessionDoc[@"ppOrganizationApplicant"] = [access[@"onboarding"] isKindOfClass:NSDictionary.class] ? @YES : @NO;
+            sessionDoc[@"ppOrganizationOnly"] = member && !provider ? @YES : @NO;
+            if (completion) completion(provider || member, sessionDoc.copy, nil);
+        }];
     });
 }
 

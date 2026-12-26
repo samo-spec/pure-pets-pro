@@ -19,6 +19,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import AVKit
 import FirebaseFirestore
 import FirebaseStorage
 
@@ -191,6 +192,14 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var cloudImageURLs: [String] = []
     @State private var localImages: [UIImage] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var selectedVideoItem: PhotosPickerItem?
+    @State private var preparedVideo: PPMarketCatalogVideo?
+    @State private var videos: [[String: Any]] = []
+    @State private var videoChanged = false
+    @State private var videoError: String?
+    @State private var videoPreview: VideoPreview?
+    @State private var unconfirmedProductID: String?
+    @State private var showVideoCheck = false
     @State private var nameAr: String = ""
     @State private var nameEn: String = ""
     @State private var activeNameIsArabic: Bool = true
@@ -249,6 +258,10 @@ public struct PPProviderMarketItemStudioScreen: View {
     private func tr(_ arabic: String, _ english: String) -> String { ar ? arabic : english }
     private var isEditing: Bool { itemToEdit != nil && !(itemToEdit?.itemID ?? "").isEmpty }
     private var totalImageCount: Int { cloudImageURLs.count + localImages.count }
+    private var mediaScope: PPMarketMediaScope {
+        PPMarketMediaScope(uid: inventoryOwner, branch: inventoryBranchID, generation: inventoryGeneration)
+    }
+    private var mediaLoading: Bool { selectedVideoItem != nil || !selectedPhotoItems.isEmpty }
 
     private var speciesItems: [PPMarketSpeciesItem] {
         liveSpeciesCatalog.isEmpty ? PPMarketSpeciesCatalog.items : liveSpeciesCatalog
@@ -346,23 +359,32 @@ public struct PPProviderMarketItemStudioScreen: View {
             VStack(spacing: 0) {
                 wizardHeaderBar
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 14) {
-                        stageCompassCard
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 14) {
+                            stageCompassCard
+                                .disabled(selectedVideoItem != nil)
 
-                        if let err = errorMessage, !err.isEmpty {
-                            errorBanner(err)
+                            if let err = errorMessage, !err.isEmpty {
+                                errorBanner(err).id("market.editor.saveError")
+                            }
+
+                            stageContent
                         }
-
-                        stageContent
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                        .padding(.bottom, 28)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 28)
+                    .onChange(of: errorMessage) { _, message in
+                        guard let message, !message.isEmpty else { return }
+                        proxy.scrollTo("market.editor.saveError", anchor: .top)
+                        UIAccessibility.post(notification: .announcement, argument: message)
+                    }
                 }
 
                 stickyBottomActionDock
             }
+            .disabled(isSaving || unconfirmedProductID != nil)
 
             if isSaving {
                 submissionOverlay
@@ -376,9 +398,42 @@ public struct PPProviderMarketItemStudioScreen: View {
                 loadLiveSpeciesCatalog()
             }
         }
-        .onChange(of: selectedPhotoItems) { newItems in
+        .onChange(of: selectedPhotoItems) { _, newItems in
             guard !newItems.isEmpty else { return }
             loadPickedPhotos(newItems)
+        }
+        .task(id: selectedVideoItem) {
+            guard let selectedVideoItem else { return }
+            await prepareVideo(selectedVideoItem)
+        }
+        .sheet(item: $videoPreview) { preview in
+            NavigationStack {
+                VideoPlayer(player: preview.player)
+                    .background(Color.black)
+                    .navigationTitle(Language.get("MarketVideo_Preview", alter: nil))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(Language.get("Done", alter: nil)) { videoPreview = nil }
+                        }
+                    }
+                    .onAppear { preview.player.play() }
+                    .onDisappear { preview.player.pause() }
+            }
+            .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
+        }
+        .alert(Language.get("MarketVideo_CheckTitle", alter: nil), isPresented: $showVideoCheck) {
+            Button(Language.get("MarketVideo_CheckAgain", alter: nil)) {
+                guard let id = unconfirmedProductID else { return }
+                isSaving = true
+                Task { await finishSave(productID: id) }
+            }
+            Button(Language.get("Done", alter: nil), role: .cancel) {
+                onSaved()
+                onDismiss()
+            }
+        } message: {
+            Text(Language.get("MarketVideo_CheckMessage", alter: nil))
         }
         .sheet(isPresented: $showBarcodeScanner) {
             PPBarcodeScannerSheet(onScanned: { code in
@@ -702,34 +757,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         }
                     }
 
-                    // Video Slot (Matching Screenshots 3 & 5)
-                    Button {
-                        PPAlertHelper.showInfo(
-                            in: nil,
-                            title: tr("إضافة فيديو", "Add Video"),
-                            subtitle: tr("رفع الفيديو (حتى 30 ثانية • MP4) متاح قريباً لحسابات المتاجر.", "Video upload (up to 30s • MP4) is coming soon for Pro storefronts.")
-                        )
-                    } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: "video.badge.plus")
-                                .font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(PPEditorPalette.crimson)
-                            Text(tr("إضافة فيديو", "Add Video"))
-                                .font(PPFont.bold(13, relativeTo: .caption))
-                                .foregroundStyle(PPEditorPalette.crimson)
-                            Text(tr("حتى 30 ثانية • MP4", "Up to 30s • MP4"))
-                                .font(PPFont.regular(11, relativeTo: .caption2))
-                                .foregroundStyle(PPEditorPalette.secondaryText)
-                        }
-                        .frame(width: 132, height: 120)
-                        .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
-                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
-                        )
-                    }
-                    .buttonStyle(.plain)
+                    if accessKindType != 3 { catalogVideoSlot }
                 }
 
                 // Colors & Media / Options & Combinations Card (Matching Screenshot 6)
@@ -1464,6 +1492,10 @@ public struct PPProviderMarketItemStudioScreen: View {
                     reviewRow(symbol: "checkmark.seal.fill", title: tr("الحالة", "Condition"), value: isNewCondition ? tr("جديد", "New") : tr("مستعمل", "Used"))
                     reviewRow(symbol: "tag.fill", title: tr("السعر النهائي", "Final Price"), value: ar ? String(format: "%.2f ر.ق", computedFinalPrice) : String(format: "QAR %.2f", computedFinalPrice))
                     reviewRow(symbol: "shippingbox.fill", title: tr("الكمية", "Stock"), value: "\(quantity)")
+                    if preparedVideo != nil || !videos.isEmpty {
+                        reviewRow(symbol: "video.fill", title: Language.get("MarketVideo_Label", alter: nil),
+                                  value: videoDurationText ?? Language.get("MarketVideo_Attached", alter: nil))
+                    }
                     if !barcode.isEmpty {
                         reviewRow(symbol: "barcode.viewfinder", title: tr("الباركود", "Barcode"), value: barcode)
                     }
@@ -1549,7 +1581,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                     .shadow(color: PPEditorPalette.crimson.opacity(0.26), radius: 8, x: 0, y: 3)
                 }
                 .buttonStyle(.plain)
-                .disabled(isSaving)
+                .disabled(isSaving || mediaLoading)
+                .opacity(mediaLoading ? 0.55 : 1)
             }
         }
         .padding(.horizontal, 16)
@@ -1632,6 +1665,145 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.03), radius: 10, x: 0, y: 4)
+    }
+
+    private struct VideoPreview: Identifiable {
+        let id = UUID()
+        let player: AVPlayer
+    }
+
+    private var videoDurationText: String? {
+        guard let duration = preparedVideo?.duration ?? (videos.first?["duration"] as? NSNumber)?.doubleValue,
+              duration.isFinite, duration > 0, duration <= 3600 else { return nil }
+        let seconds = Int(duration.rounded(.up))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private var catalogVideoSlot: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if selectedVideoItem != nil {
+                ProgressView(Language.get("MarketVideo_Preparing", alter: nil))
+                    .font(PPFont.bold(13, relativeTo: .caption))
+                    .tint(PPEditorPalette.crimson)
+                    .frame(minWidth: 132, minHeight: 120)
+                    .background(PPEditorPalette.control, in: RoundedRectangle(cornerRadius: 16))
+            } else if preparedVideo != nil || !videos.isEmpty {
+                videoTile
+            } else {
+                PhotosPicker(selection: $selectedVideoItem, matching: .videos, preferredItemEncoding: .current) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "video.badge.plus")
+                            .font(.system(size: 22, weight: .semibold))
+                        Text(Language.get("MarketVideo_Add", alter: nil))
+                            .font(PPFont.bold(13, relativeTo: .caption))
+                        Text(Language.get("MarketVideo_Limit", alter: nil))
+                            .font(PPFont.regular(11, relativeTo: .caption2))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                    }
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(PPEditorPalette.crimson)
+                    .padding(10)
+                    .frame(minWidth: 132, minHeight: 120)
+                    .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(PPEditorPalette.crimson.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("market.editor.addVideo")
+            }
+            if let videoError {
+                Label(videoError, systemImage: "exclamationmark.circle")
+                    .font(PPFont.bold(13, relativeTo: .footnote))
+                    .foregroundStyle(PPEditorPalette.error)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var videoTile: some View {
+        ZStack(alignment: .topTrailing) {
+            Button {
+                let remote = (videos.first?["url"] as? String).flatMap { URL(string: $0) }
+                guard let url = preparedVideo?.file.url ?? remote else {
+                    videoError = PPMarketVideoError.preparation.message
+                    return
+                }
+                videoPreview = VideoPreview(player: AVPlayer(url: url))
+            } label: {
+                ZStack {
+                    PPEditorPalette.control
+                    if let preparedVideo, let image = UIImage(data: preparedVideo.poster) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else if let poster = videos.first?["thumbnail_url"] as? String,
+                              poster != (videos.first?["url"] as? String),
+                              let url = URL(string: poster), url.scheme == "https" {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            PPEditorPalette.control
+                        }
+                    }
+                }
+                .frame(width: 132, height: 120)
+                .clipped()
+                .overlay {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .frame(width: 38, height: 38)
+                        .background(Color.black.opacity(0.65), in: Circle())
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Text(videoDurationText ?? Language.get("MarketVideo_Label", alter: nil))
+                        .font(PPFont.bold(12, relativeTo: .caption))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.black.opacity(0.72), in: Capsule())
+                        .padding(6)
+                }
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .accessibilityLabel(Language.get("MarketVideo_Preview", alter: nil))
+            .accessibilityValue(videoDurationText ?? "")
+            Button(role: .destructive) {
+                preparedVideo = nil
+                if !videos.isEmpty { videos.removeFirst() }
+                videoChanged = true
+                videoError = nil
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white, Color.black.opacity(0.75))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Language.get("MarketVideo_Remove", alter: nil))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func prepareVideo(_ selection: PhotosPickerItem) async {
+        videoError = nil
+        defer { if selectedVideoItem == selection { selectedVideoItem = nil } }
+        do {
+            guard let source = try await selection.loadTransferable(type: PPMarketVideoFile.self) else {
+                throw PPMarketVideoError.preparation
+            }
+            try Task.checkCancellation()
+            let clip = try await PPMarketCatalogVideo.prepare(source)
+            try Task.checkCancellation()
+            guard selectedVideoItem == selection, videos.isEmpty, !isSaving else { return }
+            preparedVideo = clip
+            videoChanged = true
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } catch {
+            guard !Task.isCancelled, selectedVideoItem == selection else { return }
+            let message = ((error as? PPMarketVideoError) ?? .preparation).message
+            videoError = message
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
     }
 
     private func photoThumbnailTile<Img: View>(
@@ -2130,6 +2302,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         barcode = item.barcode ?? ""
         sku = item.sku ?? ""
         cloudImageURLs = item.imageURLsArray.filter { !$0.isEmpty }
+        videos = item.imageMeta.filter { $0["media_type"] as? String == "video" }
         isNewCondition = item.hasCondition ? item.isNew : true
         selectedSpeciesID = item.petMainCategoryID > 0 ? Int(item.petMainCategoryID) : 1
         selectedSpeciesName = item.petMainCategoryName ?? "الكلاب"
@@ -2197,8 +2370,24 @@ public struct PPProviderMarketItemStudioScreen: View {
         topVC.present(nav, animated: true)
     }
 
+    private func catalogMetadata(for photos: [String]) -> [[String: Any]] {
+        let originals = itemToEdit?.imageMeta ?? []
+        let images = photos.map { url -> [String: Any] in
+            var record = originals.first { $0["url"] as? String == url && $0["media_type"] as? String != "video" } ?? [:]
+            record["url"] = url
+            record["media_type"] = "image"
+            return record
+        }
+        return (images + videos).enumerated().map { index, record in
+            var metadata = record
+            metadata["order"] = index
+            metadata["is_primary"] = index == 0
+            return metadata
+        }
+    }
+
     private func saveMarketProduct() {
-        guard !isSaving else { return }
+        guard !isSaving, !mediaLoading, unconfirmedProductID == nil else { return }
         dismissKeyboard()
 
         let trimmedAr = nameAr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2223,6 +2412,9 @@ public struct PPProviderMarketItemStudioScreen: View {
 
         Task {
             do {
+                try mediaScope.check()
+                let videoCount = preparedVideo != nil ? 1 : videos.count
+                guard totalImageCount + videoCount <= 12 else { throw PPMarketVideoError.mediaLimit }
                 var finalURLs = cloudImageURLs
                 if !localImages.isEmpty {
                     await MainActor.run {
@@ -2230,6 +2422,14 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                     let uploaded = try await uploadImagesToFirebaseStorage(images: localImages)
                     finalURLs.append(contentsOf: uploaded)
+                    // Keep the same URLs if a later upload or command needs a retry.
+                    cloudImageURLs = finalURLs
+                    localImages = []
+                }
+                if let preparedVideo, videos.isEmpty {
+                    savingStatusMessage = Language.get("MarketVideo_Uploading", alter: nil)
+                    let uploadedVideo = try await mediaScope.upload(preparedVideo)
+                    videos = [uploadedVideo]
                 }
 
                 let dp = parsedDiscountPercent
@@ -2258,6 +2458,11 @@ public struct PPProviderMarketItemStudioScreen: View {
                     "discountAmount": da,
                     "showInAppMarket": showInAppMarket
                 ]
+                // Both callables accept mixed media in imageMeta. The older
+                // imageURLsArray projection must never contain the MP4 or poster.
+                if videoChanged || !videos.isEmpty || finalURLs != (itemToEdit?.imageURLsArray ?? []) {
+                    fields["imageMeta"] = catalogMetadata(for: finalURLs)
+                }
 
                 if !sku.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     fields["sku"] = sku.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2296,15 +2501,11 @@ public struct PPProviderMarketItemStudioScreen: View {
                     savingStatusMessage = tr("جارٍ حفظ الصنف في الكتالوج...", "Saving item to catalog...")
                 }
 
-                let session = PPProSessionCoordinator.shared()
-                guard !inventoryBranchID.isEmpty,
-                      inventoryOwner == session.activeUID, inventoryGeneration == session.sessionGeneration,
-                      PPProviderMarketplaceManager.shared().activeInventoryBranchID == inventoryBranchID else {
-                    throw NSError(domain: "PPMarket", code: 409, userInfo: [NSLocalizedDescriptionKey:
-                        tr("تغيّر الحساب أو الفرع. افتح المنتج من المخزون مجددًا.", "The account or branch changed. Reopen the product from inventory.")])
-                }
+                try mediaScope.check()
+                let savedID: String
                 if let existing = itemToEdit, !existing.itemID.isEmpty {
                     let existingID = existing.itemID
+                    savedID = existingID
                     fields.removeValue(forKey: "quantity")
                     fields["expectedRevision"] = existing.revision
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -2312,41 +2513,50 @@ public struct PPProviderMarketItemStudioScreen: View {
                             if success {
                                 continuation.resume()
                             } else {
-                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to update item"]))
+                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? Language.get("Market_ItemSaveFailed", alter: nil)]))
                             }
                         }
                     }
                 } else {
                     fields["branchId"] = inventoryBranchID
                     fields["commandId"] = creationCommandID
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    savedID = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
                         PPProviderMarketplaceManager.shared().createMarketItem(fields) { success, itemID, msg, err in
-                            if success && itemID != nil {
-                                continuation.resume()
+                            if success, let itemID, !itemID.isEmpty {
+                                continuation.resume(returning: itemID)
                             } else {
-                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? "Failed to create item"]))
+                                continuation.resume(throwing: err ?? NSError(domain: "PPMarket", code: 500, userInfo: [NSLocalizedDescriptionKey: msg ?? Language.get("Market_ItemSaveFailed", alter: nil)]))
                             }
                         }
                     }
                 }
 
-                await MainActor.run {
-                    self.isSaving = false
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    PPToast.toast(tr("تم حفظ الصنف بنجاح", "Item saved successfully"), style: .success, haptic: true, duration: 2.0)
-                    self.onSaved()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        self.onDismiss()
-                    }
-                }
+                await finishSave(productID: savedID)
             } catch {
                 await MainActor.run {
                     self.isSaving = false
-                    self.errorMessage = error.localizedDescription
+                    self.errorMessage = (error as? PPMarketVideoError)?.message ?? error.localizedDescription
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                 }
             }
         }
+    }
+
+    private func finishSave(productID: String) async {
+        if videoChanged {
+            savingStatusMessage = Language.get("MarketVideo_Checking", alter: nil)
+            guard await mediaScope.confirms(productID: productID, videos: videos) else {
+                // The command succeeded. Retry only its readback, never the write.
+                unconfirmedProductID = productID
+                isSaving = false
+                showVideoCheck = true
+                return
+            }
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        PPToast.toast(tr("تم حفظ الصنف بنجاح", "Item saved successfully"), style: .success, haptic: true, duration: 2.0)
+        onSaved()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onDismiss() }
     }
 
     private func uploadImagesToFirebaseStorage(images: [UIImage]) async throws -> [String] {
@@ -2365,7 +2575,12 @@ public struct PPProviderMarketItemStudioScreen: View {
         var uploadedURLs: [String] = []
 
         for (idx, image) in images.enumerated() {
-            guard let data = image.jpegData(compressionQuality: 0.82) else { continue }
+            try mediaScope.check()
+            guard let data = image.jpegData(compressionQuality: 0.82) else {
+                throw NSError(domain: "PPMarket", code: 422, userInfo: [
+                    NSLocalizedDescriptionKey: Language.get("Market_UploadError", alter: nil)
+                ])
+            }
             let filename = "\(uid)_\(Int(Date().timeIntervalSince1970 * 1000))_\(idx).jpg"
             let ref = storageRef.child("marketplace_items/\(uid)/images/\(filename)")
 
@@ -2388,7 +2603,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         } else if let url {
                             continuation.resume(returning: url.absoluteString)
                         } else {
-                            continuation.resume(throwing: NSError(domain: "PPStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Missing download URL"]))
+                            continuation.resume(throwing: NSError(domain: "PPStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: Language.get("Market_UploadError", alter: nil)]))
                         }
                     }
                 }

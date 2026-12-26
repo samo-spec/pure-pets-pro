@@ -8,6 +8,7 @@
 
 #import "PPFirebaseCompat.h"
 #import "UserModel.h"
+#import "AppManager.h"
 
 static NSString *const PPUserModelErrorDomain = @"UserModel";
 
@@ -566,13 +567,8 @@ static NSString *PPUserNormalizedPartnerType(id _Nullable value) {
                                      PPUserBoolValue(featuresDict[@"canDeliveryCompany"]);
     self.canVetFeature = PPUserBoolValue(safeDict[@"canVet"]) ||
                          PPUserBoolForKeyVariants(featuresDict, @[@"vet", @"veterinarians", @"canVet"]);
-    self.canPharmacyFeature =
-        PPUserBoolValue(safeDict[@"canPharmacy"]) ||
-        PPUserBoolForKeyVariants(featuresDict, @[@"pharmacy", @"canPharmacy"]);
-    self.canAccessProviderMarketplaceFeature =
-        PPUserBoolValue(safeDict[@"canAccessProviderMarketplace"]) ||
-        [featuresDict[@"production"] isEqual:@YES] ||
-        [featuresDict[@"canAccessProviderMarketplace"] isEqual:@YES];
+    self.canPharmacyFeature = [AppManager allowsPharmacyForUserDocument:safeDict];
+    self.canAccessProviderMarketplaceFeature = [AppManager allowsMarketplaceForUserDocument:safeDict];
 
     NSDictionary *onboardingDict = PPSafeDict(safeDict[kUserKeyOnboarding]);
     NSDictionary *partnerRoot = onboardingDict.count > 0 ? onboardingDict : safeDict;

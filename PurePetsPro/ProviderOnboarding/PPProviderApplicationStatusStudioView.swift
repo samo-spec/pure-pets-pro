@@ -243,6 +243,9 @@ public struct PPProviderApplicationStatusStudioView: View {
     private var mainContentScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if let state, !state.isBlocked, isCurrentUnderReview {
+                    reviewTimelineCard
+                }
                 heroRadarCard
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.circle")
@@ -274,7 +277,6 @@ public struct PPProviderApplicationStatusStudioView: View {
                             changesRequestedCard(application)
                                 .disabled(!state.initialDataAuthoritative || errorMessage != nil || isActivating)
                         }
-                        if isCurrentUnderReview { reviewTimelineCard }
                         if state.isSetupRequired() { guidedSetupCard(state: state).disabled(!state.initialDataAuthoritative || errorMessage != nil) }
                     }
                     if !approvedApplications.isEmpty { approvedSubscriptionsDeck(apps: approvedApplications) }
@@ -636,6 +638,7 @@ public struct PPProviderApplicationStatusStudioView: View {
             Text(Language.isRTL() ? "مسار تدقيق واعتماد الشريك" : "Verification Milestones")
                 .font(PPBrandFont.bold(16, relativeTo: .headline))
                 .foregroundStyle(Color(.label))
+                .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 12) {
                 PPMilestoneRow(
@@ -1382,9 +1385,22 @@ private struct PPDeliveryAccessApplicationCard: View {
                     if showForm {
                         applicationForm
                     } else {
-                        Button { showForm = true } label: { Text(l(status == "INFORMATION_REQUIRED" ? "respond" : "delivery")).frame(maxWidth: .infinity, minHeight: 44) }
-                            .buttonStyle(.borderedProminent).tint(palette.accentStrong).disabled(busy)
-                            .accessibilityIdentifier("pro.access.delivery")
+                        Button { showForm = true } label: {
+                            Text(l(status == "INFORMATION_REQUIRED" ? "respond" : "delivery"))
+                                .font(.headline.weight(.semibold))
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .foregroundStyle(busy ? palette.secondary : Color.white)
+                                .background(busy ? palette.surfaceElevated : palette.accentStrong,
+                                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PPProHomeControlStyle())
+                        .disabled(busy)
+                        .accessibilityIdentifier("pro.access.delivery")
                     }
                 }
                 if status == "ACTIVE" { Button(action: onVerify) { Text(l("verify")).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.borderedProminent).disabled(busy) }

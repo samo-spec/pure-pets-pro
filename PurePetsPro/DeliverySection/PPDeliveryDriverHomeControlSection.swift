@@ -88,6 +88,7 @@ struct PPDriverHomeAvailabilitySection: View {
     @ObservedObject var store: PPDriverCockpitStore
     var isActive = true
     var workspaceFocus = false
+    var onUndoWorkspace: (() -> Void)? = nil
     /// Collapsed every time the section is created.
     @State private var isExpanded = false
     @State private var confirmation: PPDriverConfirmation?
@@ -219,82 +220,43 @@ struct PPDriverHomeAvailabilitySection: View {
 
     private var focusHeader: some View {
         let palette = PPProPalette.resolve(colorScheme)
-        let count = focusCount
-        let layout = dynamicTypeSize >= .xxLarge || (count ?? 0) > 999
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-        let statusLayout = dynamicTypeSize >= .xxLarge || tone == .attention
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-        return VStack(alignment: .leading, spacing: 0) {
-            layout {
-                if let count, count > 0 {
-                    Text(localizedCount(count))
-                        .font(PPProType.bold(60, relativeTo: .largeTitle))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .layoutPriority(1)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(focusTitle(count))
-                        .font(PPProType.bold(25, relativeTo: .title2))
-                        .foregroundStyle(palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(focusContext)
-                        .font(PPProType.medium(15, relativeTo: .subheadline))
-                        .foregroundStyle(palette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("pro.home.driver.summary")
-
-            PPProHomePrimaryAction(title: ppDriverText("ProHomeFocus_ViewMine"), action: onOpenCockpit)
-                .disabled(store.isCommandInFlight)
-                .accessibilityIdentifier("driver.availability.openDashboard")
-                .padding(.top, 16)
-
+        return PPProNowCard(
+            context: focusContext,
+            symbol: "point.topleft.down.to.point.bottomright.curvepath",
+            title: focusTitle(focusCount),
+            openLabel: ppDriverText("ProHomeFocus_ViewMine"),
+            identifier: "driver.availability.openDashboard",
+            openDisabled: store.isCommandInFlight,
+            onUndo: onUndoWorkspace,
+            onOpen: onOpenCockpit
+        ) {
             Button {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                     isExpanded.toggle()
                 }
             } label: {
-                statusLayout {
-                    Text(ppDriverText("ProHomeFocus_Status"))
-                        .font(PPProType.medium(16, relativeTo: .body))
-                        .foregroundStyle(palette.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 8) {
-                        if store.isResolvingContexts || store.isRefreshing || store.isCommandInFlight {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: tone == .attention ? "exclamationmark.circle" : "circle.fill")
-                                .font(.system(size: tone == .attention ? 14 : 7, weight: .bold))
-                                .foregroundStyle(tone.color)
-                                .accessibilityHidden(true)
-                        }
-                        Text(focusStatus)
-                            .font(PPProType.medium(15, relativeTo: .subheadline))
-                            .foregroundStyle(tone == .receiving && !store.isCommandInFlight ? focusGreen : palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(palette.secondary)
+                HStack(spacing: 8) {
+                    if store.isResolvingContexts || store.isRefreshing || store.isCommandInFlight {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: tone == .attention ? "exclamationmark.circle" : "circle.fill")
+                            .font(.system(size: tone == .attention ? 14 : 7, weight: .bold))
+                            .foregroundStyle(tone.color)
                             .accessibilityHidden(true)
                     }
-                    .layoutPriority(1)
+                    Text(focusStatus)
+                        .font(PPProType.medium(16, relativeTo: .subheadline))
+                        .foregroundStyle(palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.secondary)
+                        .accessibilityHidden(true)
                 }
-                .multilineTextAlignment(.leading)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PPProHomeControlStyle())
             .accessibilityLabel(ppDriverText("ProHomeFocus_Status"))
             .accessibilityValue(accessibilitySummary)
             .accessibilityHint(ppDriverText(isExpanded ? "DriverHome_Collapse_Hint" : "DriverHome_Expand_Hint"))
@@ -312,20 +274,24 @@ struct PPDriverHomeAvailabilitySection: View {
     }
 
     private func focusTitle(_ count: Int?) -> String {
-        guard let count else { return ppDriverText("DriverCockpit_Title") }
-        return ppDriverText(count == 0 ? "ProHomeFocus_NoActive" : "ProHomeFocus_Active")
+        guard let count else { return ppDriverText("ProHomeFocus_ViewMine") }
+        switch count {
+        case 0: return ppDriverText("ProHomeFocus_NoActive")
+        case 1: return ppDriverText("ProHomeFocus_OneActive")
+        case 2 where Language.isRTL(): return ppDriverText("ProHomeFocus_TwoActive")
+        case 3...10 where Language.isRTL():
+            return ppDriverFormat("ProHomeFocus_ActiveCount", localizedCount(count))
+        default:
+            let key = Language.isRTL() ? "ProHomeFocus_ActiveMany" : "ProHomeFocus_ActiveCount"
+            return ppDriverFormat(key, localizedCount(count))
+        }
     }
 
     private var focusContext: String {
         guard let context = store.selectedContext, store.phase == .ready else {
-            return ppDriverText("ProHomeFocus_Driver")
+            return ppDriverText("DriverCockpit_Title")
         }
         return ppDriverFormat("ProHomeFocus_DriverFleet", contextName(context))
-    }
-
-    private var focusGreen: Color {
-        colorScheme == .dark ? Color(red: 0.48, green: 0.88, blue: 0.66)
-            : Color(red: 0.06, green: 0.42, blue: 0.28)
     }
 
     private var focusStatus: String {

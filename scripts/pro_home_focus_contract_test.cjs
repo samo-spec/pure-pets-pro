@@ -14,8 +14,8 @@ const home = block(source, "struct PPProPulseView: View", "private struct PPProM
 const personal = block(driver, "private var focusHeader:", "// MARK: Active delivery");
 const required = (s, values) => values.forEach(value => assert(s.includes(value), value));
 
-required(focus, ["driverRoute", "PPProWorkspaceLens.isDelivery", "snapshot.capabilities", "primary",
-  "otherWorkspaces", "related", "accountSignals", ".capabilityIDs.isEmpty", "workspaceSignals"]);
+required(focus, ["driverRoute", "PPProWorkspaceLens.capabilityIDs(for: selectedID, in: snapshot)", "snapshot.capabilities", "primary",
+  "nextActions", "accountSignals", ".capabilityIDs.isEmpty", "workspaceSignals"]);
 assert(!/Firebase|Firestore|onRoute\(|activate\(|isAdmin/.test(focus), "presentation cannot grant access");
 required(home, ["driverHomeStore.boundUID == PPDeliveryCompanyService.currentAccountUID()",
   "isActive: showsDeliverySection", ".accessibilityHidden(!showsDeliverySection)",
@@ -33,14 +33,29 @@ required(driver, ["store.retryUncertainCommand()", "PPDriverConfirmSheet", "stor
   "store.setVisible(isOnScreen && active && scenePhase == .active)", "store.canPerformCurrentAction"]);
 const projection = block(focus, "init(snapshot:", "private enum PPProHomeLabel");
 required(projection, ["ids.contains($0.id)", "$0.routeTag == route", "driver ?? choices.first",
-  "$0.routeTag != first?.routeTag", "filter { $0.id != lensID }"]);
+  "$0.routeTag != first?.routeTag", "nextActions = snapshot.capabilities.filter"]);
 assert(!projection.includes("badgeCount"), "a large inbox must never select a workspace");
 required(home, ["[.delivery, .attention, .workspaces]", "case .attention:", "case .workspaces:",
-  "isRTL && sizeCategory <= .large", "activate(item.routeTag)", "selectLens(item.id)",
+  "ProHomeFocus_WhatsNext", "activate(item.routeTag)", "selectLens(item.id)",
   "driverWorkspaceRoute != nil", "degradedBanner.padding", "activate(summary.pendingActionRoute)"]);
 const section = block(home, "private var workspaceFocus:", "private func providerFocus(");
-assert(section.indexOf("ForEach(focus.related)") < section.indexOf("degradedBanner"),
-  "a transient warning cannot displace an authorized company row");
+assert(section.indexOf("providerFocus(item)") >= 0 &&
+  section.indexOf("providerFocus(item)") < section.indexOf("degradedBanner"),
+  "a transient warning must stay below the active workspace");
+const intents = block(home, "private var workspaceBand:", "private func reconcileDriverHomeStore()");
+required(intents, ["ForEach(intents)", "PPProWorkspaceLens.isDelivery(item)", "driverWorkspaceRoute",
+  "activate(item.routeTag)", "selectLens(PPProWorkspaceLens.deliveryID)", "selectLens(item.id)",
+  "chevron.forward", "arrow.up.left", "arrow.up.right", "minHeight: 58"]);
+assert(!intents.includes("LazyVGrid"), "D uses a single list in both languages");
+const selection = block(home, "private var workspaceUndo:", "private func focusSignal(");
+required(selection, ["rememberPrevious: true", "rememberPrevious: false", "previousWorkspace",
+  "activeUID", "store.workspaceLenses", "store.selectedCapabilityID = id"]);
+assert(!/onRoute\(|activate\(|\.perform\(|\.retry\(|\.select\(/.test(selection),
+  "undo must only change local scope");
+required(source, ["ProHomeFocus_Now", "ProHomeFocus_UndoHint", "pro.home.undoWorkspace",
+  "arrow.forward", "PPProNowCard", "pro.home.scope"]);
+required(personal, ["PPProNowCard", "onUndoWorkspace", "ProHomeFocus_ActiveCount", "focusStatus"]);
+assert(!source.includes("PPProHomePrimaryAction("), "the full-width F action has been retired");
 const account = block(home, "private var accountActivity:", "private func subscriptionRows(");
 assert(account.indexOf("subscriptionRows(summary)") < account.indexOf("openNotifications()"));
 assert(account.includes('$0.id != "notifications"'), "one activity row for notifications");
@@ -63,4 +78,4 @@ for (const lang of ["ar", "en"]) {
     formats.set(key, markers);
   }
 }
-console.log("PASS Home focus route, command, interaction and bilingual contracts (" + keys.size + " keys).");
+console.log("PASS Home D selection, undo, route, command and bilingual contracts (" + keys.size + " keys).");

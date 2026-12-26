@@ -382,6 +382,8 @@ public struct PPProviderMarketItemStudioScreen: View {
             PPBarcodeScannerSheet(onScanned: { code in
                 barcode = code
                 showBarcodeScanner = false
+            }, onCancel: {
+                showBarcodeScanner = false
             })
         }
         .sheet(isPresented: $showSpeciesPicker) {
@@ -2108,13 +2110,13 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
 
         guard let item = itemToEdit else { return }
-        nameAr = item.name ?? ""
+        nameAr = item.name
         nameEn = item.nameEn ?? ""
-        descAr = item.desc ?? ""
+        descAr = item.desc
         descEn = item.descEn ?? ""
         barcode = item.barcode ?? ""
         sku = item.sku ?? ""
-        cloudImageURLs = (item.imageURLsArray as? [String] ?? []).filter { !$0.isEmpty }
+        cloudImageURLs = item.imageURLsArray.filter { !$0.isEmpty }
         isNewCondition = item.hasCondition ? item.isNew : true
         selectedSpeciesID = item.petMainCategoryID > 0 ? Int(item.petMainCategoryID) : 1
         selectedSpeciesName = item.petMainCategoryName ?? "الكلاب"
@@ -2124,15 +2126,19 @@ public struct PPProviderMarketItemStudioScreen: View {
             selectedCategoryOption = match
         }
         priceString = item.price > 0 ? String(format: "%.2f", item.price) : ""
-        costPriceString = item.costPrice > 0 ? String(format: "%.2f", item.costPrice) : ""
-        if item.discountPercent > 0 {
-            discountPercentString = String(format: "%.2f", item.discountPercent)
-        } else if item.discountAmount > 0 {
-            discountAmountString = String(format: "%.2f", item.discountAmount)
+        let costVal = item.costPrice?.doubleValue ?? 0
+        costPriceString = costVal > 0 ? String(format: "%.2f", costVal) : ""
+        let dpVal = item.discountPercent?.doubleValue ?? 0
+        let daVal = item.discountAmount?.doubleValue ?? 0
+        if dpVal > 0 {
+            discountPercentString = String(format: "%.2f", dpVal)
+        } else if daVal > 0 {
+            discountAmountString = String(format: "%.2f", daVal)
         }
-        if item.wholesalePrice > 0 {
+        let wpVal = item.wholesalePrice?.doubleValue ?? 0
+        if wpVal > 0 {
             wholesaleEnabled = true
-            wholesalePriceString = String(format: "%.2f", item.wholesalePrice)
+            wholesalePriceString = String(format: "%.2f", wpVal)
         }
         quantity = max(0, Int(item.quantity))
         showInAppMarket = item.showInAppMarket
@@ -2276,7 +2282,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                     savingStatusMessage = tr("جارٍ حفظ الصنف في الكتالوج...", "Saving item to catalog...")
                 }
 
-                if let existing = itemToEdit, let existingID = existing.itemID, !existingID.isEmpty {
+                if let existing = itemToEdit, !existing.itemID.isEmpty {
+                    let existingID = existing.itemID
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                         PPProviderMarketplaceManager.shared().updateMarketItem(existingID, fields: fields) { success, msg, err in
                             if success {

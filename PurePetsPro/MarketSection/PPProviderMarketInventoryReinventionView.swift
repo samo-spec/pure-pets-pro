@@ -289,13 +289,13 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
     public static func from(_ m: PPProviderMarketItem) -> PPInventoryItemModel {
         let kindVal = PPInventoryKind(rawValue: Int(m.accessKindType)) ?? .accessory
         let catName = (m.petMainCategoryName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let colorDict = m.variantColorDictionary as? [String: Any]
+        let colorDict = m.variantColorDictionary
         let colorHex = (colorDict?["hex"] as? String) ?? (colorDict?["colorHex"] as? String)
         let colorAr = (colorDict?["nameAr"] as? String) ?? (colorDict?["name"] as? String)
         let colorEn = (colorDict?["nameEn"] as? String) ?? colorAr
 
         var summaryParts: [String] = []
-        if let snapshots = m.selectedOptionsSnapshot as? [[String: Any]] {
+        if let snapshots = m.selectedOptionsSnapshot {
             for snap in snapshots {
                 if let val = snap["valueName"] as? String, !val.isEmpty {
                     summaryParts.append(val)
@@ -309,25 +309,25 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
         }
         let summary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: " • ")
 
-        let urls = (m.imageURLsArray as? [String] ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let urls = m.imageURLsArray.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let cleanFamily: String? = {
             let f = (m.productFamilyId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return f.isEmpty ? nil : f
         }()
 
         return PPInventoryItemModel(
-            id: m.itemID ?? UUID().uuidString,
-            nameAr: m.name ?? "",
+            id: m.itemID.isEmpty ? UUID().uuidString : m.itemID,
+            nameAr: m.name,
             nameEn: m.nameEn ?? "",
             categoryAr: catName,
             categoryEn: catName,
             price: m.price,
             finalPrice: m.finalPrice > 0 ? m.finalPrice : m.price,
-            costPrice: m.costPrice,
-            wholesalePrice: m.wholesalePrice,
+            costPrice: m.costPrice?.doubleValue ?? 0,
+            wholesalePrice: m.wholesalePrice?.doubleValue ?? 0,
             hasOffer: m.hasOffer,
-            discountPercent: m.discountPercent,
-            discountAmount: m.discountAmount,
+            discountPercent: m.discountPercent?.doubleValue ?? 0,
+            discountAmount: m.discountAmount?.doubleValue ?? 0,
             stock: max(0, Int(m.quantity)),
             kind: kindVal,
             isNew: m.isNew,
@@ -626,6 +626,8 @@ public struct PPProviderMarketInventoryView: View {
         .sheet(isPresented: $showScanner) {
             PPBarcodeScannerSheet(onScanned: { code in
                 viewModel.searchText = code
+                showScanner = false
+            }, onCancel: {
                 showScanner = false
             })
         }

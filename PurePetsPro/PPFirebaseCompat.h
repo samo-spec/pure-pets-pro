@@ -358,10 +358,10 @@ static NSString * const FIRFunctionsErrorDetailsKey = @"details";
 @interface FIRHTTPSCallable : NSObject
 @property(nonatomic, assign) NSTimeInterval timeoutInterval;
 - (void)callWithObject:(nullable id)data
-            completion:(void (^)(FIRHTTPSCallableResult * _Nullable result,
-                                 NSError * _Nullable error))completion;
-- (void)callWithCompletion:(void (^)(FIRHTTPSCallableResult * _Nullable result,
-                                     NSError * _Nullable error))completion;
+            completion:(void (^ _Nonnull)(FIRHTTPSCallableResult * _Nullable result,
+                                          NSError * _Nullable error))completion;
+- (void)callWithCompletion:(void (^ _Nonnull)(FIRHTTPSCallableResult * _Nullable result,
+                                              NSError * _Nullable error))completion;
 @end
 
 @interface FIRFunctions : NSObject

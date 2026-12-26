@@ -125,6 +125,16 @@ public enum PPInventoryKind: Int, CaseIterable, Identifiable {
         case .accessory: return "tag"
         }
     }
+
+    public var themeColor: Color {
+        switch self {
+        case .all: return Color(red: 0.32, green: 0.36, blue: 0.44)
+        case .food: return Color(red: 0.95, green: 0.55, blue: 0.15)
+        case .liveAnimal: return Color(red: 0.05, green: 0.72, blue: 0.50)
+        case .medicine: return Color(red: 0.20, green: 0.58, blue: 0.95)
+        case .accessory: return Color(red: 0.88, green: 0.18, blue: 0.38)
+        }
+    }
 }
 
 public enum PPAdminInventoryFilter: String, CaseIterable, Identifiable {
@@ -183,40 +193,173 @@ public enum PPStockHealth: Equatable {
 
 public struct PPInventoryItemModel: Identifiable, Hashable {
     public let id: String
-    public let nameAr: String
-    public let nameEn: String
-    public let categoryAr: String
-    public let categoryEn: String
-    public let price: Double
-    public let finalPrice: Double
-    public let costPrice: Double
-    public let wholesalePrice: Double
-    public let hasOffer: Bool
-    public let discountPercent: Double
-    public let discountAmount: Double
-    public let stock: Int
-    public let kind: PPInventoryKind
-    public let isNew: Bool
-    public let hasCondition: Bool
-    public let showInAppMarket: Bool
-    public let isArchived: Bool
-    public let imageURLs: [String]
-    public let sku: String
-    public let barcode: String
-    public let sizeText: String
-    public let revision: Int
+    public var nameAr: String
+    public var nameEn: String
+    public var categoryAr: String
+    public var categoryEn: String
+    public var price: Double
+    public var originalPrice: Double?
+    public var finalPrice: Double
+    public var costPrice: Double
+    public var wholesalePrice: Double
+    public var hasOffer: Bool
+    public var discountPercent: Int?
+    public var discountAmount: Double
+    public var stock: Int
+    public var kind: PPInventoryKind
+    public var isNew: Bool
+    public var hasCondition: Bool
+    public var isListedInApp: Bool
+    public var isArchived: Bool
+    public var imageURLs: [String]
+    public var sku: String
+    public var barcode: String?
+    public var sizeText: String
+    public var revision: Int
+    public var updatedAt: Date
+    public var petCategoryName: String?
+    public var isLiveAnimal: Bool
+    public var requiresPrescription: Bool
 
     // Variant Family Metadata
-    public let productFamilyId: String?
-    public let isVariant: Bool
-    public let isDefaultVariant: Bool
-    public let variantSortOrder: Int
-    public let variantColorHex: String?
-    public let variantColorNameAr: String?
-    public let variantColorNameEn: String?
-    public let variantOptionSummary: String?
+    public var productFamilyId: String?
+    public var isVariant: Bool
+    public var isDefaultVariant: Bool
+    public var variantSortOrder: Int
+    public var variantColorHex: String?
+    public var variantColorNameAr: String?
+    public var variantColorNameEn: String?
+    public var variantOptionSummary: String?
+
+    public var showInAppMarket: Bool {
+        get { isListedInApp }
+        set { isListedInApp = newValue }
+    }
+
+    public var hasActiveOffer: Bool {
+        get { hasOffer }
+        set { hasOffer = newValue }
+    }
 
     public var imageURL: String? { imageURLs.first }
+
+    public init(
+        id: String,
+        nameAr: String,
+        nameEn: String,
+        categoryAr: String = "",
+        categoryEn: String = "",
+        price: Double,
+        originalPrice: Double? = nil,
+        finalPrice: Double = 0,
+        costPrice: Double = 0,
+        wholesalePrice: Double = 0,
+        hasOffer: Bool = false,
+        discountPercent: Int? = nil,
+        discountAmount: Double = 0,
+        stock: Int,
+        kind: PPInventoryKind,
+        isNew: Bool = true,
+        hasCondition: Bool = true,
+        isListedInApp: Bool = true,
+        isArchived: Bool = false,
+        imageURLs: [String] = [],
+        sku: String = "",
+        barcode: String? = nil,
+        sizeText: String = "",
+        revision: Int = 0,
+        updatedAt: Date = Date(),
+        petCategoryName: String? = nil,
+        isLiveAnimal: Bool = false,
+        requiresPrescription: Bool = false,
+        productFamilyId: String? = nil,
+        isVariant: Bool = false,
+        isDefaultVariant: Bool = false,
+        variantSortOrder: Int = 0,
+        variantColorHex: String? = nil,
+        variantColorNameAr: String? = nil,
+        variantColorNameEn: String? = nil,
+        variantOptionSummary: String? = nil
+    ) {
+        self.id = id
+        self.nameAr = nameAr
+        self.nameEn = nameEn
+        self.categoryAr = categoryAr
+        self.categoryEn = categoryEn
+        self.price = price
+        self.originalPrice = originalPrice
+        self.finalPrice = finalPrice > 0 ? finalPrice : price
+        self.costPrice = costPrice
+        self.wholesalePrice = wholesalePrice
+        self.hasOffer = hasOffer
+        self.discountPercent = discountPercent
+        self.discountAmount = discountAmount
+        self.stock = stock
+        self.kind = kind
+        self.isNew = isNew
+        self.hasCondition = hasCondition
+        self.isListedInApp = isListedInApp
+        self.isArchived = isArchived
+        self.imageURLs = imageURLs
+        self.sku = sku
+        self.barcode = barcode
+        self.sizeText = sizeText
+        self.revision = revision
+        self.updatedAt = updatedAt
+        self.petCategoryName = petCategoryName
+        self.isLiveAnimal = isLiveAnimal
+        self.requiresPrescription = requiresPrescription
+        self.productFamilyId = productFamilyId
+        self.isVariant = isVariant
+        self.isDefaultVariant = isDefaultVariant
+        self.variantSortOrder = variantSortOrder
+        self.variantColorHex = variantColorHex
+        self.variantColorNameAr = variantColorNameAr
+        self.variantColorNameEn = variantColorNameEn
+        self.variantOptionSummary = variantOptionSummary
+    }
+
+    // Legacy initializer preserved for PPProviderMarketItemDetailHostingController
+    public init(
+        id: String,
+        nameAr: String,
+        nameEn: String,
+        kind: PPInventoryKind,
+        price: Double,
+        originalPrice: Double? = nil,
+        stock: Int,
+        isListedInApp: Bool = true,
+        hasActiveOffer: Bool = false,
+        imageURL: String? = nil,
+        sku: String = "",
+        barcode: String? = nil,
+        updatedAt: Date = Date(),
+        petCategoryName: String? = nil,
+        isLiveAnimal: Bool = false,
+        requiresPrescription: Bool = false
+    ) {
+        self.init(
+            id: id,
+            nameAr: nameAr,
+            nameEn: nameEn,
+            categoryAr: petCategoryName ?? "",
+            categoryEn: petCategoryName ?? "",
+            price: price,
+            originalPrice: originalPrice,
+            finalPrice: price,
+            hasOffer: hasActiveOffer,
+            stock: stock,
+            kind: kind,
+            isListedInApp: isListedInApp,
+            imageURLs: imageURL.map { [$0] } ?? [],
+            sku: sku,
+            barcode: barcode,
+            updatedAt: updatedAt,
+            petCategoryName: petCategoryName,
+            isLiveAnimal: isLiveAnimal,
+            requiresPrescription: requiresPrescription
+        )
+    }
 
     public var stockHealth: PPStockHealth {
         if stock <= 0 { return .outOfStock }
@@ -230,7 +373,7 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
     }
 
     public var hasActiveDiscount: Bool {
-        if hasOffer && (discountPercent > 0 || discountAmount > 0) { return true }
+        if hasOffer && ((discountPercent ?? 0) > 0 || discountAmount > 0) { return true }
         return finalPrice > 0 && price > finalPrice + 0.001
     }
 
@@ -315,6 +458,8 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
             return f.isEmpty ? nil : f
         }()
 
+        let cleanBarcode = (m.barcode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let dpInt: Int? = m.discountPercent.map { Int($0.doubleValue.rounded()) }
         return PPInventoryItemModel(
             id: m.itemID.isEmpty ? UUID().uuidString : m.itemID,
             nameAr: m.name,
@@ -322,23 +467,28 @@ public struct PPInventoryItemModel: Identifiable, Hashable {
             categoryAr: catName,
             categoryEn: catName,
             price: m.price,
+            originalPrice: m.hasOffer ? m.price : nil,
             finalPrice: m.finalPrice > 0 ? m.finalPrice : m.price,
             costPrice: m.costPrice?.doubleValue ?? 0,
             wholesalePrice: m.wholesalePrice?.doubleValue ?? 0,
             hasOffer: m.hasOffer,
-            discountPercent: m.discountPercent?.doubleValue ?? 0,
+            discountPercent: dpInt,
             discountAmount: m.discountAmount?.doubleValue ?? 0,
             stock: max(0, Int(m.quantity)),
             kind: kindVal,
             isNew: m.isNew,
             hasCondition: m.hasCondition,
-            showInAppMarket: m.showInAppMarket,
+            isListedInApp: m.showInAppMarket,
             isArchived: m.isArchived,
             imageURLs: urls,
             sku: (m.sku ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-            barcode: (m.barcode ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            barcode: cleanBarcode.isEmpty ? nil : cleanBarcode,
             sizeText: "",
             revision: Int(m.revision),
+            updatedAt: m.updatedAt ?? Date(),
+            petCategoryName: m.petMainCategoryName,
+            isLiveAnimal: m.accessKindType == 2,
+            requiresPrescription: m.accessKindType == 3,
             productFamilyId: cleanFamily,
             isVariant: m.isVariant,
             isDefaultVariant: m.isDefaultVariant,
@@ -480,7 +630,7 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
             return item.nameAr.lowercased().contains(q)
                 || item.nameEn.lowercased().contains(q)
                 || item.sku.lowercased().contains(q)
-                || item.barcode.lowercased().contains(q)
+                || (item.barcode ?? "").lowercased().contains(q)
                 || item.id.lowercased().contains(q)
                 || item.categoryAr.lowercased().contains(q)
                 || branchTitle.lowercased().contains(q)
@@ -589,7 +739,6 @@ public struct PPProviderMarketInventoryView: View {
     @State private var actionSheetItem: PPInventoryItemModel?
     @State private var quantityPadItem: PPInventoryItemModel?
     @State private var quantityPadInput: String = ""
-    @State private var pendingArchiveItem: PPInventoryItemModel?
     @FocusState private var isSearchFocused: Bool
 
     private var ar: Bool { Language.isRTL() }
@@ -641,23 +790,7 @@ public struct PPProviderMarketInventoryView: View {
                 .presentationDetents([.height(340)])
                 .presentationDragIndicator(.visible)
         }
-        .alert(
-            tr("تأكيد الأرشفة", "Confirm Archive"),
-            isPresented: Binding(
-                get: { pendingArchiveItem != nil },
-                set: { if !$0 { pendingArchiveItem = nil } }
-            )
-        ) {
-            Button(tr("إلغاء", "Cancel"), role: .cancel) { pendingArchiveItem = nil }
-            Button(tr("أرشفة الصنف", "Archive Item"), role: .destructive) {
-                if let item = pendingArchiveItem {
-                    viewModel.execute("archive", ids: [item.id])
-                }
-                pendingArchiveItem = nil
-            }
-        } message: {
-            Text(tr("سيتم إخفاء الصنف من المخزون النشط ويمكن استعادته لاحقاً.", "This item will be hidden from active inventory and can be restored later."))
-        }
+
     }
 
     // MARK: 1. Sovereign Top Navigation Bar
@@ -1788,8 +1921,21 @@ public struct PPProviderMarketInventoryView: View {
                         tint: PPAdminPalette.error
                     ) {
                         actionSheetItem = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            pendingArchiveItem = item
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            PPAlertHelper.showConfirmation(
+                                in: nil,
+                                title: tr("تأكيد الأرشفة", "Confirm Archive"),
+                                subtitle: tr("سيتم إخفاء الصنف من المخزون النشط ويمكن استعادته لاحقاً.", "This item will be hidden from active inventory and can be restored later."),
+                                confirmButton: tr("أرشفة الصنف", "Archive Item"),
+                                cancelButton: tr("إلغاء", "Cancel"),
+                                icon: nil,
+                                confirmBlock: { _, didConfirm in
+                                    if didConfirm {
+                                        viewModel.execute("archive", ids: [item.id])
+                                    }
+                                },
+                                cancelBlock: nil
+                            )
                         }
                     }
                 }

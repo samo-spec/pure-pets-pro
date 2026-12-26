@@ -9,6 +9,8 @@
 #import "Styling.h"
 #import "UserModel.h"
 #import "PPChatInputBar.h"
+#import "PPDesignTokens.h"
+#import "PPProSessionCoordinator.h"
 #import "PPToast.h"
 
 @import Firebase;
@@ -250,6 +252,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 @interface PPUserMessageCell : UITableViewCell
 @property (nonatomic, strong) UILabel *dayLabel;
+@property (nonatomic, copy) NSString *inboxSender;
+@property (nonatomic, copy) NSString *spokenDate;
 @property (nonatomic, strong) NSLayoutConstraint *mediaMinWidth;
 @property (nonatomic, strong) NSLayoutConstraint *voiceMinWidth;
 @property (nonatomic, strong) UIView *bubbleView;
@@ -478,6 +482,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.bubbleView.transform = CGAffineTransformIdentity;
     self.messageLabel.hidden = NO;
     self.roleLabel.text = nil;
+    self.dayLabel.text = nil;
+    self.inboxSender = nil;
+    self.spokenDate = nil;
+    self.audioDurationLabel.text = nil;
     self.audioContainerView.hidden = YES;
     [self.mediaImageView sd_cancelCurrentImageLoad];
     self.mediaImageView.image = nil;
@@ -488,6 +496,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.audioFileURL = @"";
     self.audioPlayButton.enabled = YES;
     self.audioPlayButton.alpha = 1.0;
+    self.audioPlayButton.accessibilityLabel = kLang(@"ch_provider_voice_play_accessibility");
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightBold];
     [self.audioPlayButton setImage:[UIImage systemImageNamed:@"play.fill" withConfiguration:config] forState:UIControlStateNormal];
 }
@@ -507,6 +516,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.audioMessageID = messageID;
     self.audioFileURL = fileURL;
     self.roleLabel.text = self.dayLabel ? nil : PPMessageLocalizedParticipantType(senderParticipantType);
+    if (!isImageOrSticker) {
+        [self.mediaImageView sd_cancelCurrentImageLoad];
+        self.mediaImageView.image = nil;
+    }
     // Hidden media must not impose its minimum width on a short text reply.
     if (self.dayLabel) {
         self.mediaMinWidth.active = isImageOrSticker;
@@ -528,10 +541,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         [self.mediaImageView sd_setImageWithURL:[NSURL URLWithString:fileURL] placeholderImage:nil];
         self.messageLabel.text = @"";
     } else if (isDeleted) {
-        self.messageLabel.text = Language.isRTL ? @"تم سحب الرسالة" : @"Message unsent";
+        self.messageLabel.text = kLang(@"ch_support_unsent");
     } else if (!isAudio && text.length == 0) {
-        if (msgType == 3) self.messageLabel.text = Language.isRTL ? @"رسالة فيديو" : @"Video message";
-        else if (msgType == 4) self.messageLabel.text = Language.isRTL ? @"ملف مرفق" : @"File attachment";
+        if (msgType == 3) self.messageLabel.text = kLang(@"ch_support_video");
+        else if (msgType == 4) self.messageLabel.text = kLang(@"ch_support_file");
         else self.messageLabel.text = text;
     } else {
         self.messageLabel.text = isAudio ? @"" : text;
@@ -553,7 +566,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     NSDate *date = PPMessageDateFromValue(message[@"timestamp"]);
     NSString *timeText = date ? [formatter stringFromDate:date] : @"";
     NSString *statusText = isOutgoing ? PPMessageStatusText(message[@"status"]) : @"";
-    self.timeLabel.text = isOutgoing && statusText.length > 0 ? [NSString stringWithFormat:@"%@  %@", statusText, timeText] : timeText;
+    NSString *receipt = statusText;
+    if (self.dayLabel && isOutgoing && message[@"status"] != nil) {
+        NSInteger state = PPMessageStatusValue(message[@"status"]);
+        if (state == PPMessageStatusRead) receipt = @"✓✓";
+        else if (state == PPMessageStatusSent && ![PPMessageTrimmedString(message[@"status"]).lowercaseString isEqualToString:@"failed"]) receipt = @"✓";
+    }
+    self.timeLabel.text = receipt.length ? [NSString stringWithFormat:@"%@  %@", receipt, timeText] : timeText;
 
     self.bubbleLeadingConstraint.active = NO;
     self.bubbleTrailingConstraint.active = NO;
@@ -601,15 +620,17 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     if (self.dayLabel) {
         self.bubbleView.layer.shadowOpacity = 0;
         self.timeLabel.textColor = isOutgoing ? UIColor.whiteColor : PPMessageSecondaryTextColor();
-        NSString *sender = isOutgoing ? kLang(@"ch_support_me") : kLang(@"ch_partner_support_title");
+        NSString *sender = isOutgoing ? kLang(@"ch_support_me") : self.inboxSender;
+        if (!sender.length) sender = PPMessageLocalizedParticipantType(senderParticipantType);
         NSString *body = self.messageLabel.text;
         if (isImageOrSticker) body = kLang(@"ch_support_image");
         if (isAudio) body = [NSString stringWithFormat:@"%@ %@", self.audioPlayButton.accessibilityLabel, self.audioDurationLabel.text];
         NSMutableArray *parts = [NSMutableArray array];
-        if (self.dayLabel.text.length) [parts addObject:self.dayLabel.text];
+        if (self.spokenDate.length) [parts addObject:self.spokenDate];
         [parts addObject:sender];
         if (body.length) [parts addObject:body];
-        if (self.timeLabel.text.length) [parts addObject:self.timeLabel.text];
+        if (timeText.length) [parts addObject:timeText];
+        if (statusText.length) [parts addObject:statusText];
         self.accessibilityLabel = [parts componentsJoinedByString:@", "];
         self.accessibilityTraits = isImageOrSticker || isAudio ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     } else if (isAudio) {
@@ -651,6 +672,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 @interface PPUserMessagesViewController () <UITableViewDataSource, UITableViewDelegate, PPChatInputBarDelegate, AVAudioPlayerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIButton *attachPhotoButton;
 @property (nonatomic, strong) NSDateFormatter *supportDayFormatter;
+@property (nonatomic, strong) NSDateFormatter *spokenDayFormatter;
 @property (nonatomic, strong) UIButton *latestButton;
 @property (nonatomic, strong) UIButton *historyRetryButton;
 @property (nonatomic, strong) UIStackView *supportActions;
@@ -658,6 +680,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 @property (nonatomic, copy) NSString *supportSessionUID;
 @property (nonatomic, copy) NSString *retryText;
 @property (nonatomic, copy) NSString *retryMessageID;
+@property (nonatomic) BOOL openedFromInbox;
+@property (nonatomic) NSUInteger supportSessionGeneration;
 @property (nonatomic) NSUInteger messageGeneration;
 @property (nonatomic) NSUInteger threadGeneration;
 @property (nonatomic) BOOL historyLoading;
@@ -668,10 +692,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 @property (nonatomic) BOOL supportSessionEnded;
 @property (nonatomic) BOOL previousNavigationBarHidden;
 @property (nonatomic) CGSize previousTranscriptSize;
+- (BOOL)pp_usesInboxLayout;
 - (BOOL)pp_isPartnerSupportThread;
 - (BOOL)pp_supportSessionActive;
 - (void)pp_configureSupportActions;
 - (void)pp_updateSupportActions;
+- (void)pp_applyMessages:(NSMutableArray<NSDictionary *> *)loaded;
+- (BOOL)pp_messageIsUnread:(NSDictionary *)message currentUID:(NSString *)currentUID;
 @property (nonatomic, strong) ChatThreadModel *chatThread;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *messages;
@@ -713,6 +740,9 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 @property (nonatomic, assign) CGFloat previousContentOffsetYBeforeExpansion;
 @property (nonatomic, strong) NSTimer *typingDebounceTimer;
 @property (nonatomic, assign) BOOL didWriteTypingActive;
+@property (nonatomic, assign) BOOL isMarkingMessagesRead;
+@property (nonatomic, assign) BOOL pendingMarkMessagesRead;
+@property (nonatomic, assign) BOOL didPerformInitialMarkRead;
 - (void)pp_prepareEntranceState;
 - (NSString *)pp_defaultParticipantIdentityType;
 - (void)pp_handlePremiumBackButton;
@@ -735,6 +765,24 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     return self;
 }
 
+- (instancetype)initForInboxWithChatThread:(ChatThreadModel *)thread
+{
+    self = [self initWithChatThread:thread];
+    if (self) _openedFromInbox = YES;
+    return self;
+}
+
+// Presentation is selected by the route. Only the actual thread type selects support commands.
+- (BOOL)pp_usesInboxLayout
+{
+    return self.openedFromInbox || [self pp_isPartnerSupportThread];
+}
+
+- (NSString *)pp_messageCellIdentifier
+{
+    return [self pp_usesInboxLayout] ? PPSupportMessageReuseID : @"PPUserMessageCell";
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
@@ -743,9 +791,11 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.dateFormatter.timeStyle = NSDateFormatterShortStyle;
     self.participantIdentityType = [self pp_defaultParticipantIdentityType];
     self.currentIdentityType = PPChatParticipantTypeProvider;
-    BOOL support = [self pp_isPartnerSupportThread];
+    BOOL support = [self pp_usesInboxLayout];
     if (support) {
         self.supportSessionUID = PPProSessionCoordinator.shared.activeUID;
+        self.supportSessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
+        if (self.chatThread.participantType.length) self.participantIdentityType = self.chatThread.participantType;
         self.previousNavigationBarHidden = self.navigationController.navigationBarHidden;
         self.followingLatest = YES;
         self.dateFormatter.locale = [NSLocale localeWithLocaleIdentifier:Language.isRTL ? @"ar" : @"en"];
@@ -753,6 +803,9 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         self.supportDayFormatter.locale = self.dateFormatter.locale;
         self.supportDayFormatter.dateStyle = NSDateFormatterMediumStyle;
         self.supportDayFormatter.doesRelativeDateFormatting = YES;
+        self.spokenDayFormatter = [NSDateFormatter new];
+        self.spokenDayFormatter.locale = self.dateFormatter.locale;
+        self.spokenDayFormatter.dateStyle = NSDateFormatterFullStyle;
         self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     }
     [self pp_configureAppearance];
@@ -762,10 +815,16 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     if (!support) {
         [self pp_prepareEntranceState];
         [self pp_loadConversationIdentities];
+    } else if (![self pp_isPartnerSupportThread]) {
+        // A row can be opened before its participant lookup finishes.
+        NSString *name = PPMessageTrimmedString(self.chatThread.otherUser.PPBestDisplayName);
+        if (!name.length || [name isEqualToString:self.chatThread.otherUser.ID]) [self pp_loadConversationIdentities];
     }
     [self pp_registerKeyboardNotifications];
-    [self pp_startObservingMessages];
-    [self pp_startObservingThread];
+    if (!support) {
+        [self pp_startObservingMessages];
+        [self pp_startObservingThread];
+    }
     [self pp_updateEmptyState];
     [self pp_registerSessionLifecycleHandlers];
 }
@@ -777,19 +836,31 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.previousToolbarEnabled = [IQKeyboardManager sharedManager].enableAutoToolbar;
     [IQKeyboardManager sharedManager].enable = NO;
     [IQKeyboardManager sharedManager].enableAutoToolbar = NO;
-    if ([self pp_isPartnerSupportThread]) {
+    if ([self pp_usesInboxLayout]) {
         [self.navigationController setNavigationBarHidden:YES animated:NO];
         if ([self pp_supportSessionActive]) {
             [self pp_startObservingMessages];
             [self pp_startObservingThread];
+        } else {
+            [self pp_cancelActiveWorkForSessionReset];
         }
+    }
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    if (![self pp_usesInboxLayout] || CGSizeEqualToSize(self.previousTranscriptSize, self.tableView.bounds.size)) return;
+    self.previousTranscriptSize = self.tableView.bounds.size;
+    if (self.followingLatest && !self.applyingSupportSnapshot && !self.tableView.dragging) {
+        [self pp_scrollToBottomAnimated:NO];
     }
 }
 
 - (void)viewWillDisappear:(BOOL)animated
 {
     [super viewWillDisappear:animated];
-    if ([self pp_isPartnerSupportThread] && (self.isMovingFromParentViewController || self.isBeingDismissed)) {
+    if ([self pp_usesInboxLayout] && (self.isMovingFromParentViewController || self.isBeingDismissed)) {
         [self.navigationController setNavigationBarHidden:self.previousNavigationBarHidden animated:animated];
     }
 }
@@ -797,7 +868,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-    if (![self pp_isPartnerSupportThread]) {
+    if (![self pp_usesInboxLayout]) {
         [self pp_startAmbientMotionIfNeeded];
         [self pp_runEntranceAnimationIfNeeded];
     }
@@ -856,6 +927,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 - (void)pp_cancelActiveWorkForSessionReset
 {
     [self.supportImageTask cancel];
+    self.supportImageTask = nil;
     [self.audioUploadTask cancel];
     self.audioUploadTask = nil;
     if (self.activeVoiceUploadURL) {
@@ -867,7 +939,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     [self pp_stopAudioPlaybackAndRefresh:NO];
     [self pp_setTypingActive:NO];
     [self.typingDebounceTimer invalidate];
-    if ([self pp_isPartnerSupportThread]) {
+    self.isMarkingMessagesRead = NO;
+    self.pendingMarkMessagesRead = NO;
+    self.didPerformInitialMarkRead = NO;
+    if ([self pp_usesInboxLayout]) {
         self.supportSessionEnded = YES;
         self.messageGeneration++;
         self.threadGeneration++;
@@ -879,6 +954,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         [self.tableView reloadData];
         self.historyLoading = NO;
         self.historyFailed = NO;
+        self.hasNewSupportMessages = NO;
+        self.followingLatest = NO;
+        [self.conversationAvatarImageView sd_cancelCurrentImageLoad];
+        self.conversationAvatarImageView.image = nil;
+        self.conversationAvatarFallbackLabel.text = nil;
+        self.conversationTitleLabel.text = nil;
+        self.conversationTitleLabel.accessibilityLabel = nil;
         self.conversationSubtitleLabel.text = nil;
         [self pp_updateEmptyState];
     }
@@ -913,7 +995,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_configureAppearance
 {
-    self.view.backgroundColor = [self pp_isPartnerSupportThread] ? PPMessageMatteColor() : PPMessageBackgroundColor();
+    self.view.backgroundColor = [self pp_usesInboxLayout] ? PPMessageMatteColor() : PPMessageBackgroundColor();
     self.title = @"";
     self.navigationItem.title = @"";
     self.navigationItem.hidesBackButton = YES;
@@ -969,15 +1051,14 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.showsVerticalScrollIndicator = NO;
     self.tableView.contentInset = UIEdgeInsetsMake(10.0, 0.0, 18.0, 0.0);
-    [self.tableView registerClass:PPUserMessageCell.class forCellReuseIdentifier:@"PPUserMessageCell"];
     [self.view addSubview:self.tableView];
 
-    BOOL support = [self pp_isPartnerSupportThread];
+    BOOL support = [self pp_usesInboxLayout];
+    [self.tableView registerClass:PPUserMessageCell.class forCellReuseIdentifier:[self pp_messageCellIdentifier]];
     if (support) {
         self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
         self.tableView.contentInset = UIEdgeInsetsMake(8, 0, 8, 0);
         self.tableView.accessibilityIdentifier = @"support.history";
-        [self.tableView registerClass:PPUserMessageCell.class forCellReuseIdentifier:PPSupportMessageReuseID];
     }
     self.fixedConversationHeroView = support ? [self pp_supportHeader] : [self pp_makeConversationHeaderView];
     self.fixedConversationHeroView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1004,8 +1085,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                 : [self.fixedConversationHeroView.heightAnchor constraintEqualToConstant:132.0],
 
         [self.tableView.topAnchor constraintEqualToAnchor:self.fixedConversationHeroView.bottomAnchor constant:2.0],
-        [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.tableView.leadingAnchor constraintEqualToAnchor:support ? self.view.safeAreaLayoutGuide.leadingAnchor : self.view.leadingAnchor],
+        [self.tableView.trailingAnchor constraintEqualToAnchor:support ? self.view.safeAreaLayoutGuide.trailingAnchor : self.view.trailingAnchor],
 
         [self.emptyLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         support ? [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.tableView.centerYAnchor]
@@ -1017,9 +1098,22 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView
 {
-    if (![scrollView isEqual:self.tableView]) return;
-    CGFloat topThreshold = -scrollView.adjustedContentInset.top + 24.0;
-    if (scrollView.contentOffset.y <= topThreshold) {
+    if (scrollView != self.tableView) return;
+    if ([self pp_usesInboxLayout]) {
+        if (self.applyingSupportSnapshot || (!scrollView.dragging && !scrollView.decelerating)) return;
+        CGFloat gap = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - CGRectGetMaxY(scrollView.bounds);
+        BOOL atBottom = gap <= 36;
+        if (atBottom != self.followingLatest) {
+            self.followingLatest = atBottom;
+            if (atBottom) {
+                self.hasNewSupportMessages = NO;
+                [self pp_markIncomingMessagesAsRead];
+            }
+            [self pp_updateSupportActions];
+        }
+        if (self.historyLoading || self.historyFailed || self.supportSessionEnded) return;
+    }
+    if (scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 24.0) {
         [self pp_loadOlderMessagesIfNeeded];
     }
 }
@@ -1033,20 +1127,43 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     back.backgroundColor = PPMessageMatteColor();
     back.layer.cornerRadius = 22;
     [back setImage:[UIImage systemImageNamed:Language.isRTL ? @"chevron.right" : @"chevron.left"] forState:UIControlStateNormal];
-    back.accessibilityLabel = kLang(@"Back");
+    back.accessibilityLabel = kLang(@"ch_support_back");
     [back addTarget:self action:@selector(pp_handlePremiumBackButton) forControlEvents:UIControlEventTouchUpInside];
     self.premiumBackButton = back;
 
-    UIImageView *mark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"headset"] ?: [UIImage systemImageNamed:@"headphones"]];
+    BOOL partner = [self pp_isPartnerSupportThread];
+    UIImageView *mark = [UIImageView new];
+    mark.clipsToBounds = YES;
     mark.contentMode = UIViewContentModeCenter;
     mark.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium];
     mark.tintColor = UIColor.whiteColor;
-    mark.backgroundColor = AppPrimaryClr;
+    mark.backgroundColor = partner ? AppPrimaryClr : UIColor.ppSoftRose;
+    if (partner) {
+        mark.image = [UIImage systemImageNamed:@"headset"] ?: [UIImage systemImageNamed:@"headphones"];
+    } else {
+        mark.contentMode = UIViewContentModeScaleAspectFill;
+        self.conversationAvatarImageView = mark;
+        UILabel *initial = [UILabel new];
+        initial.translatesAutoresizingMaskIntoConstraints = NO;
+        initial.font = PPMessageScaledFont([Styling fontBold:20], UIFontTextStyleHeadline);
+        initial.adjustsFontForContentSizeCategory = YES;
+        initial.adjustsFontSizeToFitWidth = YES;
+        initial.textAlignment = NSTextAlignmentCenter;
+        initial.textColor = UIColor.ppTextPrimary;
+        initial.isAccessibilityElement = NO;
+        [mark addSubview:initial];
+        [NSLayoutConstraint activateConstraints:@[
+            [initial.leadingAnchor constraintEqualToAnchor:mark.leadingAnchor constant:3],
+            [initial.trailingAnchor constraintEqualToAnchor:mark.trailingAnchor constant:-3],
+            [initial.centerYAnchor constraintEqualToAnchor:mark.centerYAnchor]
+        ]];
+        self.conversationAvatarFallbackLabel = initial;
+    }
     mark.layer.cornerRadius = 22;
     mark.isAccessibilityElement = NO;
 
     UILabel *title = [UILabel new];
-    title.text = kLang(@"ch_partner_support_title");
+    if (partner) title.text = kLang(@"ch_partner_support_title");
     title.textColor = PPMessagePrimaryTextColor();
     title.font = PPMessageScaledFont([Styling fontBold:19], UIFontTextStyleHeadline);
     title.accessibilityTraits = UIAccessibilityTraitHeader;
@@ -1055,8 +1172,9 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     UILabel *status = [UILabel new];
     status.textColor = PPMessageSecondaryTextColor();
     status.font = PPMessageScaledFont([Styling fontMedium:14], UIFontTextStyleFootnote);
-    status.hidden = YES;
+    status.text = partner ? nil : PPMessageLocalizedParticipantType(self.participantIdentityType);
     self.conversationSubtitleLabel = status;
+    if (!partner) [self pp_updateConversationIdentityUI];
     for (UILabel *label in @[title, status]) {
         label.numberOfLines = 0;
         label.textAlignment = Language.alignmentForCurrentLanguage;
@@ -1130,7 +1248,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     NSString *backIconName = Language.isRTL ? @"chevron.right" : @"chevron.left";
     [self.premiumBackButton setImage:[UIImage systemImageNamed:backIconName withConfiguration:backConfig] forState:UIControlStateNormal];
     [self.premiumBackButton addTarget:self action:@selector(pp_handlePremiumBackButton) forControlEvents:UIControlEventTouchUpInside];
-    self.premiumBackButton.accessibilityLabel = kLang(@"Back");
+    self.premiumBackButton.accessibilityLabel = kLang(@"ch_support_back");
     [surface addSubview:self.premiumBackButton];
 
     UIView *avatarSurface = [[UIView alloc] init];
@@ -1232,7 +1350,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.attachPhotoButton.layer.borderColor = [AppPrimaryClr colorWithAlphaComponent:0.16].CGColor;
     UIImageSymbolConfiguration *photoCfg = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightSemibold];
     [self.attachPhotoButton setImage:[UIImage systemImageNamed:@"photo.on.rectangle.angled" withConfiguration:photoCfg] forState:UIControlStateNormal];
-    self.attachPhotoButton.accessibilityLabel = Language.isRTL ? @"إرسال صورة" : @"Send photo";
+    self.attachPhotoButton.accessibilityLabel = kLang(@"ch_support_photo");
     [self.attachPhotoButton addTarget:self action:@selector(pp_presentImageAttachmentPicker) forControlEvents:UIControlEventTouchUpInside];
     [surface addSubview:self.attachPhotoButton];
     [NSLayoutConstraint activateConstraints:@[
@@ -1248,7 +1366,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_handlePremiumBackButton
 {
-    if ([self pp_isPartnerSupportThread]) {
+    if ([self pp_usesInboxLayout] || UIAccessibilityIsReduceMotionEnabled()) {
         if (self.navigationController.viewControllers.count > 1) {
             [self.navigationController popViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled()];
         } else {
@@ -1273,7 +1391,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_configureInput
 {
-    BOOL support = [self pp_isPartnerSupportThread];
+    BOOL support = [self pp_usesInboxLayout];
     self.chatInputBar = support ? [[PPChatInputBar alloc] initForPartnerSupport] : [[PPChatInputBar alloc] init];
     if (support) {
         self.attachPhotoButton = self.chatInputBar.supportPhotoButton;
@@ -1288,8 +1406,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
     NSMutableArray<NSLayoutConstraint *> *constraints = [@[
         [self.tableView.bottomAnchor constraintEqualToAnchor:self.chatInputBar.topAnchor constant:-8.0],
-        [self.chatInputBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14.0],
-        [self.chatInputBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14.0],
+        [self.chatInputBar.leadingAnchor constraintEqualToAnchor:self.tableView.leadingAnchor constant:14.0],
+        [self.chatInputBar.trailingAnchor constraintEqualToAnchor:self.tableView.trailingAnchor constant:-14.0],
     ] mutableCopy];
 
     if (@available(iOS 15.0, *)) {
@@ -1321,75 +1439,60 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.tableView.scrollIndicatorInsets = inset;
 }
 
+- (UIButton *)pp_historyActionWithTitle:(NSString *)title icon:(NSString *)symbol action:(SEL)action
+{
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.accessibilityLabel = title;
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.tintColor = UIColor.ppAccentText;
+    [button setTitleColor:UIColor.ppAccentText forState:UIControlStateNormal];
+    button.backgroundColor = UIColor.ppSurface;
+    button.titleLabel.font = PPMessageScaledFont([Styling fontBold:15], UIFontTextStyleFootnote);
+    button.titleLabel.adjustsFontForContentSizeCategory = YES;
+    button.titleLabel.numberOfLines = 0;
+    button.contentEdgeInsets = UIEdgeInsetsMake(8, 16, 8, 16);
+    button.layer.cornerRadius = 22;
+    button.layer.shadowOpacity = 0.09;
+    button.layer.shadowRadius = 7;
+    button.layer.shadowOffset = CGSizeMake(0, 2);
+    NSLayoutConstraint *height = [button.heightAnchor constraintGreaterThanOrEqualToConstant:44];
+    height.priority = 999;
+    height.active = YES;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
 - (void)pp_configureSupportActions
 {
-    if (self.supportActions) {
-        [self pp_updateSupportActions];
-        return;
-    }
-
-    UIButton * (^makeActionButton)(NSString *, SEL, UIColor *, UIColor *) = ^UIButton *(NSString *title, SEL action, UIColor *bgColor, UIColor *fgColor) {
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        button.translatesAutoresizingMaskIntoConstraints = NO;
-        if (@available(iOS 15.0, *)) {
-            UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-            config.title = title;
-            config.baseBackgroundColor = bgColor;
-            config.baseForegroundColor = fgColor;
-            config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-            config.contentInsets = NSDirectionalEdgeInsetsMake(8.0, 14.0, 8.0, 14.0);
-            config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
-                NSMutableDictionary<NSAttributedStringKey, id> *attrs = [incoming mutableCopy];
-                attrs[NSFontAttributeName] = PPMessageScaledFont([Styling fontBold:13.0], UIFontTextStyleFootnote);
-                return attrs;
-            };
-            button.configuration = config;
-        } else {
-            [button setTitle:title forState:UIControlStateNormal];
-            [button setTitleColor:fgColor forState:UIControlStateNormal];
-            button.backgroundColor = bgColor;
-            button.titleLabel.font = PPMessageScaledFont([Styling fontBold:13.0], UIFontTextStyleFootnote);
-            button.layer.cornerRadius = 18.0;
-            button.layer.cornerCurve = kCACornerCurveContinuous;
-        }
-        button.hidden = YES;
-        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-        return button;
-    };
-
-    self.latestButton = makeActionButton(Language.isRTL ? @"أحدث الرسائل" : @"Latest messages",
-                                         @selector(pp_jumpToLatestSupportMessage),
-                                         AppPrimaryClr,
-                                         UIColor.whiteColor);
-    self.historyRetryButton = makeActionButton(Language.isRTL ? @"إعادة المحاولة" : @"Retry",
-                                               @selector(pp_retrySupportHistory),
-                                               PPMessageSurfaceColor(),
-                                               AppPrimaryClr);
-
+    self.latestButton = [self pp_historyActionWithTitle:kLang(@"ch_support_new") icon:@"arrow.down"
+                                                action:@selector(pp_jumpToLatestSupportMessage)];
+    self.historyRetryButton = [self pp_historyActionWithTitle:kLang(@"TryAgain") icon:@"arrow.clockwise"
+                                                      action:@selector(pp_retrySupportHistory)];
+    self.latestButton.accessibilityIdentifier = @"support.history.latest";
+    self.historyRetryButton.accessibilityIdentifier = @"support.history.retry";
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.historyRetryButton, self.latestButton]];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 8.0;
-    stack.hidden = YES;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentTrailing;
+    stack.spacing = 8;
     self.supportActions = stack;
     [self.view addSubview:stack];
-
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:self.chatInputBar.topAnchor constant:-8.0],
-        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:16.0],
-        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-16.0],
+        [stack.bottomAnchor constraintEqualToAnchor:self.chatInputBar.topAnchor constant:-12],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16]
     ]];
-
     [self pp_updateSupportActions];
 }
 
 - (void)pp_updateSupportActions
 {
-    if (!self.supportActions) return;
-    BOOL showLatest = self.hasNewSupportMessages && !self.followingLatest;
-    BOOL showRetry = self.historyFailed;
+    BOOL showRetry = !self.supportSessionEnded && self.historyFailed;
+    BOOL showLatest = !self.supportSessionEnded && !showRetry && !self.followingLatest && self.messages.count > 0;
+    NSString *title = self.hasNewSupportMessages ? kLang(@"ch_support_new") : kLang(@"ch_support_latest");
+    [self.latestButton setTitle:title forState:UIControlStateNormal];
+    self.latestButton.accessibilityLabel = title;
     self.latestButton.hidden = !showLatest;
     self.historyRetryButton.hidden = !showRetry;
     self.supportActions.hidden = !(showLatest || showRetry);
@@ -1401,6 +1504,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     self.followingLatest = YES;
     [self pp_updateSupportActions];
     [self pp_scrollToBottomAnimated:!UIAccessibilityIsReduceMotionEnabled()];
+    [self pp_markIncomingMessagesAsRead];
 }
 
 - (void)pp_retrySupportHistory
@@ -1411,6 +1515,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     [self.messagesListener remove];
     self.messagesListener = nil;
     [self pp_startObservingMessages];
+    [self pp_startObservingThread];
 }
 
 #pragma mark - Conversation Identity
@@ -1458,7 +1563,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                     sourcePlatform:self.chatThread.sourcePlatform
                         completion:^(UserModel *user, NSString *participantType) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || (strongSelf.openedFromInbox && ![strongSelf pp_supportSessionActive])) return;
+        if (strongSelf.openedFromInbox && (!user || ![participantID isEqualToString:user.ID])) return;
 
         if (user) {
             UserModel *fallbackUser = strongSelf.chatThread.otherUser;
@@ -1476,9 +1582,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
             : (participantType.length > 0 ? participantType : defaultType);
         strongSelf.chatThread.participantType = strongSelf.participantIdentityType;
         [strongSelf pp_updateConversationIdentityUI];
+        if (strongSelf.openedFromInbox && ![strongSelf.conversationSubtitleLabel.text isEqualToString:kLang(@"ch_provider_typing_hint")]) {
+            strongSelf.conversationSubtitleLabel.text = PPMessageLocalizedParticipantType(strongSelf.participantIdentityType);
+        }
         [strongSelf.tableView reloadData];
     }];
 
+    if (self.openedFromInbox) return;
     NSString *currentUserID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     [self pp_fetchIdentityForUserID:currentUserID
                     sourcePlatform:@"pro_ios"
@@ -1497,7 +1607,9 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     if (!self.conversationTitleLabel) return;
 
     NSString *name = PPMessageTrimmedString(self.chatThread.otherUser.PPBestDisplayName);
-    if (name.length == 0) name = kLang(@"ch_provider_customer_fallback");
+    if (name.length == 0 || (self.openedFromInbox && [name isEqualToString:self.chatThread.otherUser.ID])) {
+        name = kLang(@"ch_provider_customer_fallback");
+    }
     self.conversationTitleLabel.text = name;
     self.conversationAvatarFallbackLabel.text = PPMessageInitialForName(name);
     self.conversationAvatarFallbackLabel.hidden = NO;
@@ -1505,6 +1617,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     NSString *participantType = self.participantIdentityType.length > 0
         ? self.participantIdentityType
         : [self pp_defaultParticipantIdentityType];
+    if (self.openedFromInbox) {
+        self.conversationAvatarImageView.backgroundColor = [participantType isEqualToString:PPChatParticipantTypeProvider]
+            ? UIColor.ppQuietLilac : UIColor.ppMineralBeige;
+    }
     UIColor *typeColor = PPMessageParticipantTypeColor(participantType);
     self.conversationTypeLabel.text = [NSString stringWithFormat:@"  %@  ", PPMessageLocalizedParticipantType(participantType)];
     self.conversationTypeLabel.textColor = typeColor;
@@ -1532,7 +1648,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         }];
     }
 
-    self.conversationTitleLabel.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", name, PPMessageLocalizedParticipantType(participantType)];
+    self.conversationTitleLabel.accessibilityLabel = self.openedFromInbox ? name :
+        [NSString stringWithFormat:@"%@, %@", name, PPMessageLocalizedParticipantType(participantType)];
 }
 
 - (NSString *)pp_identityTypeForMessage:(NSDictionary *)message
@@ -1562,37 +1679,48 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_startObservingMessages
 {
-    if (self.messagesListener || self.chatThread.ID.length == 0) return;
-
+    if (self.messagesListener) return;
+    BOOL inbox = [self pp_usesInboxLayout];
+    if (inbox && ![self pp_supportSessionActive]) return;
     FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
-    if (!db) return;
+    if (!db || !self.chatThread.ID.length) {
+        self.historyLoading = NO;
+        self.historyFailed = YES;
+        self.isExpandingMessagePage = NO;
+        [self pp_updateEmptyState];
+        return;
+    }
+    NSUInteger generation = ++self.messageGeneration;
+    self.historyLoading = YES;
+    self.historyFailed = NO;
+    [self pp_updateEmptyState];
+
     FIRCollectionReference *messagesRef =
     [[[db collectionWithPath:@"Chats"]
       documentWithPath:self.chatThread.ID]
      collectionWithPath:@"Messages"];
-
     FIRQuery *query = [[messagesRef queryOrderedByField:@"timestamp" descending:YES]
                        queryLimitedTo:self.messagePageLimit];
-
     __weak typeof(self) weakSelf = self;
     self.messagesListener = [query addSnapshotListener:^(FIRQuerySnapshot *snapshot, NSError *error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || generation != strongSelf.messageGeneration ||
+                (inbox && ![strongSelf pp_supportSessionActive])) return;
+            strongSelf.historyLoading = NO;
+            strongSelf.historyFailed = error != nil || !snapshot;
+            if (strongSelf.historyFailed) {
                 strongSelf.isExpandingMessagePage = NO;
-                strongSelf.previousContentHeightBeforeExpansion = 0.0;
-                strongSelf.previousContentOffsetYBeforeExpansion = 0.0;
+                if (inbox && (error.code == FIRFirestoreErrorCodePermissionDenied ||
+                              error.code == FIRFirestoreErrorCodeUnauthenticated)) {
+                    [strongSelf pp_cancelActiveWorkForSessionReset];
+                    return;
+                }
                 [strongSelf pp_updateEmptyState];
                 return;
             }
 
-            CGFloat oldContentHeight = strongSelf.previousContentHeightBeforeExpansion;
-            CGFloat oldOffsetY = strongSelf.previousContentOffsetYBeforeExpansion;
-            BOOL preserveOffset = strongSelf.isExpandingMessagePage && oldContentHeight > 0.0;
-
-            NSMutableArray<NSDictionary *> *loaded = [NSMutableArray array];
+            NSMutableArray<NSDictionary *> *loaded = [NSMutableArray arrayWithCapacity:snapshot.documents.count];
             for (FIRDocumentSnapshot *doc in snapshot.documents.reverseObjectEnumerator) {
                 if (!doc.exists) continue;
                 NSMutableDictionary *data = [(doc.data ?: @{}) mutableCopy];
@@ -1601,30 +1729,78 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                 }
                 [loaded addObject:data];
             }
-            strongSelf.messages = loaded;
-            [strongSelf.tableView reloadData];
-            [strongSelf.tableView layoutIfNeeded];
-            if (preserveOffset) {
-                CGFloat newContentHeight = strongSelf.tableView.contentSize.height;
-                CGFloat delta = MAX(0.0, newContentHeight - oldContentHeight);
-                CGPoint offset = CGPointMake(0.0, oldOffsetY + delta);
-                [strongSelf.tableView setContentOffset:offset animated:NO];
-            } else {
-                [strongSelf pp_scrollToBottomAnimated:strongSelf.didAnimateMessages];
-            }
-            strongSelf.isExpandingMessagePage = NO;
-            strongSelf.previousContentHeightBeforeExpansion = 0.0;
-            strongSelf.previousContentOffsetYBeforeExpansion = 0.0;
-            [strongSelf pp_updateEmptyState];
-            [strongSelf pp_animateVisibleMessagesIfNeeded];
-            [strongSelf pp_markIncomingMessagesAsRead];
+            [strongSelf pp_applyMessages:loaded];
         });
     }];
+}
+
+- (void)pp_applyMessages:(NSMutableArray<NSDictionary *> *)loaded
+{
+    UITableView *table = self.tableView;
+    BOOL inbox = [self pp_usesInboxLayout];
+    BOOL preserve = inbox && !self.followingLatest && self.messages.count > 0;
+    CGFloat offset = table.contentOffset.y;
+    NSInteger anchor = NSNotFound;
+    CGFloat distance = 0;
+    if (preserve) {
+        // A larger page prepends messages. A live update can also shift the query window.
+        // Keep a still-visible message at its previous distance from the top in both cases.
+        for (NSIndexPath *path in table.indexPathsForVisibleRows) {
+            if (path.row >= (NSInteger)self.messages.count) continue;
+            NSString *identifier = PPMessageTrimmedString(self.messages[path.row][@"ID"]);
+            if (!identifier.length) continue;
+            anchor = [loaded indexOfObjectPassingTest:^BOOL(NSDictionary *item, NSUInteger idx, BOOL *stop) {
+                return [identifier isEqualToString:PPMessageTrimmedString(item[@"ID"])];
+            }];
+            if (anchor != NSNotFound) {
+                distance = CGRectGetMinY([table rectForRowAtIndexPath:path]) - offset;
+                break;
+            }
+        }
+        NSString *previousID = PPMessageTrimmedString(self.messages.lastObject[@"ID"]);
+        NSDictionary *newest = loaded.lastObject;
+        if (previousID.length && ![previousID isEqualToString:PPMessageTrimmedString(newest[@"ID"])] &&
+            [self pp_messageIsUnread:newest currentUID:self.supportSessionUID]) {
+            self.hasNewSupportMessages = YES;
+        }
+    }
+    self.applyingSupportSnapshot = inbox;
+    self.messages = loaded;
+    [table reloadData];
+    [table layoutIfNeeded];
+    if (preserve && loaded.count) {
+        if (anchor != NSNotFound) {
+            NSIndexPath *path = [NSIndexPath indexPathForRow:anchor inSection:0];
+            [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionTop animated:NO];
+            [table layoutIfNeeded];
+            offset = CGRectGetMinY([table rectForRowAtIndexPath:path]) - distance;
+        }
+        CGFloat limit = table.contentSize.height + table.adjustedContentInset.bottom - CGRectGetHeight(table.bounds);
+        offset = MAX(-table.adjustedContentInset.top, MIN(offset, limit));
+        [table setContentOffset:CGPointMake(0, offset) animated:NO];
+    } else if (!inbox && self.isExpandingMessagePage && self.previousContentHeightBeforeExpansion > 0) {
+        CGFloat delta = MAX(0.0, table.contentSize.height - self.previousContentHeightBeforeExpansion);
+        [table setContentOffset:CGPointMake(0, self.previousContentOffsetYBeforeExpansion + delta) animated:NO];
+    } else {
+        if (inbox) {
+            self.followingLatest = YES;
+            self.hasNewSupportMessages = NO;
+        }
+        [self pp_scrollToBottomAnimated:!inbox && self.didAnimateMessages];
+    }
+    self.applyingSupportSnapshot = NO;
+    self.isExpandingMessagePage = NO;
+    self.previousContentHeightBeforeExpansion = 0;
+    self.previousContentOffsetYBeforeExpansion = 0;
+    [self pp_updateEmptyState];
+    if (!inbox) [self pp_animateVisibleMessagesIfNeeded];
+    [self pp_markIncomingMessagesAsRead];
 }
 
 - (void)pp_loadOlderMessagesIfNeeded
 {
     if (self.isExpandingMessagePage || self.messages.count < self.messagePageLimit) return;
+    if ([self pp_usesInboxLayout] && ![self pp_supportSessionActive]) return;
     self.isExpandingMessagePage = YES;
     self.previousContentHeightBeforeExpansion = self.tableView.contentSize.height;
     self.previousContentOffsetYBeforeExpansion = self.tableView.contentOffset.y;
@@ -1644,25 +1820,87 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (BOOL)pp_isPartnerSupportThread
 {
-    NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
+    NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType).lowercaseString;
     return [conversationType isEqualToString:@"provider_support"] ||
            [self.chatThread.ID hasPrefix:@"provider_support_"];
 }
 
+- (BOOL)pp_isNonPartnerSupportThread
+{
+    if ([self pp_isPartnerSupportThread]) return NO;
+    NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType).lowercaseString;
+    return self.chatThread.supportThread ||
+           [conversationType isEqualToString:@"support"] ||
+           [conversationType isEqualToString:@"user_support"];
+}
+
 - (BOOL)pp_supportSessionActive
 {
-    if (self.supportSessionEnded || [PPProSessionCoordinator.shared isSuspendedOrLocked]) return NO;
-    NSString *activeUID = PPProSessionCoordinator.shared.activeUID;
-    if (activeUID.length == 0) return NO;
-    if (self.supportSessionUID.length > 0 && ![activeUID isEqualToString:self.supportSessionUID]) return NO;
-    return YES;
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    if (self.supportSessionEnded || session.isSuspendedOrLocked || session.isTransitionInProgress || !session.activeUID.length) return NO;
+    return ![self pp_usesInboxLayout] ||
+        (self.supportSessionGeneration == session.sessionGeneration && [self.supportSessionUID isEqualToString:session.activeUID]);
 }
 
 - (void)pp_markIncomingMessagesAsRead
 {
-    NSString *currentUID = [PPProSessionCoordinator.shared activeUID];
+    if (![self pp_supportSessionActive] || [self pp_isNonPartnerSupportThread]) return;
+    NSString *currentUID = [self pp_usesInboxLayout] ? self.supportSessionUID : [PPProSessionCoordinator.shared activeUID];
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
     if (!currentUID.length || !functions || self.chatThread.ID.length == 0) return;
+
+    if ([self pp_usesInboxLayout]) {
+        if (!self.followingLatest || !self.viewIfLoaded.window ||
+            self.presentedViewController || self.historyFailed || self.historyLoading) return;
+        BOOL unread = NO;
+        for (NSDictionary *message in self.messages.reverseObjectEnumerator) {
+            if ([self pp_messageIsUnread:message currentUID:currentUID]) { unread = YES; break; }
+        }
+        if (!unread) return;
+    } else {
+        if (!self.viewIfLoaded.window || self.historyFailed || self.historyLoading) return;
+        if (self.didPerformInitialMarkRead) {
+            BOOL unread = NO;
+            for (NSDictionary *message in self.messages.reverseObjectEnumerator) {
+                if ([self pp_messageIsUnread:message currentUID:currentUID]) { unread = YES; break; }
+            }
+            if (!unread) return;
+        }
+    }
+
+    if (self.isMarkingMessagesRead) {
+        self.pendingMarkMessagesRead = YES;
+        return;
+    }
+    self.isMarkingMessagesRead = YES;
+
+    // FIRHTTPSCallable bridges to a non-optional Swift @MainActor closure;
+    // passing nil crashes inside the Objective-C block thunk (address=0x10).
+    NSUInteger generation = self.messageGeneration;
+    __weak typeof(self) weakSelf = self;
+    void (^completionHandler)(FIRHTTPSCallableResult * _Nullable, NSError * _Nullable) =
+        ^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
+            NSDictionary *response = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
+            BOOL hasMore = !error &&
+                [response[@"hasMore"] respondsToSelector:@selector(boolValue)] &&
+                [response[@"hasMore"] boolValue] &&
+                [response[@"acknowledgedMessageCount"] respondsToSelector:@selector(integerValue)] &&
+                [response[@"acknowledgedMessageCount"] integerValue] > 0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                strongSelf.isMarkingMessagesRead = NO;
+                BOOL shouldReplay = strongSelf.pendingMarkMessagesRead || hasMore;
+                strongSelf.pendingMarkMessagesRead = NO;
+                if (generation != strongSelf.messageGeneration || ![strongSelf pp_supportSessionActive]) return;
+                if (!error) {
+                    strongSelf.didPerformInitialMarkRead = YES;
+                }
+                if (shouldReplay) {
+                    [strongSelf pp_markIncomingMessagesAsRead];
+                }
+            });
+        };
 
     if ([self pp_isPartnerSupportThread]) {
         FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"supportChatCommand"];
@@ -1672,7 +1910,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
             @"threadId": self.chatThread.ID,
             @"sourceApp": @"pro_ios",
             @"sourcePlatform": @"ios"
-        } completion:nil];
+        } completion:completionHandler];
         return;
     }
 
@@ -1681,12 +1919,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     [callable callWithObject:@{
         @"action": @"mark_read",
         @"threadId": self.chatThread.ID
-    } completion:nil];
+    } completion:completionHandler];
 }
 
 - (void)pp_startObservingThread
 {
-    if (self.threadListener || self.chatThread.ID.length == 0) return;
+    if (self.threadListener || self.chatThread.ID.length == 0 || ![self pp_supportSessionActive]) return;
+    NSUInteger generation = ++self.threadGeneration;
     FIRFirestore *db = [PPProSessionCoordinator.shared activeFirestore];
     if (!db) return;
     FIRDocumentReference *threadRef = [[db collectionWithPath:@"Chats"] documentWithPath:self.chatThread.ID];
@@ -1720,7 +1959,11 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                 subtitleText = kLang(@"ch_partner_support_status_waiting");
             }
         }
+        if (!isTyping && [strongSelf pp_usesInboxLayout] && ![strongSelf pp_isPartnerSupportThread]) {
+            subtitleText = PPMessageLocalizedParticipantType(strongSelf.participantIdentityType);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != strongSelf.threadGeneration || ![strongSelf pp_supportSessionActive]) return;
             strongSelf.conversationSubtitleLabel.text = subtitleText;
         });
     }];
@@ -1728,14 +1971,20 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_setTypingActive:(BOOL)isTyping
 {
+    if (([self pp_usesInboxLayout] && ![self pp_supportSessionActive]) || [self pp_isNonPartnerSupportThread]) return;
     NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     if (currentUID.length == 0 || self.chatThread.ID.length == 0) return;
     if (self.didWriteTypingActive == isTyping) return;
+    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
+    if (!functions) return;
     self.didWriteTypingActive = isTyping;
 
+    // Must remain non-null for Swift FIRHTTPSCallable bridging and capture-free
+    // because -dealloc invokes -[self pp_setTypingActive:NO].
+    void (^completionHandler)(FIRHTTPSCallableResult * _Nullable, NSError * _Nullable) =
+        ^(__unused FIRHTTPSCallableResult * _Nullable result, __unused NSError * _Nullable error) {};
+
     if ([self pp_isPartnerSupportThread]) {
-        FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-        if (!functions) return;
         FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"supportChatCommand"];
         callable.timeoutInterval = 30.0;
         [callable callWithObject:@{
@@ -1744,19 +1993,17 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
             @"isTyping": @(isTyping),
             @"sourceApp": @"pro_ios",
             @"sourcePlatform": @"ios"
-        } completion:nil];
+        } completion:completionHandler];
         return;
     }
 
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (!functions) return;
     FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"chatMessageCommand"];
     callable.timeoutInterval = 30.0;
     [callable callWithObject:@{
         @"action": @"set_typing",
         @"threadId": self.chatThread.ID,
         @"isTyping": @(isTyping)
-    } completion:nil];
+    } completion:completionHandler];
 }
 
 - (void)pp_typingDebounceDidFire:(NSTimer *)timer
@@ -1780,6 +2027,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_sendMessage
 {
+    if (self.isSendingMessage || ![self pp_supportSessionActive]) return;
     BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
     NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
     if (!isPartnerSupport && (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"])) {
@@ -1792,11 +2040,16 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     NSString *senderID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     NSString *receiverID = [self pp_receiverIDForCurrentSender:senderID];
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !functions || self.chatThread.ID.length == 0) return;
+    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !functions || self.chatThread.ID.length == 0) {
+        [PPToast toast:kLang(@"ch_support_send_error")];
+        return;
+    }
 
     [self pp_setSendInFlight:YES];
 
-    NSString *messageID = [[NSUUID UUID] UUIDString];
+    // A timeout may follow an accepted write. Retries of the same draft reuse its idempotency key.
+    NSString *messageID = [self.retryText isEqualToString:text] && self.retryMessageID.length
+        ? self.retryMessageID : NSUUID.UUID.UUIDString;
     NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
     NSDictionary *payload = isPartnerSupport
         ? @{
@@ -1828,19 +2081,33 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
-        (void)result;
+        NSDictionary *response = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (![strongSelf pp_supportSessionActive]) return;
             [strongSelf pp_setSendInFlight:NO];
-            if (error) return;
-            [strongSelf.chatInputBar clearInput];
+            if (error || ![response[@"ok"] isEqual:@YES]) {
+                strongSelf.retryText = text;
+                strongSelf.retryMessageID = messageID;
+                [PPToast toast:kLang(@"ch_support_send_error")];
+                return;
+            }
+            strongSelf.retryText = nil;
+            strongSelf.retryMessageID = nil;
+            if ([PPMessageTrimmedString(strongSelf.chatInputBar.textView.text) isEqualToString:text]) {
+                [strongSelf.chatInputBar clearInput];
+                [strongSelf pp_setTypingActive:NO];
+            }
         });
     }];
 }
 
 - (void)pp_sendVoiceRecordingAtURL:(NSURL *)fileURL duration:(NSTimeInterval)duration waveformSamples:(NSArray<NSNumber *> *)waveformSamples
 {
+    if (self.isSendingMessage || ![self pp_supportSessionActive]) {
+        if (fileURL.isFileURL) [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
+        return;
+    }
     BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
     NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
     if (!isPartnerSupport && (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"])) {
@@ -1866,9 +2133,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     [self pp_setSendInFlight:YES];
 
     NSString *messageID = [[NSUUID UUID] UUIDString];
-    NSString *storagePath = isPartnerSupport
-        ? [NSString stringWithFormat:@"Chats/%@/media/audio/%@.m4a", self.chatThread.ID, messageID]
-        : [NSString stringWithFormat:@"Chats/%@/audio/%@.m4a", self.chatThread.ID, messageID];
+    NSString *storagePath = [NSString stringWithFormat:@"Chats/%@/media/audio/%@.m4a", self.chatThread.ID, messageID];
     FIRStorageReference *ref = [[storage reference] child:storagePath];
     FIRStorageMetadata *metadata = [FIRStorageMetadata new];
     metadata.contentType = @"audio/mp4";
@@ -1886,7 +2151,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     [task observeStatus:FIRStorageTaskStatusFailure handler:^(__unused FIRStorageTaskSnapshot *snapshot) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (![strongSelf pp_supportSessionActive]) return;
             strongSelf.audioUploadTask = nil;
             strongSelf.activeVoiceUploadURL = nil;
             [strongSelf pp_setSendInFlight:NO];
@@ -1899,7 +2164,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:senderID] ||
-            [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
+            ![strongSelf pp_supportSessionActive]) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 strongSelf.audioUploadTask = nil;
                 strongSelf.activeVoiceUploadURL = nil;
@@ -1913,7 +2178,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                 __strong typeof(weakSelf) innerSelf = weakSelf;
                 if (!innerSelf) return;
                 if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:senderID] ||
-                    [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
+                    ![innerSelf pp_supportSessionActive]) {
                     innerSelf.audioUploadTask = nil;
                     innerSelf.activeVoiceUploadURL = nil;
                     [innerSelf pp_setSendInFlight:NO];
@@ -1962,9 +2227,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
         @"sourceApp": @"pro_ios",
         @"sourcePlatform": @"ios"
     } mutableCopy];
-    if (isPartnerSupport) {
-        messagePayload[@"mediaThreadId"] = self.chatThread.ID ?: @"";
-    }
+    messagePayload[@"mediaThreadId"] = self.chatThread.ID;
     if (waveformSamples.count > 0) messagePayload[@"waveform"] = waveformSamples;
     NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
     NSDictionary *payload = isPartnerSupport
@@ -1989,7 +2252,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
     if (!functions ||
         ![[PPProSessionCoordinator.shared activeUID] isEqualToString:senderID] ||
-        [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
+        ![self pp_supportSessionActive]) {
         self.audioUploadTask = nil;
         self.activeVoiceUploadURL = nil;
         [self pp_setSendInFlight:NO];
@@ -1999,14 +2262,15 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
     callable.timeoutInterval = 30.0;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
-        (void)result;
+        NSDictionary *response = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (![strongSelf pp_supportSessionActive]) return;
             strongSelf.audioUploadTask = nil;
             strongSelf.activeVoiceUploadURL = nil;
             [strongSelf pp_setSendInFlight:NO];
-            if (error) {
+            if (error || ![response[@"ok"] isEqual:@YES]) {
+                [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
                 [PPToast toast:kLang(@"ch_provider_voice_send_error")];
                 return;
             }
@@ -2018,6 +2282,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_scrollToBottomAnimated:(BOOL)animated
 {
+    if ([self pp_usesInboxLayout]) {
+        if (!self.followingLatest || self.supportSessionEnded) return;
+        animated = animated && !UIAccessibilityIsReduceMotionEnabled();
+    }
     NSInteger rows = [self.tableView numberOfRowsInSection:0];
     if (rows <= 0 || self.messages.count == 0) return;
     NSInteger targetRow = MIN(rows, (NSInteger)self.messages.count) - 1;
@@ -2029,6 +2297,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_updateEmptyState
 {
+    if ([self pp_usesInboxLayout]) {
+        if (self.supportSessionEnded) self.emptyLabel.text = kLang(@"ch_inbox_session");
+        else if (self.historyFailed) self.emptyLabel.text = kLang(@"ch_support_history_error");
+        else if (self.historyLoading) self.emptyLabel.text = kLang(@"ch_support_loading");
+        else self.emptyLabel.text = kLang(@"ch_provider_no_messages");
+        [self pp_updateSupportActions];
+    }
     BOOL isEmpty = self.messages.count == 0;
     self.emptyLabel.hidden = !isEmpty;
     self.tableView.hidden = NO;
@@ -2037,7 +2312,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 - (void)pp_setSendInFlight:(BOOL)inFlight
 {
     self.isSendingMessage = inFlight;
-    [self.chatInputBar setInputEnabled:!inFlight];
+    [self.chatInputBar setInputEnabled:!inFlight && !self.supportSessionEnded];
     [self.chatInputBar setSending:inFlight];
 }
 
@@ -2062,6 +2337,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
     NSTimeInterval duration = [userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
     if (duration <= 0.0) duration = 0.25;
+    if (UIAccessibilityIsReduceMotionEnabled()) duration = 0;
     UIViewAnimationOptions options = ([userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue] << 16);
     [UIView animateWithDuration:duration delay:0.0 options:options animations:^{
         [self.view layoutIfNeeded];
@@ -2284,14 +2560,14 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_presentImageAttachmentPicker
 {
-    if (self.isSendingMessage) return;
+    if (self.isSendingMessage || ![self pp_supportSessionActive] || self.presentedViewController) return;
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:(Language.isRTL ? @"اختيار صورة من المعرض" : @"Photo Library") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [sheet addAction:[UIAlertAction actionWithTitle:kLang(@"ProviderAttachPhotoLibrary") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         [weakSelf pp_openImagePickerWithSource:UIImagePickerControllerSourceTypePhotoLibrary];
     }]];
     if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
-        [sheet addAction:[UIAlertAction actionWithTitle:(Language.isRTL ? @"التقاط صورة بالكاميرا" : @"Camera") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [sheet addAction:[UIAlertAction actionWithTitle:kLang(@"Camera") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [weakSelf pp_openImagePickerWithSource:UIImagePickerControllerSourceTypeCamera];
         }]];
     }
@@ -2303,6 +2579,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_openImagePickerWithSource:(UIImagePickerControllerSourceType)source
 {
+    if (![self pp_supportSessionActive]) return;
     UIImagePickerController *picker = [[UIImagePickerController alloc] init];
     picker.sourceType = [UIImagePickerController isSourceTypeAvailable:source] ? source : UIImagePickerControllerSourceTypePhotoLibrary;
     picker.delegate = self;
@@ -2324,15 +2601,27 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_sendImageAttachment:(UIImage *)image
 {
+    if (self.isSendingMessage || ![self pp_supportSessionActive]) return;
     BOOL isPartnerSupport = [self pp_isPartnerSupportThread];
+    NSString *conversationType = PPMessageTrimmedString(self.chatThread.conversationType);
+    if (!isPartnerSupport && (self.chatThread.supportThread || [conversationType isEqualToString:@"support"] || [conversationType isEqualToString:@"user_support"])) {
+        [PPToast toast:kLang(@"Deliv_CannotChatProvider")];
+        return;
+    }
     NSString *senderID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     NSString *receiverID = [self pp_receiverIDForCurrentSender:senderID];
     FIRStorage *storage = [PPProSessionCoordinator.shared activeStorage];
     FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !storage || !functions || self.chatThread.ID.length == 0) return;
+    if (senderID.length == 0 || (!isPartnerSupport && receiverID.length == 0) || !storage || !functions || self.chatThread.ID.length == 0) {
+        [PPToast toast:kLang(@"ch_support_photo_send_error")];
+        return;
+    }
 
     NSData *jpegData = UIImageJPEGRepresentation(image, 0.82);
-    if (jpegData.length == 0) return;
+    if (jpegData.length == 0) {
+        [PPToast toast:kLang(@"ch_support_upload_error")];
+        return;
+    }
 
     [self pp_setSendInFlight:YES];
     NSString *messageID = [[NSUUID UUID] UUIDString];
@@ -2348,21 +2637,24 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     };
 
     __weak typeof(self) weakSelf = self;
-    [ref putData:jpegData metadata:metadata completion:^(__unused FIRStorageMetadata *meta, NSError *uploadError) {
+    self.supportImageTask = [ref putData:jpegData metadata:metadata completion:^(__unused FIRStorageMetadata *meta, NSError *uploadError) {
         if (uploadError) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (![weakSelf pp_supportSessionActive]) return;
+                weakSelf.supportImageTask = nil;
                 [weakSelf pp_setSendInFlight:NO];
-                [PPToast toast:(Language.isRTL ? @"تعذر رفع الصورة" : @"Could not upload photo")];
+                [PPToast toast:kLang(@"ch_support_upload_error")];
             });
             return;
         }
         [ref downloadURLWithCompletion:^(NSURL *downloadURL, NSError *urlError) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
+                if (![strongSelf pp_supportSessionActive] || ![PPProSessionCoordinator.shared.activeUID isEqualToString:senderID]) return;
+                strongSelf.supportImageTask = nil;
                 if (!downloadURL || urlError) {
                     [strongSelf pp_setSendInFlight:NO];
-                    [PPToast toast:(Language.isRTL ? @"تعذر رفع الصورة" : @"Could not upload photo")];
+                    [PPToast toast:kLang(@"ch_support_upload_error")];
                     return;
                 }
                 NSMutableDictionary *msgPayload = [@{
@@ -2376,7 +2668,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                     @"sourceApp": @"pro_ios",
                     @"sourcePlatform": @"ios"
                 } mutableCopy];
-                if (isPartnerSupport) msgPayload[@"mediaThreadId"] = strongSelf.chatThread.ID ?: @"";
+                msgPayload[@"mediaThreadId"] = strongSelf.chatThread.ID;
                 NSString *callableName = isPartnerSupport ? @"supportChatCommand" : @"chatMessageCommand";
                 NSDictionary *payload = isPartnerSupport
                     ? @{
@@ -2397,11 +2689,13 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
                     };
                 FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:callableName];
                 callable.timeoutInterval = 30.0;
-                [callable callWithObject:payload completion:^(__unused FIRHTTPSCallableResult *res, NSError *sendError) {
+                [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *res, NSError *sendError) {
+                    NSDictionary *response = [res.data isKindOfClass:NSDictionary.class] ? res.data : nil;
                     dispatch_async(dispatch_get_main_queue(), ^{
+                        if (![weakSelf pp_supportSessionActive]) return;
                         [weakSelf pp_setSendInFlight:NO];
-                        if (sendError) {
-                            [PPToast toast:(Language.isRTL ? @"تعذر إرسال الصورة" : @"Could not send photo")];
+                        if (sendError || ![response[@"ok"] isEqual:@YES]) {
+                            [PPToast toast:kLang(@"ch_support_photo_send_error")];
                         }
                     });
                 }];
@@ -2412,6 +2706,7 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)pp_presentMediaPreviewForURLString:(NSString *)urlString
 {
+    if (![self pp_supportSessionActive] || self.presentedViewController) return;
     NSURL *url = [NSURL URLWithString:urlString];
     if (!url) return;
     UIViewController *viewer = [[UIViewController alloc] init];
@@ -2419,6 +2714,8 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
     UIImageView *iv = [[UIImageView alloc] initWithFrame:viewer.view.bounds];
     iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     iv.contentMode = UIViewContentModeScaleAspectFit;
+    iv.isAccessibilityElement = YES;
+    iv.accessibilityLabel = kLang(@"ch_support_image");
     [iv sd_setImageWithURL:url];
     [viewer.view addSubview:iv];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
@@ -2434,9 +2731,17 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    PPUserMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"PPUserMessageCell" forIndexPath:indexPath];
+    PPUserMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:[self pp_messageCellIdentifier] forIndexPath:indexPath];
     if (indexPath.row >= (NSInteger)self.messages.count) return cell;
     NSDictionary *message = self.messages[indexPath.row];
+    if (cell.dayLabel) {
+        NSDate *date = PPMessageDateFromValue(message[@"timestamp"]);
+        NSDate *previous = indexPath.row > 0 ? PPMessageDateFromValue(self.messages[indexPath.row - 1][@"timestamp"]) : nil;
+        BOOL startsDay = date && (!previous || ![NSCalendar.currentCalendar isDate:date inSameDayAsDate:previous]);
+        cell.dayLabel.text = startsDay ? [self.supportDayFormatter stringFromDate:date] : nil;
+        cell.spokenDate = date ? [self.spokenDayFormatter stringFromDate:date] : nil;
+        cell.inboxSender = self.conversationTitleLabel.text;
+    }
     [cell configureWithMessage:message
                  currentUserID:[PPProSessionCoordinator.shared activeUID] ?: @""
          senderParticipantType:[self pp_identityTypeForMessage:message]
@@ -2513,6 +2818,10 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)chatInputBar:(UIView *)inputBar textDidChange:(NSString *)text
 {
+    if (self.retryText && ![self.retryText isEqualToString:PPMessageTrimmedString(text)]) {
+        self.retryText = nil;
+        self.retryMessageID = nil;
+    }
     BOOL isTyping = PPMessageTrimmedString(text).length > 0;
     [self.typingDebounceTimer invalidate];
     self.typingDebounceTimer = nil;
@@ -2528,6 +2837,11 @@ static NSString *const PPSupportMessageReuseID = @"PPSupportMessage";
 
 - (void)chatInputBar:(UIView *)inputBar heightDidChange:(CGFloat)height
 {
+    // The inset would duplicate the space reserved by the composer’s top anchor.
+    if ([self pp_usesInboxLayout]) {
+        [self.view setNeedsLayout];
+        return;
+    }
     // Height changed callback - adjust table view inset if needed
     UIEdgeInsets inset = self.tableView.contentInset;
     inset.bottom = height + 8.0; // input bar height + spacing

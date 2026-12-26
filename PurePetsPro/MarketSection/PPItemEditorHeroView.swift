@@ -197,7 +197,6 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var barcode: String = ""
     @State private var sku: String = ""
     @State private var showBarcodeScanner = false
-    @State private var showVideoUnavailableAlert = false
 
     // Variant family metadata
     @State private var belongsToVariantFamily: Bool = false
@@ -240,7 +239,6 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var savingStatusMessage = ""
     @State private var errorMessage: String?
     @State private var showStageJumpSheet = false
-    @State private var showDiscardAlert = false
     @State private var hasLoadedInitialData = false
 
     private var ar: Bool { Language.isRTL() }
@@ -400,17 +398,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
-        .alert(tr("تجاهل التغييرات؟", "Discard Changes?"), isPresented: $showDiscardAlert) {
-            Button(tr("متابعة التعديل", "Keep Editing"), role: .cancel) {}
-            Button(tr("تجاهل والعودة", "Discard & Leave"), role: .destructive) { onDismiss() }
-        } message: {
-            Text(tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"))
-        }
-        .alert(tr("إضافة فيديو", "Add Video"), isPresented: $showVideoUnavailableAlert) {
-            Button(tr("حسناً", "OK"), role: .cancel) {}
-        } message: {
-            Text(tr("رفع الفيديو (حتى 30 ثانية • MP4) متاح قريباً لحسابات المتاجر.", "Video upload (up to 30s • MP4) is coming soon for Pro storefronts."))
-        }
+
     }
 
     // MARK: 1. Top Navigation Bar
@@ -418,7 +406,19 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var wizardHeaderBar: some View {
         HStack(spacing: 12) {
             Button {
-                showDiscardAlert = true
+                dismissKeyboard()
+                PPAlertHelper.showConfirmation(
+                    in: nil,
+                    title: tr("تجاهل التغييرات؟", "Discard Changes?"),
+                    subtitle: tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"),
+                    confirmButton: tr("تجاهل والعودة", "Discard & Leave"),
+                    cancelButton: tr("متابعة التعديل", "Keep Editing"),
+                    icon: nil,
+                    confirmBlock: { _, didConfirm in
+                        if didConfirm { onDismiss() }
+                    },
+                    cancelBlock: nil
+                )
             } label: {
                 Image(systemName: "chevron.backward")
                     .font(.system(size: 16, weight: .bold))
@@ -700,7 +700,11 @@ public struct PPProviderMarketItemStudioScreen: View {
 
                     // Video Slot (Matching Screenshots 3 & 5)
                     Button {
-                        showVideoUnavailableAlert = true
+                        PPAlertHelper.showInfo(
+                            in: nil,
+                            title: tr("إضافة فيديو", "Add Video"),
+                            subtitle: tr("رفع الفيديو (حتى 30 ثانية • MP4) متاح قريباً لحسابات المتاجر.", "Video upload (up to 30s • MP4) is coming soon for Pro storefronts.")
+                        )
                     } label: {
                         VStack(spacing: 6) {
                             Image(systemName: "video.badge.plus")

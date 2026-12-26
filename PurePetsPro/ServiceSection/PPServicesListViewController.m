@@ -2,10 +2,7 @@
 //  PPServicesListViewController.m
 //  PurePetsPro
 //
-//  NextGen V8 Category-Defining Pet Service Command Center.
-//  First-principles reinvention: Dual-Stage Horizon (Service Atelier & Live Floor Pipeline),
-//  Master Duty & Availability Island, Stepped Micro-Pricing Engine, and
-//  Glanceable Operating Matrix.
+//  UIKit navigation and owner-scoped observations for the Pro services workspace.
 //
 
 #import "PPServicesListViewController.h"
@@ -416,6 +413,9 @@
 @property (nonatomic, strong, nullable) id<FIRListenerRegistration> bookingsListener;
 @property (nonatomic, assign) BOOL hasPermission;
 @property (nonatomic, strong) PPProviderServicesHostingController *nextgenServicesCockpitVC;
+@property (nonatomic, assign) NSUInteger observationGeneration;
+@property (nonatomic, assign) NSUInteger serviceSessionGeneration;
+@property (nonatomic, copy) NSString *serviceTeardownKey;
 
 @end
 
@@ -434,13 +434,10 @@
     self.currentStageMode = 0; // Default: Service Atelier & Yield
     self.hasPermission = [self checkServicePermission];
 
-    [self setupNavigation];
-    [self setupTableView];
-    [self setupCockpitHeader];
-    [self setupFloatingOperatingDock];
-    [self setupCinematicEmptyState];
-
-    // NextGen V9 Reinvented Living Service Command Center & Cockpit
+    // Mount one control hierarchy. The old table and its navigation controls would sit
+    // underneath the full-screen host, receiving duplicate layout and accessibility work.
+    self.title = kLang(@"pro_services_title");
+    self.serviceSessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     self.nextgenServicesCockpitVC = [[PPProviderServicesHostingController alloc] init];
     if (self.focusedRequestID.length) [self.nextgenServicesCockpitVC focusRequestID:self.focusedRequestID];
     [self addChildViewController:self.nextgenServicesCockpitVC];
@@ -455,13 +452,25 @@
     [self.nextgenServicesCockpitVC didMoveToParentViewController:self];
 
     __weak typeof(self) ws = self;
+    self.serviceTeardownKey = [@"services." stringByAppendingString:NSUUID.UUID.UUIDString];
+    [PPProSessionCoordinator.shared registerSessionTeardownHandler:^(__unused NSString *reason) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [ws endServiceSession]; });
+    } forKey:self.serviceTeardownKey];
+    NSString *workspaceOwner = PPProSessionCoordinator.shared.activeUID ?: @"";
     self.nextgenServicesCockpitVC.onRetryBookings = ^{ [ws startObservingServices]; };
     self.nextgenServicesCockpitVC.onDismissRequested = ^{
         __strong typeof(ws) self = ws;
-        [self.navigationController popViewControllerAnimated:YES];
+        if (!self) return;
+        UINavigationController *nav = self.navigationController;
+        if (nav.topViewController == self && nav.viewControllers.count > 1) {
+            [nav popViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled()];
+        } else if (self.presentingViewController || nav.presentingViewController) {
+            [self dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+        }
     };
     self.nextgenServicesCockpitVC.onAddServiceRequested = ^{
         __strong typeof(ws) self = ws;
+        if (![self canObserveServicesForOwner:workspaceOwner]) return;
         [self addServiceTapped];
     };
     self.nextgenServicesCockpitVC.onEditServiceRequested = ^(PPServiceModel *model) {
@@ -475,6 +484,7 @@
     };
     self.nextgenServicesCockpitVC.onOpenScheduleRequested = ^{
         __strong typeof(ws) self = ws;
+        if (![self canObserveServicesForOwner:workspaceOwner]) return;
         [self openScheduleMatrix];
     };
     self.nextgenServicesCockpitVC.onOpenTemplatePickerRequested = ^{
@@ -483,6 +493,7 @@
     };
     self.nextgenServicesCockpitVC.onOpenPipelineRequested = ^{
         __strong typeof(ws) self = ws;
+        if (![self canObserveServicesForOwner:workspaceOwner]) return;
         [self openRequestsPipeline];
     };
 
@@ -500,10 +511,11 @@
 }
 
 - (void)dealloc {
-    [self.serviceListener remove];
-    self.serviceListener = nil;
-    [self.bookingsListener remove];
-    self.bookingsListener = nil;
+    if (_serviceTeardownKey.length) {
+        [PPProSessionCoordinator.shared unregisterSessionTeardownHandlerForKey:_serviceTeardownKey];
+    }
+    [_serviceListener remove];
+    [_bookingsListener remove];
 }
 
 - (BOOL)checkServicePermission {
@@ -1041,43 +1053,84 @@
     [self startObservingServices];
 }
 
+- (void)stopObservingServices {
+    self.observationGeneration += 1;
+    [self.serviceListener remove];
+    self.serviceListener = nil;
+    [self.bookingsListener remove];
+    self.bookingsListener = nil;
+}
+
+- (void)endServiceSession {
+    [self stopObservingServices];
+    [self.refreshControl endRefreshing];
+    [self.allServices removeAllObjects];
+    [self.filteredServices removeAllObjects];
+    [self.tableView reloadData];
+    [self.nextgenServicesCockpitVC endServiceSession];
+}
+
+- (BOOL)canObserveServicesForOwner:(NSString *)ownerID {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    return ownerID.length && [ownerID isEqualToString:session.activeUID] &&
+        session.sessionGeneration == self.serviceSessionGeneration &&
+        !session.isSuspendedOrLocked && !session.isTransitionInProgress;
+}
+
+- (BOOL)serviceReadDenied:(NSError *)error {
+    return [error.domain isEqualToString:FIRFirestoreErrorDomain] &&
+        (error.code == FIRFirestoreErrorCodePermissionDenied || error.code == FIRFirestoreErrorCodeUnauthenticated);
+}
+
 - (void)startObservingServices {
-    NSString *ownerID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (ownerID.length == 0 || [PPProSessionCoordinator.shared isSuspendedOrLocked]) {
-        [self.refreshControl endRefreshing];
+    NSString *ownerID = PPProSessionCoordinator.shared.activeUID ?: @"";
+    if (![self canObserveServicesForOwner:ownerID]) {
+        [self endServiceSession];
         return;
     }
 
-    [self.serviceListener remove];
+    [self stopObservingServices];
+    [self.nextgenServicesCockpitVC retryStarted];
+    NSUInteger generation = self.observationGeneration;
     __weak typeof(self) weakSelf = self;
 
     self.serviceListener = [[PPServiceManager sharedManager] observeServicesForOwnerID:ownerID onChange:^(NSArray<PPServiceModel *> * _Nullable services, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-
-            [strongSelf.refreshControl endRefreshing];
-            if (error) {
-                [PPAlertHelper showErrorIn:strongSelf title:kLang(@"Error") subtitle:error.localizedDescription];
+            if (!strongSelf || generation != strongSelf.observationGeneration || !strongSelf.serviceListener) return;
+            if (![strongSelf canObserveServicesForOwner:ownerID]) {
+                [strongSelf endServiceSession];
                 return;
             }
-
-            strongSelf.allServices = [NSMutableArray arrayWithArray:services ?: @[]];
-            [strongSelf.nextgenServicesCockpitVC updateWithServices:strongSelf.allServices];
-            [strongSelf updateCockpitStats];
-            [strongSelf applyFilterAndReload];
+            [strongSelf.refreshControl endRefreshing];
+            if (error) {
+                if ([strongSelf serviceReadDenied:error]) [strongSelf.nextgenServicesCockpitVC offersReadDenied];
+                else [strongSelf.nextgenServicesCockpitVC offersUnavailable];
+                return;
+            }
+            [strongSelf.nextgenServicesCockpitVC updateWithServices:services ?: @[]];
         });
     }];
+    // The manager can return nil and enqueue an empty array when no Firestore instance exists.
+    if (!self.serviceListener) {
+        [self.refreshControl endRefreshing];
+        [self.nextgenServicesCockpitVC offersUnavailable];
+    }
 
-    [self.bookingsListener remove];
     self.bookingsListener = [[PPServiceManager sharedManager] observeBookingsForOwnerID:ownerID onChange:^(NSArray<PPServiceBookingItem *> * _Nullable bookings, NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            if (error) [strongSelf.nextgenServicesCockpitVC bookingsUnavailable];
+            if (!strongSelf || generation != strongSelf.observationGeneration || !strongSelf.bookingsListener) return;
+            if (![strongSelf canObserveServicesForOwner:ownerID]) {
+                [strongSelf endServiceSession];
+                return;
+            }
+            if ([strongSelf serviceReadDenied:error]) [strongSelf.nextgenServicesCockpitVC bookingsReadDenied];
+            else if (error) [strongSelf.nextgenServicesCockpitVC bookingsUnavailable];
             else [strongSelf.nextgenServicesCockpitVC updateWithBookings:bookings ?: @[]];
         });
     }];
+    if (!self.bookingsListener) [self.nextgenServicesCockpitVC bookingsUnavailable];
 }
 
 - (void)updateCockpitStats {
@@ -1497,12 +1550,16 @@
 }
 
 - (void)openTemplatePicker {
+    NSString *ownerID = PPProSessionCoordinator.shared.activeUID ?: @"";
+    if (![self canObserveServicesForOwner:ownerID]) return;
     [PPFunc pp_playTapEffect];
     PPServiceTemplatePickerViewController *vc = [[PPServiceTemplatePickerViewController alloc] init];
     __weak typeof(self) weakSelf = self;
     vc.onSelectTemplate = ^(PPServiceModel * _Nonnull templateModel) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (![strongSelf canObserveServicesForOwner:ownerID]) return;
         PPAddEditServiceViewController *editVC = [[PPAddEditServiceViewController alloc] initWithTemplate:templateModel];
-        [weakSelf.navigationController pushViewController:editVC animated:YES];
+        [strongSelf.navigationController pushViewController:editVC animated:YES];
     };
     [self presentViewController:vc animated:YES completion:nil];
 }

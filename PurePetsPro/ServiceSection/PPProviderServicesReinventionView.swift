@@ -2,61 +2,40 @@
 //  PPProviderServicesReinventionView.swift
 //  PurePetsPro
 //
-//  SwiftyMax NextGen V9 Category-Defining First-Principles Reinvention
-//  The Living Pet Service Command Center & Salon Floor Radar
-//
-//  Reinvented from absolute first principles for Apple iOS:
-//  - Replaces dated static switch with Living Atmospheric Salon Duty Aura
-//  - Dual-Horizon Spatial Navigator: Service Atelier & Dynamic Pricing vs Live Floor Pipeline
-//  - Velocity & Yield Telemetry Hub with real-time revenue projection
-//  - Bespoke Atelier Service Cards with instant rotary micro-pricing stepper (+10, +25, +50 QAR)
-//  - Integrated Live Bookings Horizon with direct customer call/WhatsApp shortcuts & stage progression
-//  - Salon Operating Schedule Studio with visual weekly shift hours
-//  - Curated Starter Template Launcher for 1-tap offer creation
-//  - Direct-manipulation tactile haptics, spring physics (ζ = 0.82, ω0 = 24 rad/s)
-//  - Full bilingual Arabic (RTL, primary) and English (LTR, secondary) support
-//  - Dynamic Type adaptive with ViewThatFits reflow
-//  - Complete 6-state resilience: Normal, Filtered, Pipeline, Empty, Loading, Error
-//
 
 import SwiftUI
 import UIKit
 
-// MARK: - Taxonomy & Category Mapping
+private func serviceText(_ key: String, _ values: CVarArg...) -> String {
+    let format: String = Language.get("pro_services_" + key, alter: nil)
+    return values.isEmpty ? format : String(format: format, locale: ServiceFormat.locale, arguments: values)
+}
 
-public enum PPServiceCategoryKind: String, CaseIterable, Identifiable, Equatable, Hashable {
-    case all = "all"
-    case grooming = "grooming"
-    case training = "training"
-    case boarding = "boarding"
-    case available = "available"
-    case paused = "paused"
+private enum ServiceFormat {
+    static var locale: Locale { Locale(identifier: Language.isRTL() ? "ar_QA" : "en_QA") }
+
+    static func count(_ value: Int) -> String {
+        value.formatted(.number.locale(locale))
+    }
+
+    static func money(_ value: Double, _ currency: String) -> String {
+        guard value.isFinite else { return serviceText("unknown_price") }
+        return value.formatted(.currency(code: currency).locale(locale))
+    }
+
+    static func duration(_ minutes: Int) -> String {
+        if minutes >= 480 { return serviceText("day") }
+        return minutes > 0 ? serviceText("minutes", count(minutes)) : ""
+    }
+}
+
+public enum PPServiceCategoryKind: String, CaseIterable, Identifiable, Hashable {
+    case all, grooming, training, boarding, available, paused
 
     public var id: String { rawValue }
 
-    public static func == (lhs: PPServiceCategoryKind, rhs: PPServiceCategoryKind) -> Bool {
-        lhs.rawValue == rhs.rawValue
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(rawValue)
-    }
-
     public func title(isRTL: Bool) -> String {
-        switch self {
-        case .all:
-            return isRTL ? "✨ الكل" : "✨ All"
-        case .grooming:
-            return isRTL ? "💈 عناية وحلاقة" : "💈 Grooming"
-        case .training:
-            return isRTL ? "🐕 تدريب وتأهيل" : "🐕 Training"
-        case .boarding:
-            return isRTL ? "🏨 استضافة ورعاية" : "🏨 Boarding"
-        case .available:
-            return isRTL ? "🟢 المتاحة فقط" : "🟢 Available"
-        case .paused:
-            return isRTL ? "⏸️ المتوقفة" : "⏸️ Paused"
-        }
+        serviceText(rawValue)
     }
 }
 
@@ -76,6 +55,7 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
     public var imageURL: String
     public var isAvailable: Bool
     public var isLive: Bool
+    var restricted = false
     public var durationText: String
     public var locationText: String
     public var audienceText: String
@@ -94,9 +74,9 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
         imageURL: String = "",
         isAvailable: Bool = true,
         isLive: Bool = true,
-        durationText: String = "45 دقيقة",
-        locationText: String = "في المركز",
-        audienceText: String = "جميع الأليفة"
+        durationText: String = "",
+        locationText: String = "",
+        audienceText: String = ""
     ) {
         self.id = id
         self.serviceOwnerID = serviceOwnerID
@@ -132,6 +112,7 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     public var currency: String
     public var status: String // "new", "scheduled", "in_progress", "completed"
     public var petPhotoURL: String
+    var serviceID = ""
     var revision = 0
     var owner = ""
     var instructions = ""
@@ -172,124 +153,199 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     public var isCompleted: Bool { status == "completed" }
 }
 
-// MARK: - Cockpit Observable Store
+// MARK: - Provider offers and requests
 
 @MainActor
 public final class PPServiceCockpitStore: ObservableObject {
-    @Published public var services: [PPServiceItemDisplayModel] = []
-    @Published public var bookings: [PPServiceBookingDisplayModel] = []
+    @Published public private(set) var services: [PPServiceItemDisplayModel] = []
+    @Published public private(set) var bookings: [PPServiceBookingDisplayModel] = []
     @Published public private(set) var bookingsLoaded = false
-
-    // Horizon Switcher: 0 = Services & Pricing Atelier, 1 = Live Floor & Bookings
-    @Published public var selectedHorizon: Int = 0
-
-    // Master Duty & Salon Atmosphere
-    @Published public var isMasterDutyOn: Bool = true
-    @Published public var closingTimeText: String = ""
-    @Published public var hoursRemainingText: String = ""
-
-    // Filter & Search
+    @Published private(set) var bookingsFailed = false
+    @Published private(set) var offersLoaded = false
+    @Published private(set) var offersFailed = false
+    @Published private(set) var offersReadDenied = false
+    @Published private(set) var bookingsReadDenied = false
+    @Published private(set) var sessionUnavailable = false
+    @Published public var selectedHorizon = 0
     @Published public var selectedCategory: PPServiceCategoryKind = .all
-    @Published public var searchQuery: String = ""
-    @Published public var selectedBookingLane: String = "all" // "all", "new", "scheduled", "in_progress", "completed"
+    @Published public var searchQuery = ""
+    @Published public var selectedBookingLane = "all"
+    @Published var focusedBooking: String?
+    @Published private(set) var bookingScope: PPServiceItemDisplayModel?
+    private(set) var bookingCounts: [String: Int] = [:]
+    private var models: [String: PPServiceModel] = [:]
+    private let generation = PPProSessionCoordinator.shared().sessionGeneration
 
-    // Active Action Sheets & Modals
-    @Published public var activePricingSheetService: PPServiceItemDisplayModel? = nil
-    @Published public var activeDetailService: PPServiceItemDisplayModel? = nil
-    @Published public var showScheduleSheet: Bool = false
-    @Published public var showTemplatePickerSheet: Bool = false
-
-    // Toast and Feedback
-    @Published public var toastMessage: String? = nil
+    // This preference belongs to this workspace session. Only an individual offer can change availability.
+    @Published public var isMasterDutyOn = true
+    @Published public var closingTimeText = ""
+    @Published public var hoursRemainingText = ""
+    @Published public var activePricingSheetService: PPServiceItemDisplayModel?
+    @Published public var activeDetailService: PPServiceItemDisplayModel?
+    @Published public var showScheduleSheet = false
+    @Published public var showTemplatePickerSheet = false
+    @Published public var toastMessage: String?
+    @Published private(set) var pendingOffers = Set<String>()
+    // A price preflight is pending, but has no write to hide from the listener yet.
+    private var submitted: [String: (price: Double?, available: Bool)] = [:]
+    @Published private(set) var failedChanges: [String: Bool] = [:]
+    @Published private(set) var failedPrices: [String: String] = [:]
+    @Published private(set) var pricingFailure: String? {
+        didSet {
+            if let pricingFailure { UIAccessibility.post(notification: .announcement, argument: pricingFailure) }
+        }
+    }
+    @Published private(set) var updatingRequest: String?
+    @Published private(set) var bookingFailure: (id: String, message: String)?
+    private var toastID = UUID()
+    var retryBookings: (() -> Void)?
 
     public init() {}
 
-    public func updateFromServices(_ rawServices: [PPServiceModel]) {
-        self.services = rawServices.map { s in
-            let isRTL = Language.isRTL()
-            var dur = isRTL ? "45 دقيقة" : "45 mins"
-            if s.durationMinutes > 0 {
-                if s.durationMinutes >= 480 {
-                    dur = isRTL ? "يوم كامل" : "Full Day"
-                } else {
-                    dur = "\(s.durationMinutes) \(isRTL ? "دقيقة" : "mins")"
-                }
-            } else if s.type == .training {
-                dur = isRTL ? "60 دقيقة" : "60 mins"
-            }
-
-            let loc = s.isHomeVisit ? (isRTL ? "زيارة منزلية متاحة" : "Home Visit") : (isRTL ? "في المركز" : "At Center")
-
-            var aud = isRTL ? "جميع الأليفة" : "All Pets"
-            if s.petMainKindID == 1 {
-                aud = isRTL ? "🐕 كلاب" : "Dogs"
-            } else if s.petMainKindID == 2 {
-                aud = isRTL ? "🐈 قطط" : "Cats"
-            } else if s.petMainKindID == 3 {
-                aud = isRTL ? "🦜 طيور" : "Birds"
-            }
-
-            return PPServiceItemDisplayModel(
-                id: s.serviceID,
-                serviceOwnerID: s.serviceOwnerID,
-                title: s.title,
-                descriptionText: s.descriptionText,
-                price: s.price,
-                currency: s.currency.isEmpty ? "QAR" : s.currency,
-                category: s.category,
-                categoryID: s.categoryID,
-                petMainKindID: s.petMainKindID,
-                type: s.type == .grooming ? 1 : 0,
-                imageURL: s.imageURL,
-                isAvailable: s.isAvailable,
-                isLive: s.isLive(),
-                durationText: dur,
-                locationText: loc,
-                audienceText: aud
-            )
-        }
+    private func owns(_ owner: String) -> Bool {
+        let session = PPProSessionCoordinator.shared()
+        return !sessionUnavailable && !owner.isEmpty && session.activeUID == owner &&
+            !session.isSuspendedOrLocked && !session.isTransitionInProgress && session.sessionGeneration == generation
     }
 
-    // MARK: - Filtered Derivations
+    func sessionEnded() {
+        sessionUnavailable = true
+        models = [:]
+        services = []
+        bookings = []
+        bookingCounts = [:]
+        activePricingSheetService = nil
+        activeDetailService = nil
+        showTemplatePickerSheet = false
+        showScheduleSheet = false
+        bookingScope = nil
+        focusedBooking = nil
+        toastMessage = nil
+        pendingOffers = []
+        submitted = [:]
+        failedChanges = [:]
+        failedPrices = [:]
+        updatingRequest = nil
+        bookingFailure = nil
+        pricingFailure = nil
+    }
+
+    func retryStarted() {
+        if offersFailed { offersLoaded = false }
+        if bookingsFailed { bookingsLoaded = false }
+        offersFailed = false
+        bookingsFailed = false
+    }
+
+    func offersUnavailable(denied: Bool = false) {
+        offersReadDenied = denied
+        if denied {
+            activeDetailService = nil
+            activePricingSheetService = nil
+            bookingScope = nil
+        }
+        offersFailed = true
+        offersLoaded = false
+        services = []
+        models = [:]
+    }
+
+    func bookingsUnavailable(denied: Bool = false) {
+        bookingsReadDenied = denied
+        bookingsFailed = true
+        bookingsLoaded = false
+        bookingCounts = [:]
+        bookings = []
+    }
+
+    func editingModel(for item: PPServiceItemDisplayModel) -> PPServiceModel? {
+        guard owns(item.serviceOwnerID), !pendingOffers.contains(item.id),
+              let source = models[item.id], source.serviceOwnerID == item.serviceOwnerID,
+              let copy = source.copy() as? PPServiceModel else {
+            showToast(serviceText("missing"))
+            return nil
+        }
+        return copy
+    }
+
+    public func updateFromServices(_ rawServices: [PPServiceModel]) {
+        guard !sessionUnavailable else { return }
+        var current: [String: PPServiceModel] = [:]
+        var rows: [PPServiceItemDisplayModel] = []
+        for s in rawServices where !s.serviceID.isEmpty && !s.isDeleted && owns(s.serviceOwnerID) {
+            guard current[s.serviceID] == nil else { continue }
+            current[s.serviceID] = s
+            let audience: String
+            switch s.petMainKindID {
+            case 1: audience = serviceText("dogs")
+            case 2: audience = serviceText("cats")
+            case 3: audience = serviceText("birds")
+            default: audience = serviceText("all_pets")
+            }
+            var row = PPServiceItemDisplayModel(
+                id: s.serviceID, serviceOwnerID: s.serviceOwnerID, title: s.title,
+                descriptionText: s.descriptionText, price: s.price, currency: s.currency.isEmpty ? "QAR" : s.currency,
+                category: s.category, categoryID: s.categoryID, petMainKindID: s.petMainKindID,
+                type: s.type == .grooming ? 1 : 0, imageURL: s.imageURL,
+                isAvailable: s.isAvailable, isLive: s.isLive(),
+                durationText: ServiceFormat.duration(s.durationMinutes),
+                locationText: serviceText(s.isHomeVisit ? "home" : "center"), audienceText: audience
+            )
+            row.restricted = s.isBlocked || s.isDisabled
+            // Hold only our own submitted values until acknowledgement. A switch never masks a new price.
+            if let write = submitted[row.id], let saved = services.first(where: { $0.id == row.id }) {
+                if let price = write.price, price == row.price, saved.currency == row.currency {
+                    row.price = saved.price
+                }
+                if write.available == row.isAvailable {
+                    row.isAvailable = saved.isAvailable
+                    row.isLive = saved.isAvailable && !row.restricted
+                }
+                if let copy = s.copy() as? PPServiceModel {
+                    copy.price = row.price
+                    copy.isAvailable = row.isAvailable
+                    current[row.id] = copy
+                }
+            }
+            rows.append(row)
+        }
+        models = current
+        services = rows
+        failedPrices = failedPrices.filter { current[$0.key] != nil }
+        failedChanges = failedChanges.filter { current[$0.key] != nil && current[$0.key]?.isAvailable != $0.value }
+        offersFailed = false
+        offersReadDenied = false
+        offersLoaded = true
+    }
 
     public var filteredServices: [PPServiceItemDisplayModel] {
-        services.filter { item in
-            // Search Query
-            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let q = searchQuery.lowercased()
-                let titleMatch = item.title.lowercased().contains(q)
-                let descMatch = item.descriptionText.lowercased().contains(q)
-                let catMatch = item.category.lowercased().contains(q)
-                if !titleMatch && !descMatch && !catMatch {
-                    return false
-                }
-            }
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return services.filter { item in
+            if !query.isEmpty && ![item.title, item.descriptionText, item.category].contains(where: {
+                $0.localizedCaseInsensitiveContains(query)
+            }) { return false }
 
-            // Category Filter
             switch selectedCategory {
-            case .all:
-                return true
-            case .grooming:
-                return item.type == 1 || item.category.lowercased().contains("groom") || item.category.contains("حلاقة") || item.category.contains("عناية")
-            case .training:
-                return item.type == 0 || item.category.lowercased().contains("train") || item.category.contains("تدريب")
-            case .boarding:
-                return item.category.lowercased().contains("board") || item.category.contains("فندق") || item.category.contains("استضافة")
-            case .available:
-                return item.isAvailable
-            case .paused:
-                return !item.isAvailable
+            case .all: return true
+            case .grooming: return item.type == 1 || item.category.localizedCaseInsensitiveContains("groom")
+                || item.category.contains("حلاقة") || item.category.contains("عناية")
+            case .training: return item.type == 0 || item.category.localizedCaseInsensitiveContains("train")
+                || item.category.contains("تدريب")
+            case .boarding: return item.category.localizedCaseInsensitiveContains("board")
+                || item.category.contains("فندق") || item.category.contains("استضافة")
+            case .available: return item.isLive
+            case .paused: return !item.isAvailable
             }
         }
     }
 
-    @Published var focusedBooking: String?
+    var scopedBookings: [PPServiceBookingDisplayModel] {
+        guard let scope = bookingScope else { return bookings }
+        return bookings.filter { !$0.serviceID.isEmpty && $0.serviceID == scope.id && $0.owner == scope.serviceOwnerID }
+    }
 
     public var filteredBookings: [PPServiceBookingDisplayModel] {
-        var results = bookings.filter { b in
-            if selectedBookingLane == "all" { return true }
-            return b.status == selectedBookingLane
-        }
+        var results = scopedBookings.filter { selectedBookingLane == "all" || $0.status == selectedBookingLane }
         if let focusedBooking, let index = results.firstIndex(where: { $0.id == focusedBooking }) {
             let item = results.remove(at: index)
             results.insert(item, at: 0)
@@ -297,150 +353,295 @@ public final class PPServiceCockpitStore: ObservableObject {
         return results
     }
 
-    // Metrics
-    public var activeServicesCount: Int {
-        services.filter { $0.isAvailable }.count
+    func openBookings(for service: PPServiceItemDisplayModel? = nil, focus: String? = nil) {
+        bookingScope = service
+        focusedBooking = focus
+        selectedBookingLane = "all"
+        selectedHorizon = 1
     }
 
-    public var pausedServicesCount: Int {
-        services.filter { !$0.isAvailable }.count
-    }
-
-    public var todayBookingsCount: Int {
-        bookings.count
-    }
-
-    public var newBookingsCount: Int {
-        bookings.filter { $0.status == "new" }.count
-    }
+    public var activeServicesCount: Int { services.filter(\.isLive).count }
+    public var pausedServicesCount: Int { services.filter { !$0.isAvailable }.count }
+    public var newBookingsCount: Int { bookings.filter(\.isNew).count }
 
     public var averagePriceFormatted: String {
-        guard !services.isEmpty else { return "0 QAR" }
-        let sum = services.reduce(0.0) { $0 + $1.price }
-        let avg = sum / Double(services.count)
-        return String(format: "%.0f QAR", avg)
+        guard let currency = services.first?.currency else { return "—" }
+        guard services.allSatisfy({ $0.currency == currency }) else { return serviceText("mixed") }
+        return ServiceFormat.money(services.reduce(0.0) { $0 + $1.price } / Double(services.count), currency)
     }
 
-    // Direct Toggles & Interactions
     public func toggleServiceAvailability(id: String) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard let idx = services.firstIndex(where: { $0.id == id }) else { return }
-        let newStatus = !services[idx].isAvailable
-        services[idx].isAvailable = newStatus
-
-        // Async Firestore sync via PPServiceManager
-        PPServiceManager.shared().toggleAvailability(newStatus, forServiceID: id) { [weak self] error in
-            if let error = error {
-                DispatchQueue.main.async {
-                    // Revert on failure
-                    if let curIdx = self?.services.firstIndex(where: { $0.id == id }) {
-                        self?.services[curIdx].isAvailable = !newStatus
-                        self?.showToast(Language.isRTL() ? "تعذر تحديث الحالة: \(error.localizedDescription)" : "Failed to update state")
-                    }
+        guard let offer = services.first(where: { $0.id == id }), owns(offer.serviceOwnerID),
+              !offer.restricted, !pendingOffers.contains(id) else { return }
+        let target = !offer.isAvailable
+        let ownerID = offer.serviceOwnerID
+        failedChanges[id] = nil
+        pendingOffers.insert(id)
+        submitted[id] = (nil, target)
+        PPServiceManager.shared().toggleAvailability(target, forServiceID: id) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.owns(ownerID) else { return }
+                self.submitted[id] = nil
+                self.pendingOffers.remove(id)
+                guard let index = self.services.firstIndex(where: { $0.id == id }) else { return }
+                if error != nil {
+                    self.failedChanges[id] = target
+                    self.showToast(serviceText("switch_error"))
+                    return
                 }
-            } else {
-                DispatchQueue.main.async {
-                    let msg = newStatus
-                        ? (Language.isRTL() ? "تم تفعيل الخدمة للطلب الفوري 🟢" : "Service is now live 🟢")
-                        : (Language.isRTL() ? "تم إيقاف الخدمة مؤقتاً ⏸️" : "Service paused ⏸️")
-                    self?.showToast(msg)
-                }
+                var updated = self.services[index]
+                updated.isAvailable = target
+                updated.isLive = target && !updated.restricted
+                self.services[index] = updated
+                self.models[id]?.isAvailable = target
+                self.showToast(serviceText("saved"))
             }
+        }
+    }
+
+    func openPricing(_ item: PPServiceItemDisplayModel) {
+        guard let offer = services.first(where: { $0.id == item.id }), owns(offer.serviceOwnerID),
+              !pendingOffers.contains(item.id) else {
+            showToast(serviceText("missing"))
+            return
+        }
+        pricingFailure = nil
+        failedPrices[offer.id] = nil
+        activePricingSheetService = offer
+    }
+
+    private func pricingFailed(for id: String, message: String) {
+        submitted[id] = nil
+        pendingOffers.remove(id)
+        if activePricingSheetService?.id == id {
+            pricingFailure = message
+        } else {
+            let title = services.first { $0.id == id }?.title ?? serviceText("price")
+            let notice = serviceText("background_failure", title)
+            failedPrices[id] = notice
+            showToast(notice)
         }
     }
 
     public func quickUpdatePrice(serviceID: String, newPrice: Double, newAvailable: Bool) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard let idx = services.firstIndex(where: { $0.id == serviceID }) else { return }
-        services[idx].price = newPrice
-        services[idx].isAvailable = newAvailable
-
+        guard let offer = activePricingSheetService, offer.id == serviceID, owns(offer.serviceOwnerID),
+              !pendingOffers.contains(serviceID), newPrice.isFinite, newPrice > 0,
+              services.contains(where: { $0.id == serviceID }) else {
+            pricingFailure = serviceText("missing")
+            return
+        }
+        let ownerID = offer.serviceOwnerID
+        let expectedPrice = offer.price
+        let expectedAvailable = offer.isAvailable
+        let expectedCurrency = offer.currency
+        pricingFailure = nil
+        pendingOffers.insert(serviceID)
         PPServiceManager.shared().fetchService(byID: serviceID) { [weak self] fetchedService, error in
+            guard let self, self.owns(ownerID), self.pendingOffers.contains(serviceID) else { return }
             guard let model = fetchedService, error == nil else {
-                self?.showToast(Language.isRTL() ? "تعذر العثور على الخدمة" : "Service not found")
+                self.pricingFailed(for: serviceID, message: serviceText("pricing_error"))
                 return
             }
+            guard let index = self.services.firstIndex(where: { $0.id == serviceID }),
+                  model.serviceID == serviceID, model.serviceOwnerID == ownerID, !model.isDeleted else {
+                self.pricingFailed(for: serviceID, message: serviceText("missing"))
+                return
+            }
+            let current = self.services[index]
+            let currency = model.currency.isEmpty ? "QAR" : model.currency
+            guard current.price == expectedPrice, current.isAvailable == expectedAvailable,
+                  current.currency == expectedCurrency else {
+                self.pricingFailed(for: serviceID, message: serviceText("changed"))
+                return
+            }
+            guard model.price == expectedPrice, model.isAvailable == expectedAvailable, currency == expectedCurrency,
+                  newAvailable == model.isAvailable || (!model.isDisabled && !model.isBlocked) else {
+                // The fetch can arrive ahead of the listener. Reopening must start from its saved values.
+                var latest = current
+                latest.price = model.price
+                latest.currency = currency
+                latest.isAvailable = model.isAvailable
+                latest.isLive = model.isLive()
+                latest.restricted = model.isDisabled || model.isBlocked
+                self.models[serviceID] = model
+                self.services[index] = latest
+                self.pricingFailed(for: serviceID, message: serviceText("changed"))
+                return
+            }
+            self.submitted[serviceID] = (newPrice, newAvailable)
             model.price = newPrice
             model.isAvailable = newAvailable
-            PPServiceManager.shared().updateService(model, image: nil) { updateError in
+            PPServiceManager.shared().updateService(model, image: nil) { [weak self] error in
                 DispatchQueue.main.async {
-                    if let err = updateError {
-                        self?.showToast(Language.isRTL() ? "خطأ: \(err.localizedDescription)" : "Error updating price")
-                    } else {
-                        self?.showToast(Language.isRTL() ? "تم تحديث التسعير بنجاح ✨" : "Pricing updated successfully ✨")
+                    guard let self, self.owns(ownerID) else { return }
+                    if error != nil {
+                        self.pricingFailed(for: serviceID, message: serviceText("pricing_error"))
+                        return
                     }
+                    self.submitted[serviceID] = nil
+                    self.pendingOffers.remove(serviceID)
+                    if let index = self.services.firstIndex(where: { $0.id == serviceID }) {
+                        var updated = self.services[index]
+                        updated.price = newPrice
+                        updated.isAvailable = newAvailable
+                        updated.isLive = newAvailable && !updated.restricted
+                        self.services[index] = updated
+                        self.models[serviceID]?.price = newPrice
+                        self.models[serviceID]?.isAvailable = newAvailable
+                    }
+                    self.failedChanges[serviceID] = nil
+                    self.failedPrices[serviceID] = nil
+                    if self.activePricingSheetService?.id == serviceID {
+                        self.activePricingSheetService = nil
+                    }
+                    self.showToast(serviceText("saved"))
                 }
             }
         }
     }
 
-    @Published var updatingRequest: String?
-    @Published var bookingsFailed = false
-    var retryBookings: (() -> Void)?
-
     func submit(_ booking: PPServiceBookingDisplayModel, operation: String, reason: String) {
-        guard updatingRequest == nil, bookings.contains(where: { $0.id == booking.id && $0.revision == booking.revision }) else {
+        guard updatingRequest == nil, owns(booking.owner),
+              bookings.contains(where: { $0.id == booking.id && $0.revision == booking.revision && $0.status == booking.status }) else {
             showToast(bookingText("stale"))
             return
         }
+        bookingFailure = nil
         updatingRequest = booking.id
         PPServiceManager.shared().transitionBooking(booking.id, owner: booking.owner, operation: operation,
             revision: booking.revision, reason: reason) { [weak self] error in
-            guard let self else { return }
+            guard let self, self.owns(booking.owner) else { return }
             self.updatingRequest = nil
-            self.showToast(error?.localizedDescription ?? bookingText("updated"))
-            if error == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            if let error {
+                self.bookingFailure = (booking.id, error.localizedDescription)
+                self.showToast(error.localizedDescription)
+            } else {
+                self.showToast(bookingText("updated"))
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
         }
     }
 
     public func updateFromBookings(_ rawBookings: [PPServiceBookingItem]) {
-        self.bookings = rawBookings.map { b in
+        guard !sessionUnavailable else { return }
+        var counts: [String: Int] = [:]
+        let mapped = rawBookings.filter { owns($0.serviceOwnerID) }.map { b in
             var row = PPServiceBookingDisplayModel(
-                id: b.requestID,
-                serviceTitle: b.serviceTitle,
-                petName: b.petName,
-                petBreed: b.petBreed,
-                customerName: b.customerName,
-                customerPhone: b.customerPhone,
-                bookingDateText: b.bookingDateText,
-                locationText: b.locationText,
-                price: b.price,
-                currency: b.currency,
-                status: b.status,
-                petPhotoURL: b.petPhotoURL
+                id: b.requestID, serviceTitle: b.serviceTitle, petName: b.petName, petBreed: b.petBreed,
+                customerName: b.customerName, customerPhone: b.customerPhone, bookingDateText: b.bookingDateText,
+                locationText: b.locationText, price: b.price, currency: b.currency,
+                status: b.status, petPhotoURL: b.petPhotoURL
             )
             row.owner = b.serviceOwnerID
+            row.serviceID = b.serviceID
             row.revision = b.revision
             row.instructions = b.petNotes
             row.resolution = b.inclusionsText
+            if !row.serviceID.isEmpty { counts[row.serviceID, default: 0] += 1 }
             return row
         }
+        bookingCounts = counts
+        bookings = mapped
         bookingsFailed = false
+        bookingsReadDenied = false
         bookingsLoaded = true
     }
 
     public func toggleMasterDuty() {
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         isMasterDutyOn.toggle()
-        let status = isMasterDutyOn
-            ? (Language.isRTL() ? "تم تحديث التفضيل المحلي" : "Local preference updated")
-            : (Language.isRTL() ? "تم تحديث التفضيل المحلي" : "Local preference updated")
-        showToast(status)
+        showToast(serviceText("local_hint"))
     }
 
     public func showToast(_ text: String) {
-        self.toastMessage = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            if self.toastMessage == text {
-                withAnimation(.spring()) {
-                    self.toastMessage = nil
-                }
-            }
+        let id = UUID()
+        toastID = id
+        toastMessage = text
+        UIAccessibility.post(notification: .announcement, argument: text)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.toastID == id else { return }
+            self.toastMessage = nil
         }
     }
 }
 
-// MARK: - Master Reinvented Cockpit View
+// MARK: - Shared presentation
+
+private struct ServicePress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.68 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private extension View {
+    func serviceSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        return frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Color(UIColor.ppSurface), in: shape)
+            .overlay(shape.strokeBorder(Color(UIColor.ppSurfaceBorder).opacity(0.65), lineWidth: 1).allowsHitTesting(false))
+    }
+
+    func serviceAction(primary: Bool = false, quiet: Bool = false) -> some View {
+        font(PPFont.bold(17))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .foregroundStyle(primary ? Color.white : Color(UIColor.ppAccentText))
+            .background(primary ? Color(UIColor.ppPrimary) : (quiet ? Color.clear : Color(UIColor.ppSurfaceOverlay)),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+    }
+
+    func serviceIcon(primary: Bool = false) -> some View {
+        font(.system(size: 18, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .foregroundStyle(primary ? Color.white : Color(UIColor.ppTextPrimary))
+            .background(primary ? Color(UIColor.ppPrimary) : Color(UIColor.ppSurface),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+    }
+}
+
+private struct ServiceActionPair<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let layout = size >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout { content() }
+    }
+}
+
+private struct ServiceMessage: View {
+    let title: String
+    let symbol: String
+    var action: String? = nil
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol).font(.title2).foregroundStyle(Color(UIColor.ppAccentText))
+                .accessibilityHidden(true)
+            Text(title).font(PPFont.medium(18)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action, let onTap {
+                Button(action: onTap) { Text(action).serviceAction() }.buttonStyle(ServicePress())
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .serviceSurface()
+    }
+}
+
+// MARK: - Services workspace
 
 public struct PPProviderServicesReinventionView: View {
     @ObservedObject public var store: PPServiceCockpitStore
@@ -474,591 +675,531 @@ public struct PPProviderServicesReinventionView: View {
         self.onOpenPipeline = onOpenPipeline
     }
 
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var heightClass
+    @FocusState private var searching: Bool
+    @AccessibilityFocusState private var returnFocus: String?
+    @State private var detailDestination: DetailDestination?
+    @State private var lastOfferID: String?
+
+    private enum DetailDestination {
+        case pricing(PPServiceItemDisplayModel)
+        case edit(PPServiceItemDisplayModel)
+        case full(PPServiceItemDisplayModel)
+    }
+
+    private var inlineTools: Bool { textSize >= .xxLarge || heightClass == .compact }
+
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            // Background Canvas
-            Color(UIColor.systemGroupedBackground)
-                .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // Top Atmospheric Header & Salon Radar
-                atmosphericRadarHeader
-
-                // Horizon Switcher: Service Atelier vs Live Floor
-                horizonSegmentedNavigator
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-
-                // Scrollable Cockpit Content
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 16) {
+        VStack(spacing: 0) {
+            if !inlineTools { header }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if inlineTools { header }
+                    if store.sessionUnavailable {
+                        ServiceMessage(title: bookingText("signin"), symbol: "person.crop.circle.badge.exclamationmark")
+                    } else {
                         if store.selectedHorizon == 0 {
-                            // Horizon 0: Atelier, Metrics, Search & Service Offers
-                            atelierHorizonContent
+                            offers
                         } else {
-                            // Horizon 1: Live Bookings & Appointments Pipeline
-                            liveFloorPipelineContent
+                            requests
                         }
-
+                        if inlineTools { tools }
                     }
-                    .padding(.top, 8)
                 }
-                bottomOperatingFloatingStrip
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                .padding(.top, inlineTools ? 0 : 14)
+                .padding(.bottom, 18)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
             }
-
-            // Dynamic Toast
+            .scrollDismissesKeyboard(.interactively)
+            .id(store.selectedHorizon)
+            if !inlineTools && !store.sessionUnavailable && !searching {
+                tools.frame(maxWidth: 720).padding(.horizontal, 16).padding(.vertical, 8)
+            }
+        }
+        .background(Color(UIColor.ppBackground).ignoresSafeArea())
+        .font(PPFont.regular(17))
+        .foregroundStyle(Color(UIColor.ppTextPrimary))
+        .tint(Color(UIColor.ppAccentText))
+        .multilineTextAlignment(.leading)
+        .overlay(alignment: .bottom) {
             if let toast = store.toastMessage {
-                VStack {
-                    Spacer()
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(.white)
-                        Text(toast)
-                            .font(PPFont.medium(14))
-                            .foregroundColor(.white)
-                    }
+                Text(toast)
+                    .font(PPFont.medium(16))
+                    .foregroundStyle(Color(UIColor.ppSurface))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(Color(UIColor.ppTextPrimary), in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(Color.black.opacity(0.85), in: Capsule())
-                    .shadow(color: Color.black.opacity(0.2), radius: 10, x: 0, y: 5)
-                    .padding(.bottom, 80)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                .animation(.spring(response: 0.35, dampingFraction: 0.75), value: store.toastMessage)
+                    .padding(.bottom, inlineTools || searching ? 14 : 86)
+                    .allowsHitTesting(false)
             }
         }
-        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        // Modals & Sheets
-        .sheet(item: $store.activePricingSheetService) { item in
-            PPServiceQuickPricingSheetView(
-                service: item,
-                onSave: { newPrice, newAvail in
-                    store.quickUpdatePrice(serviceID: item.id, newPrice: newPrice, newAvailable: newAvail)
-                    store.activePricingSheetService = nil
-                },
-                onDismiss: {
-                    store.activePricingSheetService = nil
-                }
-            )
+        .sheet(item: $store.activePricingSheetService, onDismiss: restoreOfferFocus) { item in
+            PPServiceQuickPricingSheetView(service: item, store: store, onSave: { price, available in
+                store.quickUpdatePrice(serviceID: item.id, newPrice: price, newAvailable: available)
+            }, onDismiss: { store.activePricingSheetService = nil })
         }
-        .sheet(item: $store.activeDetailService) { item in
-            PPServiceDetailDossierSheetView(
-                service: item,
-                onEdit: {
-                    store.activeDetailService = nil
-                    onEditService?(item)
-                },
-                onQuickPrice: {
-                    store.activeDetailService = nil
-                    store.activePricingSheetService = item
-                },
-                onDismiss: {
-                    store.activeDetailService = nil
-                }
-            )
+        .sheet(item: $store.activeDetailService, onDismiss: finishDetails) { item in
+            PPServiceDetailDossierSheetView(service: item, onEdit: {
+                detailDestination = .edit(item)
+                store.activeDetailService = nil
+            }, onQuickPrice: {
+                detailDestination = .pricing(item)
+                store.activeDetailService = nil
+            }, onDismiss: { store.activeDetailService = nil }, onFullDetails: onServiceDetail == nil ? nil : {
+                detailDestination = .full(item)
+                store.activeDetailService = nil
+            })
         }
         .sheet(isPresented: $store.showScheduleSheet) {
-            PPServiceScheduleSheetView(
-                isMasterDutyOn: $store.isMasterDutyOn,
-                closingTime: store.closingTimeText,
-                onDismiss: { store.showScheduleSheet = false }
-            )
+            PPServiceScheduleSheetView(isMasterDutyOn: $store.isMasterDutyOn, closingTime: store.closingTimeText,
+                                       onDismiss: { store.showScheduleSheet = false })
         }
         .sheet(isPresented: $store.showTemplatePickerSheet) {
-            PPServiceTemplatePickerSheetView(
-                onSelectTemplate: { tmpl in
-                    store.showTemplatePickerSheet = false
-                    onAddService?()
-                },
-                onDismiss: { store.showTemplatePickerSheet = false }
-            )
+            PPServiceTemplatePickerSheetView(onSelectTemplate: { _ in
+                store.showTemplatePickerSheet = false
+                onAddService?()
+            }, onDismiss: { store.showTemplatePickerSheet = false })
+        }
+        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
+        .environment(\.locale, ServiceFormat.locale)
+    }
+
+    private func restoreOfferFocus() {
+        returnFocus = lastOfferID
+        lastOfferID = nil
+    }
+
+    private func finishDetails() {
+        defer { detailDestination = nil }
+        guard !store.sessionUnavailable else { return }
+        switch detailDestination {
+        case .edit(let item): onEditService?(item)
+        case .full(let item): onServiceDetail?(item)
+        case .pricing(let item): store.openPricing(item)
+        case nil: restoreOfferFocus()
         }
     }
 
-    // MARK: - Atmospheric Header & Salon Radar
-
-    private var atmosphericRadarHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+    private var header: some View {
+        VStack(spacing: 12) {
+            if textSize.isAccessibilitySize {
+                Text(serviceText("title")).font(PPFont.bold(26, relativeTo: .title2))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 9) {
                 Button { onDismiss?() } label: {
-                    Image(systemName: isRTL ? "arrow.right" : "arrow.left")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 13))
-                }.accessibilityLabel(isRTL ? "رجوع" : "Back")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isRTL ? "طلبات وعروض الخدمة" : "Service workspace")
-                        .font(PPFont.bold(23))
+                    Image(systemName: "arrow.backward").serviceIcon()
+                }.accessibilityLabel(serviceText("back"))
+                if textSize.isAccessibilitySize {
+                    Spacer()
+                } else {
+                    Text(serviceText("title"))
+                        .font(PPFont.bold(26, relativeTo: .title2))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(isRTL ? "إدارة العروض والحجوزات" : "Manage offers and bookings")
-                        .font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 0)
-            }.foregroundStyle(Color(UIColor.label))
-            HStack(spacing: 8) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    onAddService?()
-                } label: {
-                    Label(isRTL ? "إنشاء خدمة جديدة" : "New service", systemImage: "plus")
-                        .font(PPFont.bold(15)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(Color(UIColor.ppPrimary), in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain)
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    if let onOpenTemplatePicker { onOpenTemplatePicker() }
-                    else { store.showTemplatePickerSheet = true }
-                } label: {
-                    Label(isRTL ? "قوالب الخدمة" : "Templates", systemImage: "sparkles")
-                        .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain)
-            }
-            HStack(spacing: 10) {
-                Image(systemName: store.isMasterDutyOn ? "antenna.radiowaves.left.and.right" : "moon.zzz")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color(UIColor.ppPrimary))
-                    .frame(width: 40, height: 40)
-                    .background(Color(UIColor.ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(isRTL ? "حالة التوفر" : "Availability").font(PPFont.bold(16))
-                    Text(isRTL ? "تفضيل العرض الحالي" : "Current local preference")
-                        .font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
-                }
-                Spacer(minLength: 0)
-                Toggle(isRTL ? "حالة التوفر" : "Availability", isOn: Binding(get: { store.isMasterDutyOn }, set: { _ in store.toggleMasterDuty() }))
-                    .labelsHidden().tint(Color(UIColor.ppSuccess))
-            }
-            .padding(12)
-            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 17))
-        }.padding(.horizontal, 16).padding(.top, 8)
-    }
-
-    // MARK: - Dual-Horizon Navigator (Offers Atelier vs Live Floor)
-
-    private var horizonSegmentedNavigator: some View {
-        HStack(spacing: 4) {
-            // Horizon 0: Service Offers & Pricing
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    store.selectedHorizon = 0
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Text("💈")
-                        .font(.system(size: 14))
-                    Text(isRTL ? "عروض الخدمات والتسعير" : "Offers & Pricing")
-                        .font(PPFont.bold(13.5))
-                        .foregroundColor(store.selectedHorizon == 0 ? Color(red: 0.94, green: 0.25, blue: 0.45) : Color(UIColor.secondaryLabel))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(
-                    store.selectedHorizon == 0
-                        ? Color(UIColor.secondarySystemGroupedBackground)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-                .shadow(color: store.selectedHorizon == 0 ? Color.black.opacity(0.06) : Color.clear, radius: 4, x: 0, y: 2)
-            }
-
-            // Horizon 1: Live Floor & Bookings
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    store.selectedHorizon = 1
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Text("🐾")
-                        .font(.system(size: 14))
-                    Text(isRTL ? "الحجوزات الحية" : "Live Bookings")
-                        .font(PPFont.bold(13.5))
-                        .foregroundColor(store.selectedHorizon == 1 ? Color(red: 0.94, green: 0.25, blue: 0.45) : Color(UIColor.secondaryLabel))
-
-                    // Badge Count
-                    if store.todayBookingsCount > 0 {
-                        Text("\(store.todayBookingsCount)")
-                            .font(PPFont.bold(11))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: Capsule())
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(
-                    store.selectedHorizon == 1
-                        ? Color(UIColor.secondarySystemGroupedBackground)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-                .shadow(color: store.selectedHorizon == 1 ? Color.black.opacity(0.06) : Color.clear, radius: 4, x: 0, y: 2)
-            }
-        }
-        .padding(4)
-        .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    // MARK: - Horizon 0: Atelier Content (Metrics, Filters & Offers)
-
-    private var atelierHorizonContent: some View {
-        VStack(spacing: 16) {
-            // Velocity Telemetry Canopy
-            velocityTelemetryCanopy
-                .padding(.horizontal, 16)
-
-            // Omni-Search Bar
-            omniSearchBar
-                .padding(.horizontal, 16)
-
-            // Category Filter Rail
-            categoryFilterRail
-
-            // Service Cards List or Empty State
-            if store.filteredServices.isEmpty {
-                emptyAtelierView
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
-            } else {
-                LazyVStack(spacing: 14) {
-                    ForEach(store.filteredServices) { item in
-                        PPServiceAtelierCardView(
-                            service: item,
-                            onToggleAvailability: {
-                                store.toggleServiceAvailability(id: item.id)
-                            },
-                            onTapQuickPrice: {
-                                store.activePricingSheetService = item
-                            },
-                            onTapCard: {
-                                store.activeDetailService = item
-                            },
-                            onEdit: {
-                                onEditService?(item)
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    // MARK: - Velocity Telemetry Canopy
-
-    private var velocityTelemetryCanopy: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { telemetryTiles }
-            VStack(spacing: 8) { telemetryTiles }
-        }
-        .padding(10)
-        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    @ViewBuilder private var telemetryTiles: some View {
-        Button {
-            store.selectedCategory = store.selectedCategory == .available ? .all : .available
-        } label: {
-            telemetryTile(symbol: "bolt.circle", title: isRTL ? "عروض نشطة" : "Active offers", value: String(store.activeServicesCount), tint: Color(UIColor.ppSuccess))
-        }.buttonStyle(.plain)
-        Button { store.selectedHorizon = 1 } label: {
-            telemetryTile(symbol: "calendar", title: isRTL ? "الحجوزات" : "Bookings", value: store.bookingsLoaded ? String(store.todayBookingsCount) : "—", tint: Color(UIColor.ppPrimary))
-        }.buttonStyle(.plain)
-        telemetryTile(symbol: "tag", title: isRTL ? "متوسط سعر العرض" : "Average offer price", value: store.averagePriceFormatted, tint: Color(UIColor.label))
-    }
-
-    private func telemetryTile(symbol: String, title: String, value: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
-            Text(value).font(PPFont.bold(20)).foregroundStyle(tint).monospacedDigit()
-            Text(title).font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(UIColor.ppBackground), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    // MARK: - Omni-Search Bar
-
-    private var omniSearchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Color(UIColor.secondaryLabel))
-
-            TextField(isRTL ? "بحث سريع في الخدمات والتسعير والتفاصيل..." : "Quick search in services, pricing & details...", text: $store.searchQuery)
-                .font(PPFont.regular(14))
-                .foregroundColor(Color(UIColor.label))
-
-            if !store.searchQuery.isEmpty {
-                Button {
-                    store.searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color(UIColor.tertiaryLabel))
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-        )
-    }
-
-    // MARK: - Category Filter Rail
-
-    private var categoryFilterRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(PPServiceCategoryKind.allCases) { cat in
-                    let isSelected = store.selectedCategory == cat
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) {
-                            UISelectionFeedbackGenerator().selectionChanged()
-                            store.selectedCategory = cat
+                if !store.sessionUnavailable {
+                    Menu {
+                        Section(serviceText("local_hint")) {
+                            Toggle(serviceText("local"), isOn: Binding(get: { store.isMasterDutyOn },
+                                                                      set: { _ in store.toggleMasterDuty() }))
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Text(cat.title(isRTL: isRTL))
-                                .font(isSelected ? PPFont.bold(13) : PPFont.medium(13))
-                                .foregroundColor(isSelected ? .white : Color(UIColor.label))
-
-                            // Count badge for relevant categories
-                            if cat == .available {
-                                Text("\(store.activeServicesCount)")
-                                    .font(PPFont.bold(11))
-                                    .foregroundColor(isSelected ? Color(red: 0.13, green: 0.77, blue: 0.36) : Color(UIColor.secondaryLabel))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(isSelected ? Color.white : Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                            } else if cat == .paused {
-                                Text("\(store.pausedServicesCount)")
-                                    .font(PPFont.bold(11))
-                                    .foregroundColor(isSelected ? Color(red: 0.96, green: 0.62, blue: 0.04) : Color(UIColor.secondaryLabel))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(isSelected ? Color.white : Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            isSelected
-                                ? LinearGradient(
-                                    colors: [Color(red: 0.94, green: 0.25, blue: 0.45), Color(red: 0.85, green: 0.18, blue: 0.38)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                                : LinearGradient(
-                                    colors: [Color(UIColor.secondarySystemGroupedBackground), Color(UIColor.secondarySystemGroupedBackground)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(isSelected ? Color.clear : Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-                        )
-                        .shadow(color: isSelected ? Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.25) : Color.clear, radius: 6, x: 0, y: 2)
+                        Image(systemName: "ellipsis").serviceIcon()
                     }
+                    .accessibilityLabel(serviceText("preferences"))
+                    Button { onAddService?() } label: {
+                        Image(systemName: "plus").serviceIcon(primary: true)
+                    }
+                    .disabled(store.offersReadDenied)
+                    .opacity(store.offersReadDenied ? 0.5 : 1)
+                    .accessibilityLabel(serviceText("new"))
+                    .accessibilityIdentifier("pro.services.create")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
+            if !store.sessionUnavailable {
+                ServiceActionPair {
+                    tab(0, serviceText("offers"), count: store.offersLoaded ? store.services.count : nil,
+                        failed: store.offersFailed)
+                    tab(1, serviceText("bookings"), count: store.bookingsLoaded ? store.bookings.count : nil,
+                        failed: store.bookingsFailed)
+                }
+                .padding(4)
+                .background(Color(UIColor.ppSeparator).opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+            }
         }
+        .buttonStyle(ServicePress())
+        .frame(maxWidth: 720)
+        .padding(.horizontal, inlineTools ? 0 : 16)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
     }
 
-    // MARK: - Horizon 1: Live Floor Pipeline Content
-
-    private var liveFloorPipelineContent: some View {
-        VStack(spacing: 16) {
-            // Pipeline Lane Filter
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    let lanes = [
-                        ("all", isRTL ? "✨ جميع الحجوزات" : "All Bookings", store.bookings.count),
-                        ("new", bookingText("requested"), store.bookings.filter { $0.status == "new" }.count),
-                        ("scheduled", bookingText("accepted"), store.bookings.filter { $0.status == "scheduled" }.count),
-                        ("in_progress", isRTL ? "⚡ جارية الآن" : "In Progress", store.bookings.filter { $0.status == "in_progress" }.count),
-                        ("completed", isRTL ? "✅ مكتملة اليوم" : "Completed", store.bookings.filter { $0.status == "completed" }.count)
-                    ]
-
-                    ForEach(lanes, id: \.0) { laneKey, laneTitle, laneCount in
-                        let isSelected = store.selectedBookingLane == laneKey
-                        Button {
-                            withAnimation(.spring()) {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                store.selectedBookingLane = laneKey
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(laneTitle)
-                                    .font(isSelected ? PPFont.bold(13) : PPFont.medium(13))
-                                    .foregroundColor(isSelected ? .white : Color(UIColor.label))
-
-                                if laneCount > 0 {
-                                    Text("\(laneCount)")
-                                        .font(PPFont.bold(11))
-                                        .foregroundColor(isSelected ? Color(red: 0.94, green: 0.25, blue: 0.45) : Color(UIColor.secondaryLabel))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(isSelected ? Color.white : Color(UIColor.tertiarySystemGroupedBackground), in: Capsule())
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected
-                                    ? Color(red: 0.94, green: 0.25, blue: 0.45)
-                                    : Color(UIColor.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().stroke(isSelected ? Color.clear : Color(UIColor.separator).opacity(0.3), lineWidth: 1)
-                            )
-                        }
-                    }
+    private func tab(_ index: Int, _ title: String, count: Int?, failed: Bool) -> some View {
+        let selected = store.selectedHorizon == index
+        let value = count.map(ServiceFormat.count)
+        return Button {
+            searching = false
+            store.selectedHorizon = index
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).font(PPFont.bold(17)).fixedSize(horizontal: false, vertical: true)
+                if failed {
+                    Image(systemName: "exclamationmark.circle").font(.body)
+                } else if let value {
+                    Text(value).font(PPFont.bold(15)).monospacedDigit()
                 }
-                .padding(.horizontal, 16)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(selected ? Color(UIColor.ppAccentText) : Color(UIColor.ppTextSecondary))
+            .background(selected ? Color(UIColor.ppSurface) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(failed ? serviceText("unavailable") : (value ?? serviceText("loading")))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(index == 0 ? "pro.services.offers" : "pro.services.bookings")
+    }
 
-            // Full Pipeline Navigation Button
+    private var tools: some View {
+        ServiceActionPair {
             Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                onOpenPipeline?()
+                if let onOpenTemplatePicker { onOpenTemplatePicker() }
+                else { store.showTemplatePickerSheet = true }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "rectangle.stack.badge.play.fill")
-                    Text(isRTL ? "متابعة المسار الكامل لطلبات الحجز (NextGen V10)" : "Open Complete Bookings Pipeline")
-                        .font(PPFont.bold(13.5))
-                    Spacer()
-                    Image(systemName: isRTL ? "chevron.left" : "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.25), lineWidth: 1))
-                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
+                Label(serviceText("templates"), systemImage: "square.grid.2x2").serviceAction(quiet: true)
             }
-            .padding(.horizontal, 16)
-
-            if store.bookingsFailed {
-                Label(bookingText("unavailable"), systemImage: "wifi.exclamationmark")
-                Button(bookingText("retry")) { store.retryBookings?() }.frame(minHeight: 44)
-            } else if !store.bookingsLoaded {
-                ProgressView(bookingText("requests")).padding()
-            } else if store.filteredBookings.isEmpty {
-                Label(bookingText("empty"), systemImage: "calendar").padding(.vertical, 32)
-            } else {
-                LazyVStack(spacing: 14) {
-                    ForEach(store.filteredBookings) { booking in
-                        PPServiceBookingCardView(booking: booking, store: store)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    // MARK: - Bottom Floating Operating Strip
-
-    private var bottomOperatingFloatingStrip: some View {
-        HStack(spacing: 10) {
+            .disabled(store.offersReadDenied)
+            .opacity(store.offersReadDenied ? 0.5 : 1)
             Button {
                 if let onOpenSchedule { onOpenSchedule() }
                 else { store.showScheduleSheet = true }
             } label: {
-                Label(isRTL ? "ساعات العمل" : "Operating hours", systemImage: "clock")
-                    .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(.plain)
-            Button { store.selectedHorizon = 1 } label: {
-                Label((isRTL ? "الحجوزات" : "Bookings") + (store.bookingsLoaded ? " (\(store.todayBookingsCount))" : ""), systemImage: "calendar")
-                    .font(PPFont.bold(14)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color(UIColor.ppPrimary), in: RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(.plain)
-        }.padding(8)
-            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16))
+                Label(serviceText("hours"), systemImage: "clock").serviceAction(quiet: true)
+            }
+        }
+        .buttonStyle(ServicePress())
+        .padding(6)
+        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    // MARK: - Empty Atelier State
+    // MARK: - Offers
 
-    private var emptyAtelierView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "scissors.badge.ellipsis")
-                .font(.system(size: 54))
-                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.7))
-                .padding(.bottom, 4)
-
-            Text(isRTL ? "لا توجد عروض خدمات مطابقة" : "No Matching Services")
-                .font(PPFont.bold(18))
-                .foregroundColor(Color(UIColor.label))
-
-            Text(isRTL
-                 ? "أضف خدمات العناية أو الحلاقة أو التدريب لتبدأ صالتك باستقبال الحجوزات الفورية من ملاك الحيوانات الأليفة."
-                 : "Add grooming, training, or boarding offers to begin receiving instant pet reservations across Qatar.")
-                .font(PPFont.regular(13.5))
-                .foregroundColor(Color(UIColor.secondaryLabel))
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .padding(.horizontal, 20)
-
-            HStack(spacing: 12) {
-                // Template Launcher
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    store.showTemplatePickerSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(isRTL ? "نماذج جاهزة" : "Starter Templates")
+    @ViewBuilder private var offers: some View {
+        if store.offersFailed {
+            ServiceMessage(title: serviceText(store.offersReadDenied ? "no_offers_access" : "offer_error"),
+                           symbol: store.offersReadDenied ? "lock" : "wifi.exclamationmark",
+                           action: bookingText("retry"), onTap: store.retryBookings)
+        } else if !store.offersLoaded {
+            loading
+        } else if store.services.isEmpty {
+            ServiceMessage(title: serviceText("empty"), symbol: "square.stack.3d.up",
+                           action: serviceText("new"), onTap: onAddService)
+        } else {
+            searchAndFilters
+            overview
+            let items = store.filteredServices
+            if items.isEmpty {
+                ServiceMessage(title: serviceText("no_match"), symbol: "magnifyingglass",
+                               action: serviceText("reset"), onTap: resetSearch)
+            } else {
+                LazyVStack(spacing: 14) {
+                    ForEach(items) { item in
+                        offerCard(item)
                     }
-                    .font(PPFont.bold(14))
-                    .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-
-                // Add Custom Service
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    onAddService?()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                        Text(isRTL ? "إضافة خدمة جديدة" : "Add New Service")
-                    }
-                    .font(PPFont.bold(14))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
             }
-            .padding(.top, 8)
         }
-        .padding(.vertical, 40)
+    }
+
+    private func offerCard(_ item: PPServiceItemDisplayModel) -> some View {
+        PPServiceAtelierCardView(
+            service: item,
+            onToggleAvailability: {
+                guard store.services.first(where: { $0.id == item.id })?.isAvailable == item.isAvailable else { return }
+                store.toggleServiceAvailability(id: item.id)
+            },
+            onTapQuickPrice: {
+                searching = false
+                lastOfferID = item.id
+                store.openPricing(item)
+            },
+            onTapCard: {
+                searching = false
+                lastOfferID = item.id
+                store.activeDetailService = item
+            },
+            onEdit: { onEditService?(item) },
+            pending: store.pendingOffers.contains(item.id),
+            priceError: store.failedPrices[item.id],
+            canRetry: store.failedChanges[item.id].map { $0 != item.isAvailable } ?? false,
+            bookings: store.bookingCounts[item.id] ?? 0,
+            onBookings: {
+                searching = false
+                store.openBookings(for: item)
+            },
+            focus: $returnFocus
+        )
+    }
+
+    private func resetSearch() {
+        store.selectedCategory = .all
+        store.searchQuery = ""
+        searching = false
+    }
+
+    private var searchAndFilters: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
+                TextField(serviceText("search"), text: $store.searchQuery,
+                          prompt: Text(serviceText("search")).foregroundColor(Color(UIColor.ppTextSecondary)))
+                    .font(PPFont.regular(17))
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .submitLabel(.search)
+                    .onSubmit { searching = false }
+                if !store.searchQuery.isEmpty {
+                    Button { store.searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel(serviceText("clear"))
+                }
+            }
+            .padding(.leading, 14).padding(.trailing, store.searchQuery.isEmpty ? 14 : 2)
+            .frame(minHeight: 48)
+            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 15))
+            Menu {
+                Picker(serviceText("filter"), selection: $store.selectedCategory) {
+                    ForEach(PPServiceCategoryKind.allCases) { category in
+                        Text(category.title(isRTL: isRTL)).tag(category)
+                    }
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .serviceIcon(primary: store.selectedCategory != .all)
+            }
+            .accessibilityLabel(serviceText("filter"))
+            .accessibilityValue(store.selectedCategory.title(isRTL: isRTL))
+        }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    availabilityCount.fixedSize()
+                    Spacer(minLength: 0)
+                    averagePrice.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    availabilityCount
+                    averagePrice
+                }
+            }
+            if store.selectedCategory != .all || !store.searchQuery.isEmpty {
+                Button(action: resetSearch) {
+                    Label(serviceText("filtered", store.selectedCategory.title(isRTL: isRTL),
+                                      ServiceFormat.count(store.filteredServices.count)), systemImage: "xmark.circle")
+                        .font(PPFont.medium(16)).frame(minHeight: 44)
+                }
+                .accessibilityHint(serviceText("reset"))
+            }
+        }
+    }
+
+    private var availabilityCount: some View {
+        Button {
+            store.selectedCategory = store.selectedCategory == .available ? .all : .available
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: store.selectedCategory == .available ? "checkmark.circle.fill" : "circle.dotted")
+                    .foregroundStyle(Color(UIColor.ppAccentText)).accessibilityHidden(true)
+                Text(serviceText("active_count", ServiceFormat.count(store.activeServicesCount),
+                                 ServiceFormat.count(store.services.count)))
+                    .font(PPFont.bold(16))
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(ServicePress())
+        .accessibilityHint(serviceText("available_hint"))
+        .accessibilityAddTraits(store.selectedCategory == .available ? .isSelected : [])
+    }
+
+    private var averagePrice: some View {
+        Text(serviceText("average", store.averagePriceFormatted))
+            .font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppTextSecondary))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - Bookings
+
+    @ViewBuilder private var requests: some View {
+        if onOpenPipeline != nil && !store.bookingsReadDenied {
+            Button { onOpenPipeline?() } label: {
+                HStack {
+                    Label(serviceText("history"), systemImage: "clock.arrow.circlepath")
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.forward").accessibilityHidden(true)
+                }
+                .serviceAction(quiet: true)
+            }
+            .buttonStyle(ServicePress())
+        }
+        if let scope = store.bookingScope {
+            Button { store.openBookings() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark.circle.fill")
+                    Text(serviceText("scope", scope.title)).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .serviceAction()
+            }
+            .accessibilityHint(serviceText("clear_scope"))
+        }
+        if store.bookingsFailed {
+            ServiceMessage(title: store.bookingsReadDenied ? serviceText("no_bookings_access") : bookingText("unavailable"),
+                           symbol: store.bookingsReadDenied ? "lock" : "wifi.exclamationmark",
+                           action: bookingText("retry"), onTap: store.retryBookings)
+        } else if !store.bookingsLoaded {
+            loading
+        } else {
+            bookingFilters
+            let rows = store.filteredBookings
+            if let focus = store.focusedBooking, !store.bookings.contains(where: { $0.id == focus }) {
+                Label(serviceText("missing_request"), systemImage: "info.circle")
+                    .font(PPFont.medium(16)).fixedSize(horizontal: false, vertical: true)
+            }
+            if rows.isEmpty {
+                ServiceMessage(title: bookingText("empty"), symbol: "calendar",
+                               action: store.selectedBookingLane != "all" || store.bookingScope != nil ? bookingText("all") : nil,
+                               onTap: { store.openBookings() })
+            } else {
+                LazyVStack(spacing: 14) {
+                    ForEach(rows) { booking in
+                        PPServiceBookingCardView(booking: booking, store: store)
+                    }
+                }
+            }
+        }
+    }
+
+    private var bookingFilters: some View {
+        let counts = Dictionary(grouping: store.scopedBookings, by: \.status).mapValues(\.count)
+        let lanes = [("all", bookingText("all")), ("new", bookingText("requested")),
+                     ("scheduled", bookingText("accepted")), ("in_progress", bookingText("in_progress")),
+                     ("completed", bookingText("completed"))]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(lanes, id: \.0) { key, text in
+                    let selected = store.selectedBookingLane == key
+                    let count = key == "all" ? counts.values.reduce(0, +) : counts[key, default: 0]
+                    Button {
+                        store.focusedBooking = nil
+                        store.selectedBookingLane = key
+                    } label: {
+                        Text(serviceText("lane", text, ServiceFormat.count(count)))
+                            .font(PPFont.bold(16))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .foregroundStyle(selected ? Color.white : Color(UIColor.ppTextPrimary))
+                            .background(selected ? Color(UIColor.ppPrimary) : Color(UIColor.ppSurface), in: Capsule())
+                    }
+                    .buttonStyle(ServicePress())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private var loading: some View {
+        ProgressView(serviceText("loading"))
+            .font(PPFont.medium(17))
+            .frame(maxWidth: .infinity, minHeight: 120)
     }
 }
 
-// MARK: - Bespoke Service Atelier Card View
+// MARK: - Offer card
+
+private struct ServiceThumbnail: View {
+    let service: PPServiceItemDisplayModel
+
+    var body: some View {
+        ZStack {
+            Color(UIColor.ppSoftRose)
+            if let url = URL(string: service.imageURL), url.scheme?.lowercased() == "https" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        symbol
+                    }
+                }
+            } else {
+                symbol
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private var symbol: some View {
+        Image(systemName: service.type == 1 ? "scissors" : "figure.walk")
+            .font(.system(size: 24, weight: .medium))
+            .foregroundStyle(Color(UIColor.ppAccentText))
+    }
+}
+
+private struct ServiceQuote: View {
+    let service: PPServiceItemDisplayModel
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                price.fixedSize()
+                Spacer(minLength: 0)
+                audience.fixedSize()
+                duration.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                price
+                audience
+                duration
+            }
+        }
+        .font(PPFont.medium(16))
+        .foregroundStyle(Color(UIColor.ppTextSecondary))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var price: some View {
+        Text(ServiceFormat.money(service.price, service.currency))
+            .font(PPFont.bold(22, relativeTo: .title3))
+            .foregroundStyle(Color(UIColor.ppTextPrimary))
+    }
+
+    @ViewBuilder private var audience: some View {
+        if !service.audienceText.isEmpty {
+            Label(service.audienceText, systemImage: "pawprint.fill")
+        }
+    }
+
+    @ViewBuilder private var duration: some View {
+        if !service.durationText.isEmpty {
+            Label(service.durationText, systemImage: "clock")
+        }
+    }
+}
 
 public struct PPServiceAtelierCardView: View {
     public let service: PPServiceItemDisplayModel
@@ -1066,84 +1207,137 @@ public struct PPServiceAtelierCardView: View {
     public var onTapQuickPrice: () -> Void
     public var onTapCard: () -> Void
     public var onEdit: () -> Void
+    let pending: Bool
+    let priceError: String?
+    let canRetry: Bool
+    let bookings: Int
+    let onBookings: () -> Void
+    let focus: AccessibilityFocusState<String?>.Binding
+    @Environment(\.dynamicTypeSize) private var size
 
-    private var isRTL: Bool { Language.isRTL() }
+    private var status: String {
+        if service.restricted { return serviceText("restricted") }
+        return serviceText(service.isLive ? "live" : "paused")
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(action: onTapCard) {
-                HStack(alignment: .top, spacing: 12) {
-                    Group {
-                        if !service.imageURL.isEmpty, let url = URL(string: service.imageURL) {
-                            AsyncImage(url: url) { phase in
-                                if let image = phase.image { image.resizable().scaledToFill() }
-                                else { fallbackImage }
-                            }
-                        } else { fallbackImage }
-                    }
-                    .frame(width: 86, height: 86)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(service.title).font(PPFont.bold(18)).foregroundStyle(Color(UIColor.label))
-                        Text(service.descriptionText).font(PPFont.regular(13)).foregroundStyle(Color(UIColor.secondaryLabel))
-                            .lineLimit(3)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { metadata }
-                            VStack(alignment: .leading, spacing: 4) { metadata }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain)
-            HStack {
-                Label(service.isAvailable ? (isRTL ? "متاح" : "Available") : (isRTL ? "متوقف مؤقتاً" : "Paused"),
-                      systemImage: service.isAvailable ? "checkmark.circle.fill" : "pause.circle")
-                    .font(PPFont.medium(13))
-                    .foregroundStyle(service.isAvailable ? Color(UIColor.ppSuccess) : Color(UIColor.secondaryLabel))
-                Spacer(minLength: 4)
-                Toggle(isRTL ? "توفر الخدمة" : "Service availability", isOn: Binding(get: { service.isAvailable }, set: { _ in onToggleAvailability() }))
-                    .labelsHidden().tint(Color(UIColor.ppSuccess))
+            identity
+            if canRetry && !pending && !service.restricted {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(serviceText("switch_error"), systemImage: "exclamationmark.circle")
+                        .font(PPFont.medium(16))
+                    Button(action: onToggleAvailability) { Text(bookingText("retry")).serviceAction() }
+                }
             }
             Divider()
-            HStack(spacing: 8) {
-                Button(action: onTapQuickPrice) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isRTL ? "السعر" : "Price").font(PPFont.regular(11))
-                        Text(String(format: "%.2f %@", service.price, service.currency)).font(PPFont.bold(18)).monospacedDigit()
-                    }.foregroundStyle(Color(UIColor.ppPrimary))
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }.buttonStyle(.plain)
-                Button(action: onEdit) {
-                    Label(isRTL ? "تعديل" : "Edit", systemImage: "pencil")
-                        .font(PPFont.bold(14)).foregroundStyle(Color(UIColor.ppPrimary))
-                        .padding(.horizontal, 12).frame(minHeight: 44)
-                        .background(Color(UIColor.ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
-                Button(action: onTapCard) {
-                    Image(systemName: "chevron.forward").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(UIColor.secondaryLabel)).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).accessibilityLabel(isRTL ? "التفاصيل" : "Details")
+            ServiceQuote(service: service)
+            if let priceError {
+                Label(priceError, systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(16))
+                    .foregroundStyle(Color(UIColor.ppAccentText))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(14)
-            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18))
+            if !service.descriptionText.isEmpty {
+                Text(service.descriptionText)
+                    .font(PPFont.regular(17))
+                    .foregroundStyle(Color(UIColor.ppTextSecondary))
+                    .lineLimit(size.isAccessibilitySize ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ServiceActionPair {
+                Button(action: onEdit) {
+                    Label(serviceText("edit"), systemImage: "pencil").serviceAction()
+                }
+                .accessibilityLabel(serviceText("edit_offer", service.title))
+                Button(action: onTapQuickPrice) {
+                    Label(serviceText("price"), systemImage: "tag").serviceAction()
+                }
+                .accessibilityLabel(serviceText("change_price", service.title))
+            }
+            .disabled(pending)
+            .opacity(pending ? 0.6 : 1)
+            if bookings > 0 {
+                Button(action: onBookings) {
+                    HStack(spacing: 8) {
+                        Label(serviceText("requests_count", ServiceFormat.count(bookings)), systemImage: "calendar")
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.forward").accessibilityHidden(true)
+                    }
+                    .font(PPFont.bold(17))
+                    .foregroundStyle(Color(UIColor.ppAccentText))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityHint(serviceText("scope", service.title))
+            }
+        }
+        .buttonStyle(ServicePress())
+        .serviceSurface()
     }
 
-    @ViewBuilder private var metadata: some View {
-        Label(service.audienceText, systemImage: "pawprint").font(PPFont.regular(12)).foregroundStyle(Color(UIColor.ppPrimary))
-        Label(service.durationText, systemImage: "clock").font(PPFont.regular(12)).foregroundStyle(Color(UIColor.secondaryLabel))
+    @ViewBuilder private var identity: some View {
+        if size >= .xxLarge {
+            identityRow(stacked: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                identityRow(stacked: false).frame(minWidth: 284)
+                identityRow(stacked: true)
+            }
+        }
     }
 
-    private var fallbackImage: some View {
-        ZStack {
-            Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.08)
-            Image(systemName: service.type == 0 ? "figure.walk.arrival" : "scissors")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
+    private func identityRow(stacked: Bool) -> some View {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            Button(action: onTapCard) {
+                HStack(spacing: 10) {
+                    if !size.isAccessibilitySize { ServiceThumbnail(service: service) }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(service.title)
+                            .font(PPFont.bold(20, relativeTo: .headline))
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 5) {
+                            Image(systemName: service.isLive ? "checkmark.circle.fill" : "pause.circle")
+                                .foregroundStyle(Color(service.isLive ? UIColor.ppSuccess : UIColor.ppTextSecondary))
+                                .accessibilityHidden(true)
+                            Text(status).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(PPFont.medium(16))
+                        .foregroundStyle(Color(UIColor.ppTextSecondary))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityHint(serviceText("details"))
+            .accessibilityFocused(focus, equals: service.id)
+            .disabled(pending)
+            if pending {
+                ProgressView().frame(minWidth: 52, minHeight: 44)
+                    .accessibilityLabel(bookingText("pending"))
+            } else if !service.restricted {
+                Toggle(isOn: Binding(get: { service.isAvailable }, set: { requested in
+                    if requested != service.isAvailable { onToggleAvailability() }
+                })) {
+                    if stacked {
+                        Text(serviceText("available")).font(PPFont.medium(17))
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(Color(UIColor.ppSuccess))
+                .frame(maxWidth: stacked ? .infinity : 52, minHeight: 44)
+                .accessibilityLabel(serviceText("availability", service.title))
+            }
         }
     }
 }
 
-// MARK: - Live Booking Card View (Pipeline Stage)
+// MARK: - Booking card
 
 public struct PPServiceBookingCardView: View {
     public let booking: PPServiceBookingDisplayModel
@@ -1163,127 +1357,78 @@ public struct PPServiceBookingCardView: View {
         }
     }
 
-    private var isRTL: Bool { Language.isRTL() }
+    private var focused: Bool { store.focusedBooking == booking.id }
+
+    private var status: String {
+        switch booking.displayStatus {
+        case "requested", "accepted", "in_progress", "completed", "declined", "disputed",
+             "cancelled_by_provider", "cancelled_by_customer", "cancelled_by_admin":
+            return bookingText(booking.displayStatus)
+        default: return serviceText("status_unknown")
+        }
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Header: Pet Info, Service Requested, Status Badge
-            HStack(spacing: 12) {
-                // Pet Avatar
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.12))
-                    Image(systemName: "pawprint.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                }
-                .frame(width: 44, height: 44)
-
-                // Pet Name & Breed
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(booking.petName.isEmpty ? bookingText("pet") : booking.petName)
-                            .font(PPFont.bold(16))
-                            .foregroundColor(Color(UIColor.label))
-
-                        if !booking.petBreed.isEmpty {
-                            Text("(\(booking.petBreed))")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                        }
-                    }
-
-                    Text(booking.serviceTitle)
-                        .font(PPFont.medium(13))
-                        .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                }
-
-                Spacer()
-
+            if focused {
+                Label(serviceText("focused"), systemImage: "bell.badge")
+                    .font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppAccentText))
             }
-            HStack {
-                Text(bookingText(booking.displayStatus)).font(.subheadline.bold())
-                Spacer()
-                if booking.price > 0 {
-                    Text(booking.price, format: .currency(code: booking.currency)).font(.body.weight(.semibold))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    requestState.fixedSize()
+                    Spacer(minLength: 8)
+                    identifier.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    requestState
+                    identifier
                 }
             }
-            Text("#" + String(booking.id.suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
-            if !booking.instructions.isEmpty { Text(booking.instructions).font(.body).fixedSize(horizontal: false, vertical: true) }
-            if !booking.resolution.isEmpty { Label(booking.resolution, systemImage: "checkmark.seal").font(.callout) }
-
-            // Customer Info & Appointment Timing
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: "person.circle.fill")
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                        .font(.system(size: 13))
-                    Text(booking.customerName)
-                        .font(PPFont.medium(13))
-                        .foregroundColor(Color(UIColor.label))
-
-                    Spacer()
-
-                    // Call & Message Shortcuts
-                    if !booking.customerPhone.isEmpty {
-                        Button {
-                            if let url = URL(string: "tel:\(booking.customerPhone.replacingOccurrences(of: " ", with: ""))") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            Image(systemName: "phone.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                                .frame(width: 28, height: 28)
-                                .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: Circle())
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Image(systemName: "calendar")
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                        .font(.system(size: 13))
-                    Text(booking.bookingDateText.isEmpty ? bookingText("no_time") : bookingText("time") + " · " + booking.bookingDateText)
-                        .font(PPFont.regular(12.5))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-
-                    Spacer()
-
-                    if !booking.locationText.isEmpty {
-                        HStack(spacing: 4) {
-                            Image(systemName: "mappin.circle.fill")
-                                .font(.system(size: 11))
-                            Text(booking.locationText)
-                                .font(PPFont.regular(11))
-                        }
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                    }
-                }
+            Text(booking.serviceTitle).font(PPFont.bold(21, relativeTo: .headline))
+                .accessibilityAddTraits(.isHeader)
+            if booking.price > 0 {
+                Text(ServiceFormat.money(booking.price, booking.currency))
+                    .font(PPFont.bold(20))
+                    .accessibilityLabel(bookingText("price"))
+                    .accessibilityValue(ServiceFormat.money(booking.price, booking.currency))
             }
-            .padding(10)
-            .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
+            Divider()
+            participants
+            if !booking.instructions.isEmpty {
+                Label(booking.instructions, systemImage: "text.alignleading")
+                    .accessibilityLabel(bookingText("notes") + " " + booking.instructions)
+            }
+            if !booking.resolution.isEmpty {
+                Label(booking.resolution, systemImage: "checkmark.seal")
+            }
+            if let failure = store.bookingFailure, failure.id == booking.id {
+                Label(failure.message, systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(17))
+                    .foregroundStyle(Color(UIColor.ppAccentText))
+            }
             if store.updatingRequest == booking.id {
                 ProgressView(bookingText("pending")).frame(maxWidth: .infinity, minHeight: 44)
             } else {
-                ForEach(actions, id: \.self) { op in
-                    let primary = ["accept","start","complete"].contains(op)
-                    Button {
-                        selected = booking
-                        operation = op
-                        reason = ""
-                        confirm = true
-                    } label: {
-                        Text(bookingText(op)).font(.body.weight(.semibold))
-                            .foregroundStyle(primary ? Color.white : Color(UIColor.label))
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(primary ? Color(UIColor.ppPrimary) : Color(UIColor.tertiarySystemGroupedBackground),
-                                        in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                if let first = actions.first { transitionButton(first) }
+                if actions.count > 1 {
+                    ServiceActionPair {
+                        ForEach(actions.dropFirst(), id: \.self) { operation in
+                            transitionButton(operation)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(store.updatingRequest != nil)
                 }
+            }
+        }
+        .font(PPFont.regular(17))
+        .fixedSize(horizontal: false, vertical: true)
+        .buttonStyle(ServicePress())
+        .serviceSurface()
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .strokeBorder(Color(UIColor.ppAccentText), lineWidth: 2)
+                    .allowsHitTesting(false)
             }
         }
         .alert(bookingText(operation.isEmpty ? "detail" : operation), isPresented: $confirm) {
@@ -1293,357 +1438,267 @@ public struct PPServiceBookingCardView: View {
                 if let selected { store.submit(selected, operation: operation, reason: reason) }
             }
             .disabled(operation == "dispute" && (reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reason.utf16.count > 600))
-        } message: { Text(booking.serviceTitle + " · " + booking.petName) }
-        .padding(14)
-        .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+        } message: {
+            Text(confirmationMessage)
+        }
+    }
+
+    private var confirmationMessage: String {
+        guard let selected else { return "" }
+        let time = selected.bookingDateText.isEmpty ? bookingText("no_time") : selected.bookingDateText
+        var lines = [selected.serviceTitle, selected.petName, time, "#" + String(selected.id.suffix(8))]
+        if operation == "dispute" { lines.append(serviceText("reason_limit")) }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private var requestState: some View {
+        Text(status).font(PPFont.bold(17)).foregroundStyle(Color(UIColor.ppAccentText))
+    }
+
+    private var identifier: some View {
+        Text(verbatim: "#" + String(booking.id.suffix(8)))
+            .font(PPFont.medium(16)).monospacedDigit()
+            .foregroundStyle(Color(UIColor.ppTextSecondary))
+            .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private var participants: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            let pet = booking.petName.isEmpty ? bookingText("pet") : booking.petName
+            Label([pet, booking.petBreed].filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "pawprint")
+            HStack {
+                Label(booking.customerName.isEmpty ? bookingText("customer") : booking.customerName, systemImage: "person")
+                if !booking.customerPhone.isEmpty {
+                    Spacer()
+                    Button {
+                        if let url = URL(string: "tel:" + booking.customerPhone.replacingOccurrences(of: " ", with: "")) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Image(systemName: "phone").serviceIcon()
+                    }
+                    .accessibilityLabel(serviceText("call"))
+                }
+            }
+            Label(booking.bookingDateText.isEmpty ? bookingText("no_time") :
+                    bookingText("time") + " · " + booking.bookingDateText, systemImage: "calendar")
+            if !booking.locationText.isEmpty {
+                Label(booking.locationText, systemImage: "mappin")
+            }
+        }
+        .font(PPFont.medium(17))
+        .foregroundStyle(Color(UIColor.ppTextSecondary))
+    }
+
+    private func transitionButton(_ op: String) -> some View {
+        let primary = ["accept", "start", "complete"].contains(op)
+        return Button {
+            selected = booking
+            operation = op
+            reason = ""
+            confirm = true
+        } label: {
+            Text(bookingText(op)).serviceAction(primary: primary, quiet: !primary)
+        }
+        .disabled(store.updatingRequest != nil)
+        .accessibilityLabel(serviceText("request_action", bookingText(op), String(booking.id.suffix(8))))
+        .opacity(store.updatingRequest == nil ? 1 : 0.55)
     }
 }
 
-// MARK: - Quick Rotary Pricing Sheet View
+// MARK: - Price and details
+
+private struct ServiceSheet<Content: View>: View {
+    let title: String
+    let close: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Text(title).font(PPFont.bold(25, relativeTo: .title2))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button(action: close) {
+                        Image(systemName: "xmark").serviceIcon()
+                    }
+                    .accessibilityLabel(serviceText("close"))
+                }
+                content()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 620, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .font(PPFont.regular(17))
+        .buttonStyle(ServicePress())
+        .foregroundStyle(Color(UIColor.ppTextPrimary))
+        .background(Color(UIColor.ppBackground).ignoresSafeArea())
+        .tint(Color(UIColor.ppAccentText))
+        .presentationDragIndicator(.visible)
+    }
+}
 
 public struct PPServiceQuickPricingSheetView: View {
     public let service: PPServiceItemDisplayModel
+    @ObservedObject var store: PPServiceCockpitStore
     public var onSave: (Double, Bool) -> Void
     public var onDismiss: () -> Void
-
     @State private var currentPrice: Double
     @State private var isAvailable: Bool
-    @State private var directInputText: String = ""
+    @State private var discard = false
+    @Environment(\.dynamicTypeSize) private var size
 
-    private var isRTL: Bool { Language.isRTL() }
-
-    public init(service: PPServiceItemDisplayModel, onSave: @escaping (Double, Bool) -> Void, onDismiss: @escaping () -> Void) {
+    public init(service: PPServiceItemDisplayModel, store: PPServiceCockpitStore,
+                onSave: @escaping (Double, Bool) -> Void, onDismiss: @escaping () -> Void) {
         self.service = service
+        self.store = store
         self.onSave = onSave
         self.onDismiss = onDismiss
         _currentPrice = State(initialValue: service.price)
         _isAvailable = State(initialValue: service.isAvailable)
-        _directInputText = State(initialValue: String(format: "%.0f", service.price))
     }
 
+    private var saving: Bool { store.pendingOffers.contains(service.id) }
+    private var dirty: Bool { currentPrice != service.price || isAvailable != service.isAvailable }
+    private var canSave: Bool { dirty && currentPrice.isFinite && currentPrice > 0 && !saving }
+
     public var body: some View {
-        VStack(spacing: 20) {
-            // Grabber Bar
-            Capsule()
-                .fill(Color(UIColor.separator))
-                .frame(width: 36, height: 5)
-                .padding(.top, 10)
-
-            // Service Header
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isRTL ? "التسعير الفوري الميكروي" : "Instant Micro-Pricing")
-                        .font(PPFont.bold(18))
-                        .foregroundColor(Color(UIColor.label))
-
-                    Text(service.title)
-                        .font(PPFont.medium(13))
-                        .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
+        ServiceSheet(title: serviceText("price"), close: close) {
+            Text(service.title).font(PPFont.bold(20, relativeTo: .headline))
+            VStack(alignment: .leading, spacing: 12) {
+                Text(serviceText("original", ServiceFormat.money(service.price, service.currency)))
+                    .font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppTextSecondary))
+                Text(ServiceFormat.money(currentPrice, service.currency))
+                    .font(PPFont.bold(32, relativeTo: .title)).monospacedDigit()
+                    .accessibilityLabel(serviceText("new_price"))
+                    .accessibilityValue(ServiceFormat.money(currentPrice, service.currency))
+                    .accessibilityAdjustableAction { direction in
+                        guard !saving else { return }
+                        switch direction {
+                        case .increment: adjustPrice(10)
+                        case .decrement: adjustPrice(-10)
+                        @unknown default: break
+                        }
+                    }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 110 : 56), spacing: 6)], spacing: 8) {
+                    ForEach(priceSteps, id: \.self) { delta in
+                        Button { adjustPrice(delta) } label: {
+                            Text(verbatim: (delta < 0 ? "−" : "+") + abs(delta).formatted(.number.locale(ServiceFormat.locale)))
+                                .environment(\.layoutDirection, .leftToRight)
+                                .font(PPFont.bold(18))
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .foregroundStyle(Color(UIColor.ppAccentText))
+                                .background(Color(UIColor.ppSurfaceOverlay), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .accessibilityLabel(serviceText(delta < 0 ? "decrease" : "increase",
+                                                        ServiceFormat.money(abs(delta), service.currency)))
+                        .disabled(saving)
+                    }
                 }
-
-                Spacer()
-
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundColor(Color(UIColor.tertiaryLabel))
-                }
-            }
-            .padding(.horizontal, 20)
-
-            // Big Live Price Display
-            VStack(spacing: 4) {
-                Text(isRTL ? "سعر الجلسة الحالي" : "Current Session Rate")
-                    .font(PPFont.medium(12))
-                    .foregroundColor(Color(UIColor.secondaryLabel))
-
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(String(format: "%.0f", currentPrice))
-                        .font(PPFont.bold(36))
-                        .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-
-                    Text(service.currency)
-                        .font(PPFont.bold(18))
-                        .foregroundColor(Color(UIColor.secondaryLabel))
-                }
-
-                // Estimated Weekly Yield
-                let weekly = currentPrice * 5.0
-                Text(isRTL
-                     ? String(format: "العائد التقديري: ~%.0f %@ أسبوعياً (بمعدل 5 حجوزات)", weekly, service.currency)
-                     : String(format: "Est. Weekly Yield: ~%.0f %@ (5 bookings/wk)", weekly, service.currency))
-                    .font(PPFont.regular(12))
-                    .foregroundColor(Color(UIColor.secondaryLabel))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.horizontal, 20)
-
-            // Rotary Stepper Buttons (+10, +25, +50, -10, -25)
-            HStack(spacing: 8) {
-                Button {
-                    adjustPrice(-25)
-                } label: {
-                    Text("-25")
-                        .font(PPFont.bold(14))
-                        .foregroundColor(Color(UIColor.label))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                Button {
-                    adjustPrice(-10)
-                } label: {
-                    Text("-10")
-                        .font(PPFont.bold(14))
-                        .foregroundColor(Color(UIColor.label))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Color(UIColor.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                Button {
-                    adjustPrice(10)
-                } label: {
-                    Text("+10")
-                        .font(PPFont.bold(14))
-                        .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                Button {
-                    adjustPrice(25)
-                } label: {
-                    Text("+25")
-                        .font(PPFont.bold(14))
-                        .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                Button {
-                    adjustPrice(50)
-                } label: {
-                    Text("+50")
-                        .font(PPFont.bold(14))
-                        .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text(serviceText("example", ServiceFormat.money(currentPrice * 5, service.currency)))
+                    .font(PPFont.medium(16))
+                    .foregroundStyle(Color(UIColor.ppTextSecondary))
+                Divider()
+                if service.restricted {
+                    Label(serviceText("restricted"), systemImage: "lock")
+                } else {
+                    Toggle(isOn: $isAvailable) { Text(serviceText("live")).font(PPFont.medium(18)) }
+                        .frame(minHeight: 44)
+                        .tint(Color(UIColor.ppSuccess))
+                        .disabled(saving)
                 }
             }
-            .padding(.horizontal, 20)
-
-            // Availability Switch
-            HStack {
-                Text(isRTL ? "إتاحة هذه الخدمة للطلب الفوري الآن" : "Make Live for Instant Booking Now")
-                    .font(PPFont.bold(14))
-                    .foregroundColor(Color(UIColor.label))
-
-                Spacer()
-
-                Toggle("", isOn: $isAvailable)
-                    .labelsHidden()
-                    .toggleStyle(SwitchToggleStyle(tint: Color(red: 0.13, green: 0.77, blue: 0.36)))
+            .serviceSurface()
+            if let error = store.pricingFailure {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(17)).foregroundStyle(Color(UIColor.ppAccentText))
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 20)
-
-            Spacer()
-
-            // Save Button
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                onSave(currentPrice, isAvailable)
-            } label: {
-                Text(isRTL ? "حفظ التعديلات والتسعير الجديد" : "Save Changes & New Rate")
-                    .font(PPFont.bold(16))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.3), radius: 8, x: 0, y: 3)
+            if saving {
+                ProgressView(serviceText("saving")).frame(maxWidth: .infinity, minHeight: 50)
+            } else {
+                Button { onSave(currentPrice, isAvailable) } label: {
+                    Text(serviceText("save")).serviceAction(primary: true)
+                }
+                .disabled(!canSave)
+                .opacity(canSave ? 1 : 0.55)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 24)
         }
-        .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
+        .interactiveDismissDisabled(dirty && !saving)
+        .alert(serviceText("discard_title"), isPresented: $discard) {
+            Button(serviceText("keep"), role: .cancel) {}
+            Button(serviceText("discard"), role: .destructive, action: onDismiss)
+        }
+    }
+
+    private func close() {
+        if dirty && !saving { discard = true } else { onDismiss() }
+    }
+
+    private var priceSteps: [Double] {
+        let room = max(0, currentPrice - 10)
+        var steps: [Double] = []
+        if room > 10 { steps.append(-min(25, room)) }
+        if room > 0 { steps.append(-min(10, room)) }
+        return steps + [10, 25, 50]
     }
 
     private func adjustPrice(_ delta: Double) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        currentPrice = max(10.0, currentPrice + delta)
-        directInputText = String(format: "%.0f", currentPrice)
+        guard !saving, delta > 0 || currentPrice > 10 else { return }
+        currentPrice = max(10, currentPrice + delta)
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 }
-
-// MARK: - Service Detail Dossier Sheet View
 
 public struct PPServiceDetailDossierSheetView: View {
     public let service: PPServiceItemDisplayModel
     public var onEdit: () -> Void
     public var onQuickPrice: () -> Void
     public var onDismiss: () -> Void
-
-    private var isRTL: Bool { Language.isRTL() }
+    var onFullDetails: (() -> Void)? = nil
 
     public var body: some View {
-        VStack(spacing: 18) {
-            Capsule()
-                .fill(Color(UIColor.separator))
-                .frame(width: 36, height: 5)
-                .padding(.top, 10)
-
-            HStack {
-                Text(isRTL ? "ملف الخدمة والأداء" : "Service Dossier & Performance")
-                    .font(PPFont.bold(18))
-                    .foregroundColor(Color(UIColor.label))
-
-                Spacer()
-
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundColor(Color(UIColor.tertiaryLabel))
+        ServiceSheet(title: serviceText("details"), close: onDismiss) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    ServiceThumbnail(service: service)
+                    Text(service.title).font(PPFont.bold(21, relativeTo: .headline))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            .padding(.horizontal, 20)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    // Hero Card
-                    VStack(alignment: .leading, spacing: 10) {
+                ServiceQuote(service: service)
+                if !service.locationText.isEmpty {
+                    Label(service.locationText, systemImage: "mappin")
+                }
+                if !service.category.isEmpty {
+                    Label(service.category, systemImage: "square.grid.2x2")
+                }
+                if !service.descriptionText.isEmpty {
+                    Divider()
+                    Text(service.descriptionText).font(PPFont.regular(18))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let onFullDetails {
+                    Button(action: onFullDetails) {
                         HStack {
-                            Text(service.title)
-                                .font(PPFont.bold(20))
-                                .foregroundColor(Color(UIColor.label))
-
-                            Spacer()
-
-                            Text(String(format: "%.2f %@", service.price, service.currency))
-                                .font(PPFont.bold(20))
-                                .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
+                            Text(serviceText("full_details"))
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward").accessibilityHidden(true)
                         }
-
-                        if !service.descriptionText.isEmpty {
-                            Text(service.descriptionText)
-                                .font(PPFont.regular(14))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                                .lineSpacing(3)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(service.audienceText)
-                                .font(PPFont.medium(12))
-                                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(red: 0.94, green: 0.25, blue: 0.45).opacity(0.1), in: Capsule())
-
-                            Text("⏱️ \(service.durationText)")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-
-                            Text("📍 \(service.locationText)")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                        }
+                        .serviceAction(quiet: true)
                     }
-                    .padding(16)
-                    .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-                    Text(isRTL ? "بيانات الأداء غير متاحة حالياً" : "Verified performance data is unavailable")
-                        .font(PPFont.regular(13)).foregroundStyle(Color(UIColor.secondaryLabel))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    // Performance KPIs
-                    VStack(spacing: 8) {
-                        VStack(spacing: 4) {
-                            Text("—")
-                                .font(PPFont.bold(20))
-                                .foregroundColor(Color(red: 0.94, green: 0.25, blue: 0.45))
-                            Text(isRTL ? "حجز مكتمل" : "Completed")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                        VStack(spacing: 4) {
-                            Text("—")
-                                .font(PPFont.bold(20))
-                                .foregroundColor(Color(red: 0.96, green: 0.62, blue: 0.04))
-                            Text(isRTL ? "تقييم العملاء" : "Client Rating")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                        VStack(spacing: 4) {
-                            Text("—")
-                                .font(PPFont.bold(17))
-                                .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                            Text(isRTL ? "إجمالي العائد" : "Total Revenue")
-                                .font(PPFont.regular(12))
-                                .foregroundColor(Color(UIColor.secondaryLabel))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-
-                    // Action Shortcuts
-                    VStack(spacing: 10) {
-                        Button {
-                            onQuickPrice()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "banknote")
-                                Text(isRTL ? "تعديل التسعير الفوري" : "Quick Price")
-                            }
-                            .font(PPFont.bold(14))
-                            .foregroundColor(Color(red: 0.13, green: 0.77, blue: 0.36))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 48)
-                            .background(Color(red: 0.13, green: 0.77, blue: 0.36).opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-
-                        Button {
-                            onEdit()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "pencil")
-                                Text(isRTL ? "تعديل كامل البيانات" : "Full Editor")
-                            }
-                            .font(PPFont.bold(14))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 48)
-                            .background(Color(red: 0.94, green: 0.25, blue: 0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
-                    .padding(.top, 10)
                 }
-                .padding(.horizontal, 20)
             }
+            .serviceSurface()
+            ServiceActionPair {
+                Button(action: onEdit) { Label(serviceText("edit"), systemImage: "pencil").serviceAction(primary: true) }
+                Button(action: onQuickPrice) { Label(serviceText("price"), systemImage: "tag").serviceAction() }
+            }
+            Text(serviceText("metrics"))
+                .font(PPFont.regular(16)).foregroundStyle(Color(UIColor.ppTextSecondary))
         }
-        .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
     }
 }
 
@@ -1953,15 +2008,15 @@ public final class PPProviderServicesHostingController: UIViewController {
     @objc public var onRetryBookings: (() -> Void)? {
         didSet { store.retryBookings = onRetryBookings }
     }
-    @objc public func bookingsUnavailable() {
-        store.updateFromBookings([])
-        store.bookingsFailed = true
-    }
+    @objc public func offersUnavailable() { store.offersUnavailable() }
+    @objc public func bookingsUnavailable() { store.bookingsUnavailable() }
+    @objc public func offersReadDenied() { store.offersUnavailable(denied: true) }
+    @objc public func bookingsReadDenied() { store.bookingsUnavailable(denied: true) }
+    @objc public func retryStarted() { store.retryStarted() }
+    @objc public func endServiceSession() { store.sessionEnded() }
 
     @objc(focusRequestID:) public func focusRequest(_ id: String) {
-        store.focusedBooking = id
-        store.selectedBookingLane = "all"
-        store.selectedHorizon = 1
+        store.openBookings(focus: id)
     }
 
     @objc public func updateWithBookings(_ bookings: [PPServiceBookingItem]) {
@@ -1975,47 +2030,24 @@ public final class PPProviderServicesHostingController: UIViewController {
         let rootView = PPProviderServicesReinventionView(
             store: self.store,
             onDismiss: { [weak self] in
-                if let nav = self?.navigationController {
+                if let onDismiss = self?.onDismissRequested {
+                    onDismiss()
+                } else if let nav = self?.navigationController {
                     nav.popViewController(animated: true)
                 } else {
                     self?.dismiss(animated: true, completion: nil)
                 }
-                self?.onDismissRequested?()
             },
             onAddService: { [weak self] in
                 self?.onAddServiceRequested?()
             },
             onEditService: { [weak self] item in
-                let model = PPServiceModel()
-                model.serviceID = item.id
-                model.serviceOwnerID = item.serviceOwnerID
-                model.title = item.title
-                model.descriptionText = item.descriptionText
-                model.price = item.price
-                model.currency = item.currency
-                model.category = item.category
-                model.categoryID = item.categoryID
-                model.petMainKindID = item.petMainKindID
-                model.imageURL = item.imageURL
-                model.isAvailable = item.isAvailable
-                model.type = item.type == 0 ? .training : .grooming
-                self?.onEditServiceRequested?(model)
+                guard let self, let model = self.store.editingModel(for: item) else { return }
+                self.onEditServiceRequested?(model)
             },
             onServiceDetail: { [weak self] item in
-                let model = PPServiceModel()
-                model.serviceID = item.id
-                model.serviceOwnerID = item.serviceOwnerID
-                model.title = item.title
-                model.descriptionText = item.descriptionText
-                model.price = item.price
-                model.currency = item.currency
-                model.category = item.category
-                model.categoryID = item.categoryID
-                model.petMainKindID = item.petMainKindID
-                model.imageURL = item.imageURL
-                model.isAvailable = item.isAvailable
-                model.type = item.type == 0 ? .training : .grooming
-                self?.onServiceDetailRequested?(model)
+                guard let self, let model = self.store.editingModel(for: item) else { return }
+                self.onServiceDetailRequested?(model)
             },
             onOpenSchedule: { [weak self] in
                 self?.onOpenScheduleRequested?()

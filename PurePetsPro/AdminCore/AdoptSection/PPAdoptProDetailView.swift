@@ -117,8 +117,8 @@ public struct PPAdoptProDetailView: View {
         VStack(spacing: 8) {
             if !currentListing.mediaURLs.isEmpty {
                 TabView {
-                    ForEach(currentListing.mediaURLs, id: \.self) { urlString in
-                        if let url = URL(string: urlString) {
+                    ForEach(Array(currentListing.mediaURLs.enumerated()), id: \.offset) { _, urlString in
+                        if !urlString.isEmpty, let url = URL(string: urlString) {
                             AsyncImage(url: url) { phase in
                                 switch phase {
                                 case .success(let image):
@@ -135,6 +135,8 @@ public struct PPAdoptProDetailView: View {
                             }
                             .frame(height: 240)
                             .clipped()
+                        } else {
+                            photoPlaceholder
                         }
                     }
                 }
@@ -383,7 +385,9 @@ public struct PPAdoptProDetailView: View {
     // MARK: - Health Passport Card
 
     private var healthPassportCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let listing = currentListing
+        let managed = listing.organizationProtocol == 1
+        return VStack(alignment: .leading, spacing: 14) {
             Label(
                 Language.isRTL() ? "الجواز الصحي والرعاية الطبية" : "Health & Medical Passport",
                 systemImage: "cross.case.fill"
@@ -391,35 +395,45 @@ public struct PPAdoptProDetailView: View {
             .font(AdminType.headlineBold)
             .foregroundStyle(Color(hex: "#10B981"))
 
-            // Health Matrix 2x2 Grid
+            // A missing personal health field is not a negative answer. The personal
+            // listing contract saves the author's optional summary in medicalNotes.
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 healthCheckRow(
                     title: Language.isRTL() ? "التطعيمات" : "Vaccinations",
-                    isVerified: currentListing.isVaccinated,
+                    answer: managed ? listing.isVaccinated : listing.recordedCare["vaccinated"],
                     activeLabel: Language.isRTL() ? "مكتملة" : "Completed",
                     inactiveLabel: Language.isRTL() ? "غير مؤكد" : "Unverified"
                 )
                 healthCheckRow(
                     title: Language.isRTL() ? "التعقيم / الخصي" : "Neutered / Spayed",
-                    isVerified: currentListing.isNeutered,
+                    answer: managed ? listing.isNeutered : listing.recordedCare["neutered"],
                     activeLabel: Language.isRTL() ? "نعم" : "Yes",
                     inactiveLabel: Language.isRTL() ? "لا" : "No"
                 )
                 healthCheckRow(
                     title: Language.isRTL() ? "الجواز الصحي" : "Pet Passport",
-                    isVerified: currentListing.hasPassport,
+                    answer: managed ? listing.hasPassport : listing.recordedCare["passport"],
                     activeLabel: Language.isRTL() ? "متوفر" : "Available",
                     inactiveLabel: Language.isRTL() ? "غير متوفر" : "None"
                 )
                 healthCheckRow(
                     title: Language.isRTL() ? "الشريحة الإلكترونية" : "Microchip",
-                    isVerified: currentListing.isMicrochipped,
+                    answer: managed ? listing.isMicrochipped : listing.recordedCare["microchipped"],
                     activeLabel: Language.isRTL() ? "مركبة" : "Fitted",
                     inactiveLabel: Language.isRTL() ? "بدون شريحة" : "None"
                 )
             }
 
-            if !currentListing.specialNeeds.isEmpty {
+            if !managed && !listing.medicalNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(adoptText("notes")).font(AdminType.captionBold)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                    Text(listing.medicalNotes).font(AdminType.callout)
+                        .foregroundStyle(AdminSurface.primaryText)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if !listing.specialNeeds.isEmpty && (managed || listing.specialNeeds != listing.medicalNotes) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Language.isRTL() ? "احتياجات رعاية خاصة:" : "Special Needs:")
                         .font(AdminType.captionBold)
@@ -452,16 +466,18 @@ public struct PPAdoptProDetailView: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 0.8))
     }
 
-    private func healthCheckRow(title: String, isVerified: Bool, activeLabel: String, inactiveLabel: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isVerified ? "checkmark.circle.fill" : "xmark.circle")
+    private func healthCheckRow(title: String, answer: Bool?, activeLabel: String, inactiveLabel: String) -> some View {
+        let isVerified = answer == true
+        return HStack(spacing: 8) {
+            Image(systemName: answer == nil ? "questionmark.circle" : (isVerified ? "checkmark.circle.fill" : "xmark.circle"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(isVerified ? Color(hex: "#10B981") : AdminSurface.secondaryText)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(AdminType.caption)
                     .foregroundStyle(AdminSurface.secondaryText)
-                Text(isVerified ? activeLabel : inactiveLabel)
+                Text(answer == nil ? adoptText("unknown") : (isVerified ? activeLabel : inactiveLabel))
                     .font(AdminType.calloutBold)
                     .foregroundStyle(isVerified ? AdminSurface.primaryText : AdminSurface.secondaryText)
             }

@@ -225,6 +225,8 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
     public var apartmentCompatibility: String
     public var experienceLevel: String
     public var isVaccinated: Bool
+    // Keep missing legacy fields distinct from an explicit negative answer.
+    var recordedCare: [String: Bool] = [:]
     public var isNeutered: Bool
     public var hasPassport: Bool
     public var isMicrochipped: Bool
@@ -264,11 +266,11 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
 
     public var genderDisplay: String {
         let lowered = gender.lowercased()
-        if lowered.contains("male") || lowered.contains("ذكر") {
-            return Language.isRTL() ? "ذكر ♂" : "Male ♂"
-        }
         if lowered.contains("female") || lowered.contains("أنثى") {
             return Language.isRTL() ? "أنثى ♀" : "Female ♀"
+        }
+        if lowered.contains("male") || lowered.contains("ذكر") {
+            return Language.isRTL() ? "ذكر ♂" : "Male ♂"
         }
         return ""
     }
@@ -367,7 +369,16 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
 
     /// Initializes from canonical Firestore dictionary (supports `adoptionListings` & legacy `adopt_pets`).
     public init?(dict: [String: Any], documentID: String) {
-        let pet = (dict["pet"] as? [String: Any]) ?? (dict["profile"] as? [String: Any]) ?? [:]
+        let snapshot = dict["pet"] as? [String: Any]
+        let profile = dict["profile"] as? [String: Any]
+        let managed = dict["organizationProtocol"] as? Int == 1
+        // Personal edits replace profile. The linked pet snapshot may still be the original.
+        let pet: [String: Any]
+        if managed {
+            pet = snapshot ?? profile ?? [:]
+        } else {
+            pet = (snapshot ?? [:]).merging(profile ?? [:]) { _, edit in edit }
+        }
         let owner = (dict["owner"] as? [String: Any]) ?? [:]
         let area = (dict["location"] as? [String: Any]) ?? (dict["area"] as? [String: Any]) ?? [:]
         let health = (dict["health"] as? [String: Any]) ?? [:]
@@ -378,7 +389,7 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["title"] as? String)
             ?? (dict["name"] as? String)
             ?? ""
-        let titleStr = (dict["organizationProtocol"] as? Int == 1 ? dict["title"] as? String : nil) ?? fallbackTitle
+        let titleStr = (managed || profile != nil ? dict["title"] as? String : nil) ?? fallbackTitle
 
         let descStr = (dict["description"] as? String)
             ?? (dict["details"] as? String)
@@ -434,7 +445,7 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
                 urls.append(url)
             }
         }
-        if dict["organizationProtocol"] as? Int == 1 {
+        if managed {
             // Keep media indices aligned even when a variant is pending review.
             urls = assetIDs.map { id in
                 let item = mediaList.first { $0.orgString("assetId") == id } ?? [:]
@@ -442,6 +453,19 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
                 let url = ["thumbnail", "medium", "large"].map { variants[$0] as? String ?? variants.orgMap($0).orgString("url") }
                     .first { $0.hasPrefix("https://") } ?? item.orgString("url")
                 return url.hasPrefix("https://") ? url : ""
+            }
+        } else if !assetIDs.isEmpty, !mediaList.isEmpty {
+            // Never pair the next available URL with a different asset's remove/cover control.
+            let keyed = mediaList.contains { !$0.orgString("assetId").isEmpty }
+            urls = assetIDs.enumerated().map { index, id in
+                let item = keyed ? mediaList.first { $0.orgString("assetId") == id }
+                    : (mediaList.indices.contains(index) ? mediaList[index] : nil)
+                guard let item else { return "" }
+                let variants = item.orgMap("variants")
+                let choices = [item.orgString("url"), item.orgString("previewUrl")] +
+                    ["medium", "large", "thumbnail"].map { variants[$0] as? String ?? variants.orgMap($0).orgString("url") } +
+                    [item.orgString("thumbnailUrl")]
+                return choices.first { $0.hasPrefix("https://") } ?? ""
             }
         }
         if urls.isEmpty, let petMedia = pet["media"] as? [[String: Any]] {
@@ -469,22 +493,18 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         let vaccinated = (health["vaccinated"] as? Bool)
             ?? (dict["isVaccinated"] as? Bool)
             ?? (dict["vaccinated"] as? Bool)
-            ?? false
 
         let neutered = (health["neutered"] as? Bool)
             ?? (health["spayed"] as? Bool)
             ?? (dict["isNeutered"] as? Bool)
             ?? (dict["neutered"] as? Bool)
-            ?? false
 
         let passport = (health["passport"] as? Bool)
             ?? (dict["hasPassport"] as? Bool)
             ?? (dict["passport"] as? Bool)
-            ?? false
 
         let microchip = (health["microchipped"] as? Bool)
             ?? (dict["isMicrochipped"] as? Bool)
-            ?? false
 
         let special = (health["specialNeeds"] as? String)
             ?? (dict["specialNeeds"] as? String)
@@ -547,13 +567,13 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.descriptionText = descStr
         self.status = PPAdoptListingStatus.from(raw: rawStatus)
         self.moderationStatus = modStatus
-        if dict["organizationProtocol"] as? Int == 1 {
+        if managed || (profile?["categoryId"] as? Int) != nil {
             switch pet["categoryId"] as? Int {
             case 1: self.species = .dog
             case 2: self.species = .cat
             case 3: self.species = .bird
             case 4: self.species = .other
-            default: self.species = .all
+            default: self.species = managed ? .all : PPAdoptSpecies.from(raw: rawSpecies)
             }
         } else {
             self.species = PPAdoptSpecies.from(raw: rawSpecies)
@@ -577,10 +597,12 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.catsCompatibility = (compatibility["cats"] as? String) ?? "unknown"
         self.apartmentCompatibility = (compatibility["apartment"] as? String) ?? "unknown"
         self.experienceLevel = experience
-        self.isVaccinated = vaccinated
-        self.isNeutered = neutered
-        self.hasPassport = passport
-        self.isMicrochipped = microchip
+        self.recordedCare = ["vaccinated": vaccinated, "neutered": neutered, "passport": passport,
+                             "microchipped": microchip].compactMapValues { $0 }
+        self.isVaccinated = vaccinated ?? false
+        self.isNeutered = neutered ?? false
+        self.hasPassport = passport ?? false
+        self.isMicrochipped = microchip ?? false
         self.specialNeeds = special
         self.adoptionConditions = conditions
         self.applicationCount = appCount
@@ -799,7 +821,9 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
 
 // MARK: - Draft Model for Create / Edit Form
 
-public struct PPAdoptListingDraft: Sendable {
+public struct PPAdoptListingDraft: Sendable, Equatable {
+    static let defaultCountryCode = "QA"
+
     public var id: String?
     public var petId: String?
     public var title: String = ""
@@ -811,9 +835,12 @@ public struct PPAdoptListingDraft: Sendable {
     public var ageMonths: Int = 12
     public var city: String = ""
     public var district: String = ""
-    public var countryCode: String = "EG"
+    public var countryCode: String = PPAdoptListingDraft.defaultCountryCode
     public var mediaURLs: [String] = []
     public var mediaAssetIDs: [String] = []
+    // Client-only positions in the final photo strip. Never serialized as listing fields.
+    var uploadPositions: [Int] = []
+    var includedCare: [String: Bool]?
     public var adoptionReason: String = ""
     public var requirementsText: String = ""
     public var story: String = ""
@@ -826,7 +853,7 @@ public struct PPAdoptListingDraft: Sendable {
     public var size: String = "medium"
     public var colors: [String] = []
     public var distinctiveMarks: String = ""
-    public var isVaccinated: Bool = true
+    public var isVaccinated: Bool = false
     public var isNeutered: Bool = false
     public var hasPassport: Bool = false
     public var isMicrochipped: Bool = false
@@ -852,7 +879,8 @@ public struct PPAdoptListingDraft: Sendable {
         self.ageMonths = listing.ageMonths
         self.city = listing.city
         self.district = listing.district
-        self.countryCode = listing.countryCode.isEmpty ? "EG" : listing.countryCode
+        let country = listing.countryCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.countryCode = country.isEmpty ? Self.defaultCountryCode : country
         self.mediaURLs = listing.mediaURLs
         self.mediaAssetIDs = listing.mediaAssetIDs
         self.adoptionReason = listing.adoptionReason

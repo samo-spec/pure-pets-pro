@@ -2411,17 +2411,7 @@ private struct PPProCommandCenterView: View {
                 .padding(.horizontal, usesWideComposition ? 24 : 16)
                 .padding(.bottom, 32)
             }
-            .accessibilityHidden(store.focusedSignal != nil || isPrismExpanded)
-
-            if let signal = store.focusedSignal {
-                focusLayer(signal)
-                    .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .scale(scale: 0.97).combined(with: .opacity),
-                        removal: .opacity
-                    ))
-                    .accessibilityAddTraits(.isModal)
-                    .zIndex(10)
-            }
+            .accessibilityHidden(isPrismExpanded)
         }
         // Dock hidden: official UITabBarController owns bottom navigation
         .overlayPreferenceValue(PPProPrismAnchorPreferenceKey.self) { anchor in
@@ -2944,7 +2934,7 @@ private struct PPProCommandCenterView: View {
         .buttonStyle(PPProCommandPressStyle())
         .accessibilityLabel(signal.title)
         .accessibilityValue(signalAccessibilityValue(signal, isPrimary: true))
-        .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+        .accessibilityHint(localized("PulseCommand_OpenExecutionWorkspace"))
     }
 
     private func secondarySignalRow(_ signal: PPProCommandSignal) -> some View {
@@ -2979,7 +2969,7 @@ private struct PPProCommandCenterView: View {
         .buttonStyle(PPProCommandPressStyle())
         .accessibilityLabel(signal.title)
         .accessibilityValue(signalAccessibilityValue(signal, isPrimary: false))
-        .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+        .accessibilityHint(localized("PulseCommand_OpenExecutionWorkspace"))
     }
 
     private func signalTrailingMetric(_ signal: PPProCommandSignal, prominent: Bool) -> some View {
@@ -3386,40 +3376,23 @@ private struct PPProCommandCenterView: View {
         .accessibilityValue(badge > 0 ? "\(badge)" : "")
     }
 
-    private func focusLayer(_ signal: PPProCommandSignal) -> some View {
-        PPProCommandFocusView(
-            signal: signal,
-            capabilityTitle: capabilityTitle(for: signal),
-            actionTarget: signal.actionTarget,
-            isRTL: isRTL,
-            palette: palette,
-            reduceMotion: reduceMotion,
-            namespace: focusNamespace,
-            onBack: dismissFocus,
-            onExecute: {
-                dismissFocus()
-                onActionTarget(signal.actionTarget.makeDescriptor())
-            },
-            onOpenDetails: {
-                dismissFocus()
-                onActionTarget(signal.actionTarget.makeDetailsDescriptor())
-            },
-            onOpenWorkspace: {
-                dismissFocus()
-                onWorkspaceTarget(signal.actionTarget.makeWorkspaceDescriptor())
-            },
-            onQuickAction: { action in
-                onActionTarget(signal.actionTarget.makeQuickActionDescriptor(action))
-            }
-        )
-    }
-
     private func focusSignal(_ signal: PPProCommandSignal) {
         collapsePrism()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.50, dampingFraction: 0.86)) {
-            store.focusedSignalID = signal.id
-        }
+        store.focusedSignalID = nil
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        if signal.id == "notifications" {
+            let route = signal.routeTag.isEmpty ? "notificationsInbox" : signal.routeTag
+            activate(route)
+            return
+        }
+        if PPProPulseScope.isActionable(signal) {
+            onActionTarget(signal.actionTarget.makeDescriptor())
+            return
+        }
+        let route = !signal.actionTarget.workspaceRouteTag.isEmpty
+            ? signal.actionTarget.workspaceRouteTag
+            : signal.routeTag
+        activate(route)
     }
 
     private func selectCapability(_ identifier: String) {
@@ -3427,12 +3400,6 @@ private struct PPProCommandCenterView: View {
             store.selectedCapabilityID = identifier
         }
         UISelectionFeedbackGenerator().selectionChanged()
-    }
-
-    private func dismissFocus() {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.88)) {
-            store.focusedSignalID = nil
-        }
     }
 
     private func activate(_ route: String) {
@@ -3537,422 +3504,6 @@ struct PPProSignalIcon: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-struct PPProCommandFocusView: View {
-    let signal: PPProCommandSignal
-    let capabilityTitle: String
-    let actionTarget: PPProCommandActionTarget
-    let isRTL: Bool
-    let palette: PPProPalette
-    let reduceMotion: Bool
-    let namespace: Namespace.ID
-    let onBack: () -> Void
-    let onExecute: () -> Void
-    let onOpenDetails: () -> Void
-    let onOpenWorkspace: () -> Void
-    let onQuickAction: (PPProCommandQuickAction) -> Void
-
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.sizeCategory) private var sizeCategory
-    @AccessibilityFocusState private var isHeadingFocused: Bool
-
-    private var focusHairline: Color {
-        colorSchemeContrast == .increased ? palette.secondary.opacity(0.62) : palette.hairline
-    }
-
-    private var focusHairlineWidth: CGFloat {
-        colorSchemeContrast == .increased ? 1.2 : 0.8
-    }
-
-    /// At accessibility text sizes the action zone stops competing for one line
-    /// and stacks instead, so neither the CTA nor the overflow control truncates.
-    private var usesAccessibilityLayout: Bool { sizeCategory.isAccessibilityCategory }
-
-    /// Every current primary Focus CTA is navigation into an existing, revalidated
-    /// UIKit workflow. The true transition controls remain in those workflows.
-    private var hasFullWorkspaceNavigation: Bool {
-        !actionTarget.workspaceActionTitle.isEmpty && !actionTarget.workspaceRouteTag.isEmpty
-    }
-
-    /// The persistent bottom dock owns workspace navigation; the overflow keeps
-    /// only target details and guarded/destructive secondary actions.
-    private var hasOverflowActions: Bool {
-        actionTarget.hasDetailsNavigation || !actionTarget.quickActions.isEmpty
-    }
-
-    private var workspacePrompt: String {
-        switch signal.id {
-        case "notifications": return localized("PulseCommand_AllNotificationsPrompt")
-        case "fulfillment": return localized("PulseCommand_AllFulfillmentPrompt")
-        case "delivery": return localized("PulseCommand_AllDeliveriesPrompt")
-        case "deliveryCompany": return localized("PulseCommand_AllCompanyDeliveriesPrompt")
-        case "supportChats": return localized("PulseCommand_AllSupportChatsPrompt")
-        case "expiringDocs": return localized("PulseCommand_AllExpiringDocsPrompt")
-        case "stockAlerts": return localized("PulseCommand_AllStockAlertsPrompt")
-        default: return localized("PulseCommand_AllWorkspacePrompt")
-        }
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            palette.canvas.ignoresSafeArea()
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) {
-                        Button(action: onBack) {
-                            Image(systemName: isRTL ? "chevron.right" : "chevron.left")
-                                .font(.system(size: PPProGlyph.medium, weight: .bold))
-                                .foregroundStyle(palette.text)
-                                .frame(width: 44, height: 44)
-                                .ppProCommandSurface(radius: 22, palette: palette, elevated: true)
-                        }
-                        .buttonStyle(PPProCommandPressStyle())
-                        .accessibilityLabel(localized("PulseCommand_Back"))
-
-                        Spacer(minLength: 0)
-
-                        VStack(spacing: 0) {
-                            Text(localized("PulseCommand_CommandFocus"))
-                                .font(PPProType.bold(9, relativeTo: .caption2))
-                                .tracking(isRTL ? 0 : 0.8)
-                                .foregroundStyle(palette.secondary)
-                            Text(capabilityTitle)
-                                .font(PPProType.medium(13, relativeTo: .subheadline))
-                                .foregroundStyle(palette.text)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .accessibilityElement(children: .combine)
-
-                        Spacer(minLength: 0)
-
-                        // Balances the back control so the eyebrow stays optically
-                        // centred, and carries the count when there is one.
-                        Group {
-                            if signal.badgeCount > 0 {
-                                Text(signal.badgeCount > 99 ? "99+" : "\(signal.badgeCount)")
-                                    .font(PPProType.bold(13, relativeTo: .subheadline))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 8)
-                                    .frame(minWidth: 44, minHeight: 30)
-                                    .background(Capsule().fill(palette.accent))
-                                    .accessibilityLabel(String(
-                                        format: localized("PulseCommand_CountFormat"),
-                                        "\(signal.badgeCount)"
-                                    ))
-                            } else {
-                                Color.clear.frame(width: 44, height: 1)
-                            }
-                        }
-                    }
-
-                    focusHero
-                        .padding(.top, PPProPulseRhythm.spineGap)
-
-                    if !actionTarget.detailRows.isEmpty {
-                        focusDetails
-                            .padding(.top, PPProPulseRhythm.stackGap)
-                    }
-
-                    actionZone
-                        .padding(.top, PPProPulseRhythm.spineGap)
-                }
-                .padding(.horizontal, PPProPulseRhythm.screenMargin)
-                .padding(.top, 4)
-                .padding(.bottom, 36)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-            }
-
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            focusWorkspaceDock
-        }
-        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        .onAppear {
-            isHeadingFocused = true
-        }
-    }
-
-    /// Hero: rank, capability, title and subtitle. The priority beacon replaces
-    /// the flat icon so the focused item carries the same rank encoding as the
-    /// stage it came from.
-    private var focusHero: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 11) {
-                PPProPriorityBeacon(
-                    priority: signal.priority,
-                    symbol: signal.symbolName,
-                    // Same emphasis rule as the stage this was opened from, so a
-                    // focused item does not change rank on the way in.
-                    emphatic: PPProPulseScope.isActionable(signal),
-                    palette: palette
-                )
-                .matchedGeometryEffect(id: "focus-\(signal.id)", in: namespace)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if !capabilityTitle.isEmpty {
-                        Text(capabilityTitle)
-                            .font(PPProType.medium(12, relativeTo: .caption))
-                            .foregroundStyle(palette.accentText)
-                            .lineLimit(2)
-                    }
-                    HStack(spacing: 6) {
-                        Text(localized("PulseCommand_PriorityNow"))
-                            .font(PPProType.bold(10, relativeTo: .caption2))
-                            .tracking(isRTL ? 0 : 0.6)
-                            .foregroundStyle(signal.priority.tint(palette))
-                        if signal.isUnseen {
-                            Text(localized("New"))
-                                .font(PPProType.bold(10, relativeTo: .caption2))
-                                .foregroundStyle(palette.accentText)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(palette.accentSoft))
-                        }
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            Text(signal.title)
-                .font(PPProType.bold(30, relativeTo: .largeTitle))
-                .foregroundStyle(palette.text)
-                .lineSpacing(1)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 15)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($isHeadingFocused)
-
-            if !signal.subtitle.isEmpty {
-                Text(signal.subtitle)
-                    .font(PPProType.regular(15, relativeTo: .body))
-                    .foregroundStyle(palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 7)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: PPProRadius.stage, style: .continuous)
-                .stroke(focusHairline, lineWidth: focusHairlineWidth)
-        }
-        .overlay(alignment: .leading) {
-            // Same rank edge vocabulary as the queue: rank is felt, not read.
-            Capsule()
-                .fill(signal.priority.tint(palette))
-                .frame(width: signal.priority.edgeWidth)
-                .padding(.vertical, 20)
-        }
-        .shadow(color: palette.shadow, radius: 22, x: 0, y: 12)
-    }
-
-    /// Action zone. The CTA keeps its 56pt target and reflows above the overflow
-    /// control at accessibility sizes instead of compressing beside it.
-    @ViewBuilder
-    private var actionZone: some View {
-        if usesAccessibilityLayout {
-            VStack(alignment: .leading, spacing: PPProPulseRhythm.stackGap) {
-                primaryCTA
-                if hasOverflowActions {
-                    focusMoreMenu
-                }
-            }
-        } else {
-            HStack(spacing: 10) {
-                primaryCTA
-                if hasOverflowActions {
-                    focusMoreMenu
-                }
-            }
-        }
-    }
-
-    private var primaryCTA: some View {
-        Button(action: onExecute) {
-            HStack(spacing: 10) {
-                Text(primaryActionTitle)
-                    .font(PPProType.bold(16, relativeTo: .headline))
-                    .lineLimit(usesAccessibilityLayout ? 3 : 2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Image(systemName: actionTarget.isPrimaryActionPermitted
-                    ? (isRTL ? "arrow.left" : "arrow.right")
-                    : "lock.fill")
-                    .font(.system(size: 14, weight: .bold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, usesAccessibilityLayout ? 14 : 0)
-            .frame(minHeight: 56)
-            .frame(maxWidth: usesAccessibilityLayout ? CGFloat.infinity : nil)
-            .background(palette.accent, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-        }
-        .buttonStyle(PPProCommandPressStyle())
-        .disabled(!actionTarget.isPrimaryActionPermitted)
-        .opacity(actionTarget.isPrimaryActionPermitted ? 1 : 0.48)
-        .accessibilityLabel(primaryActionTitle)
-        .accessibilityValue(actionTarget.isPrimaryActionPermitted ? "" : localized("StatusAccessDenied"))
-        .accessibilityHint(localized("PulseCommand_NativeExecution_Subtitle"))
-    }
-
-    @ViewBuilder
-    private var focusWorkspaceDock: some View {
-        if hasFullWorkspaceNavigation {
-            Button(action: onOpenWorkspace) {
-                HStack(spacing: 12) {
-                    Image(systemName: "rectangle.stack.fill")
-                        .font(.system(size: PPProGlyph.medium, weight: .semibold))
-                        .foregroundStyle(palette.accentText)
-                        .frame(width: PPProGlyph.plateMedium, height: PPProGlyph.plateMedium)
-                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: PPProRadius.chip, style: .continuous))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workspacePrompt)
-                            .font(PPProType.medium(12, relativeTo: .caption))
-                            .foregroundStyle(palette.secondary)
-                            .lineLimit(1)
-                        Text(actionTarget.workspaceActionTitle)
-                            .font(PPProType.bold(15, relativeTo: .subheadline))
-                            .foregroundStyle(palette.text)
-                            .lineLimit(usesAccessibilityLayout ? 2 : 1)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: isRTL ? "chevron.left" : "chevron.right")
-                        .font(.system(size: PPProGlyph.small, weight: .bold))
-                        .foregroundStyle(palette.accentText)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, PPProPulseRhythm.screenMargin)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-                .background(palette.surfaceElevated)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(focusHairline)
-                        .frame(height: focusHairlineWidth)
-                }
-            }
-            .buttonStyle(PPProCommandPressStyle())
-            .accessibilityHint(actionTarget.workspaceActionTitle)
-        }
-    }
-
-    private var focusDetails: some View {
-        VStack(spacing: 0) {
-            ForEach(actionTarget.detailRows) { detail in
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: detail.symbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accentText)
-                        .frame(width: PPProGlyph.plateSmall, height: PPProGlyph.plateSmall)
-                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: PPProRadius.chip, style: .continuous))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(detail.title)
-                            .font(PPProType.medium(11, relativeTo: .caption))
-                            .foregroundStyle(palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(detail.value)
-                            .font(PPProType.bold(14, relativeTo: .subheadline))
-                            .foregroundStyle(palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 8)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .overlay(alignment: .bottom) {
-                    if detail.id != actionTarget.detailRows.last?.id {
-                        Rectangle()
-                            .fill(focusHairline)
-                            .frame(height: focusHairlineWidth)
-                            .padding(.leading, usesAccessibilityLayout ? 16 : 58)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                .stroke(focusHairline, lineWidth: focusHairlineWidth)
-        }
-    }
-
-    private var focusMoreMenu: some View {
-        Menu {
-            if actionTarget.hasDetailsNavigation {
-                Button(action: onOpenDetails) {
-                    Label(
-                        actionTarget.detailsActionTitle.isEmpty ? localized("PulseCommand_ViewDetails", fallback: "View details") : actionTarget.detailsActionTitle,
-                        systemImage: "doc.text.magnifyingglass"
-                    )
-                }
-            }
-
-            if !actionTarget.quickActions.isEmpty {
-                Divider()
-                ForEach(actionTarget.quickActions) { action in
-                    Button(role: action.isDestructive ? .destructive : nil) {
-                        onQuickAction(action)
-                    } label: {
-                        Label(action.title, systemImage: action.symbolName)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .bold))
-                if usesAccessibilityLayout {
-                    Text(localized("PulseCommand_TargetActions"))
-                        .font(PPProType.medium(15, relativeTo: .subheadline))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .foregroundStyle(palette.text)
-            .padding(.horizontal, usesAccessibilityLayout ? 18 : 0)
-            .frame(width: usesAccessibilityLayout ? nil : 56, height: 56)
-            .frame(maxWidth: usesAccessibilityLayout ? CGFloat.infinity : nil, alignment: .leading)
-            .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous)
-                    .stroke(focusHairline, lineWidth: focusHairlineWidth)
-            }
-            .shadow(color: palette.shadow, radius: 10, x: 0, y: 4)
-            .contentShape(RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-        }
-        .accessibilityLabel(localized("PulseCommand_TargetActions"))
-    }
-
-    private var primaryActionTitle: String {
-        actionTarget.primaryActionTitle.isEmpty
-            ? localized("PulseCommand_OpenExecutionWorkspace")
-            : actionTarget.primaryActionTitle
-    }
-
-    private func localized(_ key: String, fallback: String? = nil) -> String {
-        let text = Language.get(key, alter: nil)
-        if text == key, let fallback = fallback {
-            return fallback
-        }
-        return text ?? ""
     }
 }
 
@@ -4779,7 +4330,7 @@ private struct PPProAttentionStage: View {
             .accessibilityValue([eyebrow, signal.badgeCount > 0
                 ? String(format: localized("PulseCommand_CountFormat"), String(signal.badgeCount))
                 : ""].filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+            .accessibilityHint(actionTitle)
 
             Rectangle()
                 .fill(palette.hairline.opacity(0.65))
@@ -4936,7 +4487,7 @@ private struct PPProAttentionStage: View {
         .buttonStyle(PPProCommandPressStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(signal.title)
-        .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+        .accessibilityHint(actionTitle)
     }
 
     // MARK: Action — executes or opens the workspace
@@ -5145,7 +4696,7 @@ private struct PPProLedgerRow: View {
                 ? String(format: localized("PulseCommand_CountFormat"), "\(signal.badgeCount)")
                 : ""
         )
-        .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+        .accessibilityHint(localized("PulseCommand_OpenExecutionWorkspace"))
     }
 
     /// Bottom-anchored proportional fill inside a fixed track. Anchoring the
@@ -5504,7 +5055,7 @@ private struct PPProCapabilityBoard: View {
         .buttonStyle(PPProCommandPressStyle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(localized("PulseCommand_OpenFocusHint"))
+        .accessibilityHint(localized("PulseCommand_OpenExecutionWorkspace"))
     }
 
     @ViewBuilder
@@ -6117,10 +5668,6 @@ struct PPProPulseView: View {
             case .stalled: stalledState
             case .locked: lockedState
             case .ready: content
-            }
-
-            if let focused = store.focusedSignal {
-                focusLayer(focused)
             }
         }
         // The official root UITabBarController owns bottom navigation, so this
@@ -7604,33 +7151,6 @@ struct PPProPulseView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: Focus layer
-
-    private func focusLayer(_ signal: PPProCommandSignal) -> some View {
-        PPProCommandFocusView(
-            signal: signal,
-            capabilityTitle: scope.capabilityTitle(for: signal, in: snapshot),
-            actionTarget: signal.actionTarget,
-            isRTL: isRTL,
-            palette: palette,
-            reduceMotion: reduceMotion,
-            namespace: pulseNamespace,
-            onBack: dismissFocus,
-            onExecute: { onActionTarget(signal.actionTarget.makeDescriptor()) },
-            onOpenDetails: { onActionTarget(signal.actionTarget.makeDetailsDescriptor()) },
-            onOpenWorkspace: { onWorkspaceTarget(signal.actionTarget.makeWorkspaceDescriptor()) },
-            onQuickAction: { action in
-                onActionTarget(signal.actionTarget.makeQuickActionDescriptor(action))
-            }
-        )
-        .transition(reduceMotion ? .opacity : .asymmetric(
-            insertion: .scale(scale: 0.97).combined(with: .opacity),
-            removal: .opacity
-        ))
-        .accessibilityAddTraits(.isModal)
-        .zIndex(2)
-    }
-
     // MARK: Behaviour
 
     /// The workspace picker changes scope without pushing a destination.
@@ -7644,21 +7164,21 @@ struct PPProPulseView: View {
     }
 
     private func focusSignal(_ signal: PPProCommandSignal) {
+        store.focusedSignalID = nil
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         if signal.id == "notifications" {
             let route = signal.routeTag.isEmpty ? "notificationsInbox" : signal.routeTag
             activate(route)
             return
         }
-        withAnimation(reduceMotion ? nil : PPProMotion.stageChange) {
-            store.focusedSignalID = signal.id
+        if PPProPulseScope.isActionable(signal) {
+            onActionTarget(signal.actionTarget.makeDescriptor())
+            return
         }
-    }
-
-    private func dismissFocus() {
-        withAnimation(reduceMotion ? nil : PPProMotion.stageChange) {
-            store.focusedSignalID = nil
-        }
+        let route = !signal.actionTarget.workspaceRouteTag.isEmpty
+            ? signal.actionTarget.workspaceRouteTag
+            : signal.routeTag
+        activate(route)
     }
 
     /// Emits an existing Objective-C route tag. `pp_routeCommandCenterRoute:`

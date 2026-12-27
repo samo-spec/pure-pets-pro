@@ -78,7 +78,7 @@ private struct PPAdoptionEntry: View {
                 if let close { close() } else { dismiss() }
             }
         } else {
-            PPAdoptProControlCenterView()
+            PPAdoptProControlCenterView(close: close)
         }
     }
 }

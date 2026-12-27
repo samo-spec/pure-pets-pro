@@ -171,6 +171,10 @@
 		F2ADOPT003CTRL000000002 /* PPAdoptProControlCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */; };
 		F2ADOPT004DETAIL0000002 /* PPAdoptProDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */; };
 		F2ADOPT005EDIT000000002 /* PPAdoptProEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */; };
+		B6A017A00000000000000002 /* PPAdoptListingGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A017A00000000000000001 /* PPAdoptListingGuide.swift */; };
+		B6A017B00000000000000002 /* PPAdoptListingPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A017B00000000000000001 /* PPAdoptListingPhotos.swift */; };
+		B6A017C00000000000000002 /* PPAdoptGuidedEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A017C00000000000000001 /* PPAdoptGuidedEditor.swift */; };
+		B6A017D00000000000000002 /* PPAdoptEditorDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A017D00000000000000001 /* PPAdoptEditorDraft.swift */; };
 		F2ADOPT006APPS000000002 /* PPAdoptProApplicationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT006APPS000000001 /* PPAdoptProApplicationsView.swift */; };
 		F2ADOPT007BRIDGE0000002 /* PPAdoptProBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ADOPT007BRIDGE0000001 /* PPAdoptProBridge.swift */; };
 		F2ALERT0001HELPER00B00001 /* PPAlertHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = F2ALERT0001HELPER00M00001 /* PPAlertHelper.m */; };
@@ -649,6 +653,10 @@
 		F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProControlCenterView.swift; sourceTree = "<group>"; };
 		F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProDetailView.swift; sourceTree = "<group>"; };
 		F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProEditSheet.swift; sourceTree = "<group>"; };
+		B6A017A00000000000000001 /* PPAdoptListingGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptListingGuide.swift; sourceTree = "<group>"; };
+		B6A017B00000000000000001 /* PPAdoptListingPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptListingPhotos.swift; sourceTree = "<group>"; };
+		B6A017C00000000000000001 /* PPAdoptGuidedEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptGuidedEditor.swift; sourceTree = "<group>"; };
+		B6A017D00000000000000001 /* PPAdoptEditorDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptEditorDraft.swift; sourceTree = "<group>"; };
 		F2ADOPT006APPS000000001 /* PPAdoptProApplicationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProApplicationsView.swift; sourceTree = "<group>"; };
 		F2ADOPT007BRIDGE0000001 /* PPAdoptProBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPAdoptProBridge.swift; sourceTree = "<group>"; };
 		F2ALERT0001HELPER00H00001 /* PPAlertHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPAlertHelper.h; sourceTree = "<group>"; };
@@ -1738,6 +1746,10 @@
 				F2ADOPT003CTRL000000001 /* PPAdoptProControlCenterView.swift */,
 				F2ADOPT004DETAIL0000001 /* PPAdoptProDetailView.swift */,
 				F2ADOPT005EDIT000000001 /* PPAdoptProEditSheet.swift */,
+				B6A017A00000000000000001 /* PPAdoptListingGuide.swift */,
+				B6A017B00000000000000001 /* PPAdoptListingPhotos.swift */,
+				B6A017C00000000000000001 /* PPAdoptGuidedEditor.swift */,
+				B6A017D00000000000000001 /* PPAdoptEditorDraft.swift */,
 				F2ADOPT006APPS000000001 /* PPAdoptProApplicationsView.swift */,
 				F2ADOPT007BRIDGE0000001 /* PPAdoptProBridge.swift */,
 				F2E112352FDD8B8E00F83E77 /* PPAddEditAdoptPetViewController.h */,
@@ -2088,6 +2100,10 @@
 				F2ADOPT003CTRL000000002 /* PPAdoptProControlCenterView.swift in Sources */,
 				F2ADOPT004DETAIL0000002 /* PPAdoptProDetailView.swift in Sources */,
 				F2ADOPT005EDIT000000002 /* PPAdoptProEditSheet.swift in Sources */,
+				B6A017A00000000000000002 /* PPAdoptListingGuide.swift in Sources */,
+				B6A017B00000000000000002 /* PPAdoptListingPhotos.swift in Sources */,
+				B6A017C00000000000000002 /* PPAdoptGuidedEditor.swift in Sources */,
+				B6A017D00000000000000002 /* PPAdoptEditorDraft.swift in Sources */,
 				F2ADOPT006APPS000000002 /* PPAdoptProApplicationsView.swift in Sources */,
 				F2ADOPT007BRIDGE0000002 /* PPAdoptProBridge.swift in Sources */,
 				F2E112432FDD8B8E00F83E77 /* PPAdoptPetDetailViewController.m in Sources */,

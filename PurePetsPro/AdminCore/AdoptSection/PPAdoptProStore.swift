@@ -99,6 +99,9 @@ public final class PPAdoptProStore: ObservableObject {
         applications = []
         selectedApplications = []
         overviewStats = [:]
+        searchText = ""
+        statusFilter = PPAdoptListingStatus.all.rawValue
+        speciesFilter = PPAdoptSpecies.all.rawValue
         isLoading = false
         isRefreshing = false
         isLoadingChat = false
@@ -107,8 +110,9 @@ public final class PPAdoptProStore: ObservableObject {
     }
 
     public func start() {
-        guard !hasStarted else { return }
+        guard !hasStarted || (overviewStats.isEmpty && !isRefreshing && !isLoading && errorMessage == nil) else { return }
         hasStarted = true
+        isLoading = listings.isEmpty
         Task { await refresh() }
     }
 
@@ -125,7 +129,7 @@ public final class PPAdoptProStore: ObservableObject {
             try await loadMyActivity()
             errorMessage = nil
         } catch {
-            errorMessage = friendlyError(error)
+            errorMessage = listingError(error)
         }
     }
 
@@ -146,10 +150,10 @@ public final class PPAdoptProStore: ObservableObject {
         mediaData: [Data] = []
     ) async -> Bool {
         do {
-            let listingID = (draft.id?.isEmpty == false) ? draft.id! : UUID().uuidString.lowercased()
-            let petID = (draft.petId?.isEmpty == false) ? draft.petId! : listingID
-            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: listingID)
-            let assetIDs = uniqueStrings(draft.mediaAssetIDs + uploadedAssetIDs)
+            let listingID = draft.id.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
+            let petID = draft.petId.flatMap { $0.isEmpty ? nil : $0 } ?? listingID
+            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: listingID, prepared: !draft.uploadPositions.isEmpty)
+            let assetIDs = try orderedAssetIDs(draft, uploaded: uploadedAssetIDs)
             guard !assetIDs.isEmpty else {
                 throw PPAdoptProStoreError.validation(localized("Add at least one processed pet photo.", "أضف صورة واحدة على الأقل للأليف."))
             }
@@ -159,12 +163,12 @@ public final class PPAdoptProStore: ObservableObject {
             payload["petId"] = petID
             payload["commandId"] = stableCommandID(prefix: "pro-adopt-create", payload: payload)
 
-            _ = try await call("createAdoptionListing", payload: payload)
-            successMessage = localized("Adoption listing submitted successfully.", "تم إرسال إعلان التبني بنجاح.")
+            let result = try await call("createAdoptionListing", payload: payload)
+            successMessage = try submissionMessage(result, listingID: listingID, editing: false)
             await refresh()
             return true
         } catch {
-            errorMessage = friendlyError(error)
+            errorMessage = listingError(error)
             return false
         }
     }
@@ -176,8 +180,8 @@ public final class PPAdoptProStore: ObservableObject {
         mediaData: [Data] = []
     ) async -> Bool {
         do {
-            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: id)
-            let assetIDs = uniqueStrings(draft.mediaAssetIDs + uploadedAssetIDs)
+            let uploadedAssetIDs = try await uploadMedia(mediaData, contextID: id, prepared: !draft.uploadPositions.isEmpty)
+            let assetIDs = try orderedAssetIDs(draft, uploaded: uploadedAssetIDs)
             guard !assetIDs.isEmpty else {
                 throw PPAdoptProStoreError.validation(localized("Keep at least one processed pet photo.", "احتفظ بصورة واحدة على الأقل للأليف."))
             }
@@ -188,12 +192,12 @@ public final class PPAdoptProStore: ObservableObject {
             payload["expectedVersion"] = expectedVersion
             payload["commandId"] = stableCommandID(prefix: "pro-adopt-update", payload: payload)
 
-            _ = try await call("updateAdoptionListing", payload: payload)
-            successMessage = localized("Adoption listing updated.", "تم تحديث إعلان التبني.")
+            let result = try await call("updateAdoptionListing", payload: payload)
+            successMessage = try submissionMessage(result, listingID: id, editing: true)
             await refresh()
             return true
         } catch {
-            errorMessage = friendlyError(error)
+            errorMessage = listingError(error)
             return false
         }
     }
@@ -318,7 +322,9 @@ public final class PPAdoptProStore: ObservableObject {
             "limit": 100
         ])
         let activity = response["activity"] as? [String: Any] ?? response
-        let rawListings = activity["adoptionListings"] as? [[String: Any]] ?? []
+        guard let rawListings = activity["adoptionListings"] as? [[String: Any]] else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
         let rawApplications = activity["adoptionApplications"] as? [[String: Any]] ?? []
 
         let parsedListings = rawListings.compactMap { item -> PPAdoptListingModel? in
@@ -371,7 +377,55 @@ public final class PPAdoptProStore: ObservableObject {
 
     // MARK: - Canonical listing payload
 
+    private func listingError(_ error: Error) -> String {
+        let failure = error as NSError
+        guard failure.domain == FunctionsErrorDomain, let code = FunctionsErrorCode(rawValue: failure.code) else {
+            return friendlyError(error)
+        }
+        switch code {
+        case .unauthenticated: return adoptText("unavailable")
+        case .permissionDenied: return adoptText("permission")
+        // prepareCommunityMediaUpload currently returns this precondition without a details code.
+        case .failedPrecondition where failure.localizedDescription.contains(
+            "Community media intake is unavailable until moderation is enabled"
+        ):
+            return adoptText("photoReviewPaused")
+        case .aborted, .alreadyExists: return adoptText("conflict")
+        case .unavailable, .deadlineExceeded: return adoptText("connection")
+        default: return friendlyError(error)
+        }
+    }
+
+    private func submissionMessage(_ result: [String: Any], listingID: String, editing: Bool) throws -> String {
+        guard result["ok"] as? Bool == true, result["listingId"] as? String == listingID else {
+            throw PPAdoptProStoreError.invalidResponse
+        }
+        guard let status = result["status"] as? String else { return adoptText(editing ? "saved" : "submitted") }
+        switch status {
+        case PPAdoptListingStatus.pendingReview.rawValue: return adoptText("inReview")
+        case PPAdoptListingStatus.published.rawValue: return adoptText("live")
+        default: return adoptText(editing ? "saved" : "submitted")
+        }
+    }
+
+    private func orderedAssetIDs(_ draft: PPAdoptListingDraft, uploaded: [String]) throws -> [String] {
+        // The server uses the first ID as cover. Insert finalized IDs at the positions
+        // the user reviewed, even if the cover was picked during an edit.
+        var ids = draft.mediaAssetIDs
+        if draft.uploadPositions.isEmpty {
+            ids.append(contentsOf: uploaded)
+        } else {
+            guard draft.uploadPositions.count == uploaded.count else { throw PPAdoptProStoreError.invalidResponse }
+            for (position, id) in zip(draft.uploadPositions, uploaded) {
+                guard (0...ids.count).contains(position) else { throw PPAdoptProStoreError.invalidResponse }
+                ids.insert(id, at: position)
+            }
+        }
+        return uniqueStrings(ids)
+    }
+
     private func listingPayload(_ draft: PPAdoptListingDraft, mediaAssetIDs: [String]) -> [String: Any] {
+        let country = draft.countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let requirements = draft.requirementsText
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -400,13 +454,19 @@ public final class PPAdoptProStore: ObservableObject {
             "distinctiveMarks": draft.distinctiveMarks
         ]
 
+        var health: [String: Any] = [
+            "vaccinated": draft.isVaccinated, "neutered": draft.isNeutered,
+            "passport": draft.hasPassport, "microchipped": draft.isMicrochipped
+        ]
+        if let included = draft.includedCare { health = included }
+        health["specialNeeds"] = draft.specialNeeds.trimmingCharacters(in: .whitespacesAndNewlines)
         return [
             "title": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
             "description": draft.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines),
             "adoptionReason": draft.adoptionReason.trimmingCharacters(in: .whitespacesAndNewlines),
             "requirements": Array(requirements),
             "location": [
-                "countryCode": draft.countryCode.isEmpty && draft.organizationID.isEmpty ? "EG" : draft.countryCode.uppercased(),
+                "countryCode": country.isEmpty && draft.organizationID.isEmpty ? PPAdoptListingDraft.defaultCountryCode : country,
                 "city": draft.city.trimmingCharacters(in: .whitespacesAndNewlines),
                 "district": draft.district.trimmingCharacters(in: .whitespacesAndNewlines)
             ],
@@ -419,13 +479,7 @@ public final class PPAdoptProStore: ObservableObject {
                 "apartment": draft.apartmentCompatibility,
                 "experienceLevel": draft.experienceLevel
             ],
-            "health": [
-                "vaccinated": draft.isVaccinated,
-                "neutered": draft.isNeutered,
-                "passport": draft.hasPassport,
-                "microchipped": draft.isMicrochipped,
-                "specialNeeds": draft.specialNeeds.trimmingCharacters(in: .whitespacesAndNewlines)
-            ],
+            "health": health,
             "profile": profile,
             "mediaAssetIds": mediaAssetIDs
         ]
@@ -435,12 +489,16 @@ public final class PPAdoptProStore: ObservableObject {
 
     // Decode bounded, orientation-correct images away from the main actor.
     nonisolated static func organizationPhoto(_ data: Data) async throws -> Data {
+        try await preparedPhoto(data)
+    }
+
+    nonisolated static func preparedPhoto(_ data: Data, maximumPixels: Int = 2048) async throws -> Data {
         guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { throw PPOrgError.photo }
         try Task.checkCancellation()
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048,
+            kCGImageSourceThumbnailMaxPixelSize: maximumPixels,
             kCGImageSourceShouldCacheImmediately: true
         ]
         let bytes = NSMutableData()
@@ -457,7 +515,7 @@ public final class PPAdoptProStore: ObservableObject {
     }
 
     func uploadMedia(_ rawData: [Data], contextID: String, organizationID: String? = nil,
-                     contextType: String = "adoption_listing") async throws -> [String] {
+                     contextType: String = "adoption_listing", prepared alreadyPrepared: Bool = false) async throws -> [String] {
         let scope = PPOrgSession()
         guard !rawData.isEmpty else { return [] }
         guard rawData.count <= 8 else {
@@ -465,7 +523,7 @@ public final class PPAdoptProStore: ObservableObject {
         }
 
         let normalized = try rawData.map { data -> Data in
-            if organizationID != nil { return data }
+            if organizationID != nil || alreadyPrepared { return data }
             guard let image = UIImage(data: data),
                   let jpeg = image.jpegData(compressionQuality: 0.88),
                   !jpeg.isEmpty,
@@ -503,7 +561,7 @@ public final class PPAdoptProStore: ObservableObject {
             let asset = remoteAssets[index]
             guard let assetID = asset["assetId"] as? String,
                   let storagePath = asset["storagePath"] as? String,
-                  organizationID == nil || storagePath.hasPrefix("community-media-staging/\(uid)/\(sessionID)/\(assetID).") else {
+                  storagePath.hasPrefix("community-media-staging/\(uid)/\(sessionID)/\(assetID).") else {
                 throw PPAdoptProStoreError.invalidResponse
             }
             let metadata = StorageMetadata()
@@ -519,9 +577,9 @@ public final class PPAdoptProStore: ObservableObject {
                 try await put(normalized[index], at: storage.reference(withPath: storagePath), metadata: metadata)
             } catch {
                 try scope.check()
-                // An earlier finalize may have committed while its reply was lost.
-                // A replay can only recover the existing server-bound session.
-                guard organizationID != nil, prepared["idempotent"] as? Bool == true else { throw error }
+                // Finalized assets reject a second staging write. Only a replay of
+                // this exact prepare command can ask the server for its receipt.
+                guard prepared["idempotent"] as? Bool == true else { throw error }
                 break
             }
             try scope.check()
@@ -542,7 +600,8 @@ public final class PPAdoptProStore: ObservableObject {
 
         let assets = finalized["assets"] as? [[String: Any]] ?? []
         let assetIDs = assets.compactMap { $0["assetId"] as? String }
-        guard assetIDs.count == normalized.count else {
+        let expectedIDs = remoteAssets.compactMap { $0["assetId"] as? String }
+        guard assetIDs.count == normalized.count, assetIDs == expectedIDs else {
             throw PPAdoptProStoreError.invalidResponse
         }
         return assetIDs

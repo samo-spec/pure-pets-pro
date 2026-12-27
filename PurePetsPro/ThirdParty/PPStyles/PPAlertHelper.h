@@ -75,7 +75,8 @@ typedef void (^PPAlertSimpleActionBlock)(void);
                         tertiaryStyle:(UIAlertActionStyle)tertiaryStyle
                          primaryBlock:(PPAlertSimpleActionBlock _Nullable)primaryBlock
                        secondaryBlock:(PPAlertSimpleActionBlock _Nullable)secondaryBlock
-                        tertiaryBlock:(PPAlertSimpleActionBlock _Nullable)tertiaryBlock;
+                        tertiaryBlock:(PPAlertSimpleActionBlock _Nullable)tertiaryBlock
+    NS_SWIFT_NAME(showThreeActionConfirmation(in:title:subtitle:primaryButton:primaryStyle:secondaryButton:secondaryStyle:tertiaryButton:tertiaryStyle:primaryBlock:secondaryBlock:tertiaryBlock:));
 
 + (void)showTextFieldAlertIn:(UIViewController * _Nullable)vc
                     title:(NSString *)title

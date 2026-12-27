@@ -592,13 +592,19 @@ static NSString *PPAlertTrimmedText(NSString *value) {
 }
 
 - (void)pp_keyboardConfirmAction {
+    // A secondary destructive action must never override the primary action on Return.
+    NSInteger destructiveIndex = NSNotFound;
     for (NSInteger i = (NSInteger)self.actionItems.count - 1; i >= 0; i--) {
         PPAlertActionItem *item = self.actionItems[i];
-        if (item.style == PPAlertActionStylePrimary || item.style == PPAlertActionStyleDestructive) {
+        if (item.style == PPAlertActionStylePrimary) {
             [self handleActionIndex:i];
             return;
         }
+        if (item.style == PPAlertActionStyleDestructive && destructiveIndex == NSNotFound) {
+            destructiveIndex = i;
+        }
     }
+    if (destructiveIndex != NSNotFound) [self handleActionIndex:destructiveIndex];
 }
 
 - (void)pp_keyboardCancelAction {

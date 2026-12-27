@@ -25,6 +25,7 @@ typedef void (^PPDriverCockpitCompletion)(NSDictionary<NSString *, id> * _Nullab
 @property (nonatomic, assign, readonly) BOOL isRefreshingProfile;
 
 - (void)discoverCompanyMembershipsWithCompletion:(void(^)(NSArray<PPDeliveryCompanyProfile *> * _Nullable profiles, NSError * _Nullable error))completion;
+- (void)invalidateRecentMembershipDiscovery;
 - (void)refreshConfiguredProfileWithCompletion:(nullable PPDeliveryCompanyProfileCompletion)completion;
 - (void)verifyAndStoreCompanyID:(NSString *)companyID completion:(PPDeliveryCompanyProfileCompletion)completion;
 - (void)storeVerifiedProfile:(PPDeliveryCompanyProfile *)profile;

@@ -1478,7 +1478,7 @@ private struct PPProTabDegradedBanner: View {
                 Button(action: onRetry) {
                     Text(Language.get("ProManage_Degraded_Retry", alter: "Retry"))
                         .font(PPProType.bold(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.accentText)
+                        .foregroundStyle(Color.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(palette.accent, in: Capsule())
@@ -1946,6 +1946,8 @@ private struct PPProOperationsStudioView: View {
                         ForEach(Filter.allCases) { filter in
                             let isSelected = selectedFilter == filter
                             Button {
+                                guard selectedFilter != filter else { return }
+                                UISelectionFeedbackGenerator().selectionChanged()
                                 if reduceMotion {
                                     selectedFilter = filter
                                 } else {
@@ -1956,18 +1958,28 @@ private struct PPProOperationsStudioView: View {
                             } label: {
                                 Text(filter.title)
                                     .font(isSelected ? PPProType.bold(13, relativeTo: .footnote) : PPProType.medium(13, relativeTo: .footnote))
-                                    .foregroundStyle(isSelected ? palette.accentText : palette.text)
+                                    .foregroundStyle(isSelected ? Color.white : palette.text)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
+                                    .frame(minHeight: 36)
                                     .background(
                                         isSelected ? palette.accent : palette.surface,
                                         in: Capsule()
                                     )
                                     .overlay(
                                         Capsule()
-                                            .stroke(isSelected ? Color.clear : palette.hairline, lineWidth: 0.8)
+                                            .strokeBorder(
+                                                isSelected
+                                                    ? (contrast == .increased ? Color.white.opacity(0.85) : palette.accentStrong.opacity(0.35))
+                                                    : palette.hairline,
+                                                lineWidth: contrast == .increased ? 1.3 : 0.8
+                                            )
                                     )
                             }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                             .buttonStyle(PPProTabCardPressStyle())
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -2134,7 +2146,7 @@ private struct PPProOperationsStudioView: View {
                 } label: {
                     Text(card.actionTitle)
                         .font(PPProType.bold(15, relativeTo: .body))
-                        .foregroundStyle(palette.accentText)
+                        .foregroundStyle(Color.white)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 11)
                         .background(palette.accent, in: Capsule())

@@ -1,6 +1,7 @@
 #import "PPDeliveryCompanyService.h"
 #import "PPFirebaseCompat.h"
 #import "AppManager.h"
+#import <QuartzCore/QuartzCore.h>
 #if __has_include(<FirebaseAppCheck/FirebaseAppCheck.h>)
 #import <FirebaseAppCheck/FirebaseAppCheck.h>
 #elif __has_feature(modules)
@@ -46,6 +47,12 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
 @property (nonatomic, copy) NSString *deliveryWorkspaceUID;
 @property (nonatomic, assign, readwrite) BOOL isRefreshingProfile;
 @property (nonatomic, strong) NSMutableArray *profileRefreshCompletions;
+@property (nonatomic, copy) NSString *discoveringMembershipsUID;
+@property (nonatomic, assign) NSUInteger discoveringMembershipsGeneration;
+@property (nonatomic, strong) NSMutableArray *membershipDiscoveryCompletions;
+@property (nonatomic, copy) NSString *lastMembershipDiscoveryUID;
+@property (nonatomic, assign) NSUInteger lastMembershipDiscoveryGeneration;
+@property (nonatomic, assign) CFTimeInterval lastMembershipDiscoveryTimestamp;
 /// Memory-only retry identity, scoped to issuer + carrier + target + role.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *memberInvitationCommandIDs;
 @end
@@ -77,9 +84,19 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     self.driverWorkspaceUID = @"";
     self.deliveryWorkspaceUID = @"";
     self.isRefreshingProfile = NO;
+    self.discoveringMembershipsUID = @"";
+    self.discoveringMembershipsGeneration = 0;
     [self.profileRefreshCompletions removeAllObjects];
+    [self.membershipDiscoveryCompletions removeAllObjects];
+    [self invalidateRecentMembershipDiscovery];
     [self.memberInvitationCommandIDs removeAllObjects];
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
+}
+
+- (void)invalidateRecentMembershipDiscovery {
+    self.lastMembershipDiscoveryUID = @"";
+    self.lastMembershipDiscoveryGeneration = 0;
+    self.lastMembershipDiscoveryTimestamp = 0;
 }
 
 - (NSString *)defaultsKey {
@@ -146,6 +163,23 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     [self callFunction:name payload:payload allowRetry:YES uid:uid generation:generation staged:staged completion:completion];
 }
 
+static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *error) {
+    if (!error || ![functionName isEqualToString:PPDCFunctionGetMyCompanies]) {
+        return NO;
+    }
+    if ([error.domain isEqualToString:FIRFunctionsErrorDomain]) {
+        return error.code == FIRFunctionsErrorCodeUnavailable ||
+               error.code == FIRFunctionsErrorCodeDeadlineExceeded ||
+               error.code == FIRFunctionsErrorCodeResourceExhausted ||
+               error.code == FIRFunctionsErrorCodeAborted ||
+               error.code == FIRFunctionsErrorCodeInternal;
+    }
+    if ([error.domain isEqualToString:NSURLErrorDomain]) {
+        return error.code != NSURLErrorCancelled;
+    }
+    return NO;
+}
+
 - (void)callFunction:(NSString *)name
              payload:(NSDictionary *)payload
           allowRetry:(BOOL)allowRetry
@@ -178,15 +212,60 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     [callable callWithObject:payload ?: @{} completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
         if (error && allowRetry && sameAccount() && (error.code == FIRFunctionsErrorCodeUnauthenticated ||
                                     [error.localizedDescription.lowercaseString containsString:@"unauthenticated"])) {
-            [currentUser getIDTokenForcingRefresh:YES completion:^(__unused NSString * _Nullable token, __unused NSError * _Nullable tokenError) {
+            __block BOOL finishedRefresh = NO;
+            void (^finishAndRetry)(BOOL) = ^(BOOL canRetry) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (finishedRefresh) return;
+                    finishedRefresh = YES;
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (!strongSelf || !sameAccount()) {
+                        NSError *changed = [NSError errorWithDomain:@"PurePetsPro.DeliveryCompany"
+                                                               code:FIRFunctionsErrorCodeUnauthenticated
+                                                           userInfo:@{NSLocalizedDescriptionKey: kLang(@"DeliveryCompany_Error_NotLoggedIn")}];
+                        if (completion) completion(nil, changed);
+                        return;
+                    }
+                    if (!canRetry) {
+                        if (completion) completion(nil, [strongSelf normalizedError:error]);
+                        return;
+                    }
+                    [strongSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
+                });
+            };
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                finishAndRetry(NO);
+            });
+            FIRApp *targetApp = functions.app ?: currentUser.app;
+            [currentUser getIDTokenForcingRefresh:YES completion:^(NSString * _Nullable token, NSError * _Nullable tokenError) {
+                BOOL authRefreshed = token.length > 0 && tokenError == nil;
                 #if __has_include(<FirebaseAppCheck/FirebaseAppCheck.h>) || defined(PP_FIREBASE_APP_CHECK_IMPORTED)
-                [[FIRAppCheck appCheck] tokenForcingRefresh:YES completion:^(__unused FIRAppCheckToken * _Nullable appCheckToken, __unused NSError * _Nullable appCheckError) {
-                    [weakSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
-                }];
-                #else
-                [weakSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
+                // Always refresh App Check on the exact named FIRApp slot bound to the callable,
+                // never a different account's default app.
+                FIRAppCheck *appCheck = targetApp ? [FIRAppCheck appCheckWithApp:targetApp] : [FIRAppCheck appCheck];
+                if (appCheck) {
+                    [appCheck tokenForcingRefresh:YES completion:^(FIRAppCheckToken * _Nullable appCheckToken, NSError * _Nullable appCheckError) {
+                        finishAndRetry(authRefreshed || (appCheckToken.token.length > 0 && appCheckError == nil));
+                    }];
+                    return;
+                }
                 #endif
+                finishAndRetry(authRefreshed);
             }];
+            return;
+        }
+
+        if (error && allowRetry && sameAccount() && PPDCIsTransientReadDiscoveryError(name, error)) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || !sameAccount()) {
+                    NSError *changed = [NSError errorWithDomain:@"PurePetsPro.DeliveryCompany"
+                                                           code:FIRFunctionsErrorCodeUnauthenticated
+                                                       userInfo:@{NSLocalizedDescriptionKey: kLang(@"DeliveryCompany_Error_NotLoggedIn")}];
+                    if (completion) completion(nil, changed);
+                    return;
+                }
+                [strongSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
+            });
             return;
         }
 
@@ -277,16 +356,70 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     }];
 }
 
-- (void)discoverCompanyMembershipsWithCompletion:(void(^)(NSArray<PPDeliveryCompanyProfile *> * _Nullable profiles, NSError * _Nullable error))completion {
-    NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+- (void)discoverCompanyMembershipsWithCompletion:(void(^)(NSArray<PPDeliveryCompanyProfile *> * _Nullable profiles, NSError * _Nullable error))rawCompletion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self discoverCompanyMembershipsWithCompletion:rawCompletion];
+        });
+        return;
+    }
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSUInteger currentGeneration = session.sessionGeneration;
+    NSString *currentUID = [session activeUID] ?: @"";
     if (currentUID.length == 0) {
-        currentUID = [PPProSessionCoordinator.shared stagedAuthenticatedUID] ?: @"";
+        currentUID = [session stagedAuthenticatedUID] ?: @"";
     }
     if (self.verifiedUID.length && ![self.verifiedUID isEqualToString:currentUID]) {
         self.verifiedProfile = nil;
         self.discoveredProfiles = @[];
         self.verifiedUID = @"";
+        [self invalidateRecentMembershipDiscovery];
     }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (currentUID.length > 0 &&
+        [self.lastMembershipDiscoveryUID isEqualToString:currentUID] &&
+        self.lastMembershipDiscoveryGeneration == currentGeneration &&
+        self.lastMembershipDiscoveryTimestamp > 0 &&
+        (now - self.lastMembershipDiscoveryTimestamp) < 3.0) {
+        if (rawCompletion) rawCompletion(self.discoveredProfiles ?: @[], nil);
+        return;
+    }
+    if (self.discoveringMembershipsUID.length > 0 &&
+        (![self.discoveringMembershipsUID isEqualToString:currentUID] ||
+         self.discoveringMembershipsGeneration != currentGeneration)) {
+        self.discoveringMembershipsUID = @"";
+        self.discoveringMembershipsGeneration = 0;
+        [self.membershipDiscoveryCompletions removeAllObjects];
+    }
+    if (!self.membershipDiscoveryCompletions) {
+        self.membershipDiscoveryCompletions = [NSMutableArray array];
+    }
+    if (rawCompletion) {
+        [self.membershipDiscoveryCompletions addObject:[rawCompletion copy]];
+    }
+    if (currentUID.length > 0 &&
+        [self.discoveringMembershipsUID isEqualToString:currentUID] &&
+        self.discoveringMembershipsGeneration == currentGeneration) {
+        return;
+    }
+    self.discoveringMembershipsUID = currentUID;
+    self.discoveringMembershipsGeneration = currentGeneration;
+    void (^completion)(NSArray<PPDeliveryCompanyProfile *> * _Nullable, NSError * _Nullable) =
+        ^(NSArray<PPDeliveryCompanyProfile *> * _Nullable resolvedProfiles, NSError * _Nullable resolvedError) {
+        BOOL ownsQueue = [self.discoveringMembershipsUID isEqualToString:currentUID] &&
+                         self.discoveringMembershipsGeneration == currentGeneration;
+        NSArray *pending = ownsQueue
+            ? self.membershipDiscoveryCompletions.copy
+            : (rawCompletion ? @[[rawCompletion copy]] : @[]);
+        if (ownsQueue) {
+            self.discoveringMembershipsUID = @"";
+            self.discoveringMembershipsGeneration = 0;
+            [self.membershipDiscoveryCompletions removeAllObjects];
+        }
+        for (void (^pendingCompletion)(NSArray<PPDeliveryCompanyProfile *> * _Nullable, NSError * _Nullable) in pending) {
+            pendingCompletion(resolvedProfiles, resolvedError);
+        }
+    };
     [self callFunction:PPDCFunctionGetMyCompanies payload:@{} completion:^(NSDictionary * _Nullable result, NSError * _Nullable error) {
         NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
         if (activeUID.length == 0) {
@@ -298,9 +431,11 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
         }
         if (error) {
             // A failed refresh cannot keep a delivery Home grant alive.
+            [self invalidateRecentMembershipDiscovery];
             self.discoveredProfiles = @[];
             self.driverWorkspaceUID = @"";
             self.deliveryWorkspaceUID = @"";
+            [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
             if (completion) completion(nil, error);
             return;
         }
@@ -322,6 +457,10 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
         self.discoveredProfiles = profiles.copy;
         self.deliveryWorkspaceUID = anyDeliveryWorkspace ? currentUID : @"";
         self.driverWorkspaceUID = anyDriverWorkspace ? currentUID : @"";
+        self.lastMembershipDiscoveryUID = currentUID;
+        self.lastMembershipDiscoveryGeneration = currentGeneration;
+        self.lastMembershipDiscoveryTimestamp = CACurrentMediaTime();
+        [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
         if (anyDriverWorkspace) {
             [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryDriverWorkspaceConfirmedNotification object:self];
         }
@@ -383,6 +522,7 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     self.verifiedProfile = nil;
     self.discoveredProfiles = @[];
     self.verifiedUID = @"";
+    [self invalidateRecentMembershipDiscovery];
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
 }
 

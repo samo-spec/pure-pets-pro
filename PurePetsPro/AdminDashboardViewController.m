@@ -103,6 +103,7 @@ typedef NS_OPTIONS(NSUInteger, PPProCommandDataSource) {
     PPProCommandDataSourceSupportThreads = 1 << 4,
     PPProCommandDataSourceSupportMessages = 1 << 5,
     PPProCommandDataSourceDeliveryCompanyRequests = 1 << 6,
+    PPProCommandDataSourceDeliveryCompanyMembership = 1 << 7,
 };
 
 static BOOL PPProDashboardUserHasPartnerApplicationInReview(UserModel *user) {
@@ -313,6 +314,7 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
 - (NSString *)pp_dashboardRoleBadgeTextForUser:(UserModel *)user;
 - (NSString *)pp_dashboardSummaryTextForUser:(UserModel *)user;
 - (void)pp_rebuildDashboardFormPreservingOffset:(BOOL)preserveOffset;
+- (void)pp_reconcileDeliveryCompanyFromServiceDiscovery;
 - (void)pp_refreshDeliveryCompanyMembership;
 - (void)pp_applyDeliveryCompanyProfile:(nullable PPDeliveryCompanyProfile *)profile;
 - (void)pp_refreshDeliveryCompanyDashboardSummary;
@@ -1079,11 +1081,59 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     [self performSelector:@selector(pp_executeRebuildDashboardForm) withObject:nil afterDelay:0.15];
 }
 
+- (void)pp_reconcileDeliveryCompanyFromServiceDiscovery {
+    NSString *activeUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
+    if (!activeUID.length) {
+        if (self.isDeliveryCompanyMode) {
+            [self pp_applyDeliveryCompanyProfile:nil];
+        }
+        return;
+    }
+    if (PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace) {
+        NSPredicate *allowed = [NSPredicate predicateWithBlock:^BOOL(PPDeliveryCompanyProfile *candidate, __unused NSDictionary *bindings) {
+            return candidate.hasDriverWorkspace || candidate.hasDispatchWorkspace;
+        }];
+        NSArray<PPDeliveryCompanyProfile *> *authorized =
+            [(PPDeliveryCompanyService.shared.discoveredProfiles ?: @[]) filteredArrayUsingPredicate:allowed];
+        PPDeliveryCompanyProfile *profile =
+            [PPDeliveryCompanyService.shared preferredProfileFromProfiles:authorized requiresSelection:NULL];
+        self.commandLoadedSources |= PPProCommandDataSourceDeliveryCompanyMembership;
+        self.commandDegradedSources &= ~PPProCommandDataSourceDeliveryCompanyMembership;
+        BOOL profileChanged = !self.isDeliveryCompanyMode ||
+            ![(self.deliveryCompanyId ?: @"") isEqualToString:(profile.companyID ?: @"")] ||
+            ![(self.memberRole ?: @"") isEqualToString:(profile.role ?: @"")];
+        if (profile.companyID.length > 0 && profileChanged) {
+            [self pp_applyDeliveryCompanyProfile:profile];
+            if (self.isViewLoaded) {
+                [self pp_refreshDeliveryCompanyDashboardSummary];
+                [self pp_refreshCommandCenterSnapshot];
+                [self pp_requestDebouncedDashboardRebuild];
+            }
+        } else if (self.isViewLoaded) {
+            [self pp_refreshCommandCenterSnapshot];
+        }
+        return;
+    }
+    if (self.isDeliveryCompanyMode) {
+        [self pp_applyDeliveryCompanyProfile:nil];
+        if (self.isViewLoaded) {
+            [self pp_refreshCommandCenterSnapshot];
+            [self pp_requestDebouncedDashboardRebuild];
+        }
+    }
+}
+
 - (void)pp_refreshDeliveryCompanyMembership {
     NSString *requestedUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-    if (!requestedUID.length) return;
+    if (!requestedUID.length) {
+        [self pp_clearCommandDataSources:PPProCommandDataSourceDeliveryCompanyMembership];
+        return;
+    }
     if ([self.refreshingDeliveryHomeUID isEqualToString:requestedUID]) return;
     self.refreshingDeliveryHomeUID = requestedUID;
+    if (!self.preservesCommandDataDuringRetry && !PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace) {
+        [self pp_beginCommandDataSources:PPProCommandDataSourceDeliveryCompanyMembership];
+    }
     NSUInteger generation = ++self.deliveryHomeMembershipGeneration;
     __weak typeof(self) weakSelf = self;
     // Resolve every membership, including driver access in a different fleet.
@@ -1095,7 +1145,10 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         if (strongSelf.deliveryHomeMembershipGeneration != generation) return;
         strongSelf.refreshingDeliveryHomeUID = nil;
         if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:requestedUID]) return;
-        if (!strongSelf.isViewLoaded) return;
+        if (!strongSelf.isViewLoaded) {
+            [strongSelf pp_finishCommandDataSource:PPProCommandDataSourceDeliveryCompanyMembership error:error];
+            return;
+        }
         NSPredicate *allowed = [NSPredicate predicateWithBlock:^BOOL(PPDeliveryCompanyProfile *profile, __unused NSDictionary *bindings) {
             return profile.hasDriverWorkspace || profile.hasDispatchWorkspace;
         }];
@@ -1110,6 +1163,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         if (profile.companyID.length > 0) {
             [strongSelf pp_refreshDeliveryCompanyDashboardSummary];
         }
+        [strongSelf pp_finishCommandDataSource:PPProCommandDataSourceDeliveryCompanyMembership error:error];
         [strongSelf pp_requestDebouncedDashboardRebuild];
     }];
 }
@@ -1855,7 +1909,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     PPProCommandDataSource sources = PPProCommandDataSourceNone;
     NSString *uid = user.uid.length ? user.uid : ([PPProSessionCoordinator.shared activeUID] ?: @"");
     if (uid.length > 0) {
-        sources |= PPProCommandDataSourceInbox;
+        sources |= PPProCommandDataSourceInbox | PPProCommandDataSourceDeliveryCompanyMembership;
     }
     if ([self pp_shouldObserveProviderFulfillmentForUser:user]) {
         sources |= PPProCommandDataSourceFulfillment;
@@ -1933,6 +1987,9 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     [self pp_startInboxUnreadObserverForUser:user];
     [self pp_stopSupportChatsUnreadObserver];
     [self pp_reconcileSupportChatsObserverForUser:user];
+    [PPDeliveryCompanyService.shared invalidateRecentMembershipDiscovery];
+    self.refreshingDeliveryHomeUID = nil;
+    [self pp_refreshDeliveryCompanyMembership];
     [self pp_refreshDeliveryCompanyDashboardSummary];
     self.preservesCommandDataDuringRetry = NO;
 }
@@ -5823,6 +5880,11 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                              selector:@selector(pp_handleUserProfileDidUpdateNotification:)
                                                  name:@"PPProUserProfileDidUpdateNotification"
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(pp_handleDeliveryCompanyMembershipDidChangeNotification:)
+                                                 name:PPDeliveryCompanyMembershipDidChangeNotification
+                                               object:nil];
+    [self pp_reconcileDeliveryCompanyFromServiceDiscovery];
     [self pp_refreshDeliveryCompanyDashboardSummary];
     [self pp_refreshDeliveryCompanyMembership];
 
@@ -6485,6 +6547,12 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *
         } else {
             [self pp_refreshCommandCenterSnapshot];
         }
+    });
+}
+
+- (void)pp_handleDeliveryCompanyMembershipDidChangeNotification:(__unused NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self pp_reconcileDeliveryCompanyFromServiceDiscovery];
     });
 }
 

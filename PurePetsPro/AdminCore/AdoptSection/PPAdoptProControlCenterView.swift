@@ -2,712 +2,678 @@
 //  PPAdoptProControlCenterView.swift
 //  PurePetsPro
 //
-//  NextGen V10 Category-Defining Community Adoption Control Center for Pure Pets Pro.
-//  Studio-crafted sanctuary interface with fluid motion, live telemetry, and direct parity with Admin.
-//
 
 import SwiftUI
 
 @MainActor
 public struct PPAdoptProControlCenterView: View {
+    private let close: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var presented
     @StateObject private var store = PPAdoptProStore.shared
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingCreateSheet = false
     @State private var selectedForDetail: PPAdoptListingModel?
+    @State private var showingFilters = false
+    @FocusState private var searching: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
-    public init() {}
+    public init() { close = nil }
+    init(close: (() -> Void)?) { self.close = close }
+
+    private var firstListing: Bool {
+        store.listings.isEmpty && !store.isLoading && !store.overviewStats.isEmpty && store.errorMessage == nil
+    }
+    private var inlineAction: Bool { typeSize.isAccessibilitySize || verticalSize == .compact }
+    private var filtered: Bool { !store.statusFilter.isEmpty || !store.speciesFilter.isEmpty }
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                AdminSurface.background.ignoresSafeArea()
-
+            GeometryReader { area in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        sanctuaryHeroCard
-                        statusRibbon
-                        speciesAndSearchBar
-
-                        if store.isLoading && store.listings.isEmpty {
-                            loadingShimmerView
-                        } else if store.filteredListings.isEmpty {
-                            emptyStateView
-                        } else {
-                            listingsGrid
+                    if store.listings.isEmpty {
+                        VStack(alignment: .leading, spacing: 20) {
+                            title
+                            Spacer(minLength: 0)
+                            initialState
+                            Spacer(minLength: 0)
+                            if firstListing && inlineAction { firstAction }
                         }
-                    }
-                    .padding(horizontalSizeClass == .regular ? 24 : 16)
-                    .padding(.vertical, 20)
-                }
-                .refreshable {
-                    await store.refresh()
-                }
-            }
-            .navigationTitle(Language.isRTL() ? "مكتب التبني ورعاية الحيوانات" : "Community Adoption Sanctuary")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        showingCreateSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 15, weight: .bold))
-                            Text(Language.isRTL() ? "قائمة جديدة" : "New Listing")
-                                .font(AdminType.calloutBold)
-                        }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(hex: "#E11D48"), Color(hex: "#BE123C")],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule()
-                        )
-                        .shadow(color: Color(hex: "#E11D48").opacity(0.3), radius: 6, x: 0, y: 3)
+                        .frame(minHeight: max(0, area.size.height - 36))
+                        .frame(maxWidth: 640)
+                        .padding(.vertical, 18)
+                        .padding(.horizontal, 22)
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        desk
+                            .frame(maxWidth: 720)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 18)
+                            .frame(maxWidth: .infinity)
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await store.refresh() }
             }
-            .sheet(isPresented: $showingCreateSheet) {
-                PPAdoptProEditSheet(mode: .create)
-            }
-            .sheet(item: $selectedForDetail) { listing in
-                PPAdoptProDetailView(listing: listing)
-            }
-            .overlay(alignment: .top) {
-                if let message = store.errorMessage {
-                    feedbackBanner(text: message, isError: true)
-                } else if let message = store.successMessage {
-                    feedbackBanner(text: message, isError: false)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if firstListing && !inlineAction {
+                    firstAction.frame(maxWidth: 640)
+                        .padding(.horizontal, 22).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(AdminSurface.surface)
                 }
             }
+            .background(AdminSurface.surface.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showingCreateSheet) { PPAdoptProEditSheet(mode: .create) }
+            .sheet(item: $selectedForDetail) { PPAdoptProDetailView(listing: $0) }
+            .sheet(isPresented: $showingFilters) { PPAdoptFilters(store: store) }
         }
+        .font(PPBrandFont.medium(19))
+        .foregroundStyle(AdminSurface.primaryText)
+        .tint(.adoptionInk)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
-        .onAppear {
-            store.start()
+        .onAppear { store.start() }
+        .onChange(of: store.organizationEpoch) { _, _ in
+            showingCreateSheet = false
+            showingFilters = false
+            selectedForDetail = nil
         }
     }
 
-    // MARK: - Sanctuary Hero Header
-
-    private var sanctuaryHeroCard: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: "#E11D48").opacity(0.18), AdminSurface.primary.opacity(0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 56, height: 56)
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color(hex: "#E11D48").opacity(0.28), lineWidth: 0.8)
-                        .frame(width: 56, height: 56)
-                    Image(systemName: "heart.text.square.fill")
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Color(hex: "#E11D48"))
+    private var title: some View {
+        HStack(spacing: 8) {
+            if close != nil || presented {
+                PPAdoptTopButton(symbol: close == nil ? "xmark" : "chevron.backward",
+                                 label: adoptText(close == nil ? "close" : "back")) {
+                    if let close { close() } else { dismiss() }
                 }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(Language.isRTL() ? "إدارة التبني ورعاية الألياف" : "Adoption & Foster Sanctuary")
-                            .font(AdminType.title3Bold)
-                            .foregroundStyle(AdminSurface.primaryText)
-                    }
-
-                    Text(Language.isRTL()
-                         ? "نشر القوائم ومراجعة طلبات الأسر والتحقق من الشروط الصحية بكل طمأنينة."
-                         : "Publish listings, review applications, and ensure healthy verified placements.")
-                        .font(AdminType.caption)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
             }
-
-            // Metric Counters Bar
-            HStack(spacing: 10) {
-                metricPill(
-                    title: Language.isRTL() ? "الإجمالي" : "Total",
-                    count: store.totalCount,
-                    icon: "pawprint.fill",
-                    color: AdminSurface.primary
-                )
-                metricPill(
-                    title: Language.isRTL() ? "منشور" : "Published",
-                    count: store.publishedCount,
-                    icon: "checkmark.seal.fill",
-                    color: Color(hex: "#10B981")
-                )
-                metricPill(
-                    title: Language.isRTL() ? "مراجعة" : "Pending",
-                    count: store.pendingCount,
-                    icon: "clock.badge.exclamationmark.fill",
-                    color: Color(hex: "#F59E0B")
-                )
-                metricPill(
-                    title: Language.isRTL() ? "تم التبني" : "Adopted",
-                    count: store.adoptedCount,
-                    icon: "house.and.flag.fill",
-                    color: Color(hex: "#059669")
-                )
-            }
+            Text(adoptText("desk"))
+                .font(PPBrandFont.bold(38, relativeTo: .largeTitle))
+                .accessibilityAddTraits(.isHeader)
         }
-        .padding(18)
-        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(AdminSurface.hairline, lineWidth: 0.8)
-        )
-        .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
     }
 
-    private func metricPill(title: String, count: Int, icon: String, color: Color) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(count)")
-                    .font(AdminType.headlineBold.monospacedDigit())
-                    .foregroundStyle(AdminSurface.primaryText)
-                Text(title)
-                    .font(AdminType.caption2)
+    @ViewBuilder private var initialState: some View {
+        if store.isLoading || (store.overviewStats.isEmpty && store.errorMessage == nil) {
+            ProgressView(adoptText("loading"))
+                .frame(maxWidth: .infinity, minHeight: 180)
+        } else if let message = store.errorMessage {
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.circle").font(.largeTitle).foregroundStyle(Color.adoptionInk)
+                Text(adoptText("couldNotLoad")).font(PPBrandFont.bold(25, relativeTo: .title2))
+                Text(message).foregroundStyle(AdminSurface.secondaryText)
+                retry
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+        } else {
+            VStack(spacing: 16) {
+                PPAdoptWelcomeArt()
+                Text(adoptText("welcome"))
+                    .font(PPBrandFont.bold(30, relativeTo: .title))
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(adoptText("welcomeDetail"))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(AdminSurface.secondaryText)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: - Status Ribbon
-
-    private var statusRibbon: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(PPAdoptListingStatus.allCases) { status in
-                    let isSelected = store.statusFilter == status.rawValue
-                    let countForStatus: Int = {
-                        if status == .all { return store.totalCount }
-                        return store.listings.filter { $0.status == status }.count
-                    }()
-
-                    Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8)) {
-                            store.statusFilter = status.rawValue
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: status.symbol)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(status.localizedTitle)
-                                .font(isSelected ? AdminType.calloutBold : AdminType.callout)
-                            if countForStatus > 0 {
-                                Text("\(countForStatus)")
-                                    .font(AdminType.caption2Bold.monospacedDigit())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(isSelected ? Color.white.opacity(0.25) : status.tone.opacity(0.14), in: Capsule())
-                            }
-                        }
-                        .foregroundStyle(isSelected ? Color.white : AdminSurface.secondaryText)
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .background(
-                            isSelected
-                                ? AnyShapeStyle(
-                                    LinearGradient(
-                                        colors: [status.tone, status.tone.opacity(0.85)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                : AnyShapeStyle(AdminSurface.surface),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().stroke(isSelected ? Color.clear : AdminSurface.hairline, lineWidth: 0.8)
-                        )
-                        .shadow(color: isSelected ? status.tone.opacity(0.28) : Color.clear, radius: 6, x: 0, y: 3)
-                    }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 260)
+                VStack(alignment: .leading, spacing: 12) {
+                    Divider().padding(.bottom, 4)
+                    preparation("camera", "prepPhoto")
+                    preparation("pawprint", "prepCare")
+                    preparation("house", "prepHome")
                 }
+                .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 242)
             }
-            .padding(.vertical, 2)
+            .font(PPBrandFont.medium(18))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
         }
     }
 
-    // MARK: - Species & Search Bar
-
-    private var speciesAndSearchBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AdminSurface.secondaryText)
-                TextField(
-                    Language.isRTL() ? "ابحث باسم الأليف، السلالة، أو المدينة…" : "Search by pet name, breed, or city…",
-                    text: $store.searchText
-                )
-                .font(AdminType.callout)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-
-                if !store.searchText.isEmpty {
-                    Button {
-                        store.searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(AdminSurface.secondaryText)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 46)
-            .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AdminSurface.hairline, lineWidth: 0.8)
-            )
-
-            // Species Pills
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(PPAdoptSpecies.allCases) { species in
-                        let isSelected = store.speciesFilter == species.rawValue
-                        Button {
-                            UISelectionFeedbackGenerator().selectionChanged()
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8)) {
-                                store.speciesFilter = species.rawValue
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: species.symbol)
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(species.localizedTitle)
-                                    .font(isSelected ? AdminType.captionBold : AdminType.caption)
-                            }
-                            .foregroundStyle(isSelected ? Color.white : AdminSurface.secondaryText)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(
-                                isSelected ? Color(hex: "#E11D48") : AdminSurface.surface,
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().stroke(isSelected ? Color.clear : AdminSurface.hairline, lineWidth: 0.8)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
+    private func preparation(_ icon: String, _ key: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: icon).font(.callout).foregroundStyle(Color.adoptionInk)
+                .frame(width: 23).accessibilityHidden(true)
+            Text(adoptText(key))
         }
     }
 
-    // MARK: - Listings Grid
-
-    private var listingsGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 340 : 300), spacing: 16)],
-            spacing: 16
-        ) {
-            ForEach(store.filteredListings) { listing in
-                PPAdoptProCardView(listing: listing) {
-                    selectedForDetail = listing
-                }
-            }
-        }
-    }
-
-    // MARK: - Loading Shimmer
-
-    private var loadingShimmerView: some View {
-        VStack(spacing: 16) {
-            ForEach(0..<3, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(AdminSurface.surface)
-                    .frame(height: 240)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(AdminSurface.hairline, lineWidth: 0.8)
-                    )
-                    .opacity(0.6)
-            }
-        }
-    }
-
-    // MARK: - Empty State
-
-    private var emptyStateView: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Color(hex: "#E11D48").opacity(0.1))
-                    .frame(width: 80, height: 80)
-                Image(systemName: "pawprint.circle.fill")
-                    .font(.system(size: 42, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#E11D48"))
-            }
-            .padding(.top, 24)
-
-            Text(Language.isRTL() ? "لا توجد قوائم تبني مطابقة" : "No Matching Adoption Listings")
-                .font(AdminType.title3Bold)
-                .foregroundStyle(AdminSurface.primaryText)
-
-            Text(Language.isRTL()
-                 ? "جرّب تغيير مرشح الحالة، أو نوع الأليف، أو أضف أول قائمة تبني جديدة."
-                 : "Try changing the status or species filters, or create a new adoption listing.")
-                .font(AdminType.callout)
+    private var firstAction: some View {
+        VStack(spacing: 12) {
+            Text(adoptText("phone"))
+                .font(PPBrandFont.medium(16, relativeTo: .footnote))
                 .foregroundStyle(AdminSurface.secondaryText)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-
-            if !store.statusFilter.isEmpty || !store.speciesFilter.isEmpty || !store.searchText.isEmpty {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    store.statusFilter = ""
-                    store.speciesFilter = ""
-                    store.searchText = ""
-                } label: {
-                    Text(Language.isRTL() ? "إعادة تعيين المرشحات" : "Reset Filters")
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(AdminSurface.primary.opacity(0.1), in: Capsule())
-                }
-                .padding(.top, 6)
+            PPAdoptAction(title: adoptText("first"), symbol: "plus") {
+                resetFilters()
+                showingCreateSheet = true
             }
+            .accessibilityIdentifier("adoption.create.first")
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
-        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 0.8))
     }
 
-    // MARK: - Toast Banner
-
-    private func feedbackBanner(text: String, isError: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? AdminSurface.crimson : AdminSurface.emerald)
-            Text(text)
-                .font(AdminType.calloutBold)
-                .foregroundStyle(AdminSurface.primaryText)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button {
-                store.clearMessages()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+    private var desk: some View {
+        let results = store.filteredListings
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    title.fixedSize()
+                    Spacer(minLength: 0)
+                    create.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    title
+                    create
+                }
+            }
+            .padding(.bottom, 24)
+            feedback
+            Divider()
+            metrics.padding(.vertical, 16)
+            Divider()
+            search.padding(.top, 22)
+            if filtered {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let species = PPAdoptSpecies(rawValue: store.speciesFilter), species != .all {
+                        removeFilter(species.localizedTitle) { store.speciesFilter = "" }
+                    }
+                    if let status = PPAdoptListingStatus(rawValue: store.statusFilter), status != .all {
+                        removeFilter(status.deskTitle) { store.statusFilter = "" }
+                    }
+                }
+                .padding(.top, 8)
+            }
+            HStack(spacing: 9) {
+                Text(adoptText("listings")).font(PPBrandFont.bold(25, relativeTo: .title2))
+                Text(results.count.formatted()).font(PPBrandFont.bold(17, relativeTo: .caption))
+                    .padding(.horizontal, 9).padding(.vertical, 2)
                     .foregroundStyle(AdminSurface.secondaryText)
+                    .background(AdminSurface.primaryText.opacity(0.07), in: Capsule())
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 22)
+            .padding(.bottom, 7)
+            if results.isEmpty {
+                noMatches
+            } else {
+                ForEach(results) { listing in
+                    PPAdoptProCardView(listing: listing) {
+                        searching = false
+                        selectedForDetail = listing
+                    }
+                    if listing.id != results.last?.id { Divider() }
+                }
             }
         }
-        .padding(14)
-        .background(
-            isError ? AdminSurface.crimson.opacity(0.12) : AdminSurface.emerald.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isError ? AdminSurface.crimson.opacity(0.3) : AdminSurface.emerald.opacity(0.3), lineWidth: 0.8)
-        )
-        .padding(16)
-        .transition(.move(edge: .top).combined(with: .opacity))
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                store.clearMessages()
+    }
+
+    private var create: some View {
+        Button {
+            searching = false
+            showingCreateSheet = true
+        } label: {
+            Label(adoptText("new"), systemImage: "plus")
+                .font(PPBrandFont.bold(18, relativeTo: .headline))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18).padding(.vertical, 7)
+                .frame(minHeight: 44)
+                .background(AdminSurface.primary, in: Capsule())
+        }
+        .buttonStyle(ScaleCardButtonStyle())
+        .accessibilityIdentifier("adoption.create")
+    }
+
+    private var metrics: some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge ? 2 : 4)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: columns), spacing: 15) {
+            metric(store.totalCount, "total", divided: columns > 1)
+            metric(store.publishedCount, "published", divided: columns == 4)
+            metric(store.pendingCount, "pending", divided: columns > 1)
+            metric(store.adoptedCount, "adopted", divided: false)
+        }
+    }
+
+    private func metric(_ count: Int, _ key: String, divided: Bool) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(spacing: 2))
+        return layout {
+            Text(count.formatted()).font(PPBrandFont.bold(27, relativeTo: .title2)).monospacedDigit()
+            Text(adoptText(key)).font(PPBrandFont.medium(16, relativeTo: .footnote))
+                .foregroundStyle(AdminSurface.secondaryText).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .trailing) {
+            if divided { Rectangle().fill(AdminSurface.hairline).frame(width: 1).padding(.vertical, 3) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var search: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.body).accessibilityHidden(true)
+                TextField(adoptText("search"), text: $store.searchText)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .font(PPBrandFont.medium(17))
+                    .submitLabel(.search)
+                    .focused($searching)
+                    .accessibilityLabel(adoptText("search"))
+                if !store.searchText.isEmpty {
+                    Button { store.searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel(adoptText("clearSearch"))
+                }
             }
+            .foregroundStyle(AdminSurface.secondaryText)
+            .padding(.leading, 13)
+            .padding(.trailing, store.searchText.isEmpty ? 12 : 0)
+            .frame(minHeight: 48)
+            .background(AdminSurface.primaryText.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+            Button {
+                searching = false
+                showingFilters = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body)
+                    .foregroundStyle(filtered ? Color.adoptionInk : AdminSurface.primaryText)
+                    .frame(minWidth: 48, minHeight: 48)
+                    .background(AdminSurface.primaryText.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+            }
+            .accessibilityLabel(adoptText("filters"))
+            .accessibilityIdentifier("adoption.filters")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func removeFilter(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Text(title)
+                Image(systemName: "xmark").font(.caption)
+            }
+            .font(PPBrandFont.bold(16))
+            .foregroundStyle(Color.adoptionInk)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.adoptionInk.opacity(0.08), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint(adoptText("removeFilter"))
+    }
+
+    private var noMatches: some View {
+        VStack(spacing: 11) {
+            Image(systemName: "magnifyingglass").font(.title).foregroundStyle(Color.adoptionInk)
+            Text(adoptText("noMatches")).font(PPBrandFont.bold(23, relativeTo: .title3))
+            Text(adoptText("tryFilters")).foregroundStyle(AdminSurface.secondaryText)
+            Button(adoptText("reset"), action: resetFilters)
+                .font(PPBrandFont.bold(19)).frame(minHeight: 44)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 38)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func resetFilters() {
+        searching = false
+        store.searchText = ""
+        store.statusFilter = ""
+        store.speciesFilter = ""
+    }
+
+    private var retry: some View {
+        Button { Task { await store.refresh() } } label: {
+            Label(adoptText("retry"), systemImage: "arrow.clockwise")
+                .font(PPBrandFont.bold(19)).frame(minHeight: 44)
+        }
+        .disabled(store.isRefreshing)
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if let message = store.errorMessage ?? store.successMessage {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(message).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { store.clearMessages() } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }.accessibilityLabel(adoptText("close"))
+                }
+                if store.errorMessage != nil { retry }
+            }
+            .padding(.leading, 14).padding(.vertical, 5)
+            .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.bottom, 14)
         }
     }
 }
 
-// MARK: - Adoption Card View
+// MARK: - Filtering
+
+private extension PPAdoptListingStatus {
+    var deskTitle: String {
+        switch self {
+        case .published: adoptText("published")
+        case .pendingReview: adoptText("underReview")
+        case .needsChanges: adoptText("needsChanges")
+        default: localizedTitle
+        }
+    }
+}
+
+private struct PPAdoptFilters: View {
+    @ObservedObject var store: PPAdoptProStore
+    @State private var status: String
+    @State private var species: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    init(store: PPAdoptProStore) {
+        self.store = store
+        _status = State(initialValue: store.statusFilter)
+        _species = State(initialValue: store.speciesFilter)
+    }
+
+    private var inlineAction: Bool { typeSize.isAccessibilitySize || verticalSize == .compact }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading("petType", "pawprint")
+                    ForEach(PPAdoptSpecies.allCases) { choice in
+                        option(choice == .all ? adoptText("allTypes") : choice.localizedTitle,
+                               chosen: choice.rawValue == species) {
+                            species = choice.rawValue
+                        }
+                    }
+                    heading("status", "line.3.horizontal.decrease")
+                    ForEach(PPAdoptListingStatus.allCases) { choice in
+                        option(choice.deskTitle, chosen: choice.rawValue == status) {
+                            status = choice.rawValue
+                        }
+                    }
+                    if inlineAction { apply.padding(.top, 18) }
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 640)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !inlineAction {
+                    apply.padding(.horizontal, 22).padding(.vertical, 10)
+                        .frame(maxWidth: 640)
+                        .background(AdminSurface.surface)
+                }
+            }
+            .background(AdminSurface.surface.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.backward")
+                            .frame(width: 44, height: 44).foregroundStyle(AdminSurface.primaryText)
+                    }
+                    .accessibilityLabel(adoptText("back"))
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(adoptText("filters")).font(PPBrandFont.bold(20, relativeTo: .headline))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(adoptText("clearAll")) {
+                        species = ""
+                        status = ""
+                    }
+                    .font(PPBrandFont.bold(18))
+                }
+            }
+        }
+        .tint(.adoptionInk)
+    }
+
+    private func heading(_ key: String, _ icon: String) -> some View {
+        Label {
+            Text(adoptText(key)).font(PPBrandFont.bold(23, relativeTo: .title3))
+        } icon: {
+            Image(systemName: icon).foregroundStyle(Color.adoptionInk)
+        }
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 28).padding(.bottom, 10)
+    }
+
+    private func option(_ title: String, chosen: Bool, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Button(action: action) {
+                HStack {
+                    Text(title).font(PPBrandFont.medium(19))
+                        .multilineTextAlignment(.leading)
+                    Spacer()
+                    if chosen { Image(systemName: "checkmark").font(.body) }
+                }
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(chosen ? Color.adoptionInk : AdminSurface.primaryText)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+            Divider()
+        }
+    }
+
+    private var apply: some View {
+        PPAdoptAction(title: adoptText("showResults"), symbol: "checkmark") {
+            store.speciesFilter = species
+            store.statusFilter = status
+            dismiss()
+        }
+    }
+}
+
+// MARK: - Listing row
 
 public struct PPAdoptProCardView: View {
     let listing: PPAdoptListingModel
     let onSelect: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
 
     public var body: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            onSelect()
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                mediaCover
-                cardContent
-                Divider().overlay(AdminSurface.hairline)
-                cardFooter
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return Button(action: onSelect) {
+            HStack(spacing: 8) {
+                layout {
+                    PPAdoptPortrait(photo: PPAdoptPhoto(assetID: listing.id, url: listing.primaryMediaURL?.absoluteString ?? ""),
+                                    radius: 22)
+                        .frame(width: 92, height: 92)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 9) {
+                                name.fixedSize()
+                                badge.fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                name
+                                badge
+                            }
+                        }
+                        if !listing.breed.isEmpty || listing.species != .all {
+                            Text(listing.breed.isEmpty ? listing.species.individualName : listing.breed)
+                        }
+                        if !listing.locationDisplay.isEmpty {
+                            Label(listing.locationDisplay, systemImage: "mappin.and.ellipse")
+                                .font(PPBrandFont.medium(16, relativeTo: .footnote))
+                        }
+                        if listing.isFeatured {
+                            Label(adoptText("featured"), systemImage: "star.fill")
+                                .font(PPBrandFont.bold(16, relativeTo: .footnote))
+                        }
+                        if listing.applicationCount > 0 {
+                            Label(String(format: adoptText("requests"), listing.applicationCount), systemImage: "person.2")
+                                .font(PPBrandFont.bold(16, relativeTo: .footnote))
+                                .foregroundStyle(Color.adoptionInk)
+                        }
+                    }
+                    .font(PPBrandFont.medium(17, relativeTo: .subheadline))
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .accessibilityHidden(true)
             }
-            .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(listing.isFeatured ? Color.orange.opacity(0.5) : AdminSurface.hairline, lineWidth: listing.isFeatured ? 1.5 : 0.8)
-            )
-            .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 4)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 17)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ScaleCardButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(adoptText("openDetails"))
+    }
+
+    private var name: some View {
+        Text(listing.title).font(PPBrandFont.bold(23, relativeTo: .title3))
+            .foregroundStyle(AdminSurface.primaryText)
+    }
+
+    private var badge: some View {
+        let tone: Color
+        switch listing.status {
+        case .needsChanges, .pendingReview: tone = AdminSurface.amber
+        case .published, .adopted: tone = AdminSurface.emerald
+        case .rejected: tone = AdminSurface.crimson
+        default: tone = AdminSurface.secondaryText
+        }
+        return Text(listing.status.deskTitle)
+            .font(PPBrandFont.bold(15, relativeTo: .caption))
+            .foregroundStyle(AdminSurface.primaryText)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(tone.opacity(scheme == .dark ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+// MARK: - Shared desk and editor controls
+
+struct PPAdoptTopButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(AdminSurface.primaryText)
+                .frame(width: 44, height: 44)
+                .background(AdminSurface.primaryText.opacity(0.065), in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+struct PPAdoptAction: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(title).font(PPBrandFont.bold(21, relativeTo: .headline))
+                    .multilineTextAlignment(.center)
+                Image(systemName: symbol).font(.body.weight(.semibold)).accessibilityHidden(true)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 55)
+            .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .opacity(enabled ? 1 : 0.55)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ScaleCardButtonStyle())
     }
-
-    private var mediaCover: some View {
-        ZStack(alignment: .topTrailing) {
-            ZStack(alignment: .bottomLeading) {
-                if let url = listing.primaryMediaURL {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        case .empty:
-                            PPPeekabooPet()
-                        case .failure:
-                            mediaPlaceholder
-                        @unknown default:
-                            mediaPlaceholder
-                        }
-                    }
-                    .frame(height: 170)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                } else {
-                    mediaPlaceholder
-                        .frame(height: 170)
-                        .frame(maxWidth: .infinity)
-                }
-
-                // Vignette gradient
-                LinearGradient(
-                    colors: [Color.black.opacity(0.70), Color.clear],
-                    startPoint: .bottom,
-                    endPoint: .top
-                )
-                .frame(height: 60)
-
-                // Location badge on media
-                if !listing.locationDisplay.isEmpty {
-                    HStack(spacing: 5) {
-                        Image(systemName: "mappin.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(listing.locationDisplay)
-                            .font(AdminType.captionBold)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                }
-            }
-
-            // Top Badges
-            HStack {
-                statusBadge
-                Spacer()
-                if listing.isFeatured {
-                    HStack(spacing: 4) {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(Language.isRTL() ? "مميز" : "Featured")
-                            .font(AdminType.caption2Bold)
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.orange, in: Capsule())
-                    .shadow(color: Color.orange.opacity(0.35), radius: 4, x: 0, y: 2)
-                }
-            }
-            .padding(12)
-        }
-    }
-
-    private var statusBadge: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(listing.status.tone)
-                .frame(width: 7, height: 7)
-            Text(listing.status.localizedTitle)
-                .font(AdminType.caption2Bold)
-                .foregroundStyle(Color.white)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color.black.opacity(0.65), in: Capsule())
-        .overlay(Capsule().stroke(listing.status.tone.opacity(0.4), lineWidth: 0.8))
-    }
-
-    private var mediaPlaceholder: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(hex: "#E11D48").opacity(0.12), AdminSurface.primary.opacity(0.08)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(spacing: 6) {
-                Image(systemName: listing.species.symbol)
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#E11D48").opacity(0.6))
-                Text(listing.species.localizedTitle)
-                    .font(AdminType.caption2)
-                    .foregroundStyle(AdminSurface.secondaryText)
-            }
-        }
-    }
-
-    private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(listing.title)
-                    .font(AdminType.headlineBold)
-                    .foregroundStyle(AdminSurface.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if listing.ageMonths > 0 {
-                    Text(String(format: Language.isRTL() ? "%d شهر" : "%d mo", listing.ageMonths))
-                        .font(AdminType.captionBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-                }
-            }
-
-            // Tag chips
-            HStack(spacing: 6) {
-                chip(
-                    text: listing.breed.isEmpty ? listing.species.localizedTitle : listing.breed,
-                    symbol: "tag.fill",
-                    color: AdminSurface.primary
-                )
-                if !listing.genderDisplay.isEmpty {
-                    chip(
-                        text: listing.genderDisplay,
-                        symbol: nil,
-                        color: listing.gender.lowercased().contains("male") ? Color.blue : Color.pink
-                    )
-                }
-                if listing.isVaccinated {
-                    chip(
-                        text: Language.isRTL() ? "مطعم" : "Vaccinated",
-                        symbol: "checkmark.shield.fill",
-                        color: Color(hex: "#10B981")
-                    )
-                }
-            }
-
-            if !listing.descriptionText.isEmpty {
-                Text(listing.descriptionText)
-                    .font(AdminType.caption)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-
-            if listing.applicationCount > 0 {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.text.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.indigo)
-                    Text(String(format: Language.isRTL() ? "%d طلبات تبني مسجلة" : "%d Applications", listing.applicationCount))
-                        .font(AdminType.captionBold)
-                        .foregroundStyle(Color.indigo)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color.indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-        }
-        .padding(14)
-    }
-
-    private var cardFooter: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 5) {
-                Image(systemName: listing.organizationName.isEmpty ? "person.fill" : "building.2.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AdminSurface.secondaryText)
-                Text(listing.publisherDisplay)
-                    .font(AdminType.caption)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            HStack(spacing: 4) {
-                Text(Language.isRTL() ? "الملف الكامل" : "View Dossier")
-                    .font(AdminType.captionBold)
-                    .foregroundStyle(AdminSurface.primary)
-                Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(AdminSurface.primary)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(AdminSurface.control.opacity(0.35))
-    }
-
-    private func chip(text: String, symbol: String?, color: Color) -> some View {
-        HStack(spacing: 4) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 9, weight: .bold))
-            }
-            Text(text)
-                .font(AdminType.caption2Bold)
-                .lineLimit(1)
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(color.opacity(0.1), in: Capsule())
-    }
 }
-
-// MARK: - Tactile Button Style
 
 public struct ScaleCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
-fileprivate extension Color {
-    init(hex: String) {
-        let cleanHex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleanHex).scanHexInt64(&int)
-        let a, r, g, b: UInt64
-        switch cleanHex.count {
-        case 3:
-            (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
-        case 6:
-            (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        case 8:
-            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            (a, r, g, b) = (255, 206, 17, 85)
+// The two brand portraits meet at the front door. Mirror the whole scene once.
+private struct PPAdoptWelcomeArt: View {
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        ZStack {
+            house.fill(Color.adoptionInk.opacity(0.09))
+            Circle().fill(AdminSurface.surface).frame(width: 126, height: 126).position(x: 125, y: 113)
+            house.stroke(Color.adoptionInk, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+            Path { path in
+                path.move(to: CGPoint(x: 178, y: 53))
+                path.addLine(to: CGPoint(x: 178, y: 26))
+                path.addLine(to: CGPoint(x: 194, y: 26))
+                path.addLine(to: CGPoint(x: 194, y: 67))
+                path.move(to: CGPoint(x: 199, y: 174))
+                path.addLine(to: CGPoint(x: 195, y: 153))
+                path.addLine(to: CGPoint(x: 220, y: 153))
+                path.addLine(to: CGPoint(x: 215, y: 174))
+            }
+            .stroke(Color.adoptionInk, lineWidth: 1.7)
+            Group {
+                Image(systemName: "leaf.fill").font(.system(size: 26))
+                    .rotationEffect(.degrees(-10)).position(x: 216, y: 135)
+                Image(systemName: "leaf.fill").font(.system(size: 17))
+                    .rotationEffect(.degrees(70)).position(x: 29, y: 104)
+                Image(systemName: "sparkle").font(.system(size: 19)).position(x: 31, y: 38)
+                Image(systemName: "sparkle").font(.system(size: 15)).position(x: 224, y: 82)
+            }
+            Image(systemName: "heart.fill").font(.system(size: 24))
+                .rotationEffect(.degrees(-7))
+                .foregroundStyle(AdminSurface.surface)
+                .frame(width: 49, height: 49).background(Color.adoptionInk, in: Circle())
+                .position(x: 125, y: 42)
+            Image("homeHeroCat").resizable().scaledToFit()
+                .frame(width: 122, height: 92).position(x: 80, y: 129)
+            Image("homeHeroDog").resizable().scaledToFit()
+                .frame(width: 124, height: 124)
+                .scaleEffect(x: -1, y: 1)
+                .position(x: 157, y: 113)
+            Capsule().fill(Color.adoptionInk).frame(width: 241, height: 1.7)
+                .position(x: 124, y: 175)
         }
-        self.init(
-            .sRGB,
-            red: Double(r) / 255,
-            green: Double(g) / 255,
-            blue: Double(b) / 255,
-            opacity: Double(a) / 255
-        )
+        .foregroundStyle(Color.adoptionInk)
+        .frame(width: 248, height: 185)
+        .environment(\.layoutDirection, .leftToRight)
+        .scaleEffect(x: direction == .rightToLeft ? -1 : 1, y: 1)
+        .accessibilityHidden(true)
+    }
+
+    private var house: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 43, y: 175))
+            path.addLine(to: CGPoint(x: 43, y: 82))
+            path.addLine(to: CGPoint(x: 125, y: 14))
+            path.addLine(to: CGPoint(x: 207, y: 82))
+            path.addLine(to: CGPoint(x: 207, y: 175))
+            path.closeSubpath()
+        }
     }
 }

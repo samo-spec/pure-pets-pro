@@ -5,6 +5,7 @@
 #import "PPFulfillmentManager.h"
 #import "PPFulfillmentPickupStoreViewController.h"
 #import "PPFirebaseCompat.h"
+#import "PPProSessionCoordinator.h"
 @import FirebaseFunctions;
 #import "ChatThreadModel.h"
 #import "PPUserMessagesViewController.h"
@@ -309,6 +310,8 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, copy) NSString *pendingNote;
 @property (nonatomic, copy) NSString *pendingUID;
 @property (nonatomic, copy) NSString *pendingPickupBranchID;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *pendingDeliveryChoice;
+@property (nonatomic, weak) UINavigationController *partnerDeliverySheet;
 @property (nonatomic, copy) NSString *pendingDriverUID;
 @property (nonatomic, assign) BOOL submitting;
 @property (nonatomic, assign) BOOL commandAccepted;
@@ -319,6 +322,7 @@ static UILabel *PPFulfillmentGrowingLabel(UIFont *font, UIColor *color) {
 @property (nonatomic, weak) PPProRootTabBarController *pp_rootTabBarController;
 - (void)observeFulfillment;
 - (void)refreshActionBarFromLiveFulfillment;
+- (BOOL)observedPendingTarget:(PPFulfillmentModel *)model;
 - (void)removeActionBar;
 - (BOOL)confirmAction:(NSString *)action;
 - (BOOL)confirmAction:(NSString *)action
@@ -367,6 +371,8 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(stopJourneyMotion:) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(stopJourneyMotion:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resumeJourneyMotion:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(fulfillmentSessionSuspended:)
+                                               name:PPProSessionDidSuspendNotification object:nil];
     FIRAuth *activeAuth = [PPProSessionCoordinator.shared activeAuth];
     NSString *entryUID = activeAuth.currentUser.uid ?: @"";
     __weak typeof(self) weakSelf = self;
@@ -375,29 +381,45 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         self.authListener = [activeAuth addAuthStateDidChangeListener:^(FIRAuth *auth, FIRUser *user) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || [entryUID isEqualToString:user.uid ?: @""]) return;
-            self.operationGeneration++;
-            self.submitting = NO;
-            self.hasLiveFulfillmentState = NO;
-            self.mayDisplayDossier = NO;
-            self.operationMessage = nil;
-            self.deliveryRequestRejected = NO;
-            [self.catalogItemMetaCache removeAllObjects];
-            [self.catalogItemFetchingIDs removeAllObjects];
-            [self clearPendingIntent];
-            [self.fulfillmentListener remove];
-            [self.eventsListener remove];
-            self.fulfillmentListenerGeneration++;
-            self.eventsListenerGeneration++;
-            [self.stack.arrangedSubviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
-            self.currentEvents = @[];
-            self.eventsContainer = nil;
-            [self.journeyView stopAnimations];
-            self.journeyView = nil;
-            self.lastPresentedJourneyStatus = nil;
-            self.liveMessage = kLang(@"ProFulfillment_OrderUnavailable");
-            [self refreshActionBarFromLiveFulfillment];
+            [self clearFulfillmentForSessionChange];
         }];
     }
+}
+
+- (void)fulfillmentSessionSuspended:(NSNotification *)notification {
+    [self clearFulfillmentForSessionChange];
+}
+
+- (void)dismissStaleDeliverySheet {
+    UINavigationController *sheet = self.partnerDeliverySheet;
+    if (!sheet || sheet.isBeingDismissed) return;
+    self.partnerDeliverySheet = nil;
+    if (sheet.presentingViewController) [sheet dismissViewControllerAnimated:NO completion:nil];
+}
+
+- (void)clearFulfillmentForSessionChange {
+    self.operationGeneration++;
+    self.submitting = NO;
+    self.hasLiveFulfillmentState = NO;
+    self.mayDisplayDossier = NO;
+    self.operationMessage = nil;
+    self.deliveryRequestRejected = NO;
+    [self.catalogItemMetaCache removeAllObjects];
+    [self.catalogItemFetchingIDs removeAllObjects];
+    [self clearPendingIntent];
+    [self.fulfillmentListener remove];
+    [self.eventsListener remove];
+    self.fulfillmentListenerGeneration++;
+    self.eventsListenerGeneration++;
+    [self.stack.arrangedSubviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    self.currentEvents = @[];
+    self.eventsContainer = nil;
+    [self.journeyView stopAnimations];
+    self.journeyView = nil;
+    self.lastPresentedJourneyStatus = nil;
+    self.liveMessage = kLang(@"ProFulfillment_OrderUnavailable");
+    [self dismissStaleDeliverySheet];
+    [self refreshActionBarFromLiveFulfillment];
 }
 
 - (PPProRootTabBarController *)pp_resolveRootTabBarController {
@@ -604,6 +626,21 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         __weak typeof(self) weakSelf = self;
         self.journeyView.disclosureRequested = ^{ [weakSelf togglePhases:nil]; };
         [content addArrangedSubview:self.journeyView];
+        if ([self.model.ownerType isEqualToString:@"partner"] && self.model.deliveryRoute.length &&
+            self.model.pickupSummary.length && !self.model.isTerminal) {
+            [content addArrangedSubview:[self hairlineDivider]];
+            UILabel *pickup = PPFulfillmentGrowingLabel([Styling fontMedium:16], [UIColor ppTextPrimary]);
+            pickup.text = [NSString stringWithFormat:kLang(@"ProPickup_Chosen"), self.model.pickupSummary];
+            pickup.accessibilityIdentifier = @"fulfillment.delivery.pickup";
+            [content addArrangedSubview:pickup];
+            if ([self.model.status isEqualToString:@"delivery_requested"] &&
+                [self.model.deliveryOfferStatus isEqualToString:@"unconfirmed"]) {
+                UILabel *notice = PPFulfillmentGrowingLabel([Styling fontMedium:15], [UIColor ppTextSecondary]);
+                notice.text = kLang(@"ProDispatch_AlertUnconfirmed");
+                notice.accessibilityIdentifier = @"fulfillment.delivery.alertUnconfirmed";
+                [content addArrangedSubview:notice];
+            }
+        }
     }
     [self pinContent:content toSurface:surface];
     [self.stack addArrangedSubview:surface];
@@ -1164,9 +1201,6 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 }
 
 - (NSString *)slidePromptForAction:(NSString *)action {
-    if ([action isEqualToString:@"request_delivery"] && [self.model.ownerType isEqualToString:@"partner"]) {
-        return kLang(@"ProFulfillment_SlideChoosePickup");
-    }
     static NSDictionary *map = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -1195,7 +1229,10 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     BOOL liveHasPositive = [self isPositiveForwardAction:firstAction];
     BOOL liveHasSecondary = actions.count > (liveHasPositive ? 1 : 0);
     BOOL pendingPositiveSubmitting = self.pendingAction.length > 0 && self.submitting && [self isPositiveForwardAction:self.pendingAction];
-    BOOL useFloatingSlideDock = (!self.pendingAction.length && self.hasLiveFulfillmentState && liveHasPositive) || pendingPositiveSubmitting;
+    BOOL partnerPickup = [self.model.ownerType isEqualToString:@"partner"] &&
+        [(self.pendingAction.length ? self.pendingAction : firstAction) isEqualToString:@"request_delivery"];
+    BOOL useFloatingSlideDock = !partnerPickup &&
+        ((!self.pendingAction.length && self.hasLiveFulfillmentState && liveHasPositive) || pendingPositiveSubmitting);
 
     self.slideActionDock = nil;
     self.actionBarFadeLayer = nil;
@@ -1342,7 +1379,14 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         [self.model.status isEqualToString:@"delivery_assigned"] && !self.model.deliveryUserId.length;
     if (needsAssignment) state.text = kLang(@"ProFulfillment_DriverRequired");
     state.accessibilityIdentifier = @"fulfillment.commandState";
-    if (state.text.length) [content addArrangedSubview:state];
+    if (partnerPickup && self.submitting) {
+        UIActivityIndicatorView *progress = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        progress.isAccessibilityElement = NO;
+        [progress startAnimating];
+        [content addArrangedSubview:progress];
+    }
+    if (state.text.length && !(partnerPickup && !self.submitting && !self.operationMessage.length && self.hasLiveFulfillmentState))
+        [content addArrangedSubview:state];
     if (self.pendingAction.length) {
         if (!self.submitting) {
             [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_RecheckResult") selector:@selector(recheckPending:)]];
@@ -1355,6 +1399,30 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
             }
         }
     } else if (self.hasLiveFulfillmentState) {
+        if (partnerPickup) {
+            UIButton *choose = [UIButton buttonWithType:UIButtonTypeSystem];
+            UIButtonConfiguration *config = UIButtonConfiguration.filledButtonConfiguration;
+            config.baseBackgroundColor = [UIColor ppPrimary];
+            config.baseForegroundColor = UIColor.whiteColor;
+            config.image = [UIImage systemImageNamed:@"shippingbox"];
+            config.imagePadding = 10;
+            config.contentInsets = NSDirectionalEdgeInsetsMake(15, 20, 15, 20);
+            config.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+            config.titleLineBreakMode = NSLineBreakByWordWrapping;
+            config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+            config.attributedTitle = [[NSAttributedString alloc] initWithString:kLang(@"ProDispatch_Choose") attributes:@{
+                NSFontAttributeName:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline] scaledFontForFont:[Styling fontBold:18]]
+            }];
+            choose.configuration = config;
+            choose.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+            choose.titleLabel.adjustsFontForContentSizeCategory = YES;
+            choose.titleLabel.numberOfLines = 0;
+            choose.accessibilityIdentifier = @"request_delivery";
+            choose.accessibilityHint = kLang(@"ProDispatch_ChooseHint");
+            [choose addTarget:self action:@selector(actionTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [choose.heightAnchor constraintGreaterThanOrEqualToConstant:54].active = YES;
+            [content addArrangedSubview:choose];
+        }
         if (needsAssignment) [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_Refresh") selector:@selector(refreshOrder:)]];
         if (liveHasSecondary) {
             [content addArrangedSubview:[self recoveryButton:kLang(@"ProFulfillment_OtherActions") selector:@selector(showOtherActions:)]];
@@ -2120,6 +2188,10 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || generation != self.fulfillmentListenerGeneration || ![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid] || ![self.listenerUID isEqualToString:uid]) return;
         BOOL owns = [self isOwnedModel:model uid:uid];
+        if (self.partnerDeliverySheet && (error || !owns || ![model.fulfillmentID isEqualToString:fulfillmentID] ||
+            (!fromCache && ![model.status isEqualToString:@"ready_for_pickup"]))) {
+            [self dismissStaleDeliverySheet];
+        }
         self.hasLiveFulfillmentState = !error && model && !fromCache && owns;
         self.liveMessage = kLang(error || !model || !owns ? @"ProFulfillment_OrderUnavailable" : (fromCache ? @"ProFulfillment_CachedOrder" : @"ProFulfillment_ServerConfirmed"));
         if (!error && owns && [model.fulfillmentID isEqualToString:fulfillmentID]) {
@@ -2128,18 +2200,25 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
                 self.deliveryRequestRejected = NO;
                 self.operationMessage = nil;
             }
+            if (self.hasLiveFulfillmentState && [self.model.status isEqualToString:@"delivery_requested"] &&
+                ![model.status isEqualToString:self.model.status] && !self.pendingAction.length) self.operationMessage = nil;
+            BOOL announceAlert = self.hasLiveFulfillmentState && [model.status isEqualToString:@"delivery_requested"] &&
+                [model.deliveryOfferStatus isEqualToString:@"unconfirmed"] &&
+                ![self.model.deliveryOfferStatus isEqualToString:@"unconfirmed"];
             self.model = model;
             self.mayDisplayDossier = YES;
             if (self.hasLiveFulfillmentState &&
                 self.pendingAction.length > 0 &&
                 self.pendingTargetStatus.length > 0 &&
-                [model.status isEqualToString:self.pendingTargetStatus] &&
+                [self observedPendingTarget:model] &&
                 (!self.pendingDriverUID.length || [self.pendingDriverUID isEqualToString:model.deliveryUserId])) {
                 self.submitting = NO;
                 self.operationGeneration += 1;
                 [self finishObservedFulfillmentAction];
             }
             [self renderDossier];
+            if (announceAlert && self.view.window && !self.presentedViewController)
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, kLang(@"ProDispatch_AlertUnconfirmed"));
         } else {
             self.mayDisplayDossier = NO;
             [self.journeyView stopAnimations];
@@ -2286,32 +2365,45 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         [self presentViewController:navigation animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
         return NO;
     } else if (!official && [action isEqualToString:@"request_delivery"] && !pickupSelectionResolved) {
+        NSUInteger sessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
         __weak typeof(self) weakSelf = self;
-        PPMarketplaceBranchesViewController *picker =
-            [[PPMarketplaceBranchesViewController alloc] initForSelectionWithCompletion:^(PPMarketplaceBranch *branch) {
+        PPFulfillmentPickupStoreViewController *picker = [[PPFulfillmentPickupStoreViewController alloc]
+            initWithPartnerFulfillment:self.model completion:^(NSDictionary<NSString *, NSString *> *choice) {
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            NSString *branchID = [branch.branchID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-            if (self.submitting || self.pendingAction.length ||
+            if (!self || sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration) return;
+            NSString *branchID = choice[@"pickupBranchId"];
+            if (self.submitting || self.pendingAction.length || !branchID.length ||
                 ![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid] ||
                 !self.hasLiveFulfillmentState || ![self.model.fulfillmentID isEqualToString:fulfillmentID] ||
                 ![self.model.status isEqualToString:source] || ![self.model.availableActions containsObject:action] ||
-                ![self isOwnedModel:self.model uid:uid] || [PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid] ||
-                branchID.length == 0) {
+                ![self.model.ownerType isEqualToString:@"partner"] || ![self isOwnedModel:self.model uid:uid]) {
                 self.operationMessage = kLang(@"ProFulfillment_StateChanged");
                 [self observeFulfillment];
                 return;
             }
-            [self submitFulfillmentAction:action
-                               fromStatus:source
-                             targetStatus:target
-                            fulfillmentID:fulfillmentID
-                                      uid:uid
-                                 official:NO
-                           pickupBranchID:branchID
-                                     note:nil];
+            self.pendingDeliveryChoice = choice;
+            if (![self submitFulfillmentAction:action fromStatus:source targetStatus:target
+                                fulfillmentID:fulfillmentID uid:uid official:NO pickupBranchID:branchID note:nil]) {
+                self.pendingDeliveryChoice = nil;
+            }
         }];
+        __weak PPProRootTabBarController *root = [self pp_resolveRootTabBarController];
+        BOOL (^allowed)(NSString *) = ^BOOL(NSString *route) {
+            __strong typeof(weakSelf) self = weakSelf;
+            return self && root && sessionGeneration == PPProSessionCoordinator.shared.sessionGeneration &&
+                self.navigationController && [self pp_resolveRootTabBarController] == root &&
+                [[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] &&
+                self.hasLiveFulfillmentState && [self.model.fulfillmentID isEqualToString:fulfillmentID] &&
+                [self.model.status isEqualToString:source] && [self isOwnedModel:self.model uid:uid] &&
+                [root canOpenFulfillmentSetup:route];
+        };
+        picker.canOpenSetup = allowed;
+        picker.openSetup = ^(NSString *route) {
+            if (allowed(route)) [root openFulfillmentSetup:route inNavigationController:weakSelf.navigationController];
+            else [weakSelf observeFulfillment];
+        };
         UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:picker];
+        self.partnerDeliverySheet = navigation;
         navigation.modalPresentationStyle = UIModalPresentationPageSheet;
         navigation.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent largeDetent]];
         navigation.sheetPresentationController.prefersGrabberVisible = YES;
@@ -2462,7 +2554,13 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         @"PICKUP_STORE_UNAVAILABLE": @"ProPickup_SelectionInvalid",
         @"PICKUP_STORE_OUT_OF_SCOPE": @"ProPickup_Denied",
         @"PICKUP_STORE_ADDRESS_REQUIRED": @"ProPickup_AddressRequired",
-        @"PARTNER_NO_ACTIVE_DELIVERY_FLEET": @"ProFulfillment_Error_NoActiveDeliveryFleet"
+        @"PARTNER_NO_ACTIVE_DELIVERY_FLEET": @"ProFulfillment_Error_NoActiveDeliveryFleet",
+        @"PARTNER_NO_AVAILABLE_DRIVER": @"ProDispatch_NoDriver",
+        @"PARTNER_FLEET_PAUSED": @"ProDispatch_Paused",
+        @"PURE_PETS_DELIVERY_UNAVAILABLE": @"ProDispatch_PurePetsUnavailable",
+        @"DELIVERY_FLEET_LIMIT": @"ProDispatch_Capacity",
+        @"PICKUP_STORE_CHANGED": @"ProPickup_SelectionInvalid",
+        @"DELIVERY_ROUTE_CHANGED": @"ProDispatch_Changed"
     };
     NSString *key = reasons[domainCode];
     if (key.length) return kLang(key);
@@ -2483,6 +2581,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     self.pendingAction = nil; self.pendingFromStatus = nil; self.pendingTargetStatus = nil;
     self.pendingNote = nil; self.pendingUID = nil; self.commandAccepted = NO;
     self.pendingPickupBranchID = nil;
+    self.pendingDeliveryChoice = nil;
     self.pendingDriverUID = nil;
 }
 
@@ -2515,7 +2614,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
         if (self.pendingDriverUID && ![model.deliveryUserId isEqualToString:self.pendingDriverUID]) {
             [self clearPendingIntent];
             self.operationMessage = kLang(@"ProFulfillment_StateChanged");
-        } else if ([model.status isEqualToString:self.pendingTargetStatus] &&
+        } else if ([self observedPendingTarget:model] &&
                    (self.commandAccepted || self.pendingPickupBranchID.length)) {
             [self finishObservedFulfillmentAction];
         } else if (![model.status isEqualToString:self.pendingFromStatus] && ![model.status isEqualToString:self.pendingTargetStatus]) {
@@ -2730,12 +2829,39 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     if ([PPFulfillmentManager isOfficialPlatformFulfillment:self.model forUID:uid]) {
         [[PPFulfillmentManager sharedManager] performOfficialPlatformTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     } else {
+        if ([action isEqualToString:@"request_delivery"]) {
+            [[PPFulfillmentManager sharedManager] requestPartnerDeliveryForFulfillmentID:self.model.fulfillmentID
+                choice:self.pendingDeliveryChoice note:self.pendingNote completion:completion];
+            return;
+        }
         [[PPFulfillmentManager sharedManager] performTransitionAction:action fulfillmentID:self.model.fulfillmentID expectedStatus:self.pendingFromStatus commandID:nil note:self.pendingNote pickupBranchID:self.pendingPickupBranchID expectedDriverUID:self.pendingDriverUID completion:completion];
     }
 }
 
+- (BOOL)observedPendingTarget:(PPFulfillmentModel *)model {
+    if ([model.status isEqualToString:self.pendingTargetStatus]) return YES;
+    // A fast driver can accept before the seller sees the requested snapshot.
+    return self.pendingDeliveryChoice && model.deliveryUserId.length &&
+        [@[@"delivery_assigned", @"awaiting_handover", @"handed_over", @"in_transit", @"delivered",
+           @"payment_pending", @"payment_confirmed", @"completed"] containsObject:model.status ?: @""];
+}
+
 - (void)finishObservedFulfillmentAction {
-    // A concurrent request can reach the same status from a different branch.
+    // Neither a matching status nor a matching branch alone proves this intent.
+    NSDictionary *choice = self.pendingDeliveryChoice;
+    if (choice) {
+        NSString *expected = [PPFulfillmentManager deliveryCommandIDForUID:self.pendingUID
+            fulfillmentID:self.model.fulfillmentID choice:choice note:self.pendingNote];
+        if (!expected.length || ![self.model.deliveryRequestCommandID isEqualToString:expected] ||
+            ![self.model.deliveryRoute isEqualToString:choice[@"deliveryRoute"]] ||
+            ![self.model.deliveryRouteRevision isEqualToString:choice[@"routeRevision"]] ||
+            ![self.model.pickupRevision isEqualToString:choice[@"pickupRevision"]]) {
+            [self clearPendingIntent];
+            self.operationMessage = kLang(@"ProDispatch_OtherRequest");
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.operationMessage);
+            return;
+        }
+    }
     if (self.pendingPickupBranchID.length && ![self.pendingPickupBranchID isEqualToString:self.model.pickupBranchID]) {
         [self clearPendingIntent];
         self.operationMessage = kLang(@"ProFulfillment_PickupChanged");
@@ -2747,8 +2873,12 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 
 - (void)finishSuccessfulFulfillmentAction {
     [PPHUD dismiss];
+    if (self.pendingDeliveryChoice && self.hasLiveFulfillmentState && self.view.window) {
+        [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    }
     [self clearPendingIntent];
-    self.operationMessage = kLang(@"ProFulfillment_ActionVerified");
+    self.operationMessage = [self.model.status isEqualToString:@"delivery_requested"] && self.model.deliveryRoute.length
+        ? self.model.waitingDescription : kLang(@"ProFulfillment_ActionVerified");
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.operationMessage);
 }
 

@@ -84,6 +84,16 @@ FOUNDATION_EXPORT NSString * const PPFulfillmentOfficialOwnerUID;
               expectedDriverUID:(nullable NSString *)expectedDriverUID
                      completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
 
+/// A reviewed partner request pins both the selected store and the server's carrier set.
++ (nullable NSString *)deliveryCommandIDForUID:(NSString *)uid
+                                fulfillmentID:(NSString *)fulfillmentID
+                                       choice:(NSDictionary<NSString *, NSString *> *)choice
+                                         note:(NSString *)note;
+- (void)requestPartnerDeliveryForFulfillmentID:(NSString *)fulfillmentID
+                                       choice:(NSDictionary<NSString *, NSString *> *)choice
+                                         note:(NSString *)note
+                                   completion:(void (^)(BOOL success, NSString *message, NSError *error))completion;
+
 /// Platform fulfillments: Infra `staffTransitionOfficialFulfillment`, which
 /// re-checks staff authority and requires a note of at least 3 characters.
 - (void)performOfficialPlatformTransitionAction:(NSString *)action

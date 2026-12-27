@@ -2426,7 +2426,7 @@
 "DeliveryCompany_OrderAcceptance_ActiveHint" = "سيتم توجيه طلبات التوصيل الخاصة بك إلى هذا الأسطول.";
 "DeliveryCompany_OrderAcceptance_PausedHint" = "لن يستقبل هذا الأسطول أو سائقوه أي طلبات جديدة.";
 "DeliveryCompany_OrderAcceptance_UpdateFailed" = "تعذر تحديث حالة استقبال الطلبات. حاول مرة أخرى.";
-"ProFulfillment_Error_NoActiveDeliveryFleet" = "لا يوجد أسطول توصيل نشط تابع لك لاستقبال الطلبات. فعّل استقبال الطلبات من قسم توصيلات الشركة أولاً.";
+"ProFulfillment_Error_NoActiveDeliveryFleet" = "تغيّرت خيارات التوصيل. راجع جهة التوصيل وفرع الاستلام مجددًا.";
 "DeliveryCompany_FleetPicker_SelectHint" = "التبديل إلى هذا الأسطول.";
 "DeliveryCompany_FleetPicker_AccessibilityHint" = "اختر أسطولاً آخر مصرحاً به لحسابك.";
 "DeliveryCompany_FleetPicker_ChooseFleet" = "اختر أسطولاً";
@@ -2728,7 +2728,7 @@
 "MarketplaceBranches_PlaceholderNameEn" = "e.g. Lusail Main Hub";
 "MarketplaceBranches_PlaceholderAddress" = "الشارع، المنطقة، رقم المبنى أو علامة مميزة";
 "MarketplaceBranches_PlaceholderPhone" = "+974 0000 0000";
-"MarketplaceBranches_DefaultSubLabel" = "يتم اختياره تلقائياً عند طلب تسليم الطلبات الجديدة";
+"MarketplaceBranches_DefaultSubLabel" = "يظهر أولًا عند اختيار فرع الاستلام";
 "MarketplaceBranches_ActivatedToast" = "تم تفعيل الفرع بنجاح";
 "MarketplaceBranches_DeactivatedToast" = "تم إيقاف الفرع مؤقتاً";
 "MarketplaceBranches_CannotSelectInactive" = "هذا الفرع متوقف حالياً ولا يمكن اختياره";
@@ -2762,7 +2762,6 @@
 "MarketplaceBranches_Editor_IPadNavSubtitle" = "تهيئة بيانات استلام الطرود والتكامل المباشر مع أسطول التوصيل";
 "MarketplaceBranches_Editor_DriverView" = "واجهة المندوب";
 "MarketplaceBranches_Editor_WaybillView" = "بوليصة الشحن";
-"MarketplaceBranches_Editor_EstimatedETA" = "زمن استجابة السائق المقدر: 15 دقيقة";
 "MarketplaceBranches_Editor_PlaceholderLiveHub" = "اسم الفرع يظهر هنا مباشرة...";
 "MarketplaceBranches_Editor_PlaceholderLiveAddress" = "أدخل عنوان الاستلام الدقيق ليظهر على خريطة المندوب...";
 "MarketplaceBranches_Editor_Role_Main_Desc" = "استلام مركزي لجميع منتجات المتجر";
@@ -2812,7 +2811,10 @@
 "MarketplaceBranches_Cap_Hotel" = "فندقة الحيوانات";
 "MarketplaceBranches_ClearCoords" = "مسح الإحداثيات";
 "MarketplaceBranches_RevisionFormat" = "الإصدار #%d";
-"MarketplaceBranches_GPSVerified" = "إحداثيات GPS موثقة";
+"MarketplaceBranches_Loading" = "جارٍ تحميل نقاط الاستلام";
+"MarketplaceBranches_Checking" = "نتحقق من فروع منشأتك…";
+"MarketplaceBranches_LoadFailed" = "تعذّر تحميل الفروع. حاول مرة أخرى.";
+"MarketplaceBranches_LocationSaved" = "الموقع محفوظ";
 "MarketplaceBranches_GPSMissing" = "لم يتم تحديد موقع GPS";
 "New notification" = "إشعار جديد";
 
@@ -5013,6 +5015,47 @@
 
 
 /* Fulfillment delivery pickup review */
+"ProDispatch_Choose" = "اختر التوصيل وفرع الاستلام";
+"ProDispatch_ChooseHint" = "راجع جهة التوصيل واختر فرع الاستلام قبل إرسال الطلب.";
+"ProDispatch_Review" = "خيارات التوصيل";
+"ProDispatch_Title" = "من أين يستلم المندوب الطلب؟";
+"ProDispatch_Loading" = "جارٍ التحقق من خيارات التوصيل والاستلام…";
+"ProDispatch_PurePets" = "توصيل بيور بيتس";
+"ProDispatch_PurePetsHint" = "ليس لديك أسطول توصيل. اختر فرع الاستلام لطلب مندوب من بيور بيتس.";
+"ProDispatch_Fleet" = "أسطول التوصيل لديك";
+"ProDispatch_FleetNames" = "أسطولك · ⁨%@⁩";
+"ProDispatch_FleetHint" = "اختر فرع الاستلام ليتمكّن أحد مندوبي أسطولك المتاحين من قبول الطلب.";
+"ProDispatch_PausedContact" = "أسطولك لا يستقبل الطلبات حاليًا. اطلب من مالك الأسطول تفعيل الاستقبال ثم أعد المحاولة.";
+"ProDispatch_AvailabilityContact" = "لا يوجد مندوب متاح لهذا الطلب. اطلب من مالك الأسطول مراجعة التوفر أو أعد المحاولة لاحقًا.";
+"ProDispatch_BranchContact" = "لا يوجد فرع متاح للاستلام. اطلب من مالك المنشأة إضافة فرع نشط له عنوان استلام.";
+"ProDispatch_Paused" = "أسطولك لا يستقبل الطلبات حاليًا. فعّل استقبال الطلبات في إعدادات الأسطول ثم أعد المحاولة.";
+"ProDispatch_NoDriver" = "لا يوجد مندوب متاح في أسطولك لهذا الطلب. راجع توفر المندوبين ثم أعد المحاولة.";
+"ProDispatch_PurePetsUnavailable" = "توصيل بيور بيتس غير متاح حاليًا. حاول مرة أخرى لاحقًا.";
+"ProDispatch_ManageFleet" = "فتح إعدادات الأسطول";
+"ProDispatch_NoBranches" = "أضف فرعًا نشطًا مع عنوان الاستلام من قسم النشاط التجاري، ثم افتح الطلب مجددًا.";
+"ProDispatch_NoMatches" = "لا توجد فروع مطابقة. جرّب اسمًا أو عنوانًا آخر.";
+"ProDispatch_Search" = "ابحث باسم الفرع أو العنوان";
+"ProDispatch_Default" = "الافتراضي";
+"ProDispatch_Branches" = "فروع الاستلام";
+"ProDispatch_ConfirmHint" = "يُرسل طلب التوصيل من الفرع المحدد. انتظر قبول المندوب قبل تسليم الطلب.";
+"ProDispatch_RequestFleet" = "طلب مندوب من أسطولي";
+"ProDispatch_RequestPurePets" = "طلب توصيل بيور بيتس";
+"ProDispatch_Changed" = "تغيّرت خيارات التوصيل. راجع جهة التوصيل وفرع الاستلام مجددًا.";
+"ProDispatch_Capacity" = "تعذّر التحقق من جميع الفروع أو المندوبين. يرجى التواصل مع الدعم.";
+"ProDispatch_OtherRequest" = "تغيّر الطلب. تحقّق من جهة التوصيل وفرع الاستلام قبل تسليمه.";
+"ProDispatch_WaitingPurePets" = "طُلب التوصيل · بانتظار مندوب من بيور بيتس";
+"ProDispatch_WaitingFleet" = "طُلب التوصيل · بانتظار مندوب من أسطولك";
+"ProDispatch_WaitingCompany" = "طُلب التوصيل · بانتظار مندوب من ⁨%@⁩";
+"ProDispatch_OffersFailed" = "تعذّر تحميل طلبات التوصيل المتاحة";
+"ProDispatch_AfterAcceptance" = "تظهر تفاصيل الطلب والدفع بعد قبول التوصيل.";
+"ProDispatch_AlertUnconfirmed" = "طلب التوصيل ما زال مفتوحًا. لم نتأكد بعد من إرسال تنبيه إلى مندوب.";
+"ProDispatch_CashReview" = "تحتاج الدفعة إلى مراجعة. لا تستلم أي مبلغ وتواصل مع مسؤول التوصيل.";
+"ProDispatch_ProofReview" = "يتطلب هذا الطلب إثباتًا لا يمكن تسجيله هنا. تواصل مع مسؤول التوصيل قبل المتابعة.";
+"ProDispatch_ReviewNeeded" = "بحاجة إلى مراجعة";
+"ProDispatch_ReceiptCheck" = "لم يتأكد تسجيل الإيصال. لا تستلم المبلغ مرة أخرى. أعد محاولة التأكيد السابق للتحقق من الإيصال.";
+"ProDispatch_OffersRetry" = "حدّث القائمة للتحقق من الطلبات التي ما زالت متاحة.";
+"ProDispatch_MoreOffers" = "عرض المزيد من طلبات التوصيل";
+
 "ProPickup_NavigationTitle" = "نقطة الاستلام";
 "ProPickup_Title" = "من أين سيستلم المندوب الطلب؟";
 "ProPickup_Eyebrow" = "طلب توصيل";
@@ -5373,6 +5416,11 @@
 "ProBusiness_Account_LanguageSubtitle" = "التبديل بين العربية والإنجليزية";
 "ProBusiness_Account_SignOut" = "تسجيل الخروج";
 "ProBusiness_Account_SignOutSubtitle" = "إنهاء الجلسة الحالية على هذا الجهاز";
+"ProBusiness_Legal_Section" = "الشروط والخصوصية";
+"ProBusiness_Legal_PrivacyTitle" = "سياسة الخصوصية";
+"ProBusiness_Legal_PrivacySubtitle" = "حماية بيانات المنشأة والعملاء والعمليات في Pure Pets Pro";
+"ProBusiness_Legal_TermsTitle" = "شروط الاستخدام";
+"ProBusiness_Legal_TermsSubtitle" = "الضوابط التشغيلية والتجارية لشركاء Pure Pets Pro";
 
 /* Personal account and company profile */
 "ProProfile_Operator" = "تم تسجيل الدخول باسم %@";
@@ -5846,13 +5894,22 @@
 "ProHomeFocus_ViewVet" = "فتح السجلات البيطرية";
 "ProHomeFocus_ViewAdoption" = "مراجعة قوائم التبني";
 "ProHomeFocus_Now" = "الآن";
-"ProHomeFocus_Undo" = "تراجع";
-"ProHomeFocus_UndoLabel" = "التراجع عن تغيير مساحة العمل";
-"ProHomeFocus_UndoHint" = "تعود إلى مساحة العمل السابقة مع بقاء الطلبات وحالة السائق كما هي.";
+"ProHomeFocus_OrderActions" = "طلبات حديثة تحتاج إلى متابعة";
+"ProHomeFocus_DeliveryActions" = "توصيلات حديثة تحتاج إلى متابعة";
+"ProHomeFocus_RecentPending" = "عناصر حديثة تحتاج إلى متابعة · %@";
+"ProHomeFocus_OrdersClear" = "لا تحتاج الطلبات الأخيرة إلى أي إجراء.";
+"ProHomeFocus_DeliveriesClear" = "لا تحتاج التوصيلات الأخيرة إلى أي إجراء.";
+"ProHomeFocus_Updating" = "جارٍ التحقق من التحديثات…";
+"ProHomeFocus_CheckLatest" = "افتح مساحة العمل للاطّلاع على آخر المستجدات.";
+"ProHomeFocus_PharmacyTip" = "راجع الأصناف التي أوشكت على النفاد وتواريخ الصلاحية قبل إعادة الطلب.";
+"ProHomeFocus_ProductTip" = "راجع الأسعار والكميات قبل نشر التعديلات.";
+"ProHomeFocus_ServiceTip" = "راجع جدول مواعيدك قبل تأكيد الحجز.";
+"ProHomeFocus_VetTip" = "احرص على تحديث ساعات عمل العيادة وبيانات التواصل.";
+"ProHomeFocus_AdoptionTip" = "حدّث حالة الحيوانات التي تم تبنّيها حتى لا تظهر ضمن الحيوانات المتاحة.";
+"ProHomeFocus_FleetTip" = "راجع التوصيلات التي لم تُسند إلى سائق بعد.";
 "ProHomeFocus_WhatsNext" = "ماذا تريد أن تفعل؟";
 "ProHomeFocus_FollowUp" = "للمتابعة";
-"ProHomeFocus_SwitchHint" = "يعرض هذه المهمة في قسم الآن. يمكنك التراجع عن التبديل.";
-"ProHomeFocus_OpenHint" = "يفتح مساحة العمل مباشرةً.";
+"ProHomeFocus_OpenHint" = "يفتح مساحة العمل ويحدّدها في قسم «الآن».";
 "ProHomeFocus_OneActive" = "توصيلة نشطة واحدة";
 "ProHomeFocus_TwoActive" = "توصيلتان نشطتان";
 "ProHomeFocus_ActiveCount" = "%@ توصيلات نشطة";
@@ -5883,7 +5940,7 @@
 
 
 /* Organization adoption */
-"OrgAdopt_activity" = "جهة للتبنّي";
+"OrgAdopt_activity" = "جهة تبنٍّ موثوقة";
 "OrgAdopt_activityHint" = "اعتماد الجهة وإدارة الحيوانات الأليفة وطلبات التبنّي مع الفريق";
 "OrgAdopt_apply" = "طلب اعتماد جهة للتبنّي";
 "OrgAdopt_checkStatus" = "عرض حالة الجهة";
@@ -6095,3 +6152,19 @@
 "OrgAdopt_photoReview" = "تحتاج بعض الصور إلى المراجعة. استخدم صورًا معتمدة قبل الإرسال.";
 "OrgAdopt_checkFiles" = "مراجعة الملفات المرفوعة";
 "OrgAdopt_releasedAt" = "سُجّل التسليم";
+
+/* Pharmacy shelf, branch selection and local search */
+"Rx_FindBranch" = "اسم الفرع أو المدينة أو الرمز";
+"Rx_DefaultBranch" = "الفرع الافتراضي";
+"Rx_NoBranchMatch" = "لا يوجد فرع مطابق. جرّب اسمًا آخر أو رمز الفرع.";
+"Rx_ItemCount" = "إجمالي الأصناف";
+"Rx_SearchHint" = "ابحث بالاسم أو الباركود أو رمز الصنف أو رقم التشغيلة.";
+"Rx_ShortSearch" = "بحث في الفرع";
+"Rx_FilterHint" = "تصفية الأصناف حسب المخزون أو الفئة.";
+"Rx_SimilarResults" = "أسماء مشابهة (%@) · تحقّق من التركيز";
+"Rx_ResultCount" = "عدد الأصناف %@";
+"Rx_BranchGone" = "لم يعد هذا الفرع متاحًا";
+"Rx_EmptyShelf" = "لا توجد أصناف في هذا الفرع";
+"Rx_LoadingBranch" = "جارٍ تحميل المخزون…";
+"Rx_CategoryFilter" = "حسب الفئة";
+"Rx_Searching" = "جارٍ البحث…";

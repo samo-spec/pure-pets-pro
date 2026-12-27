@@ -212,7 +212,7 @@ static NSString *PPSceneNotificationRouteSignature(NSDictionary *payload)
 {
      NSDictionary *safePayload = [payload isKindOfClass:NSDictionary.class] ? payload : @{};
      NSMutableArray<NSString *> *parts = [NSMutableArray array];
-     for (NSString *key in @[@"requestId", @"orderId", @"threadId", @"threadID", @"notificationId", @"nid", @"type", @"notificationType", @"route", @"title", @"body"]) {
+     for (NSString *key in @[@"requestId", @"taskId", @"authority", @"carrierId", @"orderId", @"threadId", @"threadID", @"notificationId", @"nid", @"type", @"notificationType", @"route", @"title", @"body"]) {
           NSString *value = PPSafeString(safePayload[key]);
           if (value.length > 0) {
                [parts addObject:[NSString stringWithFormat:@"%@=%@", key, value.lowercaseString]];
@@ -229,7 +229,7 @@ static NSString *PPSceneTrimmed(id value)
 /// Driver pushes carry the task identity and the backend authority that owns
 /// it. Workforce drivers receive route "driver_task" (FULFILLMENT_V1 or
 /// COMPANY_DELIVERY_REQUEST); partner-company drivers receive route
-/// "fleet_partner" with PARTNER_COMPANY_REQUEST. Company and dispatcher pushes
+/// "fleet_partner" with partner company or fulfillment authority. Other pushes
 /// carry no authority and keep their existing destinations. Returns nil when
 /// the payload is not a well-formed driver task.
 static NSDictionary<NSString *, NSString *> *PPSceneDriverTaskRoute(NSDictionary *payload)
@@ -239,7 +239,8 @@ static NSDictionary<NSString *, NSString *> *PPSceneDriverTaskRoute(NSDictionary
      NSString *authority = PPSceneTrimmed(safePayload[@"authority"]).uppercaseString;
      BOOL officialTask = [route isEqualToString:@"driver_task"] &&
           ([authority isEqualToString:@"FULFILLMENT_V1"] || [authority isEqualToString:@"COMPANY_DELIVERY_REQUEST"]);
-     BOOL partnerTask = [route isEqualToString:@"fleet_partner"] && [authority isEqualToString:@"PARTNER_COMPANY_REQUEST"];
+     BOOL partnerV1 = [authority isEqualToString:@"PARTNER_FULFILLMENT_V1"];
+     BOOL partnerTask = [route isEqualToString:@"fleet_partner"] && (partnerV1 || [authority isEqualToString:@"PARTNER_COMPANY_REQUEST"]);
      if (!officialTask && !partnerTask) {
           return nil;
      }
@@ -251,6 +252,7 @@ static NSDictionary<NSString *, NSString *> *PPSceneDriverTaskRoute(NSDictionary
      NSString *companyID = PPSceneTrimmed(safePayload[@"carrierId"]);
      if (companyID.length == 0) companyID = PPSceneTrimmed(safePayload[@"companyId"]);
      if (companyID.length > 128 || [companyID containsString:@"/"]) companyID = @"";
+     if (partnerV1 && !companyID.length) return nil;
      return @{ @"taskId": taskID, @"authority": authority, @"companyId": companyID };
 }
 

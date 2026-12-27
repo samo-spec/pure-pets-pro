@@ -25,6 +25,7 @@ func ppDriverActionButtonTitle(_ action: PPDriverTaskAction) -> String {
 }
 
 func ppActionConsequence(_ action: PPDriverTaskAction, task: PPDriverTask) -> String {
+    if let key = task.dispatchRecoveryKey { return ppDriverText(key) }
     if action.code == "CONFIRM_PAYMENT", let amount = task.cash?.amount {
         return ppDriverFormat("DriverCockpit_Consequence_CONFIRM_PAYMENT_Format", ppDriverMoney(amount, currency: task.cash?.currency ?? ""))
     }
@@ -73,6 +74,7 @@ func ppDriverTaskTint(_ task: PPDriverTask, colorScheme: ColorScheme) -> Color {
     if task.tripClosed {
         return AdminSurface.secondaryText
     }
+    if task.dispatchRecoveryKey != nil { return AdminSurface.amber }
     if task.awaitsStoreHandover {
         return ppDriverStageTint(actionCode: "HANDOVER_WAIT", colorScheme: colorScheme)
     }
@@ -286,6 +288,34 @@ struct PPDriverAvailabilityControl: View {
     }
 }
 
+private struct PPDriverRouteSnapshot: Identifiable {
+    let id = UUID()
+    let task: PPDriverTask
+    let contextID: String
+}
+
+private struct PPDriverCurrentRoute: View {
+    @ObservedObject var store: PPDriverCockpitStore
+    let route: PPDriverRouteSnapshot
+    let onClose: @Sendable @MainActor () -> Void
+
+    var body: some View {
+        let current = store.canPresent(route.task, contextID: route.contextID)
+        ZStack {
+            if current {
+                PPInAppRouteModalView(task: route.task, onClose: onClose)
+            } else {
+                AdminSurface.background.ignoresSafeArea()
+            }
+        }
+        .onChange(of: current, initial: true) { _, allowed in
+            if !allowed { onClose() }
+        }
+        .onAppear { store.setRouteVisible(true) }
+        .onDisappear { store.setRouteVisible(false) }
+    }
+}
+
 struct PPDriverCockpitView: View {
     @ObservedObject var store: PPDriverCockpitStore
     let onClose: () -> Void
@@ -297,7 +327,7 @@ struct PPDriverCockpitView: View {
     @State private var selectedTaskKey: String?
     @State private var confirmation: PPDriverConfirmation?
     @State private var showsContextChooser = false
-    @State private var activeRouteTask: PPDriverTask?
+    @State private var activeRouteTask: PPDriverRouteSnapshot?
 
     private var layoutDirection: LayoutDirection { Language.isRTL() ? .rightToLeft : .leftToRight }
 
@@ -335,24 +365,40 @@ struct PPDriverCockpitView: View {
             }
         }
         .onChange(of: store.selectedContext?.id) { _, _ in
+            confirmation = nil
+            activeRouteTask = nil
             selectedTaskKey = nil
             selectedLane = .active
         }
+        .onChange(of: store.notificationFocus, initial: true) { _, focus in
+            guard let focus else { return }
+            defer { store.consumeNotificationFocus(focus.token) }
+            guard focus.contextID == store.selectedContext?.id, store.phase == .ready,
+                  store.focusedTask?.id == focus.taskKey, focus.mine || store.canSelfAcceptOrders else { return }
+            confirmation = nil
+            activeRouteTask = nil
+            showsContextChooser = false
+            selectedLane = focus.mine ? .active : .available
+            selectedTaskKey = focus.taskKey
+        }
+        .onChange(of: confirmation?.isCurrent(in: store) ?? true) { _, current in
+            if !current { confirmation = nil }
+        }
         .sheet(item: $confirmation) { request in
-            PPDriverConfirmSheet(task: request.task, action: request.action) { inputs in
-                store.perform(request.action, on: request.task, inputs: inputs, contextID: request.contextID)
+            if request.isCurrent(in: store) {
+                PPDriverConfirmSheet(task: request.task, action: request.action) { inputs in
+                    store.perform(request.action, on: request.task, inputs: inputs, contextID: request.contextID)
+                }
+                .environment(\.layoutDirection, layoutDirection)
             }
-            .environment(\.layoutDirection, layoutDirection)
         }
         .sheet(isPresented: $showsContextChooser) {
             contextChooserSheet
                 .environment(\.layoutDirection, layoutDirection)
         }
-        .fullScreenCover(item: $activeRouteTask) { routeTask in
-            PPInAppRouteModalView(task: routeTask) {
-                activeRouteTask = nil
-            }
-            .environment(\.layoutDirection, layoutDirection)
+        .fullScreenCover(item: $activeRouteTask) { route in
+            PPDriverCurrentRoute(store: store, route: route) { activeRouteTask = nil }
+                .environment(\.layoutDirection, layoutDirection)
         }
     }
 
@@ -532,23 +578,11 @@ struct PPDriverCockpitView: View {
 
         switch selectedLane {
         case .active:
-            if store.activeTasks.isEmpty {
-                idleCard
-            } else {
-                ForEach(store.activeTasks) { task in
-                    taskTicketCard(task)
-                }
-                if store.canLoadMoreActive {
-                    Button { store.loadMoreActive() } label: {
-                        HStack {
-                            if store.isLoadingMoreActive { ProgressView() }
-                            Text(ppDriverText("DriverCockpit_LoadMoreAssigned"))
-                        }
-                    }
-                    .buttonStyle(PPDriverSecondaryButtonStyle())
-                    .disabled(store.isLoadingMoreActive || store.isRefreshing || !store.canSwitchContext)
-                }
+            if store.activeTasks.isEmpty && !store.canLoadMoreActive { idleCard }
+            ForEach(store.activeTasks) { task in
+                taskTicketCard(task)
             }
+            if store.canLoadMoreActive { loadMorePartnerButton(offers: false) }
         case .completed:
             if !store.historyLoaded {
                 loadingCard
@@ -563,7 +597,12 @@ struct PPDriverCockpitView: View {
                 }
             }
         case .available:
-            if store.offers.isEmpty {
+            if store.offersFailed || store.isStale {
+                messageCard(symbol: "wifi.exclamationmark",
+                            title: ppDriverText("ProDispatch_OffersFailed"),
+                            body: ppDriverText("ProDispatch_OffersRetry"),
+                            action: (ppDriverText("ProPickup_Retry"), { store.refresh() }))
+            } else if store.offers.isEmpty && store.partnerOfferCursor == nil {
                 messageCard(symbol: "tray",
                             title: ppDriverText("DriverCockpit_Empty_Available_Title"),
                             body: ppDriverText("DriverCockpit_Empty_Available_Body"),
@@ -572,8 +611,21 @@ struct PPDriverCockpitView: View {
                 ForEach(store.offers) { task in
                     taskTicketCard(task)
                 }
+                if store.partnerOfferCursor != nil { loadMorePartnerButton(offers: true) }
             }
         }
+    }
+
+    private func loadMorePartnerButton(offers: Bool) -> some View {
+        Button { store.loadMorePartnerTasks(offersOnly: offers) } label: {
+            HStack {
+                if store.isLoadingMoreActive { ProgressView() }
+                Text(ppDriverText(offers ? "ProDispatch_MoreOffers" : "DriverCockpit_LoadMoreAssigned"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .buttonStyle(PPDriverSecondaryButtonStyle())
+        .disabled(store.isLoadingMoreActive || store.isRefreshing || !store.canSwitchContext)
     }
 
     private var visibleLanes: [PPDriverLane] {
@@ -636,18 +688,18 @@ struct PPDriverCockpitView: View {
 
     private var uncertainRecoveryCard: some View {
         VStack(alignment: .leading, spacing: AdminSpacing.sm) {
-            Label(ppDriverText("DriverCockpit_Notice_Unconfirmed"), systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            Label(ppDriverText(store.unconfirmedKey), systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                 .font(AdminType.subheadlineBold)
                 .foregroundStyle(AdminSurface.primaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button { store.retryUncertainCommand() } label: {
                 Text(ppDriverText("DriverCockpit_RetrySafely"))
             }
-            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isSubmitting && !store.isVerifying))
-            .disabled(store.isSubmitting || store.isVerifying)
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: store.canRetryUncertain))
+            .disabled(!store.canRetryUncertain)
             Button(ppDriverText("DriverCockpit_CheckLatest")) { store.checkUncertainCommandStatus() }
                 .buttonStyle(PPDriverSecondaryButtonStyle())
-                .disabled(store.isSubmitting || store.isVerifying || store.isRefreshing)
+                .disabled(!store.canRetryUncertain)
         }
         .padding(AdminSpacing.base)
         .background(RoundedRectangle(cornerRadius: AdminRadius.card, style: .continuous).fill(AdminSurface.card))
@@ -748,6 +800,11 @@ struct PPDriverCockpitView: View {
             }
             .buttonStyle(PPDriverPrimaryButtonStyle(enabled: false))
             .disabled(true)
+        } else if let key = task.dispatchRecoveryKey {
+            Label(ppDriverText(key), systemImage: "info.circle")
+                .font(AdminType.subheadline)
+                .foregroundStyle(AdminSurface.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
         } else if task.awaitsStoreHandover {
             let slateTint = ppDriverStageTint(actionCode: "HANDOVER_WAIT", colorScheme: colorScheme)
             Button { store.refresh() } label: {
@@ -829,8 +886,11 @@ struct PPDriverCockpitView: View {
         }
         syncLine
         if let task = selectedTask {
-            PPDriverMissionCard(task: task, dispatchPhone: store.dispatchPhone) { routeTask in
-                activeRouteTask = routeTask
+            PPDriverMissionCard(task: task, dispatchPhone: store.dispatchPhone,
+                                canOpenRoute: store.canPresent(task, contextID: store.selectedContext?.id)) { routeTask in
+                guard let contextID = store.selectedContext?.id,
+                      store.canPresent(routeTask, contextID: contextID) else { return }
+                activeRouteTask = PPDriverRouteSnapshot(task: routeTask, contextID: contextID)
             }
             .id("\(task.id)|\(task.status)|\(task.revision)")
             .transition(.opacity)
@@ -1059,6 +1119,7 @@ struct PPDriverCockpitView: View {
             return .none
         }
         if task.tripClosed { return .closedTrip }
+        if let key = task.dispatchRecoveryKey { return .blocked(task, ppDriverText(key)) }
         if task.awaitsStoreHandover { return .awaitingStoreHandover }
         guard let action = task.primaryAction else {
             let key: String
@@ -1107,10 +1168,12 @@ struct PPDriverCockpitView: View {
             Button { store.retryUncertainCommand() } label: {
                 Text(ppDriverText("DriverCockpit_RetrySafely"))
             }
-            .buttonStyle(PPDriverPrimaryButtonStyle())
-            .accessibilityHint(ppDriverText("DriverCockpit_Notice_Unconfirmed"))
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: store.canRetryUncertain))
+            .disabled(!store.canRetryUncertain)
+            .accessibilityHint(ppDriverText(store.unconfirmedKey))
             Button(ppDriverText("DriverCockpit_CheckLatest")) { store.checkUncertainCommandStatus() }
                 .buttonStyle(PPDriverSecondaryButtonStyle())
+                .disabled(!store.canRetryUncertain)
         case .action(let task, let action):
             let stageTint = ppDriverStageTint(actionCode: action.code, colorScheme: colorScheme)
             if PPDriverTask.usesSlideForAction(action.code) {
@@ -1266,6 +1329,7 @@ private struct PPDriverCellJourney: View {
 // MARK: - Delivery Items Summary Pill (NextGen V10 Living Architecture)
 
 private struct PPDriverDeliveryItemsPill: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let task: PPDriverTask
     @State private var isExpanded: Bool = false
 
@@ -1277,6 +1341,9 @@ private struct PPDriverDeliveryItemsPill: View {
 
     private var effectiveTotal: Double {
         if task.totalAmount > 0 { return task.totalAmount }
+        if task.authority.isFulfillment {
+            return task.items.reduce(0.0) { $0 + $1.price * Double($1.quantity) }
+        }
         if let cash = task.cash, let amount = cash.amount, amount > 0 { return amount }
         return 0.0
     }
@@ -1327,6 +1394,7 @@ private struct PPDriverDeliveryItemsPill: View {
 
     private var effectiveDeliveryFee: Double {
         if let fee = task.deliveryFee, fee > 0 { return fee }
+        if task.authority.isFulfillment { return 0 }
         let sum = effectiveItems.reduce(0.0) { $0 + ($1.price * Double($1.quantity)) }
         if sum > 0 && effectiveTotal > sum {
             return effectiveTotal - sum
@@ -1337,7 +1405,7 @@ private struct PPDriverDeliveryItemsPill: View {
     var body: some View {
         VStack(spacing: 0) {
             Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
                     isExpanded.toggle()
                 }
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1540,6 +1608,7 @@ private struct PPDriverDeliveryItemsPill: View {
 private struct PPDriverMissionCard: View {
     let task: PPDriverTask
     var dispatchPhone: String? = nil
+    let canOpenRoute: Bool
     var onOpenRoute: ((PPDriverTask) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -1561,7 +1630,7 @@ private struct PPDriverMissionCard: View {
     }
 
     private var showsQuickRouteAndCall: Bool {
-        !task.tripClosed && task.primaryAction?.code != "COMPLETE"
+        canOpenRoute && !task.tripClosed && task.primaryAction?.code != "COMPLETE"
     }
 
     var body: some View {
@@ -1596,7 +1665,7 @@ private struct PPDriverMissionCard: View {
                         .padding(.horizontal, AdminSpacing.sm)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(stageTint.opacity(0.12)))
-                    if let cash = task.cash, cash.required {
+                    if let cash = task.cash, cash.required, !task.needsPaymentReview {
                         cashBadge(cash)
                     }
                 }
@@ -1657,8 +1726,14 @@ private struct PPDriverMissionCard: View {
                 .accessibilityElement(children: .combine)
             }
 
-            // Collapsible delivery items manifest
-            PPDriverDeliveryItemsPill(task: task)
+            if !task.mine && task.authority.isFulfillment {
+                Text(ppDriverText("ProDispatch_AfterAcceptance"))
+                    .font(AdminType.body)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !task.authority.isFulfillment || !task.items.isEmpty {
+                PPDriverDeliveryItemsPill(task: task)
+            }
 
             // Full itinerary (Pickup & Dropoff)
             addressBlock(title: ppDriverText("DriverCockpit_Pickup"), symbol: "shippingbox",
@@ -1673,7 +1748,7 @@ private struct PPDriverMissionCard: View {
                     .accessibilityLabel(ppDriverFormat("DriverCockpit_Customer_Format", task.customerName))
             }
 
-            if task.mine && !task.proof.isEmpty && task.authority != .fulfillmentV1 {
+            if task.mine && !task.proof.isEmpty && !task.authority.isFulfillment {
                 proofRow
             }
 
@@ -1731,9 +1806,11 @@ private struct PPDriverMissionCard: View {
                         .font(AdminType.footnoteBold)
                         .foregroundStyle(emphasized ? accent : AdminSurface.secondaryText)
                     Spacer()
-                    Image(systemName: "map.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(emphasized ? accent : AdminSurface.secondaryText.opacity(0.6))
+                    if canOpenRoute {
+                        Image(systemName: "map.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(emphasized ? accent : AdminSurface.secondaryText.opacity(0.6))
+                    }
                 }
                 Text(primaryText)
                     .font(emphasized ? AdminType.bodyBold : AdminType.body)
@@ -1754,7 +1831,8 @@ private struct PPDriverMissionCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(ppDriverText("DriverCockpit_LiveRoute_ViewRoute"))
+        .disabled(!canOpenRoute)
+        .accessibilityHint(canOpenRoute ? ppDriverText("DriverCockpit_LiveRoute_ViewRoute") : "")
     }
 
     private var proofRow: some View {
@@ -1842,6 +1920,11 @@ struct PPDriverConfirmation: Identifiable {
     let task: PPDriverTask
     let action: PPDriverTaskAction
     let contextID: String?
+
+    @MainActor
+    func isCurrent(in store: PPDriverCockpitStore) -> Bool {
+        store.canPresent(task, contextID: contextID, action: action)
+    }
 }
 
 struct PPDriverConfirmSheet: View {
@@ -1859,17 +1942,18 @@ struct PPDriverConfirmSheet: View {
     @State private var isSubmitting = false
 
     private var needsName: Bool {
-        action.code == "DELIVER" && task.authority != .fulfillmentV1 && task.proof.receiverNameRequired
+        action.code == "DELIVER" && !task.authority.isFulfillment && task.proof.receiverNameRequired
     }
 
     private var needsOTP: Bool {
-        action.code == "DELIVER" && task.authority != .fulfillmentV1 && task.proof.otpRequired
+        action.code == "DELIVER" && !task.authority.isFulfillment && task.proof.otpRequired
     }
 
     private var cashText: String? {
-        guard let cash = task.cash, let amount = cash.amount else { return nil }
+        guard let cash = task.cash, cash.required, !cash.collected,
+              let amount = cash.amount, amount.isFinite, amount > 0 else { return nil }
         let collectsCash = action.code == "CONFIRM_PAYMENT" ||
-            (action.code == "DELIVER" && task.authority != .fulfillmentV1 && cash.required && !cash.collected)
+            (action.code == "DELIVER" && !task.authority.isFulfillment && cash.required && !cash.collected)
         return collectsCash ? ppDriverMoney(amount, currency: cash.currency) : nil
     }
 
@@ -1879,6 +1963,7 @@ struct PPDriverConfirmSheet: View {
     private var normalizedOTP: String { ppDriverASCIIDigits(otp) }
 
     private var canConfirm: Bool {
+        task.dispatchRecoveryKey == nil && (action.code != "CONFIRM_PAYMENT" || needsCashAck) &&
         (!needsName || !trimmedName.isEmpty) &&
         (!needsOTP || normalizedOTP.count >= 4) &&
         (!needsCashAck || cashAcknowledged)
@@ -1926,7 +2011,9 @@ struct PPDriverConfirmSheet: View {
                         cashVaultPlate(cashText)
                     }
 
-                    PPDriverDeliveryItemsPill(task: task)
+                    if !task.authority.isFulfillment || (task.mine && !task.items.isEmpty) {
+                        PPDriverDeliveryItemsPill(task: task)
+                    }
 
                     if needsName || needsOTP {
                         verificationSection

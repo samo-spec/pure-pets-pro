@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const read = p => fs.readFileSync("PurePetsPro/" + p, "utf8");
 const source = read("AdminCore/Auth/PPProLoginSurfaceController.swift");
 const driver = read("DeliverySection/PPDeliveryDriverHomeControlSection.swift");
+const dashboard = read("AdminDashboardViewController.m");
 function block(s, from, through) {
   const a = s.indexOf(from), b = s.indexOf(through, a + from.length);
   assert(a >= 0 && b > a, "Missing Home boundary " + from);
@@ -32,29 +33,66 @@ assert(!personal.includes("activeDeliveryCount ?? 0"), "unknown is not zero");
 required(driver, ["store.retryUncertainCommand()", "PPDriverConfirmSheet", "store.focus(on: task)",
   "store.setVisible(isOnScreen && active && scenePhase == .active)", "store.canPerformCurrentAction"]);
 const projection = block(focus, "init(snapshot:", "private enum PPProHomeLabel");
-required(projection, ["ids.contains($0.id)", "$0.routeTag == route", "driver ?? choices.first",
-  "$0.routeTag != first?.routeTag", "nextActions = snapshot.capabilities.filter"]);
+required(projection, ["ids.contains($0.id)", "$0.routeTag == route",
+  "choices.first { $0.id == selectedID } ?? driver ?? choices.first",
+  "!$0.routeTag.isEmpty", "$0.routeTag != first?.routeTag", "seen.insert($0.routeTag).inserted",
+  "nextActions = snapshot.capabilities.filter"]);
 assert(!projection.includes("badgeCount"), "a large inbox must never select a workspace");
 required(home, ["[.delivery, .attention, .workspaces]", "case .attention:", "case .workspaces:",
-  "ProHomeFocus_WhatsNext", "activate(item.routeTag)", "selectLens(item.id)",
+  "ProHomeFocus_WhatsNext", "selectedID: store.selectedCapabilityID",
+  "phoneFocus.primary?.routeTag == driverRoute", "activate(item.routeTag)",
   "driverWorkspaceRoute != nil", "degradedBanner.padding", "activate(summary.pendingActionRoute)"]);
 const section = block(home, "private var workspaceFocus:", "private func providerFocus(");
 assert(section.indexOf("providerFocus(item)") >= 0 &&
   section.indexOf("providerFocus(item)") < section.indexOf("degradedBanner"),
   "a transient warning must stay below the active workspace");
 const intents = block(home, "private var workspaceBand:", "private func reconcileDriverHomeStore()");
-required(intents, ["ForEach(intents)", "PPProWorkspaceLens.isDelivery(item)", "driverWorkspaceRoute",
-  "activate(item.routeTag)", "selectLens(PPProWorkspaceLens.deliveryID)", "selectLens(item.id)",
-  "chevron.forward", "arrow.up.left", "arrow.up.right", "minHeight: 58"]);
-assert(!intents.includes("LazyVGrid"), "D uses a single list in both languages");
-const selection = block(home, "private var workspaceUndo:", "private func focusSignal(");
-required(selection, ["rememberPrevious: true", "rememberPrevious: false", "previousWorkspace",
-  "activeUID", "store.workspaceLenses", "store.selectedCapabilityID = id"]);
+required(intents, ["ForEach(intents, id: \\.routeTag)", "driverWorkspaceRoute",
+  "openNextWorkspace(item)", "chevron.forward", "ProHomeFocus_OpenHint", "minHeight: 58"]);
+assert(!/LazyVGrid|arrow\.up\.|selectLens\(|ProHomeFocus_SwitchHint/.test(intents),
+  "each row is a direct destination in both languages");
+const open = block(intents, "private func openNextWorkspace(", "private func intentRow(");
+required(open, ["guard phoneFocus.nextActions.contains", "$0.id == item.id && $0.routeTag == item.routeTag",
+  "item.routeTag == driverWorkspaceRoute", "driverHomeStore.boundUID == PPDeliveryCompanyService.currentAccountUID()",
+  "!driverHomeStore.isCommandInFlight", "store.selectedCapabilityID = item.id", "activate(item.routeTag)"]);
+required(intents, ["@ObservedObject var store: PPDriverCockpitStore", ".disabled(store.isCommandInFlight)",
+  "row.modifier(DriverEntryAvailability(store: driverHomeStore))", "ProHomeFocus_RecentPending"]);
+assert(open.indexOf("store.selectedCapabilityID = item.id") < open.indexOf("activate(item.routeTag)"));
+assert.equal((intents.match(/activate\(/g) || []).length, 1, "one existing route callback");
+assert(!/asyncAfter|Task\.sleep|onRoute\(/.test(intents), "no waiting for a hero animation or extra push");
+required(dashboard, ['routeTag:@"managePharmacy"', 'adminRowWithTag:@"managePharmacy"',
+  'vcClass:[PPPharmacyMedicinesViewController class]', "if (![self pp_allowsDashboardRoute:route])"]);
+const dispatch = block(dashboard, "- (BOOL)pp_allowsDashboardRoute:(NSString *)route {",
+  "- (void)commandCenterSurface:(PPProCommandCenterSurfaceController *)controller didActivateRoute:");
+required(dispatch, ['if ([route isEqualToString:@"managePharmacy"]) return [self pp_canManagePharmacy]',
+  'if ([route isEqualToString:@"driverCockpit"]) return PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace',
+  'if ([route isEqualToString:@"deliveryCompany"]) return PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace',
+  "[self.form formRowWithTag:route]", "row.action.formBlock(row)"]);
+assert.match(dispatch, /else if \(\[route isEqualToString:@"driverCockpit"\]\) \{[^}]*PPDriverCockpitHostController/);
+assert.match(dispatch, /else if \(\[route isEqualToString:@"deliveryCompany"\]\) \{[\s\S]*pp_openDeliveryCompanyDashboard/);
+const selection = block(home, "private func selectLens(", "private func focusSignal(");
+required(selection, ["store.workspaceLenses", "store.selectedCapabilityID = id"]);
 assert(!/onRoute\(|activate\(|\.perform\(|\.retry\(|\.select\(/.test(selection),
-  "undo must only change local scope");
-required(source, ["ProHomeFocus_Now", "ProHomeFocus_UndoHint", "pro.home.undoWorkspace",
-  "arrow.forward", "PPProNowCard", "pro.home.scope"]);
-required(personal, ["PPProNowCard", "onUndoWorkspace", "ProHomeFocus_ActiveCount", "focusStatus"]);
+  "the workspace picker must only change local scope");
+assert(!/onUndoWorkspace|workspaceUndo|previousWorkspace|pro\.home\.undoWorkspace|ProHomeFocus_Undo/.test(source + driver));
+required(source, ["ProHomeFocus_Now", "PPProNowCard", "pro.home.scope"]);
+const card = block(source, "struct PPProNowCard", "// MARK: - Workspace index");
+const cta = block(card, "private var action:", "var body:");
+assert.match(cta, /Text\(title\)[\s\S]*HStack\(alignment: \.center,[\s\S]*Text\(subtitle\)[\s\S]*Image\(systemName: "arrow\.forward"\)/);
+required(cta, ["Button(action: onOpen)", ".frame(width: 44, height: 44)", ".background(palette.accent, in: Circle())"]);
+assert.match(card, /var body:[\s\S]*\baction\s+Divider\(\)[\s\S]*detail\(\)/,
+  "the detail row is below the divider, outside the navigation button");
+const info = block(home, "private func workspaceInfo(", "private func workspaceDetail(");
+required(info, ["item.isReadOnly", "snapshot.isOperationalDegraded", "snapshot.isOperationalLoading",
+  'case "fulfillment", "delivery", "deliveryCompany":', "item.actionCount > 0", "ProHomeFocus_OrdersClear",
+  "ProHomeFocus_DeliveriesClear", "ProHomeFocus_PharmacyTip", "ProHomeFocus_ProductTip",
+  "ProHomeFocus_ServiceTip", "ProHomeFocus_VetTip", "ProHomeFocus_AdoptionTip"]);
+assert(info.indexOf("snapshot.isOperationalLoading") < info.indexOf("item.actionCount > 0"));
+assert(info.indexOf("snapshot.isOperationalDegraded") < info.indexOf("item.actionCount > 0"));
+assert(!info.slice(info.indexOf('case "pharmacy":')).includes("actionCount"),
+  "unmeasured queues must not announce a placeholder zero");
+required(personal, ["PPProNowCard", "DriverCockpit_DashboardRow_Subtitle",
+  "ProHomeFocus_ActiveCount", "focusStatus", "driver.home.readiness.disclosure"]);
 assert(!source.includes("PPProHomePrimaryAction("), "the full-width F action has been retired");
 const account = block(home, "private var accountActivity:", "private func subscriptionRows(");
 assert(account.indexOf("subscriptionRows(summary)") < account.indexOf("openNotifications()"));
@@ -78,4 +116,4 @@ for (const lang of ["ar", "en"]) {
     formats.set(key, markers);
   }
 }
-console.log("PASS Home D selection, undo, route, command and bilingual contracts (" + keys.size + " keys).");
+console.log("PASS Pulse hero, direct selection, guarded routes, driver controls and bilingual source contracts (" + keys.size + " keys).");

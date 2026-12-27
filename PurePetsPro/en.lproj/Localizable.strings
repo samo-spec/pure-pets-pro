@@ -2396,7 +2396,7 @@
 "DeliveryCompany_OrderAcceptance_ActiveHint" = "Your delivery requests will be routed to this fleet.";
 "DeliveryCompany_OrderAcceptance_PausedHint" = "This fleet and its drivers will not receive new orders.";
 "DeliveryCompany_OrderAcceptance_UpdateFailed" = "Couldn't update order acceptance status. Please try again.";
-"ProFulfillment_Error_NoActiveDeliveryFleet" = "No active delivery fleet owned by you is enabled to receive orders. Enable a fleet in Company Deliveries first.";
+"ProFulfillment_Error_NoActiveDeliveryFleet" = "Delivery options changed. Review the service and pickup branch again.";
 "DeliveryCompany_FleetPicker_SelectHint" = "Switch to this fleet.";
 "DeliveryCompany_FleetPicker_AccessibilityHint" = "Choose another fleet authorized for your account.";
 "DeliveryCompany_FleetPicker_ChooseFleet" = "Choose a fleet";
@@ -2698,7 +2698,7 @@
 "MarketplaceBranches_PlaceholderNameEn" = "e.g. Lusail Main Hub";
 "MarketplaceBranches_PlaceholderAddress" = "Street, District, Building or Landmark";
 "MarketplaceBranches_PlaceholderPhone" = "+974 0000 0000";
-"MarketplaceBranches_DefaultSubLabel" = "Automatically selected when requesting courier collection for new orders";
+"MarketplaceBranches_DefaultSubLabel" = "Shown first when choosing a pickup branch";
 "MarketplaceBranches_ActivatedToast" = "Pickup branch activated";
 "MarketplaceBranches_DeactivatedToast" = "Pickup branch paused";
 "MarketplaceBranches_CannotSelectInactive" = "This branch is paused and cannot be selected for dispatch";
@@ -2732,7 +2732,6 @@
 "MarketplaceBranches_Editor_IPadNavSubtitle" = "Configure package collection points & courier fleet integration";
 "MarketplaceBranches_Editor_DriverView" = "Driver View";
 "MarketplaceBranches_Editor_WaybillView" = "Waybill View";
-"MarketplaceBranches_Editor_EstimatedETA" = "Est. driver response ETA: 15 min";
 "MarketplaceBranches_Editor_PlaceholderLiveHub" = "Branch name appears here live...";
 "MarketplaceBranches_Editor_PlaceholderLiveAddress" = "Enter precise pickup address to display on driver map...";
 "MarketplaceBranches_Editor_Role_Main_Desc" = "Central collection hub for all store inventory";
@@ -2782,7 +2781,10 @@
 "MarketplaceBranches_Cap_Hotel" = "Pet Hotel";
 "MarketplaceBranches_ClearCoords" = "Clear Coordinates";
 "MarketplaceBranches_RevisionFormat" = "Revision #%d";
-"MarketplaceBranches_GPSVerified" = "GPS Verified";
+"MarketplaceBranches_Loading" = "Loading pickup locations";
+"MarketplaceBranches_Checking" = "Checking your business locations…";
+"MarketplaceBranches_LoadFailed" = "Couldn’t load branches. Try again.";
+"MarketplaceBranches_LocationSaved" = "Location saved";
 "MarketplaceBranches_GPSMissing" = "GPS Not Set";
 "New notification" = "New notification";
 
@@ -4984,6 +4986,47 @@
 
 
 /* Fulfillment delivery pickup review */
+"ProDispatch_Choose" = "Choose delivery & pickup";
+"ProDispatch_ChooseHint" = "Review the delivery service and select a pickup branch before sending the request.";
+"ProDispatch_Review" = "Delivery options";
+"ProDispatch_Title" = "Where should the driver collect the order?";
+"ProDispatch_Loading" = "Checking delivery and pickup options…";
+"ProDispatch_PurePets" = "Pure Pets delivery";
+"ProDispatch_PurePetsHint" = "Your business has no fleet. Choose a branch to request a Pure Pets driver.";
+"ProDispatch_Fleet" = "Your delivery fleet";
+"ProDispatch_FleetNames" = "Your fleet · ⁨%@⁩";
+"ProDispatch_FleetHint" = "Choose a branch. An available driver from your fleet can accept the request.";
+"ProDispatch_PausedContact" = "Your fleet isn’t accepting orders. Ask the fleet owner to resume orders, then try again.";
+"ProDispatch_AvailabilityContact" = "No driver is available for this order. Ask the fleet owner to check availability or try again later.";
+"ProDispatch_BranchContact" = "No pickup branch is available. Ask the business owner to add an active branch with a pickup address.";
+"ProDispatch_Paused" = "Your fleet isn’t accepting orders. Resume orders in your fleet settings, then try again.";
+"ProDispatch_NoDriver" = "No driver in your fleet is available for this order. Check driver availability and try again.";
+"ProDispatch_PurePetsUnavailable" = "Pure Pets delivery is unavailable right now. Try again later.";
+"ProDispatch_ManageFleet" = "Open fleet settings";
+"ProDispatch_NoBranches" = "Add an active branch with a pickup address in Business, then reopen this order.";
+"ProDispatch_NoMatches" = "No matching branches. Try another name or address.";
+"ProDispatch_Search" = "Search by branch or address";
+"ProDispatch_Default" = "Default";
+"ProDispatch_Branches" = "Pickup branches";
+"ProDispatch_ConfirmHint" = "Sends the request for the selected branch. Wait for a driver to accept before handover.";
+"ProDispatch_RequestFleet" = "Request a fleet driver";
+"ProDispatch_RequestPurePets" = "Request Pure Pets delivery";
+"ProDispatch_Changed" = "Delivery options changed. Review the service and pickup branch again.";
+"ProDispatch_Capacity" = "We couldn’t check every branch or driver. Please contact support.";
+"ProDispatch_OtherRequest" = "The order changed. Check the delivery service and pickup branch before handover.";
+"ProDispatch_WaitingPurePets" = "Delivery requested · Waiting for a Pure Pets driver";
+"ProDispatch_WaitingFleet" = "Delivery requested · Waiting for a driver from your fleet";
+"ProDispatch_WaitingCompany" = "Delivery requested · Waiting for a driver from ⁨%@⁩";
+"ProDispatch_OffersFailed" = "Couldn’t load available deliveries";
+"ProDispatch_AfterAcceptance" = "Order and payment details appear after acceptance.";
+"ProDispatch_AlertUnconfirmed" = "The request is still open. We haven’t confirmed a driver alert yet.";
+"ProDispatch_CashReview" = "Payment needs review. Don’t collect cash. Contact dispatch.";
+"ProDispatch_ProofReview" = "This delivery needs proof that can’t be recorded here. Contact dispatch before continuing.";
+"ProDispatch_ReviewNeeded" = "Needs review";
+"ProDispatch_ReceiptCheck" = "Receipt unconfirmed. Don’t collect cash again. Retry the original confirmation to check its receipt.";
+"ProDispatch_OffersRetry" = "Refresh to check which deliveries are still available.";
+"ProDispatch_MoreOffers" = "Load more deliveries";
+
 "ProPickup_NavigationTitle" = "Pickup location";
 "ProPickup_Title" = "Where should the courier collect?";
 "ProPickup_Eyebrow" = "Delivery request";
@@ -5344,6 +5387,11 @@
 "ProBusiness_Account_LanguageSubtitle" = "Switch between English and Arabic";
 "ProBusiness_Account_SignOut" = "Sign Out";
 "ProBusiness_Account_SignOutSubtitle" = "End your current session on this device";
+"ProBusiness_Legal_Section" = "Legal & Policies";
+"ProBusiness_Legal_PrivacyTitle" = "Privacy Policy";
+"ProBusiness_Legal_PrivacySubtitle" = "How Pure Pets Pro handles partner, facility, and order data";
+"ProBusiness_Legal_TermsTitle" = "Terms of Use";
+"ProBusiness_Legal_TermsSubtitle" = "Commercial, clinical, and operational rules for Pure Pets Pro";
 
 /* Personal account and company profile */
 "ProProfile_Operator" = "Signed in as %@";
@@ -5817,13 +5865,22 @@
 "ProHomeFocus_ViewVet" = "Open vet records";
 "ProHomeFocus_ViewAdoption" = "Review adoption listings";
 "ProHomeFocus_Now" = "Now";
-"ProHomeFocus_Undo" = "Undo";
-"ProHomeFocus_UndoLabel" = "Undo workspace change";
-"ProHomeFocus_UndoHint" = "Returns to the previous workspace. Your orders and driver status stay the same.";
+"ProHomeFocus_OrderActions" = "Recent orders needing attention";
+"ProHomeFocus_DeliveryActions" = "Recent deliveries needing attention";
+"ProHomeFocus_RecentPending" = "Recent items needing attention · %@";
+"ProHomeFocus_OrdersClear" = "No pending actions on recent orders.";
+"ProHomeFocus_DeliveriesClear" = "No pending actions on recent deliveries.";
+"ProHomeFocus_Updating" = "Checking for updates…";
+"ProHomeFocus_CheckLatest" = "Open this workspace to check the latest status.";
+"ProHomeFocus_PharmacyTip" = "Check low stock and expiry dates before reordering.";
+"ProHomeFocus_ProductTip" = "Check prices and quantities before publishing changes.";
+"ProHomeFocus_ServiceTip" = "Check your schedule before confirming a booking.";
+"ProHomeFocus_VetTip" = "Keep clinic hours and contact details up to date.";
+"ProHomeFocus_AdoptionTip" = "Mark adopted pets so they no longer appear as available.";
+"ProHomeFocus_FleetTip" = "Review unassigned deliveries before dispatch.";
 "ProHomeFocus_WhatsNext" = "What’s next?";
 "ProHomeFocus_FollowUp" = "Follow-up";
-"ProHomeFocus_SwitchHint" = "Shows this task in Now. You can undo the switch.";
-"ProHomeFocus_OpenHint" = "Opens this workspace directly.";
+"ProHomeFocus_OpenHint" = "Opens this workspace and selects it in Now.";
 "ProHomeFocus_OneActive" = "1 active delivery";
 "ProHomeFocus_TwoActive" = "2 active deliveries";
 "ProHomeFocus_ActiveCount" = "%@ active deliveries";
@@ -5854,7 +5911,7 @@
 
 
 /* Organization adoption */
-"OrgAdopt_activity" = "Adoption organization";
+"OrgAdopt_activity" = "Trusted adoption organization";
 "OrgAdopt_activityHint" = "Verify your organization and manage pets and applications with your team";
 "OrgAdopt_apply" = "Apply as an adoption organization";
 "OrgAdopt_checkStatus" = "View organization status";
@@ -6066,3 +6123,19 @@
 "OrgAdopt_photoReview" = "One or more selected photos need review. Use approved photos before submitting.";
 "OrgAdopt_checkFiles" = "Review uploaded files";
 "OrgAdopt_releasedAt" = "Handover recorded";
+
+/* Pharmacy shelf, branch selection and local search */
+"Rx_FindBranch" = "Branch name, city or code";
+"Rx_DefaultBranch" = "Default branch";
+"Rx_NoBranchMatch" = "No matching branch. Try another name or branch code.";
+"Rx_ItemCount" = "Total items";
+"Rx_SearchHint" = "Search by name, barcode, SKU or batch number.";
+"Rx_ShortSearch" = "Search this branch";
+"Rx_FilterHint" = "Filter by availability or category.";
+"Rx_SimilarResults" = "Similar names (%@) · Check strength";
+"Rx_ResultCount" = "Items %@";
+"Rx_BranchGone" = "This branch is no longer available";
+"Rx_EmptyShelf" = "No items in this branch yet";
+"Rx_LoadingBranch" = "Loading inventory…";
+"Rx_CategoryFilter" = "By category";
+"Rx_Searching" = "Searching…";

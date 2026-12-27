@@ -29,9 +29,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Completes on the main queue; coalesces App Check setup and permits retry on failure.
 - (void)prepareGoogleSignInWithCompletion:(void (^ _Nullable)(NSError * _Nullable error))completion;
 
-/// Resolve inventory entitlements from the same server document used for Pro login.
+/// Account-side grant and subscription checks. Workspace access also requires its owned profile.
++ (BOOL)allowsProviderType:(NSString *)type forUserDocument:(NSDictionary *)root;
 + (BOOL)allowsMarketplaceForUserDocument:(NSDictionary *)root;
 + (BOOL)allowsPharmacyForUserDocument:(NSDictionary *)root;
+/// Re-evaluate live grants when a term ends, even without a Firestore write.
++ (nullable NSDate *)nextProviderExpirationForUserDocument:(NSDictionary *)root profiles:(NSArray<NSDictionary *> *)profiles;
 
 /// Current user
 @property (nonatomic, strong, nullable) FIRUser *currentUser;

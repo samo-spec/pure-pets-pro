@@ -11,10 +11,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *parentOrderNumber;
 @property (nonatomic, copy) NSString *ownerID;
 @property (nonatomic, copy) NSString *ownerType;
+@property (nonatomic, copy) NSString *providerType;
 @property (nonatomic, copy) NSString *fulfillmentMode;
 @property (nonatomic, copy) NSString *status;
 /// Confirmed dispatch origin, independent of the inventory branch.
 @property (nonatomic, copy) NSString *pickupBranchID;
+@property (nonatomic, copy) NSString *deliveryRequestCommandID;
+@property (nonatomic, copy) NSString *deliveryRoute;
+@property (nonatomic, copy) NSString *deliveryOfferStatus;
+@property (nonatomic, copy) NSString *deliveryRouteRevision;
+@property (nonatomic, copy) NSString *pickupRevision;
+@property (nonatomic, copy) NSString *pickupSummary;
+@property (nonatomic, copy) NSString *targetCompanyName;
 /// Pinned to the child assignment. The UID is a command precondition, never a display name.
 @property (nonatomic, copy) NSString *deliveryUserId;
 @property (nonatomic, copy) NSString *deliveryUserName;

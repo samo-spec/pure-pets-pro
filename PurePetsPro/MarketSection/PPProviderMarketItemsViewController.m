@@ -3441,6 +3441,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     for (NSInteger index = 0; index < keys.count; index++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
         button.tag = index + 1;
+        button.hidden = button.tag == 4 && ![self canIncludePharmacyInventory];
         button.translatesAutoresizingMaskIntoConstraints = NO;
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:40.0].active = YES;
         [button addTarget:self action:@selector(inventoryCategoryTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -3552,8 +3553,13 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     }
 }
 
+- (BOOL)canIncludePharmacyInventory {
+    return self.allowsPharmacyInventory && self.allowsPharmacyInventory();
+}
+
 - (void)inventoryCategoryTapped:(UIButton *)sender {
     if (sender.tag == 4) {
+        if (![self canIncludePharmacyInventory]) return;
         [self.navigationController pushViewController:[PPPharmacyMedicinesViewController new] animated:YES];
         return;
     }
@@ -4004,7 +4010,8 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     if (![self inventoryEpochMatches:self.inventoryEpoch]) return nil;
     for (PPProviderMarketItem *item in self.items) {
         if ([item.itemID isEqualToString:itemID] && [item.ownerID isEqualToString:self.inventoryUID] &&
-            [item.inventoryBranchID isEqualToString:self.inventoryBranchID]) return item;
+            [item.inventoryBranchID isEqualToString:self.inventoryBranchID] &&
+            (item.accessKindType != 4 || [self canIncludePharmacyInventory])) return item;
     }
     return nil;
 }
@@ -4070,7 +4077,8 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 - (void)loadInventoryForUID:(NSString *)uid branchID:(NSString *)branchID epoch:(NSUUID *)epoch {
     if (![self inventoryEpochMatches:epoch]) return;
     __weak typeof(self) ws = self;
-    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID kindFilter:@"all" onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
+    NSString *kindFilter = [self canIncludePharmacyInventory] ? @"all" : @"market";
+    [[PPProviderMarketplaceManager sharedManager] fetchInventoryForOwnerID:uid branchID:branchID kindFilter:kindFilter onChange:^(NSArray<PPProviderMarketItem *> *items, NSError *error) {
         __strong typeof(ws) self = ws;
         if (![self inventoryEpochMatches:epoch]) return;
         self.hasLoaded = YES;
@@ -4081,6 +4089,11 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
             self.displayGroups = @[];
             [self.nextgenCockpitVC resetInventory:@"error" message:kLang(@"Market_LoadError")];
             return;
+        }
+        if (![self canIncludePharmacyInventory]) {
+            items = [items filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(PPProviderMarketItem *item, __unused NSDictionary *bindings) {
+                return item.accessKindType == 1 || item.accessKindType == 2;
+            }]];
         }
         self.items = items ?: @[];
         [self updateUI];

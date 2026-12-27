@@ -128,6 +128,10 @@ enum PPDriverAuthority: String, Sendable {
     case fulfillmentV1 = "FULFILLMENT_V1"
     case officialCompanyRequest = "COMPANY_DELIVERY_REQUEST"
     case partnerCompanyRequest = "PARTNER_COMPANY_REQUEST"
+    case partnerFulfillmentV1 = "PARTNER_FULFILLMENT_V1"
+
+    var isFulfillment: Bool { self == .fulfillmentV1 || self == .partnerFulfillmentV1 }
+    var isPartner: Bool { self == .partnerCompanyRequest || self == .partnerFulfillmentV1 }
 }
 
 enum PPDriverContextKind: String, Sendable {
@@ -307,13 +311,26 @@ struct PPDriverTask: Sendable, Identifiable, Equatable {
     var totalAmount: Double = 0.0
     var currency: String = "QAR"
     var deliveryFee: Double? = nil
+    var parentOrderID = ""
+    var dispatchProofRequired = false
+
+    var needsPaymentReview: Bool {
+        mine && authority.isFulfillment && (status == "payment_pending" || primaryAction?.code == "CONFIRM_PAYMENT") &&
+            (cash?.required != true || cash?.collected != false || parentOrderID.isEmpty)
+    }
+
+    var dispatchRecoveryKey: String? {
+        if needsPaymentReview { return "ProDispatch_CashReview" }
+        if dispatchProofRequired { return "ProDispatch_ProofReview" }
+        return nil
+    }
 
     var id: String { PPDriverTask.key(authority: authority.rawValue, taskID: taskID) }
     var stage: PPDriverStage { PPDriverStage(status: status) }
     var isTerminal: Bool { stage == .closed || stage == .ended }
     var primaryAction: PPDriverTaskAction? { actions.first }
     var awaitsStoreHandover: Bool {
-        mine && authority == .fulfillmentV1 && status == "delivery_assigned" && actions.isEmpty
+        mine && authority.isFulfillment && status == "delivery_assigned" && actions.isEmpty && dispatchRecoveryKey == nil
     }
 
     static func key(authority: String, taskID: String) -> String { "\(authority):\(taskID)" }
@@ -384,6 +401,7 @@ extension PPDriverTask {
 
     /// Status label key matching Android Pro's stage-specific status labels.
     var driverStatusKey: String? {
+        if dispatchRecoveryKey != nil { return "ProDispatch_ReviewNeeded" }
         if !mine && primaryAction?.code == "CLAIM" {
             return "DriverCockpit_Status_Available"
         }
@@ -422,7 +440,9 @@ extension PPDriverTask {
         } else if count > 1 {
             parts.append(ppDriverFormat("DriverCockpit_Items_Count_Format", count))
         }
-        if let cash, cash.required {
+        if needsPaymentReview {
+            parts.append(ppDriverText("ProDispatch_CashReview"))
+        } else if let cash, cash.required {
             if cash.collected {
                 parts.append(ppDriverText("DriverCockpit_CashCollected"))
             } else if let amount = cash.amount, amount > 0 {
@@ -430,8 +450,10 @@ extension PPDriverTask {
             } else {
                 parts.append(ppDriverText("DriverCockpit_CashRequired"))
             }
-        } else {
+        } else if cash != nil {
             parts.append(ppDriverText("DriverCockpit_NoCash"))
+        } else if !mine && authority.isFulfillment {
+            parts.append(ppDriverText("ProDispatch_AfterAcceptance"))
         }
         return parts.joined(separator: " · ")
     }
@@ -498,17 +520,21 @@ extension PPDriverTask {
 /// by choosing the more compact Home surface.
 func ppDriverActionBlockKey(_ action: PPDriverTaskAction, task: PPDriverTask,
                             canSelfAcceptOrders: Bool) -> String? {
+    if let key = task.dispatchRecoveryKey { return key }
+    if action.code == "CONFIRM_PAYMENT" && (task.cash?.required != true || task.cash?.collected != false) {
+        return "ProDispatch_CashReview"
+    }
     if action.code == "CLAIM" && !canSelfAcceptOrders {
         return "Delivery_Driver_Acceptance_Managed"
     }
-    if action.code == "DELIVER" && task.authority != .fulfillmentV1 &&
+    if action.code == "DELIVER" && !task.authority.isFulfillment &&
         (task.proof.photoRequired || task.proof.signatureRequired) {
         return "DriverCockpit_Blocked_Proof"
     }
     let cashNeeded = action.code == "CONFIRM_PAYMENT" ||
-        (action.code == "DELIVER" && task.authority != .fulfillmentV1 &&
+        (action.code == "DELIVER" && !task.authority.isFulfillment &&
          task.cash?.required == true && task.cash?.collected != true)
-    if cashNeeded && ((task.cash?.amount ?? 0) <= 0 ||
+    if cashNeeded && (task.cash?.amount?.isFinite != true || (task.cash?.amount ?? 0) <= 0 ||
         (action.code == "CONFIRM_PAYMENT" && (task.cash?.currency.count ?? 0) != 3)) {
         return "DriverCockpit_Blocked_Cash"
     }
@@ -522,7 +548,15 @@ func ppDriverActionSnapshotMatches(_ snapshot: PPDriverTask, current: PPDriverTa
     snapshot.id == current.id && snapshot.companyID == current.companyID &&
         snapshot.status == current.status && snapshot.revision == current.revision &&
         snapshot.mine == current.mine && snapshot.proof == current.proof && snapshot.cash == current.cash &&
+        snapshot.parentOrderID == current.parentOrderID && snapshot.dispatchRecoveryKey == current.dispatchRecoveryKey &&
         !current.isTerminal && current.actions.contains(action)
+}
+
+struct PPDriverNotificationFocus: Sendable, Equatable {
+    let token: UUID
+    let taskKey: String
+    let contextID: String
+    let mine: Bool
 }
 
 struct PPDriverFocusRequest: Sendable, Equatable {
@@ -531,7 +565,7 @@ struct PPDriverFocusRequest: Sendable, Equatable {
     let companyID: String
 
     var key: String { PPDriverTask.key(authority: authority, taskID: taskID) }
-    var wantsPartner: Bool { authority == PPDriverAuthority.partnerCompanyRequest.rawValue }
+    var wantsPartner: Bool { PPDriverAuthority(rawValue: authority)?.isPartner == true }
 
     static func make(taskID: String?, authority: String?, companyID: String?) -> PPDriverFocusRequest? {
         let task = (taskID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -539,6 +573,10 @@ struct PPDriverFocusRequest: Sendable, Equatable {
         guard !task.isEmpty, task.count <= 256, !task.contains("/"),
               PPDriverAuthority(rawValue: authorityValue) != nil else { return nil }
         let company = (companyID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if authorityValue == PPDriverAuthority.partnerFulfillmentV1.rawValue {
+            guard !company.isEmpty, company.count <= 200, !company.contains("/"),
+                  company != ".", company != "..", task != ".", task != ".." else { return nil }
+        }
         return PPDriverFocusRequest(taskID: task, authority: authorityValue,
                                     companyID: company.contains("/") ? "" : company)
     }
@@ -651,13 +689,23 @@ private func ppParseDriverItem(_ raw: Any?) -> PPDriverItem? {
     return PPDriverItem(id: id, name: name.isEmpty ? id : name, imageURL: imageURL, quantity: qty, price: rawPrice, variant: variant)
 }
 
-/// One row from getDriverDeliveryWorkspace (official fleet).
+/// Shared task projection. Keep the callable's authority boundary explicit.
 func ppParseOfficialTask(_ value: Any?) -> PPDriverTask? {
+    ppParseDriverProjection(value, partner: false)
+}
+
+private func ppParseDriverProjection(_ value: Any?, partner: Bool) -> PPDriverTask? {
     let source = cpDict(value)
     let taskID = cpString(source["taskId"])
     guard !taskID.isEmpty,
           let authority = PPDriverAuthority(rawValue: cpString(source["authority"])),
-          authority != .partnerCompanyRequest else { return nil }
+          authority.isPartner == partner, authority != .partnerCompanyRequest else { return nil }
+    if partner {
+        guard PPDriverFocusRequest.make(taskID: taskID, authority: authority.rawValue,
+                                        companyID: cpString(source["companyId"])) != nil,
+              !cpString(source["status"]).isEmpty, let revision = source["revision"] as? NSNumber,
+              revision.intValue >= 0 else { return nil }
+    }
     let actions = cpArray(source["actions"]).compactMap { raw -> PPDriverTaskAction? in
         let code = cpString(raw).uppercased()
         return PPDriverTaskAction.supportedCodes.contains(code) ? PPDriverTaskAction(code: code, toStatus: "") : nil
@@ -668,7 +716,8 @@ func ppParseOfficialTask(_ value: Any?) -> PPDriverTask? {
     let parsedCount = cpInt(source["itemCount"])
     let itemCount = parsedCount > 0 ? parsedCount : max(items.reduce(0) { $0 + $1.quantity }, items.count)
     let parsedTotal = cpDouble(source["totalAmount"]) ?? 0
-    let totalAmount = parsedTotal > 0 ? parsedTotal : (cash?.amount ?? 0)
+    // Cash may cover every parcel in the parent order.
+    let totalAmount = authority.isFulfillment ? max(0, parsedTotal) : (parsedTotal > 0 ? parsedTotal : (cash?.amount ?? 0))
     let currency = cpString(source["currency"]).isEmpty ? (cash?.currency ?? "QAR") : cpString(source["currency"]).uppercased()
     let deliveryFee = cpDouble(source["deliveryFee"]) ?? cpDouble(source["feeAmount"])
     return PPDriverTask(taskID: taskID,
@@ -690,7 +739,9 @@ func ppParseOfficialTask(_ value: Any?) -> PPDriverTask? {
                         itemCount: itemCount,
                         totalAmount: totalAmount,
                         currency: currency,
-                        deliveryFee: deliveryFee)
+                        deliveryFee: deliveryFee,
+                        parentOrderID: cpString(source["orderId"]),
+                        dispatchProofRequired: cpBool(source["dispatchProofRequired"]))
 }
 
 /// A partner request plus its server-computed driverTask projection.
@@ -850,17 +901,23 @@ struct PPDriverPartnerPage: Sendable {
 func ppParsePartnerPage(_ result: [String: Any]) -> PPDriverPartnerPage {
     var active: [PPDriverTask] = []
     var history: [PPDriverTask] = []
+    for raw in cpArray(result["fulfillmentTasks"]) {
+        guard let task = ppParseDriverProjection(raw, partner: true) else { continue }
+        if task.isTerminal { history.append(task) } else { active.append(task) }
+    }
     for raw in cpArray(result["requests"]) {
         let record = cpDict(raw)
         guard let task = ppParsePartnerTask(record: record, projection: record["driverTask"]) else { continue }
         if task.isTerminal {
-            if history.count < 15 { history.append(task) }
+            history.append(task)
         } else {
             active.append(task)
         }
     }
     let token = cpString(result["nextPageToken"])
-    return PPDriverPartnerPage(active: active, history: history, nextPageToken: token.isEmpty ? nil : token)
+    let recent = history.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+    return PPDriverPartnerPage(active: ppDriverUniqueTasks(active), history: Array(recent.prefix(15)),
+                               nextPageToken: token.isEmpty ? nil : token)
 }
 
 func ppParsePartnerSingleTask(_ result: [String: Any]) -> PPDriverTask? {
@@ -890,7 +947,7 @@ struct PPDriverCallError: Error, Sendable {
         let details = cpDict(nsError.userInfo["details"])
         let message = nsError.localizedDescription.lowercased()
         switch cpString(details["domainCode"]) {
-        case "DELIVERY_POD_REQUIRED": failure = .proofRequired; return
+        case "DELIVERY_POD_REQUIRED", "DELIVERY_PROOF_DISPATCH_REQUIRED": failure = .proofRequired; return
         case "DELIVERY_COD_MISMATCH": failure = .cashMismatch; return
         case "DELIVERY_STATE_CONFLICT", "DELIVERY_AUTHORITY_MISMATCH": failure = .changed; return
         case "DELIVERY_DRIVER_NOT_ELIGIBLE", "DELIVERY_CAPACITY_EXCEEDED": failure = .notEligible; return
@@ -947,6 +1004,63 @@ struct PPDriverCommand: Sendable, Equatable {
     let cashAmount: Double?
     let cashCurrency: String
     let includesLegacyCash: Bool
+    // Keep the exact localized note across timeouts and language changes.
+    var auditNote: String = ""
+    var parentOrderID = ""
+
+    var requiresCashReceipt: Bool {
+        actionCode == "CONFIRM_PAYMENT" && authority?.isFulfillment == true
+    }
+
+    var unconfirmedKey: String {
+        requiresCashReceipt ? "ProDispatch_ReceiptCheck" : "DriverCockpit_Notice_Unconfirmed"
+    }
+
+    private static let fulfillmentActions = [
+        "CLAIM": "order_accept_delivery", "PICK_UP": "order_mark_shipped",
+        "START_TRANSIT": "order_mark_in_transit", "DELIVER": "order_mark_delivered",
+        "CONFIRM_PAYMENT": "order_collect_payment", "COMPLETE": "order_mark_completed"
+    ]
+
+    func matchesReceipt(_ result: [String: Any], collectorUID: String) -> Bool {
+        guard authority == .partnerFulfillmentV1 || requiresCashReceipt else { return true }
+        guard cpBool(result["ok"]), cpString(result["commandId"]) == commandID,
+              cpString(result["fulfillmentID"]) == taskID,
+              let expectedAction = Self.fulfillmentActions[actionCode],
+              cpString(result["action"]) == expectedAction else { return false }
+        let transitions = cpArray(result["transitions"])
+        if actionCode == "CONFIRM_PAYMENT" {
+            let receipt = cpDict(result["cashCollectionReceipt"])
+            let ids = transitions.map { cpString(cpDict($0)["fulfillmentID"]) }
+            let covered = cpArray(receipt["fulfillmentIDs"]).map { cpString($0) }
+            guard let cashAmount, cashAmount.isFinite, cashAmount > 0, !cashCurrency.isEmpty,
+                  cpString(receipt["status"]) == "recorded", !cpString(receipt["receiptId"]).isEmpty,
+                  !collectorUID.isEmpty, cpString(receipt["collectorUid"]) == collectorUID,
+                  cpString(receipt["receiptId"]) == cpString(result["commandDocID"]),
+                  !parentOrderID.isEmpty, cpString(result["parentOrderID"]) == parentOrderID,
+                  cpString(receipt["parentOrderID"]) == parentOrderID else { return false }
+            return ids.contains(taskID) && !ids.contains("") && Set(ids).count == ids.count &&
+                covered.count == ids.count && Set(covered) == Set(ids) &&
+                cpDouble(receipt["amount"]) == cashAmount && cpString(receipt["currency"]) == cashCurrency &&
+                transitions.allSatisfy { value in
+                    let entry = cpDict(value)
+                    return cpString(entry["fromStatus"]) == "payment_pending" && cpString(entry["toStatus"]) == "payment_confirmed"
+                }
+        }
+        guard transitions.count == 1, let first = transitions.first else { return false }
+        let transition = cpDict(first)
+        guard cpString(transition["fulfillmentID"]) == taskID,
+              cpString(transition["fromStatus"]) == expectedState else { return false }
+        let destination = cpString(transition["toStatus"])
+        switch actionCode {
+        case "CLAIM": return destination == "delivery_assigned"
+        case "PICK_UP": return destination == "handed_over"
+        case "START_TRANSIT": return destination == "in_transit"
+        case "DELIVER": return destination == "delivered" || destination == "payment_pending"
+        case "COMPLETE": return destination == "completed"
+        default: return false
+        }
+    }
 
     var payload: [String: Any] {
         switch kind {
@@ -957,6 +1071,17 @@ struct PPDriverCommand: Sendable, Equatable {
             return ["companyId": companyID, "online": online, "expectedRevision": expectedRevision, "commandId": commandID]
         case .task:
             var payload: [String: Any] = ["expectedState": expectedState, "expectedRevision": expectedRevision, "commandId": commandID]
+            if authority == .partnerFulfillmentV1 {
+                payload["fulfillmentID"] = taskID
+                payload["driverCompanyId"] = companyID
+                payload["action"] = Self.fulfillmentActions[actionCode]
+                payload["note"] = auditNote
+                if actionCode == "CONFIRM_PAYMENT", let cashAmount {
+                    payload["confirmedCashAmount"] = cashAmount
+                    payload["confirmedCashCurrency"] = cashCurrency
+                }
+                return payload
+            }
             if authority == .partnerCompanyRequest {
                 payload["requestId"] = taskID
                 if actionCode == "CLAIM" {
@@ -992,12 +1117,20 @@ struct PPDriverCommand: Sendable, Equatable {
     }
 
     static func task(_ action: PPDriverTaskAction, on task: PPDriverTask, inputs: PPDriverCommandInputs) -> PPDriverCommand {
-        let partner = task.authority == .partnerCompanyRequest
+        let functionName: String
+        switch task.authority {
+        case .partnerCompanyRequest:
+            functionName = action.code == "CLAIM" ? "assignCompanyDeliveryDriver" : "updateCompanyDeliveryStatus"
+        case .partnerFulfillmentV1:
+            functionName = "deliveryTransitionFulfillment"
+        case .fulfillmentV1, .officialCompanyRequest:
+            functionName = "executeDriverDeliveryTask"
+        }
         let cashNeeded = action.code == "CONFIRM_PAYMENT" ||
-            (action.code == "DELIVER" && task.authority != .fulfillmentV1 && (task.cash?.required ?? false) && !(task.cash?.collected ?? false))
+            (action.code == "DELIVER" && !task.authority.isFulfillment && (task.cash?.required ?? false) && !(task.cash?.collected ?? false))
         return PPDriverCommand(kind: .task,
                                commandID: UUID().uuidString,
-                               functionName: partner ? (action.code == "CLAIM" ? "assignCompanyDeliveryDriver" : "updateCompanyDeliveryStatus") : "executeDriverDeliveryTask",
+                               functionName: functionName,
                                taskKey: task.id,
                                taskID: task.taskID,
                                authority: task.authority,
@@ -1011,7 +1144,9 @@ struct PPDriverCommand: Sendable, Equatable {
                                otp: ppDriverASCIIDigits(inputs.otp),
                                cashAmount: cashNeeded ? task.cash?.amount : nil,
                                cashCurrency: task.cash?.currency ?? "",
-                               includesLegacyCash: cashNeeded && action.code == "DELIVER" && task.authority == .officialCompanyRequest)
+                               includesLegacyCash: cashNeeded && action.code == "DELIVER" && task.authority == .officialCompanyRequest,
+                               auditNote: task.authority == .partnerFulfillmentV1 ? ppDriverText("DriverCockpit_Action_\(action.code)") : "",
+                               parentOrderID: task.parentOrderID)
     }
 
     static func availability(online: Bool, context: PPDriverContext, revision: Int) -> PPDriverCommand {
@@ -1068,6 +1203,8 @@ final class PPDriverCockpitStore: ObservableObject {
     @Published private(set) var isVerifying = false
     @Published private(set) var isAwaitingPostSubmitRefresh = false
     @Published private(set) var canLoadMoreActive = false
+    @Published private(set) var partnerOfferCursor: String?
+    @Published private(set) var offersFailed = false
     @Published private(set) var isLoadingMoreActive = false
     @Published private(set) var uncertainCommand: PPDriverCommand?
     @Published private(set) var lastConfirmedAt: Date?
@@ -1085,10 +1222,14 @@ final class PPDriverCockpitStore: ObservableObject {
     private let service = PPDeliveryCompanyService.shared()
     private var started = false
     private var isVisible = false
+    private var hostVisible = false
+    private var routeVisible = false
     private var contextGeneration = 0
     private var listGeneration = 0
     private var refreshQueued = false
     private var pendingFocus: PPDriverFocusRequest?
+    private var focusToken = UUID()
+    @Published private(set) var notificationFocus: PPDriverNotificationFocus?
     private var pendingVerification: PPDriverCommand?
     private var partnerCursor: String?
     /// Tasks this driver just moved on, so their disappearance is not
@@ -1210,7 +1351,11 @@ final class PPDriverCockpitStore: ObservableObject {
     // MARK: Lifecycle
 
     func start(focus: PPDriverFocusRequest?) {
-        if let focus { pendingFocus = focus }
+        if let focus {
+            focusToken = UUID()
+            notificationFocus = nil
+            pendingFocus = focus
+        }
         if started {
             if focus != nil { applyPendingFocus() }
             return
@@ -1224,6 +1369,19 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     func setVisible(_ visible: Bool) {
+        hostVisible = visible
+        updateVisibility()
+    }
+
+    // A full-screen map hides the UIKit host. Keep the same workspace
+    // observer alive until both surfaces are off screen.
+    func setRouteVisible(_ visible: Bool) {
+        routeVisible = visible
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        let visible = (hostVisible || routeVisible) && started
         guard visible != isVisible else { return }
         isVisible = visible
         if visible {
@@ -1239,6 +1397,8 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     func requestFocus(_ request: PPDriverFocusRequest) {
+        focusToken = UUID()
+        notificationFocus = nil
         pendingFocus = request
         guard started else { return }
         switch phase {
@@ -1380,7 +1540,10 @@ final class PPDriverCockpitStore: ObservableObject {
         // Only a read started after the uncertain result may verify it. Keep
         // the command itself until authoritative progress is observed, so a
         // status check cannot replace its idempotency key with a new one.
-        if !isSubmitting, pendingVerification == nil, let command = uncertainCommand {
+        // A later payment state can belong to another collector. Only an
+        // explicit retry with the original command can recover our receipt.
+        if !isSubmitting, pendingVerification == nil, let command = uncertainCommand,
+           !command.requiresCashReceipt {
             pendingVerification = command
             isVerifying = true
         }
@@ -1396,11 +1559,11 @@ final class PPDriverCockpitStore: ObservableObject {
     func loadHistory() {
         guard let context = selectedContext else { return }
         if context.kind == .partnerDriver {
-            call("listMyAssignedCompanyDeliveries", ["companyId": context.companyID, "lane": "history", "pageSize": 15],
+            call("listMyAssignedCompanyDeliveries", ["companyId": context.companyID, "lane": "history", "pageSize": 15, "includeFulfillmentV1": true],
                  parse: ppParsePartnerPage) { [weak self] outcome in
                 guard let self, self.isSameAccount(), self.selectedContext?.id == context.id else { return }
                 if case .success(let page) = outcome {
-                    self.history = page.history
+                    self.history = page.history.filter { $0.mine && ($0.authority != .partnerFulfillmentV1 || $0.companyID == context.companyID) }
                     self.historyLoaded = true
                 } else {
                     self.notice = PPDriverNotice(tone: .warning, text: ppDriverText("DriverCockpit_Notice_Offline"))
@@ -1472,6 +1635,7 @@ final class PPDriverCockpitStore: ObservableObject {
                 self.finishRefresh(failure: error)
             case .success(let page):
                 self.officialAvailability = page.availability.first(where: { $0.companyID == context.companyID }) ?? page.availability.first
+                self.offersFailed = false
                 guard self.loadsOffers && self.canSelfAcceptOrders else {
                     self.reconcile(active: ppDriverUniqueTasks(page.tasks).filter { $0.mine && !$0.isTerminal },
                                    offers: [], history: nil)
@@ -1483,8 +1647,13 @@ final class PPDriverCockpitStore: ObservableObject {
                     // An offers read that fails clears the list instead of
                     // showing offers that may already be gone.
                     var offers: [PPDriverTask] = []
-                    if self.canSelfAcceptOrders, case .success(let offerPage) = offersOutcome {
-                        offers = ppDriverUniqueTasks(offerPage.tasks).filter { !$0.mine && !$0.isTerminal }
+                    if self.canSelfAcceptOrders {
+                        switch offersOutcome {
+                        case .success(let offerPage):
+                            offers = ppDriverUniqueTasks(offerPage.tasks).filter { !$0.mine && !$0.isTerminal }
+                        case .failure:
+                            self.offersFailed = true
+                        }
                     }
                     self.officialAvailability = page.availability.first(where: { $0.companyID == context.companyID }) ?? page.availability.first
                     self.reconcile(active: ppDriverUniqueTasks(page.tasks).filter { $0.mine && !$0.isTerminal },
@@ -1503,49 +1672,102 @@ final class PPDriverCockpitStore: ObservableObject {
             finishRefresh(failure: nil)
             return
         }
-        let payload: [String: Any] = ["companyId": context.companyID, "pageSize": 30, "lane": "active"]
+        let payload: [String: Any] = ["companyId": context.companyID, "pageSize": 30, "lane": "active", "includeFulfillmentV1": true]
         call("listMyAssignedCompanyDeliveries", payload, parse: ppParsePartnerPage) { [weak self] outcome in
             guard let self, generation == self.listGeneration, self.isSameAccount() else { return }
             switch outcome {
             case .failure(let error):
                 self.finishRefresh(failure: error)
             case .success(let page):
+                let assigned = page.active.filter { $0.mine && ($0.authority != .partnerFulfillmentV1 || $0.companyID == context.companyID) }
+                self.partnerOfferCursor = nil
+                self.offersFailed = false
                 self.partnerCursor = page.nextPageToken
                 self.canLoadMoreActive = page.nextPageToken != nil
                 guard self.loadsOffers && self.canSelfAcceptOrders else {
-                    self.reconcile(active: page.active.filter { $0.mine }, offers: [], history: nil)
-                    self.finishRefresh(failure: nil)
+                    self.finishPartnerPage(assigned, [], context, generation)
                     return
                 }
                 self.call("listMyAssignedCompanyDeliveries",
-                          ["companyId": context.companyID, "pageSize": 30, "lane": "available"],
+                          ["companyId": context.companyID, "pageSize": 30, "lane": "available", "includeFulfillmentV1": true],
                           parse: ppParsePartnerPage) { [weak self] offersOutcome in
                     guard let self, generation == self.listGeneration, self.isSameAccount() else { return }
-                    var available: [PPDriverTask] = []
-                    if self.canSelfAcceptOrders, case .success(let offersPage) = offersOutcome {
-                        available = offersPage.active.filter { !$0.mine }
+                    switch offersOutcome {
+                    case .success(let offersPage):
+                        let available = offersPage.active.filter { !$0.mine && ($0.authority != .partnerFulfillmentV1 || $0.companyID == context.companyID) }
+                        self.partnerOfferCursor = self.canSelfAcceptOrders ? offersPage.nextPageToken : nil
+                        self.finishPartnerPage(assigned, self.canSelfAcceptOrders ? available : [], context, generation)
+                    case .failure(let error):
+                        self.offersFailed = true
+                        self.reconcile(active: assigned, offers: [], history: nil)
+                        // Assigned tasks were read successfully. A failed offers
+                        // read must not make the assignment list disappear.
+                        self.finishRefresh(failure: error.failure == .denied ? error : nil)
                     }
-                    self.reconcile(active: page.active.filter { $0.mine }, offers: available, history: nil)
-                    self.finishRefresh(failure: nil)
                 }
             }
         }
     }
 
-    func loadMoreActive() {
+    // A refreshed first page can omit a task opened from a notification or
+    // later page. Keep it only if this exact workspace can still read it.
+    private func finishPartnerPage(_ assigned: [PPDriverTask], _ available: [PPDriverTask],
+                                   _ context: PPDriverContext, _ generation: Int) {
+        guard let previous = focusedTask, previous.authority.isPartner,
+              !assigned.contains(where: { $0.id == previous.id }),
+              !available.contains(where: { $0.id == previous.id }),
+              partnerCursor != nil || partnerOfferCursor != nil else {
+            reconcile(active: assigned, offers: available, history: nil)
+            finishRefresh(failure: nil)
+            return
+        }
+        readSingleTask(taskID: previous.taskID, authority: previous.authority, context: context) { [weak self] result in
+            guard let self, self.isSameAccount(), self.listGeneration == generation, self.selectedContext?.id == context.id else { return }
+            var active = assigned
+            var offers = self.canSelfAcceptOrders ? available : []
+            if case .success(let current?) = result, current.id == previous.id, !current.isTerminal {
+                if current.mine { active.append(current) }
+                else if self.canSelfAcceptOrders && current.primaryAction?.code == "CLAIM" { offers.append(current) }
+            }
+            self.reconcile(active: active, offers: offers, history: nil)
+            self.finishRefresh(failure: nil)
+        }
+    }
+
+    func loadMorePartnerTasks(offersOnly: Bool) {
         guard let context = selectedContext, context.kind == .partnerDriver,
-              let cursor = partnerCursor, !isRefreshing, !isLoadingMoreActive, canSwitchContext else { return }
+              let cursor = offersOnly ? partnerOfferCursor : partnerCursor,
+              !offersOnly || canSelfAcceptOrders,
+              !isRefreshing, !isLoadingMoreActive, canSwitchContext else { return }
         isLoadingMoreActive = true
         let generation = listGeneration
-        call("listMyAssignedCompanyDeliveries", ["companyId": context.companyID, "lane": "active", "pageSize": 30,
-                                                "nextPageToken": cursor], parse: ppParsePartnerPage) { [weak self] outcome in
+        let payload: [String: Any] = ["companyId": context.companyID, "lane": offersOnly ? "available" : "active",
+                                      "pageSize": 30, "includeFulfillmentV1": true, "nextPageToken": cursor]
+        call("listMyAssignedCompanyDeliveries", payload, parse: ppParsePartnerPage) { [weak self] outcome in
             guard let self, self.isSameAccount(), generation == self.listGeneration, self.selectedContext?.id == context.id else { return }
             self.isLoadingMoreActive = false
-            if case .success(let page) = outcome {
-                self.partnerCursor = page.nextPageToken
-                self.canLoadMoreActive = page.nextPageToken != nil
-                self.reconcile(active: ppDriverUniqueTasks(self.activeTasks + page.active), offers: self.canSelfAcceptOrders ? self.offers : [], history: nil)
-            } else {
+            switch outcome {
+            case .success(let page):
+                let tasks = page.active.filter { $0.authority != .partnerFulfillmentV1 || $0.companyID == context.companyID }
+                if offersOnly {
+                    self.partnerOfferCursor = self.canSelfAcceptOrders ? page.nextPageToken : nil
+                    let additional = tasks.filter { !$0.mine }
+                    self.offers = self.canSelfAcceptOrders ? ppDriverUniqueTasks(self.offers + additional) : []
+                } else {
+                    self.partnerCursor = page.nextPageToken
+                    self.canLoadMoreActive = page.nextPageToken != nil
+                    let assigned = ppDriverUniqueTasks(self.activeTasks + tasks.filter { $0.mine })
+                    self.reconcile(active: assigned, offers: self.canSelfAcceptOrders ? self.offers : [], history: nil)
+                }
+            case .failure(let error):
+                if error.failure == .denied { self.endAccess(); return }
+                if [.changed, .notFound, .rejected].contains(error.failure) {
+                    self.partnerCursor = nil
+                    self.partnerOfferCursor = nil
+                    self.canLoadMoreActive = false
+                    self.refresh()
+                    return
+                }
                 self.notice = PPDriverNotice(tone: .warning, text: ppDriverText("DriverCockpit_Notice_Offline"))
             }
         }
@@ -1666,7 +1888,19 @@ final class PPDriverCockpitStore: ObservableObject {
                                 authority: PPDriverAuthority,
                                 context: PPDriverContext,
                                 completion: @escaping @Sendable @MainActor (Result<PPDriverTask?, PPDriverCallError>) -> Void) {
-        if authority == .partnerCompanyRequest {
+        if authority == .partnerFulfillmentV1 {
+            guard context.kind == .partnerDriver, !context.companyID.isEmpty else {
+                completion(.success(nil))
+                return
+            }
+            let companyID = context.companyID
+            call("getCompanyDeliveryRequest", ["requestId": taskID, "companyId": companyID, "authority": authority.rawValue],
+                 parse: { result -> PPDriverTask? in
+                    guard let task = ppParseDriverProjection(result["task"], partner: true),
+                          task.companyID == companyID, task.taskID == taskID, task.authority == authority else { return nil }
+                    return task
+                 }, completion: completion)
+        } else if authority == .partnerCompanyRequest {
             call("getCompanyDeliveryRequest", ["requestId": taskID, "companyId": context.companyID],
                  parse: ppParsePartnerSingleTask, completion: completion)
         } else {
@@ -1677,7 +1911,13 @@ final class PPDriverCockpitStore: ObservableObject {
 
     // MARK: Focus
 
+    func consumeNotificationFocus(_ token: UUID) {
+        if notificationFocus?.token == token { notificationFocus = nil }
+    }
+
     func focus(on task: PPDriverTask) {
+        pendingFocus = nil
+        focusToken = UUID()
         focusedTaskKey = task.id
     }
 
@@ -1697,7 +1937,8 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     private func applyPendingFocus() {
-        guard let focus = pendingFocus, phase == .ready, let context = selectedContext, !isRefreshing else { return }
+        guard let focus = pendingFocus, phase == .ready, let context = selectedContext,
+              !isRefreshing, !isCommandInFlight, canSwitchContext else { return }
         if focus.wantsPartner != (context.kind == .partnerDriver) ||
             (focus.wantsPartner && !focus.companyID.isEmpty && focus.companyID != context.companyID) {
             if let match = contexts.first(where: { ($0.kind == .partnerDriver) == focus.wantsPartner &&
@@ -1711,26 +1952,34 @@ final class PPDriverCockpitStore: ObservableObject {
             notice = PPDriverNotice(tone: .warning, text: ppDriverText("DriverCockpit_Notice_TaskUnavailable"))
             return
         }
-        if activeTasks.contains(where: { $0.id == focus.key }) || offers.contains(where: { $0.id == focus.key }) {
-            focusedTaskKey = focus.key
-            pendingFocus = nil
-            return
-        }
+        // A push can outlive an offer, a membership or an assignment. Re-read
+        // the specific task even if its key is in the last list snapshot.
         pendingFocus = nil
         fetchFocusedTask(focus, context)
     }
 
     private func fetchFocusedTask(_ focus: PPDriverFocusRequest, _ context: PPDriverContext) {
+        let token = UUID()
+        focusToken = token
+        let generation = listGeneration
         let handle: @Sendable @MainActor (Result<PPDriverTask?, PPDriverCallError>) -> Void = { [weak self] outcome in
-            guard let self, self.isSameAccount(), self.selectedContext?.id == context.id else { return }
+            guard let self, self.isSameAccount(), self.selectedContext?.id == context.id,
+                  self.focusToken == token, self.phase == .ready else { return }
+            if self.listGeneration != generation || self.isCommandInFlight || !self.canSwitchContext {
+                if self.pendingFocus == nil { self.pendingFocus = focus }
+                self.applyPendingFocus()
+                return
+            }
             switch outcome {
-            case .success(let task?) where !task.isTerminal && (task.mine || task.primaryAction?.code == "CLAIM"):
-                if task.mine {
-                    if !self.activeTasks.contains(where: { $0.id == task.id }) { self.activeTasks.insert(task, at: 0) }
-                } else if !self.offers.contains(where: { $0.id == task.id }) {
-                    self.offers.insert(task, at: 0)
-                }
+            case .success(let task?) where task.id == focus.key && !task.isTerminal &&
+                (task.mine || (self.canSelfAcceptOrders && task.primaryAction?.code == "CLAIM")):
+                self.activeTasks.removeAll { $0.id == task.id }
+                self.offers.removeAll { $0.id == task.id }
+                if task.mine { self.activeTasks.insert(task, at: 0) }
+                else { self.offers.insert(task, at: 0) }
                 self.focusedTaskKey = task.id
+                self.notificationFocus = PPDriverNotificationFocus(token: token, taskKey: task.id,
+                                                                  contextID: context.id, mine: task.mine)
             case .success(let task?) where task.isTerminal:
                 self.notice = PPDriverNotice(tone: .info, text: ppDriverText(task.status == "cancelled"
                     ? "DriverCockpit_Notice_Cancelled" : "DriverCockpit_Notice_Closed"))
@@ -1749,15 +1998,29 @@ final class PPDriverCockpitStore: ObservableObject {
 
     // MARK: Commands
 
+    /// A presented sheet or route owns a snapshot. Remove it if a new read
+    /// changes the assignment, recipient, proof, or amount being confirmed.
+    func canPresent(_ snapshot: PPDriverTask, contextID: String?, action: PPDriverTaskAction? = nil) -> Bool {
+        guard phase == .ready, !isStale, !boundUID.isEmpty, PPDeliveryCompanyService.currentAccountUID() == boundUID,
+              let contextID, contextID == selectedContext?.id,
+              let task = activeTasks.first(where: { $0.id == snapshot.id }) ??
+                offers.first(where: { $0.id == snapshot.id }) ?? history.first(where: { $0.id == snapshot.id }),
+              task == snapshot else { return false }
+        guard let action else { return task.mine || !task.authority.isFulfillment }
+        return ppDriverActionSnapshotMatches(snapshot, current: task, action: action) && (task.mine || action.code == "CLAIM") &&
+            ppDriverActionBlockKey(action, task: task, canSelfAcceptOrders: canSelfAcceptOrders) == nil
+    }
+
+    var unconfirmedKey: String { uncertainCommand?.unconfirmedKey ?? "DriverCockpit_Notice_Unconfirmed" }
+
+    var canRetryUncertain: Bool {
+        uncertainCommand != nil && phase == .ready && !isCommandInFlight && !isRefreshing && !isResolvingContexts
+    }
+
     func canPerformCurrentAction(_ action: PPDriverTaskAction, on task: PPDriverTask,
                                  contextID: String? = nil) -> Bool {
-        guard canSwitchContext, phase == .ready, isSameAccount(), !isStale,
-              !isRefreshing, !isResolvingContexts,
-              contextID == nil || contextID == selectedContext?.id,
-              let current = activeTasks.first(where: { $0.id == task.id }) ?? offers.first(where: { $0.id == task.id })
-        else { return false }
-        return ppDriverActionSnapshotMatches(task, current: current, action: action) &&
-            ppDriverActionBlockKey(action, task: current, canSelfAcceptOrders: canSelfAcceptOrders) == nil
+        canSwitchContext && !isAwaitingPostSubmitRefresh && !isRefreshing && !isResolvingContexts &&
+            canPresent(task, contextID: contextID ?? selectedContext?.id, action: action)
     }
 
     func perform(_ action: PPDriverTaskAction, on task: PPDriverTask,
@@ -1782,7 +2045,7 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     func retryUncertainCommand() {
-        guard let command = uncertainCommand, !isSubmitting, !isVerifying, isSameAccount() else { return }
+        guard let command = uncertainCommand, canRetryUncertain, isSameAccount() else { return }
         send(command, isRetry: true)
     }
 
@@ -1791,7 +2054,7 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     func checkUncertainCommandStatus() {
-        guard uncertainCommand != nil, !isSubmitting, !isVerifying, isSameAccount() else { return }
+        guard canRetryUncertain, isSameAccount() else { return }
         refreshAll()
     }
 
@@ -1822,7 +2085,8 @@ final class PPDriverCockpitStore: ObservableObject {
         if notice?.tone == .success || notice?.tone == .info {
             dismissNotice()
         }
-        call(command.functionName, command.payload, parse: { _ in true }) { [weak self] outcome in
+        let collectorUID = boundUID
+        call(command.functionName, command.payload, parse: { command.matchesReceipt($0, collectorUID: collectorUID) }) { [weak self] outcome in
             guard let self else { return }
             guard self.isSameAccount() else {
                 self.isSubmitting = false
@@ -1833,7 +2097,10 @@ final class PPDriverCockpitStore: ObservableObject {
             }
             self.isSubmitting = false
             switch outcome {
-            case .success:
+            case .success(false):
+                self.isAwaitingPostSubmitRefresh = false
+                self.handleCommandFailure(.unknown, command: command, isRetry: isRetry)
+            case .success(true):
                 self.uncertainCommand = nil
                 if !command.taskKey.isEmpty { self.selfResolvedAt[command.taskKey] = Date() }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -1869,12 +2136,14 @@ final class PPDriverCockpitStore: ObservableObject {
             // deduplicated by the backend instead of applied twice.
             uncertainCommand = command
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            notice = PPDriverNotice(tone: .warning, text: ppDriverText("DriverCockpit_Notice_Unconfirmed"))
+            notice = PPDriverNotice(tone: .warning, text: ppDriverText(command.unconfirmedKey))
             refreshAll()
             return
         case .changed, .notEligible:
             uncertainCommand = nil
-            if isRetry {
+            if command.requiresCashReceipt {
+                notice = PPDriverNotice(tone: .warning, text: ppDriverText("ProDispatch_CashReview"))
+            } else if isRetry {
                 // The earlier attempt may have succeeded; the next confirmed
                 // read decides, not this error.
                 pendingVerification = command
@@ -1944,14 +2213,17 @@ final class PPDriverCockpitStore: ObservableObject {
             reportVerification(confirmed: false, endedStatus: nil)
             return
         }
+        let generation = listGeneration
         readSingleTask(taskID: command.taskID, authority: authority, context: context) { [weak self] outcome in
-            guard let self, self.isSameAccount(), self.selectedContext?.id == context.id else { return }
+            guard let self, self.isSameAccount(), self.selectedContext?.id == context.id,
+                  self.pendingVerification?.commandID == command.commandID,
+                  self.listGeneration == generation, self.phase == .ready else { return }
             if case .failure(let error) = outcome, error.failure == .transport || error.failure == .unknown {
                 self.retainUnconfirmedVerification()
                 return
             }
             if case .success(let task?) = outcome, task.mine {
-                self.reportVerification(confirmed: ppDriverStageProgressed(task.stage, from: expected),
+                self.reportVerification(confirmed: task.id == command.taskKey && ppDriverStageProgressed(task.stage, from: expected),
                                         endedStatus: task.stage == .ended ? task.status : nil)
             } else {
                 self.reportVerification(confirmed: false, endedStatus: nil)
@@ -1988,6 +2260,8 @@ final class PPDriverCockpitStore: ObservableObject {
     // MARK: Helpers
 
     private func clearTasks() {
+        focusToken = UUID()
+        notificationFocus = nil
         activeTasks = []
         offers = []
         history = []
@@ -1998,6 +2272,8 @@ final class PPDriverCockpitStore: ObservableObject {
         pendingVerification = nil
         isVerifying = false
         partnerCursor = nil
+        partnerOfferCursor = nil
+        offersFailed = false
         canLoadMoreActive = false
         isLoadingMoreActive = false
         selfResolvedAt = [:]
@@ -2010,7 +2286,7 @@ final class PPDriverCockpitStore: ObservableObject {
         pendingVerification = nil
         isVerifying = false
         uncertainCommand = command
-        notice = PPDriverNotice(tone: .warning, text: ppDriverText("DriverCockpit_Notice_Unconfirmed"))
+        notice = PPDriverNotice(tone: .warning, text: ppDriverText(command.unconfirmedKey))
     }
 
     private func isSameAccount() -> Bool {
@@ -2124,6 +2400,8 @@ final class PPDriverCockpitStore: ObservableObject {
     }
 
     private func handleSessionTeardown() {
+        hostVisible = false
+        routeVisible = false
         isVisible = false
         started = false
         contextGeneration += 1

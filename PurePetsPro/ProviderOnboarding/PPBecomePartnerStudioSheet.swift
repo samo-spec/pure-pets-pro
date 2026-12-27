@@ -86,6 +86,11 @@ public enum PPProviderArchetypeCatalog {
             accentColorHex: "#10B981"
         ),
         PPProviderArchetypeItem(
+            id: 6, providerType: .organization, titleAr: "", titleEn: "",
+            subtitleAr: "", subtitleEn: "", symbol: "person.3.fill",
+            badgeAr: "", badgeEn: "", accentColorHex: "#7356B3"
+        ),
+        PPProviderArchetypeItem(
             id: 3,
             providerType: .pharmacy,
             titleAr: "صيدلية بيطرية ومكملات",
@@ -120,11 +125,6 @@ public enum PPProviderArchetypeCatalog {
             badgeAr: "إدارة أسطول",
             badgeEn: "Fleet Dispatch",
             accentColorHex: "#6366F1"
-        ),
-        PPProviderArchetypeItem(
-            id: 6, providerType: .organization, titleAr: "", titleEn: "",
-            subtitleAr: "", subtitleEn: "", symbol: "person.3.fill",
-            badgeAr: "", badgeEn: "", accentColorHex: ""
         )
     ]
 

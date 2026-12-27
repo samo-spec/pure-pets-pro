@@ -26,7 +26,18 @@ contains(manager, 'return @"organization"', 'isEqualToString:@"organization"', '
   'organizationPlanFromDictionary', 'draft.providerType == PPProviderTypeOrganization', 'canApplyForOrganization');
 contains(gate, 'bootstrapFunctionsForStagedSlot', 'session.activeFunctions', '@"organization_access"',
   'session.sessionGeneration', 'workspaceAvailable', 'ownerApproved', 'recoveryOnly', 'application.review', 'listing.manage');
-contains(read('AppDelegate.m'), 'notificationScopes = @[@"provider.community", @"provider.chat"]', 'ppOrganizationOnly');
+const intent = onboarding('ProviderApplicationStatusViewController.m');
+const picker = onboarding('BecomePartnerStudioSheet.swift');
+contains(gate, 'request != self.organizationRequest', 'self.organizationCompletions', 'couldApply != self.canApplyForOrganization');
+contains(manager, 'addObserver:token selector:@selector(organizationAccessChanged:)', 'removeObserver:self name:@"PPProOrganizationAccessChanged"');
+contains(intent, 'sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration', 'organizationAccessWithCompletion:',
+  'checkingOrganization = NO', 'latestState = state', 'type == PPProviderTypeOrganization ? error : nil');
+assert.match(intent, /!state\.initialDataAuthoritative\) return;[\s\S]*checkingOrganization\) return;[\s\S]*state\.eligibleProviderTypes[\s\S]*initWithState:state/);
+contains(picker, 'providerType: .organization', 'orgText("activity")', 'orgText("activityHint")',
+  'eligibleTypes.contains($0.providerType)', 'if activeType == .organization', 'PPOrganizationApplicationView(onBack:');
+const registration = read('AppDelegate.m');
+contains(registration, 'notificationScopes = @[@"provider.community", @"provider.chat"]', 'ppOrganizationOnly');
+assert.match(registration, /if \(organizationOnly && [^{]+\) \{\s*notificationScopes = @\[@"provider\.community", @"provider\.chat"\];[^{}]*if \(AppMgr\.hasOrganizationOnboarding\) \{\s*notificationScopes = \[notificationScopes arrayByAddingObject:@"provider\.onboarding"\];/);
 contains(read('SceneDelegate.m'), 'community/organization', 'provider.onboarding', 'isEqual:expectedID');
 contains(route, 'caseChat', 'provider.chat', 'provider.community', 'controller.expectedOrganizationID', 'controller.openCaseChat');
 contains(adoption('AdoptProApplicationsView'), 'expectedOrganizationID == id', 'organization_operator', 'scope.check()');
@@ -67,7 +78,7 @@ const localized = language => {
 };
 const ar = localized('ar');
 assert.deepEqual(ar, localized('en'));
-const literals = [...(form + workspace + review + editor + adoption('AdoptProModels')).matchAll(/orgText\("(\w+)"\)/g)];
+const literals = [...(picker + form + workspace + review + editor + adoption('AdoptProModels')).matchAll(/orgText\("(\w+)"\)/g)];
 for (const key of [...literals.map(row => row[1]), 'owner','manager','reviewer','coordinator',
   'next_submit','next_correct','next_wait','next_active','next_term','next_activate','next_restricted',
   'pickup_proposed','pickup_reschedule_requested','pickup_accepted','pickup_handover','pickup_released',

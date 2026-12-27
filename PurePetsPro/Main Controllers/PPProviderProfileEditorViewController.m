@@ -7,7 +7,6 @@
 #import "PPProviderProfileEditorViewController.h"
 
 #import <PhotosUI/PhotosUI.h>
-#import "PPProProfileSettingsViewController.h"
 #import "FUManager.h"
 #import "PPAlertHelper.h"
 #import "PPFirebaseCompat.h"
@@ -306,11 +305,6 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
         if (!strongSelf) return;
         [strongSelf pp_changeCityTapped];
     }
-                                                                                onOpenUserProfile:^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        [strongSelf pp_openUserProfileSettings];
-    }
                                                                                         onDismiss:^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -389,21 +383,6 @@ static NSArray<NSString *> *PPProviderProfileEditorCleanStringArray(id raw) {
     }
     [self.providerStateListener remove];
     self.providerStateListener = nil;
-}
-
-#pragma mark - Navigation to User Profile
-
-- (void)pp_openUserProfileSettings {
-    [PPFunc pp_playTapEffect];
-    [self pp_restoreDraft];
-    for (UIViewController *existing in self.navigationController.viewControllers.reverseObjectEnumerator) {
-        if ([existing isKindOfClass:PPProProfileSettingsViewController.class]) {
-            [self.navigationController popToViewController:existing animated:YES];
-            return;
-        }
-    }
-    PPProProfileSettingsViewController *controller = [[PPProProfileSettingsViewController alloc] init];
-    [self.navigationController pushViewController:controller animated:YES];
 }
 
 #pragma mark - Data & Snapshot

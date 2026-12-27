@@ -1,4 +1,6 @@
 #import "PPFulfillmentManager.h"
+#import "AppManager.h"
+#import "PPProviderApplicationManager.h"
 #import "PPStaffAuth.h"
 #import "PPFulfillmentModel.h"
 #import "PPFirebaseCompat.h"
@@ -31,6 +33,12 @@ static NSError *PPFulfillmentManagerError(NSInteger code, NSString *message) {
 static BOOL PPFulfillmentValidPickupBranch(NSString *value) {
     return [value isKindOfClass:NSString.class] && PPFulfillmentTrimmedString(value).length > 0 &&
         PPFulfillmentTrimmedString(value).length <= 200 && [value rangeOfString:@"/"].location == NSNotFound;
+}
+
+static BOOL PPDeliveryRevisionIsValid(id value) {
+    if (![value isKindOfClass:NSString.class] || [(NSString *)value length] != 64) return NO;
+    NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    return [(NSString *)value rangeOfCharacterFromSet:hex.invertedSet].location == NSNotFound;
 }
 
 static NSString *PPPickupFulfillmentCommandID(NSString *uid, NSString *fulfillmentID,
@@ -112,6 +120,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
 @property (nonatomic) BOOL authorityFromCache;
 @property (nonatomic) BOOL accountFromCache;
 @property (nonatomic) BOOL profilesFromCache;
+@property (nonatomic, strong) NSTimer *expiryTimer;
 - (void)start;
 - (void)loadMore;
 - (BOOL)hasMore;
@@ -123,6 +132,8 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     return !self.removed && [activeUser.uid isEqualToString:self.uid] && !activeUser.isAnonymous;
 }
 - (void)clearQueries {
+    [self.expiryTimer invalidate];
+    self.expiryTimer = nil;
     self.generation += 1;
     for (id<FIRListenerRegistration> child in self.children) [child remove];
     self.children = [NSMutableArray array];
@@ -149,28 +160,6 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     [self clearQueries];
     if (self.handler) self.handler(@[], error ?: PPFulfillmentManagerError(403, kLang(@"Fulfillment_LoadError")), NO);
 }
-- (BOOL)subscriptionActive:(id)value {
-    if (!value) return YES; // Infra compatibility for approved profiles without subscriptions.
-    NSString *status = [value isKindOfClass:NSString.class] ? value :
-        ([value isKindOfClass:NSDictionary.class] ? value[@"status"] : nil);
-    return ([value isKindOfClass:NSDictionary.class] && !status) ||
-        [@[@"active", @"approved", @"trial"] containsObject:status ?: @""];
-}
-- (BOOL)allowsProviderType:(NSString *)type {
-    NSDictionary *features = PPSafeDict(self.account[@"features"]);
-    NSDictionary *keys = @{@"marketplace": @[@"production", @"canAccessProviderMarketplace"],
-        @"production": @[@"production"], @"pharmacy": @[@"pharmacy", @"canPharmacy"],
-        @"service": @[@"serviceProvider", @"canOfferServices"], @"vet": @[@"veterinarians", @"canVet"],
-        @"delivery_company": @[@"delivery", @"canDeliveryCompany"]};
-    NSArray *featureKeys = keys[type];
-    BOOL enabled = NO;
-    for (NSString *key in featureKeys) if ([features[key] isEqual:@YES]) enabled = YES;
-    NSDictionary *subscriptions = PPSafeDict(self.account[@"subscriptions"]);
-    return enabled && [self subscriptionActive:self.account[@"subscription"]] &&
-        [self subscriptionActive:subscriptions[@"pro"]] &&
-        [self subscriptionActive:subscriptions[type]] &&
-        [self subscriptionActive:subscriptions[featureKeys.firstObject]];
-}
 - (void)rebuild {
     if (![self sessionCurrent] || !self.account || !self.profiles) return;
     [self clearQueries];
@@ -192,8 +181,22 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     // Drop previously authorized rows while fresh authority queries settle.
     if (self.handler) self.handler(@[], nil, YES);
     self.authorityFromCache = self.accountFromCache || self.profilesFromCache;
+    if (!officialLane && self.authorityFromCache) return;
     NSUInteger generation = self.generation;
     __weak typeof(self) weakSelf = self;
+    if (active) {
+        NSMutableArray *documents = [NSMutableArray array];
+        for (FIRDocumentSnapshot *profile in self.profiles) {
+            if (profile.data) [documents addObject:profile.data];
+        }
+        NSDate *end = [AppManager nextProviderExpirationForUserDocument:self.account profiles:documents];
+        if (end) {
+            self.expiryTimer = [NSTimer scheduledTimerWithTimeInterval:MAX(0.05, end.timeIntervalSinceNow)
+                repeats:NO block:^(__unused NSTimer *timer) {
+                    if (generation == weakSelf.generation) [weakSelf rebuild];
+                }];
+        }
+    }
     void (^listen)(NSString *, FIRQuery *) = ^(NSString *key, FIRQuery *query) {
         id<FIRListenerRegistration> child = [query addSnapshotListenerWithIncludeMetadataChanges:YES listener:^(FIRQuerySnapshot *snapshot, NSError *error) {
             __strong typeof(weakSelf) self = weakSelf;
@@ -220,11 +223,11 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     for (FIRDocumentSnapshot *profile in (active ? self.profiles : @[])) {
         NSDictionary *data = profile.data;
         NSString *type = PPSafeString(data[@"providerType"]);
-        NSDictionary *plan = PPSafeDict(data[@"planSnapshot"]);
-        if (![PPSafeString(data[@"userId"]) isEqualToString:self.uid] ||
-            ![PPSafeString(data[@"status"]) isEqualToString:@"active"] ||
-            PPFulfillmentTrimmedString(data[@"planId"]).length == 0 ||
-            (plan[@"providerType"] && ![plan[@"providerType"] isEqual:type]) || ![self allowsProviderType:type]) continue;
+        if (![AppManager allowsProviderType:type forUserDocument:self.account]) continue;
+        id pharmacyPermission = PPSafeDict(self.account[@"permissions"])[@"canManagePetMedicines"];
+        if ([type isEqualToString:@"pharmacy"] && pharmacyPermission && ![pharmacyPermission isEqual:@YES]) continue;
+        PPProviderProfile *owned = [PPProviderProfile profileFromDictionary:data documentID:profile.documentID];
+        if (![owned.status isEqualToString:@"active"] || ![owned allowsOperationsForOwnerUID:self.uid providerType:type]) continue;
         NSString *canonical = [NSString stringWithFormat:@"%@_%@", self.uid, type];
         if (staffSeller && (![@[@"marketplace", @"pharmacy"] containsObject:type] ||
                             ![profile.documentID isEqualToString:canonical])) continue;
@@ -313,18 +316,18 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
             if (!self || ![self sessionCurrent]) return;
             if (error || !snapshot.exists) { self.account = nil; [self fail:error]; return; }
             self.account = snapshot.data;
-            self.accountFromCache = snapshot.metadata.isFromCache;
+            self.accountFromCache = snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites;
             [self rebuild];
         }];
     FIRQuery *profiles = [[[[self.db collectionWithPath:@"providerProfiles"]
         queryWhereField:@"userId" isEqualTo:self.uid] queryWhereField:@"status" isEqualTo:@"active"]
-        queryWhereField:@"providerType" in:@[@"marketplace", @"production", @"pharmacy", @"service", @"vet", @"delivery_company"]];
+        queryWhereField:@"providerType" in:@[@"marketplace", @"production", @"pharmacy"]];
     self.profilesListener = [profiles addSnapshotListenerWithIncludeMetadataChanges:YES listener:^(FIRQuerySnapshot *snapshot, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || ![self sessionCurrent]) return;
         if (error || !snapshot) { self.profiles = nil; [self fail:error]; return; }
         self.profiles = snapshot.documents;
-        self.profilesFromCache = snapshot.metadata.isFromCache;
+        self.profilesFromCache = snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites;
         [self rebuild];
     }];
 }
@@ -578,6 +581,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                                  commandID:resolvedCommandID.length ? resolvedCommandID : nil
                                       note:resolvedNote
                             pickupBranchID:pickupBranchID
+                            deliveryChoice:nil
                          expectedDriverUID:expectedDriverUID
                                 completion:completion];
 }
@@ -643,6 +647,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                                  commandID:commandID
                                       note:resolvedNote
                             pickupBranchID:pickupBranchID
+                            deliveryChoice:nil
                          expectedDriverUID:expectedDriverUID
                                 completion:completion];
 }
@@ -651,10 +656,12 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                          afterBranchID:(NSString *)afterBranchID
                             completion:(void (^)(NSDictionary *, NSError *))completion {
     NSString *uid = PPFulfillmentTrimmedString([PPProSessionCoordinator.shared activeUID]);
+    NSUInteger requestSession = PPProSessionCoordinator.shared.sessionGeneration;
     NSString *fulfillmentID = PPFulfillmentTrimmedString(fulfillment.fulfillmentID);
     NSString *status = PPFulfillmentTrimmedString(fulfillment.status).lowercaseString;
-    if (!uid.length || !fulfillmentID.length ||
-        ![PPFulfillmentManager isOfficialPlatformFulfillment:fulfillment forUID:uid] ||
+    BOOL partner = [fulfillment.ownerType isEqualToString:@"partner"] && [fulfillment.ownerID isEqualToString:uid];
+    if (!uid.length || !fulfillmentID.length || (partner && afterBranchID != nil) ||
+        (!partner && ![PPFulfillmentManager isOfficialPlatformFulfillment:fulfillment forUID:uid]) ||
         ![status isEqualToString:@"ready_for_pickup"] ||
         (afterBranchID != nil && !PPFulfillmentValidPickupBranch(afterBranchID))) {
         if (completion) completion(nil, PPFulfillmentManagerError(403, kLang(@"ProPickup_SelectionInvalid")));
@@ -667,11 +674,13 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
         if (completion) completion(nil, PPFulfillmentManagerError(401, kLang(@"ProPickup_SessionChanged")));
         return;
     }
-    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"staffGetOfficialFulfillmentPickupOptions"];
+    NSString *name = partner ? @"providerGetFulfillmentDeliveryOptions" : @"staffGetOfficialFulfillmentPickupOptions";
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:name];
     callable.timeoutInterval = 30;
     [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (![PPFulfillmentTrimmedString([PPProSessionCoordinator.shared activeUID]) isEqualToString:uid]) {
+            if (requestSession != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![PPFulfillmentTrimmedString([PPProSessionCoordinator.shared activeUID]) isEqualToString:uid]) {
                 if (completion) completion(nil, PPFulfillmentManagerError(401, kLang(@"ProPickup_SessionChanged")));
                 return;
             }
@@ -682,9 +691,52 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                 ![PPFulfillmentTrimmedString(data[@"expectedStatus"]) isEqualToString:status])) {
                 failure = PPFulfillmentManagerError(502, kLang(@"ProPickup_LoadFailed"));
             }
+            if (partner && !failure) {
+                NSString *route = PPFulfillmentTrimmedString(data[@"deliveryRoute"]);
+                if (![@[@"partner_fleet", @"pure_pets"] containsObject:route] ||
+                    !PPDeliveryRevisionIsValid(data[@"routeRevision"]) ||
+                    ![data[@"availabilityCode"] isKindOfClass:NSString.class] ||
+                    ![data[@"fleetNames"] isKindOfClass:NSArray.class] ||
+                    ![data[@"fleetCount"] isKindOfClass:NSNumber.class]) {
+                    failure = PPFulfillmentManagerError(502, kLang(@"ProPickup_LoadFailed"));
+                }
+            }
             if (completion) completion(failure ? nil : data, failure);
         });
     }];
+}
+
++ (NSString *)deliveryCommandIDForUID:(NSString *)uid fulfillmentID:(NSString *)fulfillmentID
+                               choice:(NSDictionary<NSString *, NSString *> *)choice note:(NSString *)note {
+    if (!uid.length || !fulfillmentID.length || !PPFulfillmentValidPickupBranch(choice[@"pickupBranchId"]) ||
+        ![@[@"partner_fleet", @"pure_pets"] containsObject:PPFulfillmentTrimmedString(choice[@"deliveryRoute"])] ||
+        !PPDeliveryRevisionIsValid(choice[@"routeRevision"]) || !PPDeliveryRevisionIsValid(choice[@"pickupRevision"])) return nil;
+    NSArray *intent = @[uid, fulfillmentID, @"ready_for_pickup", @"request_delivery", PPFulfillmentTrimmedString(note),
+                        choice[@"pickupBranchId"], choice[@"deliveryRoute"], choice[@"routeRevision"], choice[@"pickupRevision"]];
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:intent options:0 error:nil];
+    if (!bytes) return nil;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+    NSMutableString *key = [@"pro-dispatch-v2-" mutableCopy];
+    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [key appendFormat:@"%02x", digest[i]];
+    return key.copy;
+}
+
+- (void)requestPartnerDeliveryForFulfillmentID:(NSString *)fulfillmentID
+                                       choice:(NSDictionary<NSString *, NSString *> *)choice
+                                         note:(NSString *)note
+                                   completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSString *uid = PPFulfillmentTrimmedString(PPProSessionCoordinator.shared.activeUID);
+    NSString *commandID = [PPFulfillmentManager deliveryCommandIDForUID:uid fulfillmentID:fulfillmentID choice:choice note:note];
+    if (!commandID.length) {
+        NSError *error = PPFulfillmentManagerError(422, kLang(@"ProPickup_SelectionInvalid"));
+        if (completion) completion(NO, error.localizedDescription, error);
+        return;
+    }
+    [self pp_performTransitionWithCallable:@"providerTransitionFulfillment" action:@"request_delivery"
+                             fulfillmentID:fulfillmentID expectedStatus:@"ready_for_pickup" commandID:commandID note:note
+                            pickupBranchID:choice[@"pickupBranchId"] deliveryChoice:choice.copy
+                         expectedDriverUID:nil completion:completion];
 }
 
 + (BOOL)canObserveOfficialOrdersForUID:(NSString *)uid {
@@ -706,8 +758,10 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                               commandID:(NSString *)commandID
                                    note:(NSString *)note
                          pickupBranchID:(NSString *)pickupBranchID
+                         deliveryChoice:(NSDictionary<NSString *, NSString *> *)deliveryChoice
                       expectedDriverUID:(NSString *)expectedDriverUID
                              completion:(void (^)(BOOL success, NSString *message, NSError *error))completion {
+    NSUInteger requestSession = PPProSessionCoordinator.shared.sessionGeneration;
     NSString *requestUID = PPFulfillmentTrimmedString([PPProSessionCoordinator.shared activeUID]);
     NSString *resolvedFulfillmentID = PPFulfillmentTrimmedString(fulfillmentID);
     NSString *resolvedAction = PPFulfillmentTrimmedString(action).lowercaseString;
@@ -757,6 +811,11 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
         resolvedCommandID = identifier.copy;
         payload[@"expectedDriverUid"] = driverUID;
     }
+    if (deliveryChoice) {
+        payload[@"deliveryRoute"] = deliveryChoice[@"deliveryRoute"];
+        payload[@"routeRevision"] = deliveryChoice[@"routeRevision"];
+        payload[@"pickupRevision"] = deliveryChoice[@"pickupRevision"];
+    }
     payload[@"commandId"] = resolvedCommandID;
     if (resolvedNote.length > 0) payload[@"note"] = resolvedNote;
     if (pickupBranchID != nil) {
@@ -776,7 +835,8 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
 
     [callable callWithObject:[payload copy] completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:requestUID]) return;
+            if (requestSession != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:requestUID]) return;
             if (error) {
                 NSString *msg = error.localizedDescription;
                 NSDictionary *details = error.userInfo[FIRFunctionsErrorDetailsKey];
@@ -795,6 +855,20 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
                 && [PPFulfillmentTrimmedString(receipt[@"expectedStatus"]) isEqualToString:resolvedExpectedStatus]
                 && [PPFulfillmentTrimmedString(receipt[@"fromStatus"]) isEqualToString:resolvedExpectedStatus]
                 && target.length && [PPFulfillmentTrimmedString(receipt[@"toStatus"]) isEqualToString:target];
+            if (matches && deliveryChoice) {
+                // This is the dispatch intent receipt. Device outcome and assignment
+                // are separate fields on the server-owned fulfillment snapshot.
+                NSDictionary *notification = [receipt[@"deliveryProviderNotification"] isKindOfClass:NSDictionary.class]
+                    ? receipt[@"deliveryProviderNotification"] : nil;
+                matches = [notification[@"requested"] isKindOfClass:NSNumber.class] && [notification[@"requested"] boolValue] &&
+                    [PPFulfillmentTrimmedString(notification[@"status"]) isEqualToString:@"queued"];
+                for (NSString *key in @[@"pickupBranchId", @"deliveryRoute", @"routeRevision", @"pickupRevision"]) {
+                    if (![PPFulfillmentTrimmedString(receipt[key]) isEqualToString:deliveryChoice[key]]) {
+                        matches = NO;
+                        break;
+                    }
+                }
+            }
             if (!matches) {
                 NSError *receiptError = PPFulfillmentManagerError(502, kLang(@"ProFulfillment_InvalidReceipt"));
                 if (completion) completion(NO, receiptError.localizedDescription, receiptError);

@@ -38,7 +38,7 @@ When the umbrella brain is available, compare this repository HEAD with the reco
 
 ## Native design owner and UX command triggers
 
-ORION v1.0 ABSOLUTE OMEGA is the default Pro iOS visual, interaction, motion, layout and accessibility design owner. For explicit `Apex UX` / `UXDesign Apex` requests, use the APEX protocol and mandatory opening in the umbrella `docs/agent/ux-protocols/TRIGGER_ROUTING.md`, invoking `$apex` for that task only. For explicit `Orion UX` requests, invoke `$orion`. This invocation-level selection does not change the default route. Preserve existing Objective-C/UIKit service ownership, provider identity, permission checks, Firebase contracts, navigation and project-brain governance. Backend mutations still route to Mission Control V3. Do not substitute a visual mock for native runtime evidence.
+RUNA is the default Pro iOS visual, interaction, motion, layout and accessibility design owner. For explicit `Apex UX` / `UXDesign Apex` requests, use the APEX protocol and mandatory opening in the umbrella `docs/agent/ux-protocols/TRIGGER_ROUTING.md`, invoking `$apex` for that task only. For explicit `Orion UX` requests, invoke `$orion`. This invocation-level selection does not change the default route. Preserve existing Objective-C/UIKit service ownership, provider identity, permission checks, Firebase contracts, navigation and project-brain governance. Backend work defaults to FIRECORE under Infra. Do not substitute a visual mock for native runtime evidence.
 
 ## Native Build/Run Routing — User-approved CLI shortcuts
 

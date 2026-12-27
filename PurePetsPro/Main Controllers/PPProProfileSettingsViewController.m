@@ -800,12 +800,16 @@ static void PPProApplyThemePreference(NSString *preference) {
 }
 
 - (NSString *)pp_primaryProviderWorkspaceTitle {
-    if (UsrMgr.currentUser.canAccessProviderMarketplaceFeature) return kLang(@"Market_Title");
-    if (UsrMgr.currentUser.canPharmacyFeature && UsrMgr.currentUser.canManagePetMedicinesPermission) return kLang(@"Pharmacy_Manage_Title");
-    if ((UsrMgr.currentUser.canOfferServices || UsrMgr.currentUser.canOfferServicesFeature) && UsrMgr.currentUser.canManageServiceProviderPermission) return kLang(@"ManageServices");
-    if (UsrMgr.currentUser.canVetFeature && (UsrMgr.currentUser.canEditVetInfoPermission || UsrMgr.currentUser.canManageVetPermission || UsrMgr.currentUser.canPostVetProfilePermission)) return kLang(@"Vet_Manage_Title");
-    if (UsrMgr.currentUser.canDeliveryCompanyFeature || self.providerState.canDeliveryCompany) return kLang(@"DeliveryCompany_Title");
-    if (PPProviderTypeIsEnabledInProApp(PPProviderTypeDeliverySubscription) && (UsrMgr.currentUser.canDelivery || UsrMgr.currentUser.canDeliveryFeature) && UsrMgr.currentUser.canManageDeliveryPermission) return kLang(@"DeliveryManagement");
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    UserModel *user = UsrMgr.currentUser;
+    if (!uid.length || ![uid isEqualToString:user.uid] || user.isBlocked) return @"";
+    PPProviderOnboardingState *state = self.providerState;
+    if ([state allowsWorkspaceForType:PPProviderTypeMarketplace activeUID:uid]) return kLang(@"Market_Title");
+    if ([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:uid] && user.canManagePetMedicinesPermission) return kLang(@"Pharmacy_Manage_Title");
+    if ([state allowsWorkspaceForType:PPProviderTypeService activeUID:uid] && user.canManageServiceProviderPermission) return kLang(@"ManageServices");
+    if ([state allowsWorkspaceForType:PPProviderTypeVet activeUID:uid] && user.canManageVetPermission) return kLang(@"Vet_Manage_Title");
+    if ([state allowsWorkspaceForType:PPProviderTypeDeliveryCompany activeUID:uid]) return kLang(@"DeliveryCompany_Title");
+    if ([state allowsWorkspaceForType:PPProviderTypeDeliverySubscription activeUID:uid] && user.canManageDeliveryPermission) return kLang(@"DeliveryManagement");
     if (AppMgr.hasOrganizationWorkspace) return kLang(@"OrgAdopt_activity");
     if (self.providerState.partnerOnboardingVisible || self.providerState.hasAnyLifecycleRecord) return kLang(@"ProviderSubscriptionCardTitle");
     return @"";
@@ -827,7 +831,7 @@ static void PPProApplyThemePreference(NSString *preference) {
     for (NSNumber *typeValue in types) {
         PPProviderType type = typeValue.integerValue;
         if (!PPProviderTypeIsEnabledInProApp(type)) continue;
-        if ([self.providerState isActiveForType:type]) return kLang(@"ProviderStatusActive");
+        if ([self.providerState allowsWorkspaceForType:type activeUID:PPProSessionCoordinator.shared.activeUID]) return kLang(@"ProviderStatusActive");
         PPProviderProfile *managedProfile = [self.providerState profileForType:type];
         if (managedProfile.hasManagedSubscription) return kLang([@"PartnerSub_Status_" stringByAppendingString:managedProfile.effectiveSubscriptionStatus]);
         PPProviderApplication *application = [self.providerState applicationForType:type];
@@ -865,7 +869,7 @@ static void PPProApplyThemePreference(NSString *preference) {
         if (!PPProviderTypeIsEnabledInProApp(type)) continue;
         PPProviderProfile *profile = [self.providerState profileForType:type];
         if (profile.hasManagedSubscription) return [NSString stringWithFormat:@"%@ · %@", profile.localizedPlanName, profile.localizedSubscriptionSummary];
-        if ([self.providerState isActiveForType:type] || [PPSafeString(profile.status).lowercaseString isEqualToString:@"active"]) {
+        if ([self.providerState allowsWorkspaceForType:type activeUID:PPProSessionCoordinator.shared.activeUID]) {
             NSString *planName = profile.localizedPlanName.length ? profile.localizedPlanName : kLang(@"ProviderSubscriptionCardActivePlanFallback");
             return [NSString stringWithFormat:kLang(@"ProfileSettings_ProviderPreviewPlanFormat"), planName];
         }

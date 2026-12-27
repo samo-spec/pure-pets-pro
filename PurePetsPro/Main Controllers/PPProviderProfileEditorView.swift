@@ -139,7 +139,6 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
     var onAddCover: (() -> Void)?
     var onRemoveCover: ((Int) -> Void)?
     var onChangeCity: (() -> Void)?
-    var onOpenUserProfile: (() -> Void)?
     var onDismiss: (() -> Void)?
 
     init(snapshot: PPProviderProfileEditorSnapshot) {
@@ -231,6 +230,27 @@ final class PPProviderProfileEditorViewModel: ObservableObject {
 // MARK: - Root View
 
 public struct PPProviderProfileEditorView: View {
+    private struct CompanySurface: ViewModifier {
+        @Environment(\.colorSchemeContrast) private var contrast
+        let radius: CGFloat
+
+        init(radius: CGFloat = PPProRadius.card) {
+            self.radius = radius
+        }
+
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            return content
+                .background(Color(uiColor: .ppSurface))
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(contrast == .increased ? 1 : 0.72),
+                                       lineWidth: contrast == .increased ? 1.3 : 0.8)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+
     @ObservedObject var viewModel: PPProviderProfileEditorViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sizeCategory) private var sizeCategory
@@ -304,7 +324,6 @@ public struct PPProviderProfileEditorView: View {
                             .frame(minHeight: 44)
                     }
                     .buttonStyle(.bordered)
-                    userProfileGatewayCard
                 }
             }
             .padding(24)
@@ -316,19 +335,14 @@ public struct PPProviderProfileEditorView: View {
     private func compactLayout(width: CGFloat) -> some View {
         let cardWidth = max(0, width - 32)
         return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 18) {
+            VStack(spacing: 16) {
                 companyPreview
-                    .padding(.top, 4)
-
                 mediaManagementStageCard
-
                 brandIdentityCard
-
-                userProfileGatewayCard
-
-                Spacer().frame(height: 24)
             }
             .frame(width: cardWidth)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
             .padding(.horizontal, 16)
             .frame(width: width)
         }
@@ -340,22 +354,19 @@ public struct PPProviderProfileEditorView: View {
     private func wideLayout(geometry: GeometryProxy) -> some View {
         HStack(alignment: .top, spacing: 20) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     mediaManagementStageCard
                     brandIdentityCard
-                    userProfileGatewayCard
-                    Spacer().frame(height: 24)
                 }
-                .padding(.top, 4)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
             .frame(width: max(geometry.size.width * 0.46, 340))
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
-                    companyPreview
-                    Spacer().frame(height: 24)
-                }
-                .padding(.top, 4)
+                companyPreview
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
             }
             .frame(maxWidth: .infinity)
         }
@@ -371,7 +382,8 @@ public struct PPProviderProfileEditorView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color(uiColor: .ppTextPrimary))
                     .frame(width: 44, height: 44)
-                    .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 14))
+                    .modifier(CompanySurface(radius: PPProRadius.control))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Language.get("Back", alter: nil))
@@ -419,12 +431,7 @@ public struct PPProviderProfileEditorView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color(uiColor: .ppTextPrimary))
                         .frame(width: 44, height: 44)
-                        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14)
-                                .strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(0.45), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
+                        .modifier(CompanySurface(radius: PPProRadius.control))
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(Language.get("ProProfile_Switch", alter: nil))
@@ -439,15 +446,25 @@ public struct PPProviderProfileEditorView: View {
     // MARK: - Draft preview
 
     private var storefrontPreviewHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(Language.get("ProSettings_StorefrontPreview", alter: nil), systemImage: "eye")
-                .font(PPFont.bold(19, relativeTo: .headline))
-                .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                .accessibilityAddTraits(.isHeader)
-            Text(Language.get(viewModel.hasEdits ? "ProProfile_Draft" : "ProSettings_StorefrontDraft", alter: nil))
-                .font(PPFont.regular(14, relativeTo: .subheadline))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 12) {
+            if !sizeCategory.isAccessibilityCategory {
+                Image(systemName: "eye")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color(uiColor: .ppAccentText))
+                    .frame(width: 40, height: 40)
+                    .background(Color(uiColor: .ppSurfaceOverlay), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Language.get("ProSettings_StorefrontPreview", alter: nil))
+                    .font(PPFont.bold(18, relativeTo: .headline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .accessibilityAddTraits(.isHeader)
+                Text(Language.get(viewModel.hasEdits ? "ProProfile_Draft" : "ProSettings_StorefrontDraft", alter: nil))
+                    .font(PPFont.medium(14, relativeTo: .subheadline))
+                    .foregroundStyle(Color(uiColor: viewModel.hasEdits ? .ppAccentText : .ppTextSecondary))
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -465,7 +482,7 @@ public struct PPProviderProfileEditorView: View {
                             AsyncImage(url: url) { phase in
                                 switch phase {
                                 case .success(let image): image.resizable().scaledToFill()
-                                case .empty: coverPlaceholder.overlay { ProgressView() }
+                                case .empty: ProgressView().tint(Color(uiColor: .ppAccentText))
                                 default: coverPlaceholder
                                 }
                             }
@@ -480,10 +497,11 @@ public struct PPProviderProfileEditorView: View {
                         ForEach(viewModel.covers) { cover in
                             let index = cover.index
                             Button { viewModel.selectedCoverIndex = index } label: {
-                                Circle()
+                                Capsule()
                                     .fill(index == viewModel.selectedCoverIndex ? Color(uiColor: .ppPrimary) : Color(uiColor: .ppTextSecondary).opacity(0.25))
-                                    .frame(width: 7, height: 7)
+                                    .frame(width: index == viewModel.selectedCoverIndex ? 18 : 7, height: 7)
                                     .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(String(format: Language.get("ProSettings_CoverNumber", alter: nil), index + 1))
@@ -516,20 +534,28 @@ public struct PPProviderProfileEditorView: View {
                         }
                     }
                 }
+                .accessibilityElement(children: .combine)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(.horizontal, 16)
+                .padding(.top, covers.count > 1 ? 0 : 16)
+                .padding(.bottom, 16)
                 if !viewModel.editedPhone.isEmpty {
-                    Divider().padding(.horizontal, 14)
-                    Label(viewModel.editedPhone, systemImage: "phone")
-                        .font(PPFont.medium(15, relativeTo: .body))
-                        .foregroundStyle(Color(uiColor: .ppTextPrimary))
-                        .environment(\.layoutDirection, .leftToRight)
-                        .padding(14)
+                    Divider().padding(.horizontal, 16)
+                    Label {
+                        Text(viewModel.editedPhone)
+                            .font(PPFont.medium(16, relativeTo: .body))
+                            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                            .environment(\.layoutDirection, .leftToRight)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "phone")
+                            .foregroundStyle(Color(uiColor: .ppAccentText))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
             }
-            .background(Color(uiColor: .ppSurface))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
+            .modifier(CompanySurface())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -573,67 +599,112 @@ public struct PPProviderProfileEditorView: View {
         .foregroundStyle(Color(uiColor: .ppAccentText))
         .frame(width: side, height: side)
         .clipShape(Circle())
+        .overlay { Circle().strokeBorder(Color(uiColor: .ppSurfaceBorder).opacity(0.7), lineWidth: 1) }
     }
 
     private var mediaManagementStageCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button { viewModel.onChangeAvatar?() } label: {
-                HStack(spacing: 14) {
-                    companyLogo(side: 62).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    companyLogo(side: 56).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(Language.get("ProProfile_Logo", alter: nil))
                             .font(PPFont.bold(17, relativeTo: .headline))
                             .foregroundStyle(Color(uiColor: .ppTextPrimary))
                         Text(Language.get("ProProfile_ChangeLogo", alter: nil))
-                            .font(PPFont.medium(15, relativeTo: .subheadline))
+                            .font(PPFont.medium(14, relativeTo: .subheadline))
                             .foregroundStyle(Color(uiColor: .ppAccentText))
                     }
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "camera").foregroundStyle(Color(uiColor: .ppAccentText))
+                    if !sizeCategory.isAccessibilityCategory {
+                        Image(systemName: "camera")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Color(uiColor: .ppAccentText))
+                            .frame(width: 38, height: 38)
+                            .background(Color(uiColor: .ppSurfaceOverlay), in: Circle())
+                            .accessibilityHidden(true)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Language.get("ProProfile_ChangeLogo", alter: nil))
             Divider()
-            let covers = viewModel.snapshot.coverURLs
-            HStack {
+            coverControls
+        }
+        .padding(16)
+        .modifier(CompanySurface())
+    }
+
+    private var coverControls: some View {
+        let covers = viewModel.covers
+        let inlineAdd = !covers.isEmpty && covers.count < 5 && !sizeCategory.isAccessibilityCategory
+        let columns = covers.count == 1 && inlineAdd
+            ? [GridItem(.flexible(), spacing: 10), GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: 112), spacing: 10)]
+        let heading = sizeCategory.isAccessibilityCategory
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            heading {
                 Text(Language.get("ProProfile_Covers", alter: nil))
                     .font(PPFont.bold(17, relativeTo: .headline))
+                    .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
                 Text(String(format: Language.get("ProProfile_CoverCount", alter: nil), covers.count, max(5, covers.count)))
                     .font(PPFont.medium(14, relativeTo: .caption))
                     .foregroundStyle(Color(uiColor: .ppTextSecondary))
                     .environment(\.layoutDirection, .leftToRight)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(uiColor: .ppBackground), in: Capsule())
             }
-            .foregroundStyle(Color(uiColor: .ppTextPrimary))
             if !covers.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 12)], spacing: 10) {
-                    ForEach(viewModel.covers) { cover in
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(covers) { cover in
                         coverTile(cover)
                     }
+                    if inlineAdd { addCoverButton(asTile: true) }
                 }
             }
             if covers.count < 5 {
-                Button { viewModel.onAddCover?() } label: {
-                    Label(Language.get("ProProfile_AddCover", alter: nil), systemImage: "photo.badge.plus")
-                        .font(PPFont.bold(16, relativeTo: .body))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(Color(uiColor: .ppAccentText))
-                        .background(Color(uiColor: .ppElevatedSurface), in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-                .accessibilityFocused($coverFocus, equals: "add")
+                if !inlineAdd { addCoverButton(asTile: false) }
                 Text(Language.get("ProProfile_CoverHint", alter: nil))
                     .font(PPFont.regular(14, relativeTo: .footnote))
                     .foregroundStyle(Color(uiColor: .ppTextSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func addCoverButton(asTile: Bool) -> some View {
+        let layout = asTile ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return Button { viewModel.onAddCover?() } label: {
+            ZStack {
+                if asTile { Color.clear.aspectRatio(16 / 9, contentMode: .fit) }
+                layout {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.body.weight(.medium))
+                        .accessibilityHidden(true)
+                    Text(Language.get("ProProfile_AddCover", alter: nil))
+                        .font(PPFont.bold(asTile ? 14 : 16, relativeTo: .subheadline))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(Color(uiColor: .ppAccentText))
+            .background(Color(uiColor: .ppPrimary).opacity(0.08), in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityFocused($coverFocus, equals: "add")
     }
 
     private func coverTile(_ cover: PPProviderProfileEditorViewModel.Cover) -> some View {
@@ -646,19 +717,19 @@ public struct PPProviderProfileEditorView: View {
                     viewModel.selectedCoverIndex = index
                 }
             } label: {
-                RoundedRectangle(cornerRadius: 13)
+                RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous)
                     .fill(Color(uiColor: .ppElevatedSurface))
-                    .aspectRatio(16 / 10, contentMode: .fit)
+                    .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay {
                         AsyncImage(url: URL(string: path)) { phase in
                             if case .success(let image) = phase { image.resizable().scaledToFill() }
                             else { Image(systemName: "photo") }
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                    .clipShape(RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 13)
-                            .strokeBorder(selected ? Color(uiColor: .ppPrimary) : .clear, lineWidth: 3)
+                        RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous)
+                            .strokeBorder(Color(uiColor: selected ? .ppPrimary : .ppSurfaceBorder), lineWidth: selected ? 2.5 : 0.8)
                     }
                     .overlay(alignment: .bottomLeading) {
                         if selected {
@@ -706,7 +777,7 @@ public struct PPProviderProfileEditorView: View {
             geographicPresenceCard
         }
         .padding(16)
-        .background(Color(uiColor: .ppSurface), in: RoundedRectangle(cornerRadius: 20))
+        .modifier(CompanySurface())
     }
 
     private var geographicPresenceCard: some View {
@@ -714,13 +785,6 @@ public struct PPProviderProfileEditorView: View {
                       detail: viewModel.editedCityTitle.isEmpty ? Language.get("ProProfile_SelectCity", alter: nil) : viewModel.editedCityTitle,
                       symbol: "mappin", inset: 0) {
             viewModel.onChangeCity?()
-        }
-    }
-
-    private var userProfileGatewayCard: some View {
-        PPProfileLink(title: "ProSettings_ProfileTitle", detail: Language.get("ProProfile_PersonalLink", alter: nil),
-                      symbol: "person.crop.circle") {
-            leave { viewModel.onOpenUserProfile?() }
         }
     }
 }
@@ -796,7 +860,6 @@ public final class PPProviderProfileEditorHostingBridge: NSObject {
         onAddCover: @escaping () -> Void,
         onRemoveCover: @escaping (Int) -> Void,
         onChangeCity: @escaping () -> Void,
-        onOpenUserProfile: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) -> PPProviderProfileEditorHostController {
         let vm = PPProviderProfileEditorViewModel(snapshot: snapshot)
@@ -805,7 +868,6 @@ public final class PPProviderProfileEditorHostingBridge: NSObject {
         vm.onAddCover = onAddCover
         vm.onRemoveCover = onRemoveCover
         vm.onChangeCity = onChangeCity
-        vm.onOpenUserProfile = onOpenUserProfile
         vm.onDismiss = onDismiss
 
         return PPProviderProfileEditorHostController(viewModel: vm)

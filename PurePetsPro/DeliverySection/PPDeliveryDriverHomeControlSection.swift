@@ -88,7 +88,6 @@ struct PPDriverHomeAvailabilitySection: View {
     @ObservedObject var store: PPDriverCockpitStore
     var isActive = true
     var workspaceFocus = false
-    var onUndoWorkspace: (() -> Void)? = nil
     /// Collapsed every time the section is created.
     @State private var isExpanded = false
     @State private var confirmation: PPDriverConfirmation?
@@ -176,11 +175,16 @@ struct PPDriverHomeAvailabilitySection: View {
         .sensoryFeedback(.selection, trigger: isExpanded)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
+        .onChange(of: confirmation?.isCurrent(in: store) ?? true) { _, current in
+            if !current { confirmation = nil }
+        }
         .sheet(item: $confirmation) { request in
-            PPDriverConfirmSheet(task: request.task, action: request.action) { inputs in
-                store.perform(request.action, on: request.task, inputs: inputs, contextID: request.contextID)
+            if request.isCurrent(in: store) {
+                PPDriverConfirmSheet(task: request.task, action: request.action) { inputs in
+                    store.perform(request.action, on: request.task, inputs: inputs, contextID: request.contextID)
+                }
+                .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
             }
-            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         }
         .onAppear {
             isOnScreen = true
@@ -224,10 +228,10 @@ struct PPDriverHomeAvailabilitySection: View {
             context: focusContext,
             symbol: "point.topleft.down.to.point.bottomright.curvepath",
             title: focusTitle(focusCount),
+            subtitle: ppDriverText("DriverCockpit_DashboardRow_Subtitle"),
             openLabel: ppDriverText("ProHomeFocus_ViewMine"),
             identifier: "driver.availability.openDashboard",
             openDisabled: store.isCommandInFlight,
-            onUndo: onUndoWorkspace,
             onOpen: onOpenCockpit
         ) {
             Button {
@@ -444,6 +448,9 @@ struct PPDriverHomeAvailabilitySection: View {
         } else if store.isStale {
             statusNote("DriverCockpit_Notice_Offline", symbol: "wifi.exclamationmark")
             refreshTaskButton
+        } else if let key = task.dispatchRecoveryKey {
+            statusNote(key, symbol: "lock.shield")
+            refreshTaskButton
         } else if task.awaitsStoreHandover {
             statusNote("DriverCockpit_Wait_StoreHandover", symbol: "shippingbox")
             refreshTaskButton
@@ -499,18 +506,18 @@ struct PPDriverHomeAvailabilitySection: View {
 
     private var uncertainCommandRecovery: some View {
         VStack(alignment: .leading, spacing: AdminSpacing.md) {
-            statusNote("DriverCockpit_Notice_Unconfirmed", symbol: "exclamationmark.arrow.triangle.2.circlepath")
+            statusNote(store.unconfirmedKey, symbol: "exclamationmark.arrow.triangle.2.circlepath")
             Button { store.retryUncertainCommand() } label: {
                 Label(ppDriverText("DriverCockpit_RetrySafely"), systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: !store.isSubmitting && !store.isVerifying))
-            .disabled(store.isSubmitting || store.isVerifying)
+            .buttonStyle(PPDriverPrimaryButtonStyle(enabled: store.canRetryUncertain))
+            .disabled(!store.canRetryUncertain)
             .accessibilityIdentifier("driver.home.active.retry")
             Button(ppDriverText("DriverCockpit_CheckLatest")) { store.checkUncertainCommandStatus() }
                 .font(AdminType.calloutBold)
                 .frame(maxWidth: .infinity, minHeight: AdminTouchTarget.minimum)
-                .disabled(store.isSubmitting || store.isRefreshing || store.isResolvingContexts || store.isVerifying)
+                .disabled(!store.canRetryUncertain)
                 .accessibilityIdentifier("driver.home.active.checkStatus")
         }
     }
@@ -904,7 +911,7 @@ private struct PPDriverHomeMissionSummary: View {
                         in: RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
             .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82), value: pickupIsNext)
 
-            if !task.customerName.isEmpty || task.cash?.required == true {
+            if !task.customerName.isEmpty || (task.cash?.required == true && !task.needsPaymentReview) {
                 let layout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: AdminSpacing.sm))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AdminSpacing.md))
@@ -917,7 +924,7 @@ private struct PPDriverHomeMissionSummary: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel(ppDriverFormat("DriverCockpit_Customer_Format", task.customerName))
                     }
-                    if let cash = task.cash, cash.required {
+                    if let cash = task.cash, cash.required, !task.needsPaymentReview {
                         cashSummary(cash)
                     }
                 }

@@ -96,6 +96,8 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 
 @property (nonatomic, copy) NSDictionary *subscription;
 - (BOOL)hasManagedSubscription;
+/// Checks profile ownership, plan and lifecycle independently of the account feature.
+- (BOOL)allowsOperationsForOwnerUID:(NSString *)uid providerType:(NSString *)type;
 - (NSString *)effectiveSubscriptionStatus;
 - (nullable NSDate *)subscriptionExpiresAt;
 - (NSString *)localizedSubscriptionSummary;
@@ -217,6 +219,9 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 - (NSArray<PPProviderProfile *> *)editableCompanyProfiles;
 - (nullable PPProviderProfile *)profileForType:(PPProviderType)type;
 - (BOOL)isActiveForType:(PPProviderType)type;
+/// Never authorize an operational route from cached onboarding data or a previous login.
+- (BOOL)allowsWorkspaceForType:(PPProviderType)type activeUID:(NSString *)uid;
+- (BOOL)allowsItemOrdersForType:(PPProviderType)type activeUID:(NSString *)uid;
 - (BOOL)canApplyForType:(PPProviderType)type;
 - (BOOL)canApplyForType:(PPProviderType)type planID:(NSString *)planID;
 - (BOOL)isSetupRequired;

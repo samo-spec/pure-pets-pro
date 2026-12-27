@@ -15,12 +15,125 @@
 #import "NotificationManager+Targets.h"
 #import "AppDelegate.h"
 #import "AppManager.h"
+#import "PPProviderApplicationManager.h"
+#import "../PurePetsPro/PharmacySection/PPPharmacySearch.h"
 
 @interface PurePetsProTests : XCTestCase
 
 @end
 
 @implementation PurePetsProTests
+
+- (void)testProgressivePharmacySearch {
+    PPPharmacySearchEntry *entry = [[PPPharmacySearchEntry alloc]
+        initWithNames:@[@"أموكسيسيلين", @"Amoxicillin"]
+              details:@[@"500 mg", @"شراب", @"Oral suspension"]
+          identifiers:@[@"AMX-007", @"0012345678", @"LOT-090"]];
+    PPRxMatch (^match)(NSString *) = ^PPRxMatch(NSString *query) {
+        NSString *phrase = PPRxFold(query);
+        return [entry matchCode:PPRxDigits(query) phrase:phrase terms:[phrase componentsSeparatedByString:@" "]];
+    };
+    XCTAssertEqual(match(@"AMOX"), PPRxMatchPrefix);
+    XCTAssertEqual(match(@"اَمـوكس"), PPRxMatchPrefix);
+    XCTAssertEqual(match(@"Amxoicillin"), PPRxMatchSimilar);
+    XCTAssertEqual(match(@"اموكسيسلين"), PPRxMatchSimilar);
+    XCTAssertEqual(match(@"amoxicillin"), PPRxMatchName);
+    XCTAssertEqual(match(@"٥٠٠ شراب"), PPRxMatchDetail);
+    XCTAssertEqual(match(@"۵۰۰ amxoic"), PPRxMatchSimilar);
+    XCTAssertEqual(match(@"amxoic 50"), PPRxMatchNone);
+    XCTAssertEqual(match(@"AMX-٠٠٧"), PPRxMatchCode);
+    XCTAssertEqual(match(@"AMX-070"), PPRxMatchNone);
+    XCTAssertEqual(match(@"٠٠١٢٣٤٥٦٧٨"), PPRxMatchCode);
+    XCTAssertEqual(match(@"0012346578"), PPRxMatchNone);
+    XCTAssertEqual(match(@"lot-090"), PPRxMatchCode);
+    XCTAssertEqual(match(@"amx"), PPRxMatchPrefix);
+    XCTAssertEqual(match(@"mxo"), PPRxMatchNone);
+    XCTAssertFalse(PPRxContainsTerm(@"0.5 mg", @"5"));
+    XCTAssertFalse(PPRxContainsTerm(@"٥٠٠", @"٥٠"));
+    XCTAssertTrue(PPRxContainsTerm(@"500mg", @"500"));
+}
+
+- (void)testPharmacyOnlyIgnoresLegacyProductFlags {
+    NSDictionary *account = @{@"features": @{@"pharmacy": @YES}, @"canAccessProviderMarketplace": @YES};
+    XCTAssertTrue([AppManager allowsPharmacyForUserDocument:account]);
+    XCTAssertFalse([AppManager allowsMarketplaceForUserDocument:account]);
+    XCTAssertFalse([AppManager allowsMarketplaceForUserDocument:@{@"canAccessProviderMarketplace": @YES}]);
+    XCTAssertFalse([AppManager allowsPharmacyForUserDocument:@{@"features": @{@"pharmacy": @"true"}}]);
+    NSDictionary *suspended = @{@"features": account[@"features"], @"status": @"suspended"};
+    XCTAssertFalse([AppManager allowsPharmacyForUserDocument:suspended]);
+}
+
+- (void)testSellerWorkspacesAndOrdersFollowTheSameOwnerAcrossChanges {
+    PPProviderOnboardingState *state = [PPProviderOnboardingState new];
+    state.uid = @"partner";
+    state.canPharmacy = YES;
+    state.canAccessProviderMarketplace = YES;
+    PPProviderProfile *pharmacy = [PPProviderProfile profileFromDictionary:@{
+        @"userId": state.uid, @"providerType": @"pharmacy", @"status": @"active", @"planId": @"rx",
+        @"subscription": @{@"schemaVersion": @1, @"status": @"active", @"expiresAt": NSNull.null}
+    } documentID:@"partner_pharmacy"];
+    PPProviderProfile *market = [PPProviderProfile profileFromDictionary:@{
+        @"userId": state.uid, @"providerType": @"marketplace", @"status": @"active", @"planId": @"products"
+    } documentID:@"partner_marketplace"];
+    state.profilesByType = @{@"pharmacy": pharmacy};
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:state.uid]);
+    XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypePharmacy activeUID:state.uid]);
+    state.initialDataAuthoritative = YES;
+    XCTAssertTrue([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:state.uid]);
+    XCTAssertTrue([state allowsItemOrdersForType:PPProviderTypePharmacy activeUID:state.uid]);
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypeMarketplace activeUID:state.uid]);
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:@"other"]);
+    XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypePharmacy activeUID:@"other"]);
+    state.profilesByType = @{@"pharmacy": pharmacy, @"marketplace": market};
+    XCTAssertEqual(state.editableCompanyProfiles.count, 2u);
+    XCTAssertTrue([state allowsItemOrdersForType:PPProviderTypeMarketplace activeUID:state.uid]);
+    state.canPharmacy = NO;
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:state.uid]);
+    XCTAssertTrue([state allowsWorkspaceForType:PPProviderTypeMarketplace activeUID:state.uid]);
+    state.canAccessProviderMarketplace = NO;
+    XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypeMarketplace activeUID:state.uid]);
+    XCTAssertEqual(state.editableCompanyProfiles.count, 0u);
+    state.canPharmacy = YES;
+    state.isBlocked = YES;
+    XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypePharmacy activeUID:state.uid]);
+}
+
+- (void)testIneligibleMarketplaceProfilesCannotOpenProductsOrOrders {
+    PPProviderOnboardingState *state = [PPProviderOnboardingState new];
+    state.uid = @"partner";
+    state.initialDataAuthoritative = YES;
+    state.canAccessProviderMarketplace = YES;
+    for (NSDictionary *invalid in @[
+        @{@"userId": @"other"}, @{@"providerType": @"pharmacy"}, @{@"status": @"pending"},
+        @{@"isActive": @NO}, @{@"planId": @""}, @{@"planSnapshot": @{@"providerType": @"vet"}},
+        @{@"operationalState": @"suspended"}, @{@"activeRestrictions": @[@{@"type": @"restriction"}]},
+        @{@"subscription": @{@"schemaVersion": @1, @"status": @"paused"}},
+        @{@"subscription": @{@"schemaVersion": @1, @"status": @"active", @"expiresAt": @1}},
+        @{@"subscription": @{@"schemaVersion": @1, @"status": @"active"}, @"setupState": @"in_progress"}
+    ]) {
+        NSMutableDictionary *data = [@{@"userId": state.uid, @"providerType": @"marketplace",
+                                       @"planId": @"products", @"status": @"active"} mutableCopy];
+        [data addEntriesFromDictionary:invalid];
+        state.profilesByType = @{@"marketplace": [PPProviderProfile profileFromDictionary:data documentID:@"partner_marketplace"]};
+        XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypeMarketplace activeUID:state.uid], @"%@", invalid);
+        XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypeMarketplace activeUID:state.uid], @"%@", invalid);
+    }
+}
+
+- (void)testServicesDoNotGrantItemOrders {
+    PPProviderOnboardingState *state = [PPProviderOnboardingState new];
+    state.uid = @"partner";
+    state.initialDataAuthoritative = YES;
+    state.canOfferServices = YES;
+    PPProviderProfile *service = [PPProviderProfile profileFromDictionary:@{
+        @"userId": state.uid, @"providerType": @"service", @"status": @"active", @"planId": @"services"
+    } documentID:@"partner_service"];
+    state.profilesByType = @{@"service": service};
+    XCTAssertTrue([state allowsWorkspaceForType:PPProviderTypeService activeUID:state.uid]);
+    XCTAssertFalse([state allowsItemOrdersForType:PPProviderTypeService activeUID:state.uid]);
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypeMarketplace activeUID:state.uid]);
+    XCTAssertFalse([state allowsWorkspaceForType:PPProviderTypePharmacy activeUID:state.uid]);
+}
 
 - (void)testIndependentPharmacyAndProductAccess {
     NSDictionary *pharmacy = @{@"features": @{@"canPharmacy": @YES, @"canAccessProviderMarketplace": @NO},

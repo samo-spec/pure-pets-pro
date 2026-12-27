@@ -141,6 +141,15 @@ static BOOL PPProAccountIsBlocked(NSDictionary *root) {
     return NO;
 }
 
+static NSDate *PPProTermEnd(id rawDate) {
+    if ([rawDate isKindOfClass:NSDate.class]) return rawDate;
+    if ([rawDate isKindOfClass:FIRTimestamp.class]) return [(FIRTimestamp *)rawDate dateValue];
+    if ([rawDate isKindOfClass:NSNumber.class] && isfinite([rawDate doubleValue])) {
+        return [NSDate dateWithTimeIntervalSince1970:[rawDate doubleValue] / 1000.0];
+    }
+    return nil;
+}
+
 // Match Infra's providerSubscriptionValueActive, including legacy absent status.
 static BOOL PPProSubscriptionIsActive(id value) {
     if (!value) return YES;
@@ -149,10 +158,7 @@ static BOOL PPProSubscriptionIsActive(id value) {
         id schemaVersion = value[@"schemaVersion"];
         if (schemaVersion && (![schemaVersion isKindOfClass:NSNumber.class] || [schemaVersion doubleValue] != 1)) return NO;
         if (schemaVersion && value[@"expiresAt"] && value[@"expiresAt"] != NSNull.null) {
-            id rawDate = value[@"expiresAt"];
-            if ([rawDate isKindOfClass:NSNumber.class] && !isfinite([rawDate doubleValue])) return NO;
-            NSDate *end = [rawDate isKindOfClass:NSNumber.class] ? [NSDate dateWithTimeIntervalSince1970:[rawDate doubleValue] / 1000.0]
-                : ([rawDate respondsToSelector:@selector(dateValue)] ? [rawDate dateValue] : nil);
+            NSDate *end = PPProTermEnd(value[@"expiresAt"]);
             if (!end || end.timeIntervalSinceNow <= 0) return NO;
         }
         status = value[@"status"];
@@ -163,16 +169,19 @@ static BOOL PPProSubscriptionIsActive(id value) {
            [@[@"active", @"approved", @"trial"] containsObject:status];
 }
 
-// Product and pharmacy access are independent, even for the same owner.
-// An explicit nested denial takes precedence over a cached legacy root flag.
-static BOOL PPProInventoryEntitled(NSDictionary *root, NSString *canonical, NSString *legacy, NSString *activity) {
+// Match the nested UsersCol grants used by providerMarketplace and fulfillment.
+// A legacy root flag can survive revocation or refer to a different activity.
+static BOOL PPProFeatureEntitled(NSDictionary *root, NSString *canonical, NSString *alias, NSString *activity) {
     if (![root isKindOfClass:NSDictionary.class] || PPProAccountIsBlocked(root)) return NO;
-    NSDictionary *features = [root[@"features"] isKindOfClass:NSDictionary.class] ? root[@"features"] : @{};
-    NSDictionary *terms = [root[@"subscriptions"] isKindOfClass:NSDictionary.class] ? root[@"subscriptions"] : @{};
-    BOOL projected = features[canonical] != nil || features[legacy] != nil || features[activity] != nil;
-    BOOL grant = projected ? (PPProStrictTrue(features[canonical]) || PPProStrictTrue(features[legacy]))
-                           : PPProStrictTrue(root[legacy]);
-    return grant && PPProSubscriptionIsActive(root[@"subscription"]) && PPProSubscriptionIsActive(terms[@"pro"]) &&
+    if (root[@"accountType"] && ![@[@"user", @"staff"] containsObject:root[@"accountType"]]) return NO;
+    for (NSString *key in @[@"status", @"accountStatus"]) {
+        if (root[key] && ![@[@"active", @"approved"] containsObject:root[key]]) return NO;
+    }
+    NSDictionary *features = [root[@"features"] isKindOfClass:NSDictionary.class] ? root[@"features"] : nil;
+    if (!PPProStrictTrue(features[canonical]) && !PPProStrictTrue(features[alias])) return NO;
+    if (root[@"subscriptions"] && ![root[@"subscriptions"] isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *terms = root[@"subscriptions"];
+    return PPProSubscriptionIsActive(root[@"subscription"]) && PPProSubscriptionIsActive(terms[@"pro"]) &&
            PPProSubscriptionIsActive(terms[canonical]) && PPProSubscriptionIsActive(terms[activity]);
 }
 
@@ -201,7 +210,7 @@ static BOOL PPUserDocAllowsProAccess(NSDictionary *root) {
     ];
     for (NSArray<NSString *> *feature in providerFeatures) {
         if ([feature[0] isEqualToString:@"production"] || [feature[0] isEqualToString:@"pharmacy"]) {
-            if (PPProInventoryEntitled(root, feature[0], feature[1], feature[3])) return YES;
+            if (PPProFeatureEntitled(root, feature[0], feature[1], feature[3])) return YES;
             continue;
         }
         BOOL hasFeatureProjection = features[feature[0]] != nil || features[feature[1]] != nil || features[feature[2]] != nil;
@@ -433,6 +442,7 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 
 @end
 
+typedef void (^PPOrganizationAccessCompletion)(NSDictionary * _Nullable, NSError * _Nullable);
 
 @interface AppManager ()
 @property (nonatomic, copy) NSString *organizationUID;
@@ -443,6 +453,7 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 @property (nonatomic, assign) BOOL organizationApply;
 @property (nonatomic, assign) BOOL organizationOnly;
 @property (nonatomic, assign) NSUInteger organizationRequest;
+@property (nonatomic, strong) NSMutableArray<PPOrganizationAccessCompletion> *organizationCompletions;
 
 @property (nonatomic, assign) BOOL googleSignInAppCheckReady;
 @property (nonatomic, assign) BOOL googleSignInAppCheckConfiguring;
@@ -453,11 +464,38 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 @implementation AppManager
 
 + (BOOL)allowsMarketplaceForUserDocument:(NSDictionary *)root {
-    return PPProInventoryEntitled(root, @"production", @"canAccessProviderMarketplace", @"marketplace");
+    return PPProFeatureEntitled(root, @"production", @"canAccessProviderMarketplace", @"marketplace");
 }
 
 + (BOOL)allowsPharmacyForUserDocument:(NSDictionary *)root {
-    return PPProInventoryEntitled(root, @"pharmacy", @"canPharmacy", @"pharmacy");
+    return PPProFeatureEntitled(root, @"pharmacy", @"canPharmacy", @"pharmacy");
+}
+
++ (BOOL)allowsProviderType:(NSString *)type forUserDocument:(NSDictionary *)root {
+    if ([type isEqualToString:@"marketplace"]) return [self allowsMarketplaceForUserDocument:root];
+    if ([type isEqualToString:@"pharmacy"]) return [self allowsPharmacyForUserDocument:root];
+    if ([type isEqualToString:@"production"]) return PPProFeatureEntitled(root, @"production", @"production", @"marketplace");
+    if ([type isEqualToString:@"service"]) return PPProFeatureEntitled(root, @"serviceProvider", @"canOfferServices", type);
+    if ([type isEqualToString:@"vet"]) return PPProFeatureEntitled(root, @"veterinarians", @"canVet", type);
+    if ([type isEqualToString:@"delivery_company"]) return PPProFeatureEntitled(root, @"delivery", @"canDeliveryCompany", type);
+    if ([type isEqualToString:@"delivery_subscription"]) return PPProFeatureEntitled(root, @"delivery", @"canDelivery", type);
+    return NO;
+}
+
++ (NSDate *)nextProviderExpirationForUserDocument:(NSDictionary *)root profiles:(NSArray<NSDictionary *> *)profiles {
+    NSMutableArray *terms = [NSMutableArray array];
+    if (root[@"subscription"]) [terms addObject:root[@"subscription"]];
+    if ([root[@"subscriptions"] isKindOfClass:NSDictionary.class]) [terms addObjectsFromArray:[root[@"subscriptions"] allValues]];
+    for (NSDictionary *profile in profiles) {
+        if (profile[@"subscription"]) [terms addObject:profile[@"subscription"]];
+    }
+    NSDate *next = nil;
+    for (id term in terms) {
+        if (![term isKindOfClass:NSDictionary.class] || ![term[@"schemaVersion"] isEqual:@1]) continue;
+        NSDate *end = PPProTermEnd(term[@"expiresAt"]);
+        if (end.timeIntervalSinceNow > 0 && (!next || [end compare:next] == NSOrderedAscending)) next = end;
+    }
+    return next;
 }
 
 - (void)pp_logAndProbeDebugAppCheckIfNeeded {
@@ -661,23 +699,48 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
 
 - (void)resolveOrganizationAccessForUID:(NSString *)uid
                             completion:(void (^)(NSDictionary *, NSError *))completion {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self resolveOrganizationAccessForUID:uid completion:completion];
+        });
+        return;
+    }
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
     BOOL staged = !session.activeUID.length && [session.stagedAuthenticatedUID isEqualToString:uid];
     FIRFunctions *functions = staged ? session.bootstrapFunctionsForStagedSlot : session.activeFunctions;
     if (!functions || !uid.length || (!staged && ![uid isEqualToString:session.activeUID])) {
+        if (!functions && !staged && [uid isEqualToString:session.activeUID] && self.canApplyForOrganization) {
+            self.organizationApply = NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"PPProOrganizationAccessChanged" object:self];
+        }
         completion(nil, nil);
         return;
     }
     NSUInteger generation = session.sessionGeneration;
-    NSUInteger request = ++self.organizationRequest;
+    // The status view and the picker can refresh concurrently. A superseded
+    // response must never release the picker before the newest check commits.
+    NSUInteger request = staged ? 0 : ++self.organizationRequest;
+    if (!staged) {
+        if (!self.organizationCompletions) self.organizationCompletions = [NSMutableArray array];
+        [self.organizationCompletions addObject:^(NSDictionary *access, NSError *error) {
+            if (generation == session.sessionGeneration && [uid isEqualToString:session.activeUID]) {
+                completion(access, error);
+            } else {
+                completion(nil, nil);
+            }
+        }];
+    }
     FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"communityBrowse"];
     callable.timeoutInterval = 12;
     [callable callWithObject:@{@"action": @"organization_access", @"protocolVersion": @1}
                    completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!staged && request != self.organizationRequest) return;
+            NSArray<PPOrganizationAccessCompletion> *callbacks = staged ? @[completion] : self.organizationCompletions.copy;
+            if (!staged) self.organizationCompletions = nil;
             NSString *current = staged ? session.stagedAuthenticatedUID : session.activeUID;
             if (generation != session.sessionGeneration || ![current isEqualToString:uid]) {
-                completion(nil, nil);
+                for (PPOrganizationAccessCompletion callback in callbacks) callback(nil, nil);
                 return;
             }
             NSDictionary *access = [result.data isKindOfClass:NSDictionary.class] ? result.data : nil;
@@ -705,8 +768,9 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
                     [usableMemberships addObject:item];
                 }
             }
-            if (!staged && request == self.organizationRequest) {
+            if (!staged) {
                 BOOL previous = self.hasOrganizationWorkspace;
+                BOOL couldApply = self.canApplyForOrganization;
                 self.organizationUID = uid;
                 self.organizationGeneration = generation;
                 self.organizationMember = member;
@@ -714,14 +778,14 @@ static BOOL PPShouldUseAppAttestAppCheckProvider(void) {
                 self.organizationApplicant = PPSafeString(summary[@"organizationId"]).length > 0;
                 self.organizationApply = PPProStrictTrue(access[@"enabled"]) &&
                     (!self.organizationApplicant || [@[@"submit", @"correct"] containsObject:summary[@"nextAction"] ?: @""]);
-                if (previous != member) {
+                if (previous != member || couldApply != self.canApplyForOrganization) {
                     [NSNotificationCenter.defaultCenter postNotificationName:@"PPProOrganizationAccessChanged" object:self];
                 }
             }
             NSMutableDictionary *projection = [access mutableCopy];
             projection[@"workspaceAvailable"] = member ? @YES : @NO;
             projection[@"memberships"] = usableMemberships.copy;
-            completion(projection, error);
+            for (PPOrganizationAccessCompletion callback in callbacks) callback(projection, error);
         });
     }];
 }

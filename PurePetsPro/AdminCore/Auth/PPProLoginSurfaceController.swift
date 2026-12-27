@@ -1579,6 +1579,7 @@ public final class PPProCommandCenterSnapshotDescriptor: NSObject {
     public var isOperationalLoading: Bool = true
     public var isOperationalDegraded: Bool = false
     public var canRetryOperationalData: Bool = false
+    public var canAccessBranches: Bool = false
     public var capabilities: [PPProCommandCapabilityDescriptor] = []
     public var signals: [PPProCommandSignalDescriptor] = []
     public var subscriptionCard: PPProSubscriptionCardDescriptor?
@@ -1811,6 +1812,7 @@ struct PPProCommandCenterSnapshot: Equatable {
     var isOperationalLoading = true
     var isOperationalDegraded = false
     var canRetryOperationalData = false
+    var canAccessBranches = false
     var capabilities: [PPProCommandCapability] = []
     var signals: [PPProCommandSignal] = []
     var subscriptionCard: PPProSubscriptionSummary? = nil
@@ -1836,6 +1838,7 @@ private extension PPProCommandCenterSnapshotDescriptor {
             isOperationalLoading: isOperationalLoading,
             isOperationalDegraded: isOperationalDegraded,
             canRetryOperationalData: canRetryOperationalData,
+            canAccessBranches: canAccessBranches,
             capabilities: capabilities.map {
                 PPProCommandCapability(
                     id: $0.identifier,
@@ -4358,7 +4361,9 @@ private struct PPProHomeFocus {
         // A driver-only account can arrive with id "deliveryCompany". Route
         // identity is the distinction between personal and dispatch work.
         let driver = driverRoute.flatMap { route in choices.first { $0.routeTag == route } }
-        let first = driver ?? choices.first
+        // An explicit destination wins within a grouped workspace. Choosing
+        // All or Delivery from the picker still defaults to personal work.
+        let first = choices.first { $0.id == selectedID } ?? driver ?? choices.first
         primary = first
         // Preserve the dashboard's order. The selected lens scopes work
         // signals while the list still offers every other authorized route.
@@ -4404,24 +4409,24 @@ private enum PPProHomeLabel {
     }
 }
 
-/// The first row names the current workspace. Undo is intentionally a
-/// separate button from the action that enters its destination.
+/// The title and subtitle share one destination. The row below the divider
+/// stays independent so a driver can inspect status without opening a route.
 struct PPProNowCard<Detail: View>: View {
     let context: String
     let symbol: String
     let title: String
+    let subtitle: String
     let openLabel: String
     let identifier: String
     let openDisabled: Bool
-    let onUndo: (() -> Void)?
     let onOpen: () -> Void
     @ViewBuilder let detail: () -> Detail
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var palette: PPProPalette { .resolve(scheme) }
+    private var secondaryInk: Color { contrast == .increased ? palette.text : palette.secondary }
 
     // Match the preview tint in both appearances. Keep normal text on
     // the semantic ink colors and reserve solid rose for the open action.
@@ -4431,82 +4436,67 @@ struct PPProNowCard<Detail: View>: View {
     }
 
     private var contextLine: some View {
-        let layout = typeSize.isAccessibilitySize && onUndo != nil
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .accessibilityHidden(true)
             Text(context)
                 .font(PPProType.bold(16, relativeTo: .subheadline))
-                .foregroundStyle(contrast == .increased ? palette.text : palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let onUndo {
-                Button(action: onUndo) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 14, weight: .medium))
-                            .accessibilityHidden(true)
-                        Text(Language.get("ProHomeFocus_Undo", alter: nil))
-                            .font(PPProType.bold(16, relativeTo: .subheadline))
-                    }
-                    .foregroundStyle(scheme == .dark ? Color(red: 1, green: 0.514, blue: 0.643) : palette.accentStrong)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Language.get("ProHomeFocus_UndoLabel", alter: nil))
-                .accessibilityHint(Language.get("ProHomeFocus_UndoHint", alter: nil))
-                .accessibilityIdentifier("pro.home.undoWorkspace")
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(palette.secondary)
-                    .accessibilityHidden(true)
-            }
         }
-        .frame(minHeight: 44)
+        .foregroundStyle(secondaryInk)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var action: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return Button(action: onOpen) {
-            layout {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(PPProType.bold(29, relativeTo: .title))
                     .foregroundStyle(palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentTransition(reduceMotion ? .identity : .opacity)
-                Image(systemName: "arrow.forward")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 44, height: 44)
-                    .background(palette.accent, in: Circle())
-                    .accessibilityHidden(true)
+                HStack(alignment: .center, spacing: 12) {
+                    Text(subtitle)
+                        .font(PPProType.medium(16, relativeTo: .subheadline))
+                        .foregroundStyle(secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "arrow.forward")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 44, height: 44)
+                        .background(palette.accent, in: Circle())
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .disabled(openDisabled)
         .opacity(openDisabled ? 0.56 : 1)
         .accessibilityLabel(openLabel)
-        .accessibilityValue(title == openLabel ? "" : title)
+        .accessibilityValue(title == openLabel ? subtitle : [title, subtitle].joined(separator: "\n"))
         .accessibilityIdentifier(identifier)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             contextLine
+                .padding(.bottom, 8)
             action
+            Divider()
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
             detail()
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .buttonStyle(PPProHomeControlStyle())
         .multilineTextAlignment(.leading)
         .padding(.horizontal, 17)
-        .padding(.top, 5)
-        .padding(.bottom, 8)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
         .background(tint, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
@@ -4567,9 +4557,8 @@ private struct PPProLensRail: View {
         }
         .padding(.horizontal, PPProPulseRhythm.screenMargin)
         .padding(.top, 8)
-        .onChange(of: selectedID) { _, _ in headingFocused = true }
         .buttonStyle(PPProHomeControlStyle())
-        .sheet(isPresented: $presented) {
+        .sheet(isPresented: $presented, onDismiss: { headingFocused = true }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -6011,7 +6000,6 @@ struct PPProPulseView: View {
     // Above the size-class branches: changing tabs or rotating cannot discard
     // a delivery command whose outcome still needs verification.
     @State private var driverHomeStore: PPDriverCockpitStore?
-    @State private var previousWorkspace: WorkspaceReturn?
     /// Set once the first-paint spinner has been up long enough that leaving it
     /// there would be dishonest. See `phase`.
     @State private var bootStalled = false
@@ -6046,8 +6034,11 @@ struct PPProPulseView: View {
     }
 
     private var showsDeliverySection: Bool {
-        hasDeliveryCapability && driverWorkspaceRoute != nil &&
-            (store.selectedWorkspaceID == "all" || store.selectedWorkspaceID == PPProWorkspaceLens.deliveryID)
+        guard let driverRoute = driverWorkspaceRoute else { return false }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return store.selectedWorkspaceID == "all" || store.selectedWorkspaceID == PPProWorkspaceLens.deliveryID
+        }
+        return phoneFocus.primary?.routeTag == driverRoute
     }
 
     private var showsWorkspaceRail: Bool {
@@ -6155,11 +6146,7 @@ struct PPProPulseView: View {
         .onChange(of: hasDeliveryCapability) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: driverWorkspaceRoute) { _, _ in reconcileDriverHomeStore() }
         .onChange(of: PPDeliveryCompanyService.currentAccountUID()) { _, _ in reconcileDriverHomeStore() }
-        .onChange(of: snapshot.capabilities.map { [$0.id, $0.routeTag] }) { _, _ in
-            previousWorkspace = nil
-        }
         .onChange(of: PPProSessionCoordinator.shared().activeUID) { _, currentUID in
-            previousWorkspace = nil
             if accountMenuPresented, currentUID != accountMenuActiveUID {
                 pendingAccountMenuAction = nil
                 accountMenuPresented = false
@@ -6184,12 +6171,10 @@ struct PPProPulseView: View {
             ScrollViewReader { proxy in
                 phoneContent
                     .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
-                    .onChange(of: store.selectedWorkspaceID) { _, _ in
-                        // The account header is an invariant scroll target. Do not
-                        // scroll on badge updates or when a refresh changes rank.
-                        withAnimation(workspaceAnimation) {
-                            proxy.scrollTo("pro.home.top", anchor: .top)
-                        }
+                    .onChange(of: store.selectedCapabilityID) { _, _ in
+                        // Inherit the picker animation. A direct push should
+                        // leave Pulse at the new hero without a second animation.
+                        proxy.scrollTo("pro.home.top", anchor: .top)
                     }
             }
         }
@@ -6556,7 +6541,7 @@ struct PPProPulseView: View {
     }
 
     private var phoneFocus: PPProHomeFocus {
-        PPProHomeFocus(snapshot: snapshot, selectedID: store.selectedWorkspaceID,
+        PPProHomeFocus(snapshot: snapshot, selectedID: store.selectedCapabilityID,
                        driverRoute: driverWorkspaceRoute, visibleSignals: store.visibleSignals)
     }
 
@@ -6619,30 +6604,77 @@ struct PPProPulseView: View {
     private func providerFocus(_ item: PPProCommandCapability) -> some View {
         let context = PPProHomeLabel.title(item.id, fallback: item.title)
         let action = workspaceAction(item)
+        let info = workspaceInfo(item)
         return PPProNowCard(
             context: context,
             symbol: PPProHomeLabel.symbol(item.id, fallback: item.symbolName),
             title: action,
+            subtitle: workspaceDetail(item),
             openLabel: action,
             identifier: "pro.home.primary.\(item.id)",
             openDisabled: item.routeTag.isEmpty,
-            onUndo: workspaceUndo,
             onOpen: { activate(item.routeTag) }
         ) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.isReadOnly ? localized("MenuMap_ReadOnly") : workspaceDetail(item))
-                    .font(PPProType.medium(16, relativeTo: .subheadline))
-                    .foregroundStyle(palette.secondary)
-                if item.actionCount > 0 {
-                    Text(String(format: localized("ProHome_PendingCount"), PPProHomeLabel.count(item.actionCount)))
-                        .font(PPProType.medium(16, relativeTo: .body))
-                        .foregroundStyle(palette.text)
+            HStack(spacing: 10) {
+                Image(systemName: info.symbol)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.accentText)
+                    .accessibilityHidden(true)
+                Text(info.text)
+                    .font(PPProType.medium(16, relativeTo: .body))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let count = info.count {
+                    Text(PPProHomeLabel.count(count))
+                        .font(PPProType.bold(22, relativeTo: .title3))
+                        .monospacedDigit()
+                        .fixedSize()
                 }
             }
+            .foregroundStyle(palette.text)
             .padding(.vertical, 6)
-            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("pro.home.info.\(item.id)")
         }
         .transition(.opacity)
+    }
+
+    /// Only the fulfillment and delivery queues publish action counts.
+    /// The other descriptors have a placeholder zero, even with active work.
+    private func workspaceInfo(_ item: PPProCommandCapability) -> (symbol: String, text: String, count: Int?) {
+        if item.isReadOnly {
+            return ("eye", localized("MenuMap_ReadOnly"), nil)
+        }
+        switch item.id {
+        case "fulfillment", "delivery", "deliveryCompany":
+            if snapshot.isOperationalDegraded {
+                return ("clock", localized("ProHomeFocus_CheckLatest"), nil)
+            }
+            if snapshot.isOperationalLoading {
+                return ("arrow.triangle.2.circlepath", localized("ProHomeFocus_Updating"), nil)
+            }
+            if item.actionCount > 0 {
+                let key = item.id == "fulfillment" ? "ProHomeFocus_OrderActions" : "ProHomeFocus_DeliveryActions"
+                return ("checklist", localized(key), item.actionCount)
+            }
+            if item.id == "deliveryCompany" {
+                return ("truck.box", localized("ProHomeFocus_FleetTip"), nil)
+            }
+            let key = item.id == "fulfillment" ? "ProHomeFocus_OrdersClear" : "ProHomeFocus_DeliveriesClear"
+            return ("checkmark.circle", localized(key), nil)
+        case "pharmacy":
+            return ("calendar.badge.clock", localized("ProHomeFocus_PharmacyTip"), nil)
+        case "marketplace":
+            return ("tag", localized("ProHomeFocus_ProductTip"), nil)
+        case "services":
+            return ("calendar", localized("ProHomeFocus_ServiceTip"), nil)
+        case "veterinary":
+            return ("clock", localized("ProHomeFocus_VetTip"), nil)
+        case "adoption":
+            return ("heart", localized("ProHomeFocus_AdoptionTip"), nil)
+        default:
+            return ("info.circle", localized("ProHomeFocus_CheckLatest"), nil)
+        }
     }
 
     private func workspaceDetail(_ item: PPProCommandCapability) -> String {
@@ -6801,7 +6833,6 @@ struct PPProPulseView: View {
                 store: driverHomeStore,
                 isActive: showsDeliverySection,
                 workspaceFocus: UIDevice.current.userInterfaceIdiom != .pad,
-                onUndoWorkspace: showsDeliverySection ? workspaceUndo : nil,
                 onOpenCockpit: { activate(driverRoute) }
             )
             .id(PPDeliveryCompanyService.currentAccountUID())
@@ -6821,29 +6852,50 @@ struct PPProPulseView: View {
             VStack(alignment: .leading, spacing: 0) {
                 groupTitle("ProHomeFocus_WhatsNext")
                     .padding(.bottom, 6)
-                ForEach(intents) { item in
-                    intentRow(item, showsDivider: item.id != intents.first?.id)
+                ForEach(intents, id: \.routeTag) { item in
+                    intentRow(item, showsDivider: item.routeTag != intents.first?.routeTag)
                 }
             }
         }
     }
 
-    // A personal route can share the company identifier. Use the granted
-    // destination to choose between local selection and direct navigation.
+    /// Selection stays local to Pulse. Navigation uses the same gated route
+    /// as the hero, even when several destinations share the Delivery picker.
+    private func openNextWorkspace(_ item: PPProCommandCapability) {
+        guard phoneFocus.nextActions.contains(where: {
+            $0.id == item.id && $0.routeTag == item.routeTag
+        }) else { return }
+        if item.routeTag == driverWorkspaceRoute {
+            guard let driverHomeStore, driverHomeStore.boundUID == PPDeliveryCompanyService.currentAccountUID(),
+                  !driverHomeStore.isCommandInFlight else { return }
+        }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.selectedCapabilityID = item.id
+        }
+        activate(item.routeTag)
+    }
+
+    // The driver store outlives workspace switches. Observe its command here
+    // as well as in the hero, without invalidating every other destination.
+    private struct DriverEntryAvailability: ViewModifier {
+        @ObservedObject var store: PPDriverCockpitStore
+
+        func body(content: Content) -> some View {
+            content
+                .disabled(store.isCommandInFlight)
+                .opacity(store.isCommandInFlight ? 0.56 : 1)
+        }
+    }
+
+    @ViewBuilder
     private func intentRow(_ item: PPProCommandCapability, showsDivider: Bool) -> some View {
         let personal = item.routeTag == driverWorkspaceRoute
-        let direct = PPProWorkspaceLens.isDelivery(item) && !personal
         let symbol = personal ? "point.topleft.down.to.point.bottomright.curvepath"
             : PPProHomeLabel.symbol(item.id, fallback: item.symbolName)
-        let indicator = direct ? "chevron.forward" : (isRTL ? "arrow.up.left" : "arrow.up.right")
-        return Button {
-            if direct {
-                activate(item.routeTag)
-            } else if personal {
-                selectLens(PPProWorkspaceLens.deliveryID)
-            } else {
-                selectLens(item.id)
-            }
+        let row = Button {
+            openNextWorkspace(item)
         } label: {
             HStack(spacing: 13) {
                 Image(systemName: symbol)
@@ -6855,8 +6907,8 @@ struct PPProPulseView: View {
                     Text(workspaceAction(item))
                         .font(PPProType.medium(20, relativeTo: .body))
                         .foregroundStyle(palette.text)
-                    if item.actionCount > 0 && !personal {
-                        Text(String(format: localized("ProHome_PendingCount"), PPProHomeLabel.count(item.actionCount)))
+                    if item.actionCount > 0 && !personal && !snapshot.isOperationalLoading && !snapshot.isOperationalDegraded {
+                        Text(String(format: localized("ProHomeFocus_RecentPending"), PPProHomeLabel.count(item.actionCount)))
                             .font(PPProType.medium(15, relativeTo: .subheadline))
                             .foregroundStyle(palette.secondary)
                     }
@@ -6868,8 +6920,8 @@ struct PPProPulseView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: indicator)
-                    .font(.system(size: direct ? 13 : 14, weight: .medium))
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(palette.secondary)
                     .accessibilityHidden(true)
             }
@@ -6882,8 +6934,14 @@ struct PPProPulseView: View {
             }
         }
         .buttonStyle(PPProHomeControlStyle())
-        .accessibilityHint(localized(direct ? "ProHomeFocus_OpenHint" : "ProHomeFocus_SwitchHint"))
+        .accessibilityHint(localized("ProHomeFocus_OpenHint"))
         .accessibilityIdentifier("pro.home.workspace.\(item.id)")
+
+        if personal, let driverHomeStore, driverHomeStore.boundUID == PPDeliveryCompanyService.currentAccountUID() {
+            row.modifier(DriverEntryAvailability(store: driverHomeStore))
+        } else {
+            row.disabled(personal)
+        }
     }
 
     private func reconcileDriverHomeStore() {
@@ -7575,43 +7633,12 @@ struct PPProPulseView: View {
 
     // MARK: Behaviour
 
-    /// Remember a single local scope change. No command, order or availability
-    /// state is recorded here. A new account or a change in grants clears it.
-    private struct WorkspaceReturn: Equatable {
-        let accountUID: String
-        let from: String
-        let to: String
-    }
-
-    private var workspaceUndo: (() -> Void)? {
-        guard let previous = previousWorkspace,
-              !previous.accountUID.isEmpty,
-              previous.accountUID == PPProSessionCoordinator.shared().activeUID,
-              previous.to == store.selectedWorkspaceID,
-              previous.from == "all" || store.workspaceLenses.contains(where: { $0.id == previous.from })
-        else { return nil }
-
-        return {
-            guard previousWorkspace == previous,
-                  previous.accountUID == PPProSessionCoordinator.shared().activeUID,
-                  previous.to == store.selectedWorkspaceID else { return }
-            changeWorkspace(previous.from, rememberPrevious: false)
-        }
-    }
-
+    /// The workspace picker changes scope without pushing a destination.
     private func selectLens(_ id: String) {
-        changeWorkspace(id, rememberPrevious: true)
-    }
-
-    private func changeWorkspace(_ id: String, rememberPrevious: Bool) {
-        guard id != store.selectedWorkspaceID,
+        guard id != store.selectedCapabilityID,
               id == "all" || store.workspaceLenses.contains(where: { $0.id == id }) else { return }
-        let uid = PPProSessionCoordinator.shared().activeUID ?? ""
-        let remember = rememberPrevious && UIDevice.current.userInterfaceIdiom != .pad && !uid.isEmpty
-        let oldID = store.selectedWorkspaceID
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(workspaceAnimation) {
-            previousWorkspace = remember ? WorkspaceReturn(accountUID: uid, from: oldID, to: id) : nil
             store.selectedCapabilityID = id
         }
     }
@@ -7656,6 +7683,7 @@ private struct PPProMoreDestinationView: View {
     var body: some View {
         PPProMoreView(
             capabilities: snapshot.capabilities,
+            canAccessBranches: snapshot.canAccessBranches,
             displayName: snapshot.displayName,
             roleSummary: snapshot.roleSummary,
             avatarURLString: snapshot.avatarURLString,
@@ -7708,6 +7736,7 @@ private struct PPProMenuMapDestinationView: View {
 
 private struct PPProMoreView: View {
     let capabilities: [PPProCommandCapability]
+    let canAccessBranches: Bool
     var displayName: String = ""
     var roleSummary: String = ""
     var avatarURLString: String = ""
@@ -7779,7 +7808,7 @@ private struct PPProMoreView: View {
     private var operationalEntries: [MoreEntry] {
         let ids = Set(capabilities.map(\.id))
         let hasAnyWorkspace = !capabilities.isEmpty
-        let hasFulfillment = ids.contains("services") || ids.contains("marketplace") || ids.contains("fulfillment")
+        let hasFulfillment = ids.contains("fulfillment")
         var list: [MoreEntry] = []
 
         if hasAnyWorkspace {
@@ -7806,7 +7835,7 @@ private struct PPProMoreView: View {
             ))
         }
 
-        if hasAnyWorkspace {
+        if canAccessBranches {
             list.append(MoreEntry(
                 id: "branchesManagement",
                 title: localized("MarketplaceBranches_Manage"),

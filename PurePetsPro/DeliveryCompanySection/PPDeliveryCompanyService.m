@@ -138,22 +138,29 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
 - (void)callFunction:(NSString *)name
              payload:(NSDictionary *)payload
           completion:(PPDeliveryCompanyActionCompletion)completion {
-    [self callFunction:name payload:payload allowRetry:YES completion:completion];
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSUInteger generation = session.sessionGeneration;
+    NSString *uid = session.currentUser.uid;
+    BOOL staged = !uid.length && [name isEqualToString:PPDCFunctionGetMyCompanies];
+    if (staged) uid = session.stagedAuthenticatedUID;
+    [self callFunction:name payload:payload allowRetry:YES uid:uid generation:generation staged:staged completion:completion];
 }
 
 - (void)callFunction:(NSString *)name
              payload:(NSDictionary *)payload
           allowRetry:(BOOL)allowRetry
+                 uid:(NSString *)uid
+          generation:(NSUInteger)generation
+              staged:(BOOL)stagedDiscovery
           completion:(PPDeliveryCompanyActionCompletion)completion {
-    FIRUser *currentUser = [PPProSessionCoordinator.shared currentUser];
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    BOOL stagedDiscovery = (!currentUser && [name isEqualToString:PPDCFunctionGetMyCompanies] &&
-                            [PPProSessionCoordinator.shared stagedAuthenticatedUID].length > 0);
-    if (stagedDiscovery) {
-        currentUser = [PPProSessionCoordinator.shared stagedAuthenticatedUser];
-        functions = [PPProSessionCoordinator.shared bootstrapFunctionsForStagedSlot];
-    }
-    if (!currentUser || !functions) {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    FIRUser *currentUser = stagedDiscovery ? session.stagedAuthenticatedUser : session.currentUser;
+    FIRFunctions *functions = stagedDiscovery ? session.bootstrapFunctionsForStagedSlot : session.activeFunctions;
+    BOOL (^sameAccount)(void) = ^BOOL{
+        NSString *activeUID = stagedDiscovery ? session.stagedAuthenticatedUID : session.currentUser.uid;
+        return uid.length && session.sessionGeneration == generation && [uid isEqualToString:activeUID];
+    };
+    if (!functions || ![uid isEqualToString:currentUser.uid] || !sameAccount()) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSError *authError = [NSError errorWithDomain:@"PurePetsPro.DeliveryCompany"
                                                      code:FIRFunctionsErrorCodeUnauthenticated
@@ -169,21 +176,27 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     callable.timeoutInterval = 30.0;
     __weak typeof(self) weakSelf = self;
     [callable callWithObject:payload ?: @{} completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
-        if (error && allowRetry && (error.code == FIRFunctionsErrorCodeUnauthenticated ||
+        if (error && allowRetry && sameAccount() && (error.code == FIRFunctionsErrorCodeUnauthenticated ||
                                     [error.localizedDescription.lowercaseString containsString:@"unauthenticated"])) {
             [currentUser getIDTokenForcingRefresh:YES completion:^(__unused NSString * _Nullable token, __unused NSError * _Nullable tokenError) {
                 #if __has_include(<FirebaseAppCheck/FirebaseAppCheck.h>) || defined(PP_FIREBASE_APP_CHECK_IMPORTED)
                 [[FIRAppCheck appCheck] tokenForcingRefresh:YES completion:^(__unused FIRAppCheckToken * _Nullable appCheckToken, __unused NSError * _Nullable appCheckError) {
-                    [weakSelf callFunction:name payload:payload allowRetry:NO completion:completion];
+                    [weakSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
                 }];
                 #else
-                [weakSelf callFunction:name payload:payload allowRetry:NO completion:completion];
+                [weakSelf callFunction:name payload:payload allowRetry:NO uid:uid generation:generation staged:stagedDiscovery completion:completion];
                 #endif
             }];
             return;
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!sameAccount()) {
+                NSError *changed = [NSError errorWithDomain:@"PurePetsPro.DeliveryCompany" code:FIRFunctionsErrorCodeUnauthenticated
+                    userInfo:@{NSLocalizedDescriptionKey:kLang(@"DeliveryCompany_Error_NotLoggedIn")}];
+                if (completion) completion(nil, changed);
+                return;
+            }
             if (error) {
                 if (completion) completion(nil, [self normalizedError:error]);
                 return;
@@ -682,6 +695,7 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
         allowedFunctions = [NSSet setWithArray:@[
             @"getDriverDeliveryWorkspace",
             @"executeDriverDeliveryTask",
+            @"deliveryTransitionFulfillment",
             @"setDriverDeliveryAvailability",
             PPDCFunctionGetMyCompanies,
             PPDCFunctionListAssigned,
@@ -691,7 +705,14 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
             @"setCompanyDriverAvailability",
         ]];
     });
-    if (![allowedFunctions containsObject:name ?: @""]) {
+    // This bridge only handles single-company driver commands. Parent and
+    // batch transitions have their own callers and authorization contracts.
+    BOOL invalidPartnerCommand = [name isEqualToString:@"deliveryTransitionFulfillment"] &&
+        (!PPSafeString(payload[@"driverCompanyId"]).length || !PPSafeString(payload[@"fulfillmentID"]).length ||
+         !PPSafeString(payload[@"commandId"]).length || !PPSafeString(payload[@"expectedState"]).length ||
+         ![payload[@"expectedRevision"] isKindOfClass:NSNumber.class] || payload[@"fulfillmentIDs"] ||
+         payload[@"parentOrderID"] || payload[@"orderId"]);
+    if (invalidPartnerCommand || ![allowedFunctions containsObject:name ?: @""]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSError *error = [NSError errorWithDomain:@"PurePetsPro.DriverCockpit"
                                                  code:FIRFunctionsErrorCodeInvalidArgument

@@ -12,8 +12,23 @@
     m.parentOrderNumber = PPSafeString(dict[@"parentOrderNumber"]);
     m.ownerID = PPSafeString(dict[@"ownerID"]);
     m.ownerType = PPSafeString(dict[@"ownerType"]);
+    m.providerType = PPSafeString(dict[@"providerType"]);
     m.fulfillmentMode = PPSafeString(dict[@"fulfillmentMode"]);
     m.pickupBranchID = [dict[@"pickupBranchId"] isKindOfClass:NSString.class] ? dict[@"pickupBranchId"] : @"";
+    m.deliveryRequestCommandID = [dict[@"deliveryRequestCommandId"] isKindOfClass:NSString.class] ? dict[@"deliveryRequestCommandId"] : @"";
+    m.deliveryRoute = [dict[@"deliveryRoute"] isKindOfClass:NSString.class] ? dict[@"deliveryRoute"] : @"";
+    m.deliveryOfferStatus = [dict[@"deliveryOfferStatus"] isKindOfClass:NSString.class] ? dict[@"deliveryOfferStatus"] : @"";
+    m.deliveryRouteRevision = [dict[@"deliveryRouteRevision"] isKindOfClass:NSString.class] ? dict[@"deliveryRouteRevision"] : @"";
+    m.pickupRevision = [dict[@"pickupRevision"] isKindOfClass:NSString.class] ? dict[@"pickupRevision"] : @"";
+    m.targetCompanyName = [dict[@"targetCompanyName"] isKindOfClass:NSString.class] ? dict[@"targetCompanyName"] : @"";
+    NSDictionary *pickup = PPSafeDict(dict[@"pickupAddress"]);
+    NSDictionary *names = PPSafeDict(pickup[@"branchName"]);
+    BOOL rtl = Language.semanticAttributeForCurrentLanguage == UISemanticContentAttributeForceRightToLeft;
+    NSString *name = PPSafeString(names[rtl ? @"ar" : @"en"]);
+    if (!name.length) name = PPSafeString(names[rtl ? @"en" : @"ar"]);
+    NSString *address = PPSafeString(pickup[@"formattedAddress"]);
+    m.pickupSummary = name.length && address.length && ![address isEqualToString:name]
+        ? [NSString stringWithFormat:@"%@\n%@", name, address] : (name.length ? name : address);
     NSString *driverUID = [dict[@"deliveryUserId"] isKindOfClass:NSString.class] ? dict[@"deliveryUserId"] : @"";
     driverUID = [driverUID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     m.deliveryUserId = driverUID.length <= 128 ? driverUID : @"";
@@ -125,7 +140,7 @@
     if ([s isEqualToString:@"new_request"])        return kLang(@"Fulfillment_Accept");
     if ([s isEqualToString:@"accepted"])           return kLang(@"Fulfillment_StartPreparing");
     if ([s isEqualToString:@"preparing"])          return kLang(@"Fulfillment_MarkReady");
-    if ([s isEqualToString:@"ready_for_pickup"])   return kLang(@"Fulfillment_RequestDelivery");
+    if ([s isEqualToString:@"ready_for_pickup"])   return kLang([self.ownerType isEqualToString:@"partner"] ? @"ProDispatch_Choose" : @"Fulfillment_RequestDelivery");
     if ([s isEqualToString:@"delivery_assigned"] && self.deliveryUserId.length) return kLang(@"Fulfillment_ConfirmHandover");
     return nil;
 }
@@ -204,7 +219,15 @@
 - (NSString *)waitingDescription {
     if (self.isTerminal) return kLang(@"ProFulfillment_Closed");
     if ([self.status isEqualToString:@"delivery_assigned"] && !self.deliveryUserId.length) return kLang(@"ProFulfillment_DriverRequired");
-    if ([self.status isEqualToString:@"delivery_requested"]) return kLang(@"ProFulfillment_WaitingDriver");
+    if ([self.status isEqualToString:@"delivery_requested"]) {
+        if ([self.deliveryRoute isEqualToString:@"pure_pets"]) return kLang(@"ProDispatch_WaitingPurePets");
+        if ([self.deliveryRoute isEqualToString:@"partner_fleet"]) {
+            return self.targetCompanyName.length
+                ? [NSString stringWithFormat:kLang(@"ProDispatch_WaitingCompany"), self.targetCompanyName]
+                : kLang(@"ProDispatch_WaitingFleet");
+        }
+        return kLang(@"ProFulfillment_WaitingDriver");
+    }
     if ([self.status isEqualToString:@"awaiting_handover"]) return kLang(@"ProFulfillment_WaitingHandover");
     if ([@[@"handed_over", @"in_transit", @"delivered", @"payment_pending", @"payment_confirmed"] containsObject:self.status]) return kLang(@"ProFulfillment_ExternalProgress");
     return kLang(@"ProFulfillment_NoProviderAction");

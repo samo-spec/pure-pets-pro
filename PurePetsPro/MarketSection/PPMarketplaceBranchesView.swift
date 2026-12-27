@@ -350,8 +350,12 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     @Published public var isLoading: Bool = false
     @Published public var isReadOnly: Bool = false
     @Published public var errorMessage: String? = nil
-    @Published public var searchQuery: String = ""
-    @Published public var filterMode: Int = 0 // 0: All, 1: Active, 2: Paused, 3: Default
+    @Published public var searchQuery: String = "" {
+        didSet { clearHiddenSelection() }
+    }
+    @Published public var filterMode: Int = 0 { // 0: All, 1: Active, 2: Paused, 3: Default
+        didSet { clearHiddenSelection() }
+    }
     @Published public var selectedBranchID: String? = nil
     @Published public var selectedInspectedBranchID: String? = nil
     @Published public var showEditorSheet: Bool = false
@@ -439,7 +443,17 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
         branches.count
     }
 
+    private func clearHiddenSelection() {
+        guard selectionMode, let id = selectedBranchID else { return }
+        if !filteredBranches.contains(where: { $0.id == id && $0.active }) { selectedBranchID = nil }
+    }
+
     public var inspectedBranch: PPMarketplaceBranchItem? {
+        if selectionMode {
+            guard !isLoading, errorMessage == nil else { return nil }
+            let visible = filteredBranches
+            return visible.first { $0.id == selectedInspectedBranchID } ?? visible.first
+        }
         if let id = selectedInspectedBranchID {
             return branches.first { $0.id == id }
         }
@@ -447,14 +461,15 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
     }
 
     public var selectedBranchModel: PPMarketplaceBranch? {
-        guard let id = selectedBranchID,
-              branches.contains(where: { $0.id == id && $0.active }) else { return nil }
+        guard selectionMode, !isLoading, errorMessage == nil, let id = selectedBranchID, !id.isEmpty,
+              filteredBranches.contains(where: { $0.id == id && $0.active }) else { return nil }
         return branchModels[id]
     }
 
     // MARK: - Actions
 
     public func loadBranches() {
+        if selectionMode { selectedBranchID = nil }
         loadTimeout?.cancel()
         let requestID = UUID()
         loadRequestID = requestID
@@ -465,7 +480,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             guard let self, self.loadRequestID == requestID, self.isLoading else { return }
             self.loadRequestID = UUID()
             self.isLoading = false
-            self.errorMessage = Language.isRTL() ? "تعذر تحميل الفروع. حاول مرة أخرى." : "Branches could not be loaded. Try again."
+            self.errorMessage = Language.get("MarketplaceBranches_LoadFailed", alter: nil)
         }
         PPProviderMarketplaceManager.shared().listBranches(includingInactive: !selectionMode) { [weak self] rawBranches, readOnly, error in
             guard let self, self.loadRequestID == requestID else { return }
@@ -481,18 +496,6 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
             let loaded = models.map { PPMarketplaceBranchItem(from: $0) }
             self.branchModels = Dictionary(models.map { ($0.branchID ?? "", $0) }, uniquingKeysWith: { first, _ in first })
             self.branches = loaded
-            if let id = self.selectedBranchID, !loaded.contains(where: { $0.id == id && $0.active }) {
-                self.selectedBranchID = nil
-            }
-
-            // In selection mode, auto-select default branch if active
-            if self.selectionMode && self.selectedBranchID == nil {
-                if let def = loaded.first(where: { $0.defaultBranch && $0.active }) {
-                    self.selectedBranchID = def.id
-                } else if let firstActive = loaded.first(where: { $0.active }) {
-                    self.selectedBranchID = firstActive.id
-                }
-            }
 
             // In iPad inspection mode, select default or first
             if self.selectedInspectedBranchID == nil || !loaded.contains(where: { $0.id == self.selectedInspectedBranchID }) {
@@ -647,7 +650,7 @@ public final class PPMarketplaceBranchesViewModel: ObservableObject {
 
     public func confirmCurrentSelection() {
         guard let model = selectedBranchModel else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        selectedBranchID = nil
         onConfirmSelection(model)
     }
 
@@ -1212,7 +1215,7 @@ public struct PPMarketplaceBranchCard: View {
                         HStack(spacing: 4) {
                             Image(systemName: "location.fill")
                                 .font(.system(size: 9, weight: .bold))
-                            Text(Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة"))
+                            Text(Language.get("MarketplaceBranches_LocationSaved", alter: nil))
                                 .font(PPBeirutiFont.bold(10, relativeTo: .caption2))
                         }
                         .foregroundColor(.green)
@@ -1310,6 +1313,10 @@ public struct PPMarketplaceBranchCard: View {
         .onTapGesture {
             onSelect()
         }
+        .accessibilityElement(children: isSelectionMode ? .combine : .contain)
+        .accessibilityAddTraits(isSelectionMode ? .isButton : [])
+        .accessibilityAddTraits(isSelectionMode && isSelected ? .isSelected : [])
+        .accessibilityAction { onSelect() }
     }
 }
 
@@ -1321,11 +1328,11 @@ public struct PPMarketplaceBranchesSkeletonView: View {
             HStack(spacing: 12) {
                 ProgressView()
                     .tint(Color(uiColor: .ppPrimary))
-                Text(Language.isRTL() ? "جارٍ تحميل نقاط الاستلام" : "Loading pickup locations")
+                Text(Language.get("MarketplaceBranches_Loading", alter: nil))
                     .font(PPBeirutiFont.bold(18, relativeTo: .headline))
                     .foregroundColor(Color(uiColor: .ppTextPrimary))
             }
-            Text(Language.isRTL() ? "نتحقق من فروع منشأتك." : "Checking your business locations.")
+            Text(Language.get("MarketplaceBranches_Checking", alter: nil))
                 .font(PPBeirutiFont.regular(14))
                 .foregroundColor(Color(uiColor: .ppTextSecondary))
         }
@@ -1751,7 +1758,7 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                         .background(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(
-                                    viewModel.selectedBranchID != nil ?
+                                    viewModel.selectedBranchModel != nil ?
                                     LinearGradient(
                                         colors: [Color(uiColor: .ppPrimary), Color(uiColor: .ppPrimaryDarker)],
                                         startPoint: .topLeading,
@@ -1759,10 +1766,10 @@ public struct PPMarketplaceBranchesIPhoneView: View {
                                     ) :
                                     LinearGradient(colors: [Color.gray, Color.gray], startPoint: .leading, endPoint: .trailing)
                                 )
-                                .shadow(color: Color(uiColor: .ppPrimary).opacity(viewModel.selectedBranchID != nil ? 0.35 : 0), radius: 10, x: 0, y: 5)
+                                .shadow(color: Color(uiColor: .ppPrimary).opacity(viewModel.selectedBranchModel != nil ? 0.35 : 0), radius: 10, x: 0, y: 5)
                         )
                     }
-                    .disabled(viewModel.selectedBranchID == nil)
+                    .disabled(viewModel.selectedBranchModel == nil)
                     .ppTactile()
                 }
                 .padding(.horizontal, 16)
@@ -2176,7 +2183,7 @@ public struct PPMarketplaceBranchDossierView: View {
                             Image(systemName: branch.hasCoordinates ? "location.fill" : "location.slash")
                                 .font(.system(size: 10, weight: .bold))
                             Text(branch.hasCoordinates ?
-                                 Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة") :
+                                 Language.get("MarketplaceBranches_LocationSaved", alter: nil) :
                                  Language.get("MarketplaceBranches_GPSMissing", alter: "لم يتم تحديد موقع GPS"))
                                 .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                         }
@@ -2198,14 +2205,9 @@ public struct PPMarketplaceBranchDossierView: View {
                                         .foregroundColor(Color(uiColor: .ppPrimary))
                                 )
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(branch.localizedName())
-                                    .font(PPBeirutiFont.bold(15, relativeTo: .subheadline))
-                                    .foregroundColor(Color(uiColor: .ppTextPrimary))
-                                Text(Language.get("MarketplaceBranches_Editor_EstimatedETA", alter: "زمن استجابة السائق المقدر: 15 دقيقة"))
-                                    .font(PPBeirutiFont.medium(11, relativeTo: .caption2))
-                                    .foregroundColor(Color(uiColor: .ppTextSecondary))
-                            }
+                            Text(branch.localizedName())
+                                .font(PPBeirutiFont.bold(15, relativeTo: .subheadline))
+                                .foregroundColor(Color(uiColor: .ppTextPrimary))
                             Spacer()
                         }
 
@@ -2867,18 +2869,6 @@ public struct PPCourierWaybillSimulatorCard: View {
                             .foregroundColor(Color(uiColor: .ppTextSecondary).opacity(0.75))
                     }
                 }
-
-                // Estimated Driver SLA Banner
-                HStack(spacing: 5) {
-                    Image(systemName: "clock.badge.checkmark.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(Color(uiColor: .ppPrimary))
-                    Text(Language.get("MarketplaceBranches_Editor_EstimatedETA", alter: "زمن استجابة السائق المقدر: 15 دقيقة"))
-                        .font(PPBeirutiFont.medium(10.5, relativeTo: .caption2))
-                        .foregroundColor(Color(uiColor: .ppTextSecondary))
-                        .multilineTextAlignment(.leading)
-                    Spacer()
-                }
             }
             .padding(18)
         }
@@ -3042,7 +3032,7 @@ public struct PPMarketplaceBranchSchemaV2Section: View {
                         .foregroundColor(Color(uiColor: .ppTextPrimary))
                     Spacer()
                     Text(draft.hasCoordinates ?
-                         Language.get("MarketplaceBranches_GPSVerified", alter: "إحداثيات GPS موثقة") :
+                         Language.get("MarketplaceBranches_LocationSaved", alter: nil) :
                          Language.get("MarketplaceBranches_GPSMissing", alter: "لم يتم تحديد موقع GPS"))
                         .font(PPBeirutiFont.bold(11, relativeTo: .caption2))
                         .foregroundColor(draft.hasCoordinates ? .green : .orange)

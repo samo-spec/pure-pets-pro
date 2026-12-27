@@ -270,7 +270,7 @@ static BOOL PPProUserDocIsStaffAccount(NSDictionary *userDoc)
 
 /// A push about the recipient's own driver task: workforce "driver_task"
 /// (FULFILLMENT_V1 or COMPANY_DELIVERY_REQUEST) or partner "fleet_partner"
-/// with PARTNER_COMPANY_REQUEST. Company and dispatcher pushes carry no task
+/// with partner company or partner fulfillment authority. Company and dispatcher pushes carry no task
 /// authority and are not matched.
 static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
 {
@@ -283,7 +283,14 @@ static BOOL PPProIsDriverTaskPayload(NSDictionary *payload)
     if ([route isEqualToString:@"driver_task"]) {
         return authority.length == 0 || [authority isEqualToString:@"FULFILLMENT_V1"] || [authority isEqualToString:@"COMPANY_DELIVERY_REQUEST"];
     }
-    return [route isEqualToString:@"fleet_partner"] && ([authority isEqualToString:@"PARTNER_COMPANY_REQUEST"] || authority.length == 0);
+    if (![route isEqualToString:@"fleet_partner"]) return NO;
+    if ([authority isEqualToString:@"PARTNER_FULFILLMENT_V1"]) {
+        NSString *company = PPAdminRouteTrimmedString(safePayload[@"carrierId"] ?: data[@"carrierId"] ?: safePayload[@"companyId"] ?: data[@"companyId"]);
+        NSString *task = PPAdminRouteTrimmedString(safePayload[@"taskId"] ?: data[@"taskId"] ?: safePayload[@"requestId"] ?: data[@"requestId"]);
+        return company.length && company.length <= 128 && ![company containsString:@"/"] &&
+            task.length && task.length <= 256 && ![task containsString:@"/"];
+    }
+    return [authority isEqualToString:@"PARTNER_COMPANY_REQUEST"] || authority.length == 0;
 }
 
 @interface AppDelegate ()
@@ -1294,6 +1301,11 @@ extern BOOL PP_TouchDotsEnabled;
             : @[@"provider.orders", @"provider.chat", @"provider.account", @"provider.settlements", @"provider.onboarding", @"provider.community"]);
     if (organizationOnly && !applicantOnly && !hostedStaff && !sellerOnly && !officialOrders) {
         notificationScopes = @[@"provider.community", @"provider.chat"];
+        // Activation keeps the owner's application and plan updates on the
+        // identity-bound onboarding scope. A team membership alone is insufficient.
+        if (AppMgr.hasOrganizationOnboarding) {
+            notificationScopes = [notificationScopes arrayByAddingObject:@"provider.onboarding"];
+        }
     }
     NSArray<NSString *> *providerIds = (applicantOnly || hostedStaff) ? @[] : @[uid];
     // Functions checks capabilities using strict JavaScript Boolean equality.

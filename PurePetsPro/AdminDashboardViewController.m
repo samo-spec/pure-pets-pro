@@ -291,6 +291,8 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
 - (BOOL)pp_canManageMarketplace;
 - (BOOL)pp_canManageFulfillment;
 - (BOOL)pp_canManageAdoption;
+- (BOOL)pp_canAccessBranches;
+- (BOOL)pp_allowsDashboardRoute:(NSString *)route;
 - (BOOL)pp_hasDeliveryCompanyWorkspaceForUser:(nullable UserModel *)user;
 - (BOOL)pp_hasNonDeliveryCompanyWorkspaceForUser:(nullable UserModel *)user;
 - (BOOL)pp_isDeliveryCompanyOnlyDashboardForUser:(nullable UserModel *)user;
@@ -453,14 +455,6 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
 #pragma mark - Build Form
 - (XLFormDescriptor *)buildLoginForm {
 
-    if (!UsrMgr.currentUser) {
-        NSString *uid = [PPProSessionCoordinator.shared activeUID];
-        if (uid.length) {
-            UsrMgr.currentUser = [UsrMgr p_readUserFromDisk:uid];
-        }
-    }
-
-    DLog(@"UsrMgr AdminDashboardViewController UsrMgr.currentUser:%@", UsrMgr.currentUser);
     XLFormDescriptor *form = [XLFormDescriptor formDescriptor];
 
     CGFloat pointSize = 16;
@@ -612,8 +606,10 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     // Provider Support Chats section - for all active providers to see customer messages
 
 
-    if ([self pp_canManageFulfillment]) {
-        NSString *sectionTitle = canManageServices ? kLang(@"ManageServices") : kLang(@"Fulfillment_Title");
+    BOOL canManageFulfillment = [self pp_canManageFulfillment];
+    if (canManageServices || canManageMarketplace || canManageFulfillment) {
+        NSString *sectionTitle = canManageServices ? kLang(@"ManageServices") :
+            (canManageFulfillment ? kLang(@"Fulfillment_Title") : kLang(@"Market_Title"));
         XLFormSectionDescriptor *serviceSection = [XLFormSectionDescriptor formSectionWithTitle:sectionTitle];
         [form addFormSection:serviceSection];
 
@@ -626,12 +622,14 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
             [serviceSection addFormRow:manageServicesRow];
         }
 
-        XLFormRowDescriptor *fulfillmentRow = [self adminRowWithTag:@"fulfillmentOrders"
-                                                               icon:[UIImage pp_symbolNamed:@"shippingbox.fill" pointSize:pointSize weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleDefault palette:palette makeTemplate:NO]
-                                                              title:kLang(@"Fulfillment_Title")
-                                                           subtitle:kLang(@"Fulfillment_EmptySubtitle")
-                                                            vcClass:[PPFulfillmentListViewController class]];
-        [serviceSection addFormRow:fulfillmentRow];
+        if (canManageFulfillment) {
+            XLFormRowDescriptor *fulfillmentRow = [self adminRowWithTag:@"fulfillmentOrders"
+                                                                   icon:[UIImage pp_symbolNamed:@"shippingbox.fill" pointSize:pointSize weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleDefault palette:palette makeTemplate:NO]
+                                                                  title:kLang(@"Fulfillment_Title")
+                                                               subtitle:kLang(@"Fulfillment_EmptySubtitle")
+                                                                vcClass:[PPFulfillmentListViewController class]];
+            [serviceSection addFormRow:fulfillmentRow];
+        }
 
         if (canManageMarketplace) {
             XLFormRowDescriptor *marketRow = [self adminRowWithTag:@"marketItems"
@@ -685,12 +683,14 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
                                                                      vcClass:[NotificationSettingsViewController class]];
         [settingsSection addFormRow:notificationSettingsRow];
 
-        XLFormRowDescriptor *branchesManagementRow = [self adminRowWithTag:@"branchesManagement"
-                                                                      icon:[UIImage pp_symbolNamed:@"building.2.crop.circle" pointSize:pointSize weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleDefault palette:palette makeTemplate:NO]
-                                                                     title:kLang(@"MarketplaceBranches_Manage")
-                                                                  subtitle:kLang(@"MarketplaceBranches_ProfileRowSubtitle")
-                                                                   vcClass:[PPMarketplaceBranchesViewController class]];
-        [settingsSection addFormRow:branchesManagementRow];
+        if ([self pp_canAccessBranches]) {
+            XLFormRowDescriptor *branchesManagementRow = [self adminRowWithTag:@"branchesManagement"
+                                                                          icon:[UIImage pp_symbolNamed:@"building.2.crop.circle" pointSize:pointSize weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleDefault palette:palette makeTemplate:NO]
+                                                                         title:kLang(@"MarketplaceBranches_Manage")
+                                                                      subtitle:kLang(@"MarketplaceBranches_ProfileRowSubtitle")
+                                                                       vcClass:[PPMarketplaceBranchesViewController class]];
+            [settingsSection addFormRow:branchesManagementRow];
+        }
     }
 
     return form;
@@ -713,15 +713,15 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 }
 
 - (nullable UserModel *)pp_activeDashboardUser {
-    if (UsrMgr.currentUser) return UsrMgr.currentUser;
-    NSString *uid = [PPProSessionCoordinator.shared activeUID];
-    if (!uid.length) return nil;
-    return [UsrMgr p_readUserFromDisk:uid];
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    UserModel *user = UsrMgr.currentUser;
+    return uid.length && [user.uid isEqualToString:uid] ? user : nil;
 }
 
 - (BOOL)pp_applyRoleUpdateToCurrentUser:(UserModel *)user {
-    if (!user) return NO;
+    if (!user.uid.length || ![user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID]) return NO;
     UserModel *current = UsrMgr.currentUser;
+    if (current && ![current.uid isEqualToString:user.uid]) return NO;
     if (!current) {
         UsrMgr.currentUser = user;
         return YES;
@@ -806,12 +806,19 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     return YES;
 }
 
+- (BOOL)pp_hasActiveProviderType:(PPProviderType)type {
+    UserModel *user = [self pp_activeDashboardUser];
+    return user && !user.isBlocked && !self.providerSubscriptionError &&
+        [self.providerSubscriptionState allowsWorkspaceForType:type activeUID:user.uid];
+}
+
 - (BOOL)pp_canManageServices {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
 
-    return (user.canOfferServices || user.canOfferServicesFeature) && user.canManageServiceProviderPermission;
+    return [self pp_hasActiveProviderType:PPProviderTypeService] &&
+           (user.canOfferServices || user.canOfferServicesFeature) && user.canManageServiceProviderPermission;
 }
 
 - (BOOL)pp_canManageDelivery {
@@ -821,7 +828,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
 
-    return (user.canDelivery || user.canDeliveryFeature) && user.canManageDeliveryPermission;
+    return [self pp_hasActiveProviderType:PPProviderTypeDeliverySubscription] &&
+           (user.canDelivery || user.canDeliveryFeature) && user.canManageDeliveryPermission;
 }
 
 - (BOOL)pp_canManageVets {
@@ -829,14 +837,16 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     if (!user) return NO;
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
 
-    return user.canVetFeature && user.canManageVetPermission;
+    return [self pp_hasActiveProviderType:PPProviderTypeVet] &&
+           user.canVetFeature && user.canManageVetPermission;
 }
 
 - (BOOL)pp_canManagePharmacy {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
-    return user.canPharmacyFeature && user.canManagePetMedicinesPermission;
+    return [self pp_hasActiveProviderType:PPProviderTypePharmacy] &&
+           user.canPharmacyFeature && user.canManagePetMedicinesPermission;
 }
 
 - (BOOL)pp_canManageAdoption {
@@ -850,19 +860,46 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     UserModel *user = [self pp_activeDashboardUser];
     if (!user) return NO;
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
-    return user.canAccessProviderMarketplaceFeature;
+    return [self pp_hasActiveProviderType:PPProviderTypeMarketplace] &&
+           user.canAccessProviderMarketplaceFeature;
+}
+
+- (BOOL)pp_canAccessBranches {
+    return [self pp_canManageMarketplace] || [self pp_canManagePharmacy] ||
+           [self pp_canManageServices] || [self pp_canManageVets] ||
+           ([self pp_activeDashboardUser].canDeliveryCompanyFeature &&
+            [self pp_hasActiveProviderType:PPProviderTypeDeliveryCompany]);
+}
+
+- (BOOL)pp_canManageItemOrdersForType:(PPProviderType)type {
+    NSString *uid = [self pp_activeDashboardUser].uid;
+    if (![self.providerSubscriptionState allowsItemOrdersForType:type activeUID:uid]) return NO;
+    return type == PPProviderTypePharmacy ? [self pp_canManagePharmacy] : [self pp_canManageMarketplace];
 }
 
 - (BOOL)pp_canManageFulfillment {
     UserModel *user = [self pp_activeDashboardUser];
-    if (!user) return NO;
-    BOOL isOfficialPlatformOwner = [PPFulfillmentManager canObserveOfficialOrdersForUID:user.uid];
-    if (isOfficialPlatformOwner) return YES;
-    return [self pp_canManageServices] || [self pp_canManageMarketplace] || [self pp_canManagePharmacy];
+    if (!user || user.isBlocked) return NO;
+    return [PPFulfillmentManager canObserveOfficialOrdersForUID:user.uid] ||
+           [self pp_canManageItemOrdersForType:PPProviderTypeMarketplace] ||
+           [self pp_canManageItemOrdersForType:PPProviderTypePharmacy];
+}
+
+- (BOOL)pp_canActOnFulfillment:(PPFulfillmentModel *)model {
+    UserModel *user = [self pp_activeDashboardUser];
+    if (!user || user.isBlocked || !model) return NO;
+    if ([PPFulfillmentManager isOfficialPlatformFulfillment:model forUID:user.uid]) return YES;
+    if (![model.ownerID isEqualToString:user.uid] || ![model.ownerType isEqualToString:@"partner"]) return NO;
+    if ([model.providerType isEqualToString:@"pharmacy"]) return [self pp_canManageItemOrdersForType:PPProviderTypePharmacy];
+    if ([model.providerType isEqualToString:@"marketplace"] || [model.providerType isEqualToString:@"production"]) {
+        return [self pp_canManageItemOrdersForType:PPProviderTypeMarketplace];
+    }
+    return NO;
 }
 
 - (BOOL)pp_hasDeliveryCompanyWorkspaceForUser:(UserModel *)user {
-    return self.isDeliveryCompanyMode || user.canDeliveryCompanyFeature;
+    return self.isDeliveryCompanyMode || (user.canDeliveryCompanyFeature &&
+           [self pp_hasActiveProviderType:PPProviderTypeDeliveryCompany]);
 }
 
 - (BOOL)pp_hasNonDeliveryCompanyWorkspaceForUser:(UserModel *)user {
@@ -1121,6 +1158,17 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     }];
 }
 
+- (PPProviderMarketItemsViewController *)pp_marketItemsController {
+    PPProviderMarketItemsViewController *controller = [PPProviderMarketItemsViewController new];
+    NSString *uid = [self pp_activeDashboardUser].uid;
+    __weak typeof(self) weakSelf = self;
+    controller.allowsPharmacyInventory = ^BOOL{
+        return [uid isEqualToString:PPProSessionCoordinator.shared.activeUID] &&
+            [weakSelf pp_canManageMarketplace] && [weakSelf pp_canManagePharmacy];
+    };
+    return controller;
+}
+
 - (void)pp_pushRouteViewController:(UIViewController *)controller {
     if (!controller) {
         return;
@@ -1283,9 +1331,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     __weak typeof(self) weakSelf = self;
     self.reg = [RPM listenPermissionsForUID:user.uid onChange:^(NSDictionary<NSString *,NSNumber *> * _Nonnull perms, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || error) return;
-
-        NSLog(@"👂 Live perms for %@: %@", user.uid, perms);
+        if (!strongSelf || error || ![user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID] ||
+            ![UsrMgr.currentUser.uid isEqualToString:user.uid]) return;
 
         NSDictionary *incomingPermissions = perms ?: @{};
         NSDictionary *existingPermissions = UsrMgr.currentUser.permissions ?: @{};
@@ -1304,7 +1351,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 
     [RPM listenForRoleChangesOfUser:user.uid completion:^(UserModel * _Nullable incomingUser, NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || ![user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID] ||
+            (incomingUser && ![incomingUser.uid isEqualToString:user.uid])) return;
         if (error) {
             NSLog(@"❌ Role listener error: %@", error);
             return;
@@ -1314,7 +1362,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
             return;
         }
 
-BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.isAdmin || incomingUser.isSuperAdmin;
+        BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.isAdmin || incomingUser.isSuperAdmin;
         BOOL canAccessDeliveryPro = PPAdminDashboardActivateDeliveryProviders && (incomingUser.canDelivery || incomingUser.canDeliveryFeature);
         BOOL canAccessDeliveryCompanyPro = incomingUser.canDeliveryCompanyFeature;
         // A restricted server projection keeps its recovery screen reachable.
@@ -1324,25 +1372,24 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
              strongSelf.deliveryCompanyContext.companyID.length > 0 &&
              (!strongSelf.deliveryCompanyContext.isRestrictedWorkspace ||
               strongSelf.deliveryCompanyContext.hasServerWorkspaceProjection));
-        BOOL canAccessPro = canAccessAdmin ||
-        hasResolvedDeliveryMembership ||
-        canAccessDeliveryPro ||
-        canAccessDeliveryCompanyPro ||
-        incomingUser.canOfferServices ||
-        incomingUser.canOfferServicesFeature ||
-        incomingUser.canVetFeature ||
-        incomingUser.canAccessProviderMarketplaceFeature ||
-        incomingUser.canPharmacyFeature ||
-        AppMgr.hasOrganizationWorkspace || incomingUser.canAdoption;
+        BOOL hasProviderFeature = incomingUser.canPharmacyFeature || incomingUser.canAccessProviderMarketplaceFeature ||
+            incomingUser.canOfferServices || incomingUser.canOfferServicesFeature || incomingUser.canVetFeature ||
+            canAccessDeliveryCompanyPro || canAccessDeliveryPro;
+        BOOL canAccessPro = canAccessAdmin || hasResolvedDeliveryMembership || hasProviderFeature ||
+            AppMgr.hasOrganizationWorkspace || incomingUser.canAdoption;
         BOOL blocked = incomingUser.isBlocked;
         BOOL hasReviewApplication = PPProDashboardUserHasPartnerApplicationInReview(incomingUser);
 
         NSLog(@"👂 Role update: role=%@ admin=%d pro=%d blocked=%d review=%d",
               [PPRolePermission roleName:incomingUser.role], incomingUser.isAdmin, canAccessPro, blocked, hasReviewApplication);
 
-        if ((blocked || !canAccessPro || (hasReviewApplication && !hasResolvedDeliveryMembership && !AppMgr.hasOrganizationWorkspace && !AppMgr.hasOrganizationOnboarding)) && !strongSelf.didForceLogoutForAccess) {
+        // A second activity in review must not sign an existing partner out.
+        BOOL reviewOnly = hasReviewApplication && !hasProviderFeature && !hasResolvedDeliveryMembership &&
+            !AppMgr.hasOrganizationWorkspace && !AppMgr.hasOrganizationOnboarding;
+        if ((blocked || !canAccessPro || reviewOnly) && !strongSelf.didForceLogoutForAccess) {
             strongSelf.didForceLogoutForAccess = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (![user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID]) return;
                 if (blocked) {
                     [PPAlertHelper showErrorIn:strongSelf
                                          title:kLang(@"Error")
@@ -1441,9 +1488,10 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     // Use formBlock for navigation
     __weak typeof(self) weakSelf = self;
     row.action.formBlock = ^(XLFormRowDescriptor *rowDescriptor) {
-        if (vcClass) {
+        if (vcClass && [weakSelf pp_allowsDashboardRoute:tag]) {
             [PPFunc pp_playTapEffect];
-            UIViewController *vc = [[vcClass alloc] init];
+            UIViewController *vc = vcClass == PPProviderMarketItemsViewController.class
+                ? [weakSelf pp_marketItemsController] : [[vcClass alloc] init];
             [weakSelf pp_pushRouteViewController:vc];
         }
     };
@@ -1706,7 +1754,9 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     if (!uid.length) return;
     NSUInteger generation = self.providerSubscriptionObservationGeneration;
     self.isProviderSubscriptionLoading = YES;
+    self.providerSubscriptionState = nil;
     self.providerSubscriptionError = nil;
+    [self pp_startQuickActionSignalObserversForUser:[self pp_activeDashboardUser]];
     self.ownedSubscriptions = @[];
     self.ownedSubscriptionsUID = @"";
     self.ownedSubscriptionsError = nil;
@@ -1720,8 +1770,12 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
             ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] ||
             (state && ![state.uid isEqualToString:uid])) return;
         strongSelf.isProviderSubscriptionLoading = !error && (!state || !state.initialDataAuthoritative);
-        strongSelf.providerSubscriptionState = state;
+        strongSelf.providerSubscriptionState = error ? nil : state;
         strongSelf.providerSubscriptionError = error;
+        // The role listener and profile listeners can arrive in either order.
+        // Reconcile order queries immediately, then rebuild retained form rows.
+        [strongSelf pp_startQuickActionSignalObserversForUser:[strongSelf pp_activeDashboardUser]];
+        [strongSelf pp_requestDebouncedDashboardRebuild];
         if (!error && state.initialDataAuthoritative) [strongSelf pp_refreshOwnedSubscriptions];
         [strongSelf pp_renderSubscriptionFooter];
         [strongSelf pp_refreshCommandCenterSnapshot];
@@ -1785,12 +1839,12 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 }
 
 - (BOOL)pp_shouldObserveProviderFulfillmentForUser:(UserModel *)user {
-    if (!user) return NO;
+    if (!user || user.isBlocked || ![user.uid isEqualToString:PPProSessionCoordinator.shared.activeUID]) return NO;
     if ([PPFulfillmentManager canObserveOfficialOrdersForUID:user.uid]) return YES;
-    // Inventory/service capabilities may also belong to staff. The owner feed
-    // is provider-only; official driver work retains its canonical workspace.
-    return [user.accountType isEqualToString:@"user"] &&
-           ([self pp_canManageServices] || [self pp_canManageMarketplace] || [self pp_canManagePharmacy]);
+    // Staff still need their own separately approved seller profile.
+    // An old cached UserModel can omit accountType. The live state checks it again.
+    return (!user.accountType.length || [user.accountType isEqualToString:@"user"] || [user.accountType isEqualToString:@"staff"]) &&
+           [self pp_canManageFulfillment];
 }
 
 - (PPProCommandDataSource)pp_requiredCommandDataSourcesForUser:(UserModel *)user {
@@ -1871,6 +1925,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     if (!user) return;
 
     [PPFunc pp_playTapEffect];
+    if (self.providerSubscriptionError) [self pp_startProviderSubscriptionObserver];
     self.preservesCommandDataDuringRetry = YES;
     [self pp_stopQuickActionSignalObservers];
     [self pp_startQuickActionSignalObserversForUser:user];
@@ -2123,9 +2178,8 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     for (NSNumber *typeNumber in [self pp_providerTypeDisplayOrder]) {
         PPProviderType type = typeNumber.integerValue;
         PPProviderProfile *profile = [state profileForType:type];
-        NSString *status = [PPSafeString(profile.status).lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([state isActiveForType:type] || [status isEqualToString:@"active"]) {
-            return profile ?: [[PPProviderProfile alloc] init];
+        if (profile && [state allowsWorkspaceForType:type activeUID:PPProSessionCoordinator.shared.activeUID]) {
+            return profile;
         }
     }
     return nil;
@@ -3203,6 +3257,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:NO
                                                              domainKey:@"delivery"
                                                                handler:^{
+            if (![weakSelf pp_hasDeliveryCompanyWorkspaceForUser:[weakSelf pp_activeDashboardUser]]) return;
             [PPFunc pp_playTapEffect];
             if (weakSelf.isDeliveryCompanyMode) {
                 [weakSelf pp_openDeliveryCompanyDashboard];
@@ -3225,7 +3280,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                                handler:^{
             if (![weakSelf pp_canManageMarketplace]) return;
             [PPFunc pp_playTapEffect];
-            PPProviderMarketItemsViewController *vc = [[PPProviderMarketItemsViewController alloc] init];
+            PPProviderMarketItemsViewController *vc = [weakSelf pp_marketItemsController];
             [weakSelf.navigationController pushViewController:vc animated:YES];
         }]];
     }
@@ -3257,6 +3312,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:NO
                                                              domainKey:@"vets"
                                                                handler:^{
+            if (![weakSelf pp_canManageVets]) return;
             [PPFunc pp_playTapEffect];
             PPVetsListViewController *vc = [[PPVetsListViewController alloc] init];
             [weakSelf.navigationController pushViewController:vc animated:YES];
@@ -3273,6 +3329,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:self.hasUnseenDeliveryQuickAction
                                                              domainKey:@"delivery"
                                                                handler:^{
+            if (![weakSelf pp_canManageDelivery]) return;
             [PPFunc pp_playTapEffect];
             [weakSelf pp_markQuickActionKindSeen:PPAdminQuickActionSignalDelivery];
             PPDeliveryDriverDashboardHostController *vc = [[PPDeliveryDriverDashboardHostController alloc] init];
@@ -3290,6 +3347,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
                                                     showsBreathingDot:NO
                                                              domainKey:@"adoption"
                                                                handler:^{
+            if (![weakSelf pp_canManageAdoption]) return;
             [PPFunc pp_playTapEffect];
             PPAdoptPetsListViewController *vc = [[PPAdoptPetsListViewController alloc] init];
             [weakSelf.navigationController pushViewController:vc animated:YES];
@@ -3363,7 +3421,9 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     }
     BOOL observesDelivery = uid.length > 0 && [self pp_canManageDelivery];
     BOOL observesFulfillment = uid.length > 0 && [self pp_shouldObserveProviderFulfillmentForUser:user];
-    NSString *signature = [NSString stringWithFormat:@"%@|delivery:%d|fulfillment:%d", uid ?: @"", observesDelivery, observesFulfillment];
+    NSString *signature = [NSString stringWithFormat:@"%@|delivery:%d|fulfillment:%d|market:%d|pharmacy:%d",
+                           uid ?: @"", observesDelivery, observesFulfillment,
+                           [self pp_canManageMarketplace], [self pp_canManagePharmacy]];
 
     if ([self.quickActionSignalSignature isEqualToString:signature]) {
         return;
@@ -3405,6 +3465,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
 
     if (!self.preservesCommandDataDuringRetry) {
         self.fulfillmentQuickActionSignals = [NSSet set];
+        self.fulfillmentNewRequestsCount = 0;
         self.deliveryOpenQuickActionSignals = [NSSet set];
         self.deliveryAssignedQuickActionSignals = [NSSet set];
         self.actionableFulfillments = @[];
@@ -3432,6 +3493,11 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         if (!strongSelf || strongSelf.quickActionObservationGeneration != observationGeneration) return;
         if (![[PPProSessionCoordinator.shared activeUID] ?: @"" isEqualToString:uid]) return;
 
+        if (error || (fromCache && !fulfillments.count)) {
+            strongSelf.fulfillmentNewRequestsCount = 0;
+            strongSelf.actionableFulfillments = @[];
+            [strongSelf pp_applyFulfillmentQuickActionSignals:[NSSet set]];
+        }
         if (error) {
             NSLog(@"[DashboardQuickActions] Fulfillment signal listener error: %@", error.localizedDescription);
             [strongSelf pp_finishCommandDataSource:PPProCommandDataSourceFulfillment error:error];
@@ -3448,6 +3514,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
         NSMutableArray<PPFulfillmentModel *> *actionableFulfillments = [NSMutableArray array];
         NSInteger newRequestsCount = 0;
         for (PPFulfillmentModel *model in fulfillments ?: @[]) {
+            if (![strongSelf pp_canActOnFulfillment:model]) continue;
             NSString *fingerprint = [strongSelf pp_fulfillmentQuickActionSignalFingerprint:model];
             if (fingerprint.length) {
                 [signals addObject:fingerprint];
@@ -3958,7 +4025,7 @@ BOOL canAccessAdmin = PPIsAllowedAdminRole(incomingUser.role) || incomingUser.is
     }
 
     if ([self pp_canManageMarketplace]) {
-        PPProviderMarketItemsViewController *vc = [[PPProviderMarketItemsViewController alloc] init];
+        PPProviderMarketItemsViewController *vc = [self pp_marketItemsController];
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }
@@ -4613,6 +4680,10 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         return;
     }
 
+    if ([target.actionKind hasPrefix:@"fulfillment."] && ![self pp_canManageFulfillment]) {
+        [self pp_refreshPulseAfterInvalidActionTarget];
+        return;
+    }
     if ([target.interactionKind isEqualToString:@"quickAction"]) {
         [self pp_executeCommandCenterQuickActionTarget:target];
         return;
@@ -4660,15 +4731,11 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
             NSString *currentActionKind = [strongSelf pp_fulfillmentActionKindForModel:model];
-            NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
-            BOOL isOfficialPlatform = [PPFulfillmentManager isOfficialPlatformFulfillment:model forUID:currentUID];
-            BOOL ownsFulfillment = (currentUID.length > 0 && [model.ownerID isEqualToString:currentUID] &&
-                [model.ownerType isEqualToString:@"partner"]) || isOfficialPlatform;
-            BOOL canManageFulfillment = [strongSelf pp_canManageFulfillment];
+            BOOL canManageFulfillment = [strongSelf pp_canActOnFulfillment:model];
             BOOL actionRemainsCurrent = opensDetailsOnly || [currentActionKind isEqualToString:target.actionKind];
             BOOL statusRemainsCurrent = opensDetailsOnly || target.expectedStatus.length == 0 ||
                 [model.status isEqualToString:target.expectedStatus];
-            if (error || !model || !ownsFulfillment || !canManageFulfillment || !actionRemainsCurrent || !statusRemainsCurrent) {
+            if (error || !model || !canManageFulfillment || !actionRemainsCurrent || !statusRemainsCurrent) {
                 [strongSelf pp_refreshPulseAfterInvalidActionTarget];
                 return;
             }
@@ -4761,11 +4828,9 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
             BOOL isSupportedQuickAction = [rawAction isEqualToString:@"reject"] || [rawAction isEqualToString:@"cancel_request"];
             NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
             BOOL isOfficialPlatform = [PPFulfillmentManager isOfficialPlatformFulfillment:model forUID:currentUID];
-            BOOL ownsFulfillment = (currentUID.length > 0 && [model.ownerID isEqualToString:currentUID] &&
-                [model.ownerType isEqualToString:@"partner"]) || isOfficialPlatform;
-            BOOL canManageFulfillment = [self pp_canManageFulfillment];
+            BOOL canManageFulfillment = [self pp_canActOnFulfillment:model];
             BOOL statusRemainsCurrent = target.expectedStatus.length == 0 || [model.status isEqualToString:target.expectedStatus];
-            if (error || !model || !isSupportedQuickAction || !ownsFulfillment || !canManageFulfillment ||
+            if (error || !model || !isSupportedQuickAction || !canManageFulfillment ||
                 !statusRemainsCurrent || ![model.availableActions containsObject:rawAction]) {
                 [self pp_refreshPulseAfterInvalidActionTarget];
                 return;
@@ -4781,6 +4846,10 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                  completion:^(NSString * _Nullable note) {
                 if (note == nil) {
                     self.isExecutingCommandCenterAction = NO;
+                    return;
+                }
+                if (![self pp_canActOnFulfillment:model]) {
+                    [self pp_refreshPulseAfterInvalidActionTarget];
                     return;
                 }
                 [PPHUD showIndeterminateIn:self.view title:kLang(@"Fulfillment_Updating") subtitle:nil];
@@ -4957,9 +5026,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     card.message = kLang(@"ProSubscription_Loading");
     card.actionTitle = kLang(@"ProSubscriptions_ViewAll");
     card.isLoading = YES;
-    BOOL isOfficialPurePets = [user.uid isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                              [[PPProSessionCoordinator.shared activeUID] isEqualToString:PPFulfillmentOfficialOwnerUID] ||
-                              [user.email.lowercaseString isEqualToString:@"admin@pure-pets.net"];
+    BOOL isOfficialPurePets = [self pp_isOfficialPurePetsUser:user];
     if (isOfficialPurePets) {
         card.isLoading = NO;
         card.status = kLang(@"ProSubscriptions_AdminAllFeaturesActive");
@@ -5216,16 +5283,9 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
 
     NSMutableArray<PPProCommandSignalDescriptor *> *signals = [NSMutableArray array];
 
-    if (fulfillmentCount > 0) {
-        NSMutableArray<NSString *> *scope = [NSMutableArray array];
-        if (canManageFulfillment) {
-            [scope addObject:@"fulfillment"];
-        } else {
-            if (canManageMarketplace) [scope addObject:@"marketplace"];
-            if (canManageServices) [scope addObject:@"services"];
-        }
+    if (canManageFulfillment && fulfillmentCount > 0) {
         PPProCommandSignalDescriptor *signal = [self pp_commandSignalWithIdentifier:@"fulfillment"
-                                                               capabilityIdentifiers:scope.copy
+                                                               capabilityIdentifiers:@[@"fulfillment"]
                                                                               title:kLang(@"Fulfillment_Title")
                                                                            subtitle:kLang(@"Fulfillment_EmptySubtitle")
                                                                          symbolName:@"shippingbox.fill"
@@ -5234,7 +5294,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                                                            priority:1
                                                                              unseen:self.hasUnseenFulfillmentQuickAction];
         signal.actionTarget = [self pp_resolveCommandActionTargetForSignalIdentifier:@"fulfillment"
-                                                                capabilityIdentifier:scope.firstObject ?: @""
+                                                                capabilityIdentifier:@"fulfillment"
                                                                      workspaceRouteTag:@"fulfillmentOrders"
                                                                 workspaceActionTitle:kLang(@"PulseCommand_ViewAllFulfillmentOrders")
                                                                              priority:1];
@@ -5399,11 +5459,14 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     snapshot.inboxUnreadCount = self.inboxUnreadCount;
     snapshot.supportUnreadCount = hasProviderWorkspace ? self.supportChatsUnreadThreadsCount : 0;
     PPProCommandDataSource requiredSources = [self pp_requiredCommandDataSourcesForUser:user];
-    BOOL isOperationalLoading = (requiredSources & ~self.commandLoadedSources) != PPProCommandDataSourceNone;
-    BOOL isOperationalDegraded = (requiredSources & self.commandDegradedSources) != PPProCommandDataSourceNone;
+    BOOL isOperationalLoading = self.isProviderSubscriptionLoading ||
+        (requiredSources & ~self.commandLoadedSources) != PPProCommandDataSourceNone;
+    BOOL isOperationalDegraded = self.providerSubscriptionError != nil ||
+        (requiredSources & self.commandDegradedSources) != PPProCommandDataSourceNone;
     snapshot.isOperationalLoading = isOperationalLoading;
     snapshot.isOperationalDegraded = isOperationalDegraded;
     snapshot.canRetryOperationalData = isOperationalDegraded && !isOperationalLoading;
+    snapshot.canAccessBranches = [self pp_canAccessBranches];
     snapshot.capabilities = capabilities.copy;
     snapshot.signals = signals.copy;
     snapshot.subscriptionCard = [self pp_subscriptionCardForUser:user];
@@ -5496,8 +5559,27 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     }
 }
 
+// Both the native form and Swift surfaces can retain a route across an access change.
+- (BOOL)pp_allowsDashboardRoute:(NSString *)route {
+    if (!route.length || ![self pp_activeDashboardUser]) return NO;
+    if ([route isEqualToString:@"branchesManagement"]) return [self pp_canAccessBranches];
+    if ([route isEqualToString:@"marketItems"]) return [self pp_canManageMarketplace];
+    if ([route isEqualToString:@"managePharmacy"]) return [self pp_canManagePharmacy];
+    if ([route isEqualToString:@"fulfillmentOrders"]) return [self pp_canManageFulfillment];
+    if ([route isEqualToString:@"manageServices"]) return [self pp_canManageServices];
+    if ([route isEqualToString:@"__vet"]) return [self pp_canManageVets];
+    if ([route isEqualToString:@"adoptPetsList"]) return [self pp_canManageAdoption];
+    if ([route isEqualToString:@"driverCockpit"]) return PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace;
+    if ([route isEqualToString:@"deliveryCompanyMembers"]) return self.deliveryCompanyContext.canViewMembers;
+    if ([route isEqualToString:@"deliveryCompany"]) return PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace;
+    if ([route isEqualToString:@"delivery"] || [route isEqualToString:@"deliveryCockpit"]) {
+        return [self pp_canManageDelivery] || PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace;
+    }
+    return YES;
+}
+
 - (void)pp_routeCommandCenterRoute:(NSString *)route {
-    if (route.length == 0 || ![self pp_activeDashboardUser]) {
+    if (![self pp_allowsDashboardRoute:route]) {
         return;
     }
 
@@ -5575,11 +5657,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         return;
     }
 
-    // A retained shortcut or row can outlive an entitlement change.
-    if ([route isEqualToString:@"marketItems"] && ![self pp_canManageMarketplace]) return;
-    if ([route isEqualToString:@"managePharmacy"] && ![self pp_canManagePharmacy]) return;
     if ([route isEqualToString:@"fulfillmentOrders"]) {
-        if (![self pp_canManageFulfillment]) return;
         [self pp_markQuickActionKindSeen:PPAdminQuickActionSignalFulfillment];
     } else if ([route isEqualToString:@"delivery"] || [route isEqualToString:@"deliveryCompany"] ||
                [route isEqualToString:@"deliveryCockpit"] || [route isEqualToString:@"driverCockpit"]) {
@@ -5753,7 +5831,8 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     __weak typeof(self) weakSelf = self;
     void (^applyDashboardUser)(UserModel *) = ^(UserModel *user) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
+        if (!strongSelf || !currentUID.length || ![currentUID isEqualToString:PPProSessionCoordinator.shared.activeUID] ||
+            ![user.uid isEqualToString:currentUID]) return;
         UsrMgr.currentUser = user;
         [strongSelf setupHeaderUIWithUser:user];
         [strongSelf pp_rebuildDashboardFormPreservingOffset:NO];
@@ -5763,7 +5842,7 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         [strongSelf pp_reconcileSupportChatsObserverForUser:user];
         strongSelf.didCompleteInitialDashboardLoad = YES;
     };
-    if (curUser) {
+    if (currentUID.length && [curUser.uid isEqualToString:currentUID]) {
         PPLOG(@"[FUM] viewDidLoad cached dashboard user: uid=%@ email=%@ name=%@",
               curUser.uid, curUser.UserEmail, curUser.displayName);
         applyDashboardUser(curUser);
@@ -5771,9 +5850,9 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         void (^reloadFromServer)(void) = ^{
             [FUM reloadCurrentUserWithCompletion:^(UserModel * _Nullable user, NSError * _Nullable error) {
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
+                if (!strongSelf || ![currentUID isEqualToString:PPProSessionCoordinator.shared.activeUID]) return;
 
-                if (error || !user) {
+                if (error || ![user.uid isEqualToString:currentUID]) {
                     [strongSelf showLogin];
                     return;
                 }
@@ -5796,8 +5875,8 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         if (currentUID.length) {
             [UsrMgr p_readUserFromDiskAsync:currentUID completion:^(UserModel * _Nullable diskUser) {
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
-                if (diskUser) {
+                if (!strongSelf || ![currentUID isEqualToString:PPProSessionCoordinator.shared.activeUID]) return;
+                if ([diskUser.uid isEqualToString:currentUID]) {
                     PPLOG(@"[FUM] viewDidLoad cached dashboard user: uid=%@ email=%@ name=%@",
                           diskUser.uid, diskUser.UserEmail, diskUser.displayName);
                     applyDashboardUser(diskUser);

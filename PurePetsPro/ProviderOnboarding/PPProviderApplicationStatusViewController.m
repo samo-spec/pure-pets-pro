@@ -120,18 +120,27 @@
     NSUInteger generation = ++self.applicationIntentGeneration;
     [PPHUD showIndeterminateIn:self.view title:kLang(@"Please wait") subtitle:kLang(@"ProSubscription_Loading")];
     __weak typeof(self) weakSelf = self;
-    self.applicationIntentListener = [[PPProviderApplicationManager shared] observeProviderStateForCurrentUser:^(PPProviderOnboardingState *state, NSError *error) {
+    // A staged login checks membership without populating the active session.
+    // Resolve both sources before freezing the activity list for this sheet.
+    NSUInteger sessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
+    __block BOOL checkingOrganization = type != PPProviderTypePharmacy && type != PPProviderTypeVet;
+    __block PPProviderOnboardingState *latestState = nil;
+    void (^resolveIntent)(NSError *) = ^(NSError *error) {
         // The asynchronous hop also lets the returned registration be assigned
         // before a synchronous/cached callback attempts to remove it.
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self.applicationIntentGeneration) return;
-            if (![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid] || !self.view.window ||
+            PPProviderOnboardingState *state = latestState;
+            if (sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration ||
+                ![PPProSessionCoordinator.shared.activeUID isEqualToString:uid] ||
+                ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid] || !self.view.window ||
                 (state && ![state.uid isEqualToString:uid])) {
                 [self pp_cancelApplicationIntent];
                 return;
             }
             if (!error && !state.initialDataAuthoritative) return;
+            if (!error && !state.isBlocked && checkingOrganization) return;
             [self pp_cancelApplicationIntent];
             if (error) {
                 [PPAlertHelper showErrorIn:self title:kLang(@"ProviderHeroErrorBadge") subtitle:kLang(@"ProSubscription_LoadFailed")];
@@ -162,7 +171,18 @@
             sheet.delegate = self;
             [self presentViewController:sheet animated:YES completion:nil];
         });
+    };
+    self.applicationIntentListener = [[PPProviderApplicationManager shared] observeProviderStateForCurrentUser:^(PPProviderOnboardingState *state, NSError *error) {
+        latestState = state;
+        resolveIntent(error);
     }];
+    if (checkingOrganization) {
+        [PPProviderApplicationManager organizationAccessWithCompletion:^(__unused NSDictionary *access, NSError *error) {
+            checkingOrganization = NO;
+            // A failed organization check must not block the other activities.
+            resolveIntent(type == PPProviderTypeOrganization ? error : nil);
+        }];
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || generation != self.applicationIntentGeneration || !self.isResolvingApplicationIntent ||

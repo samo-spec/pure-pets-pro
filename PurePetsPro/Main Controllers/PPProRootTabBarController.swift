@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import SafariServices
 
 // MARK: - Pro root navigation artwork
 // UITabBarController remains the only navigation owner. Its native bar is a
@@ -670,6 +671,21 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     }
 
     // MARK: Routing
+
+    // Reuse the signed-in dashboard's checks for pickup/fleet recovery. A sheet
+    // must never instantiate a management screen from a server-provided string.
+    @objc(canOpenFulfillmentSetup:)
+    public func canOpenFulfillmentSetup(_ route: String) -> Bool {
+        guard route == "branchesManagement" || route == "deliveryCompany",
+              let host = dashboardVC as? PPProCommandCenterDashboardHost else { return false }
+        return host.pp_allowsDashboardRoute(route)
+    }
+
+    @objc(openFulfillmentSetup:inNavigationController:)
+    public func openFulfillmentSetup(_ route: String, in navigation: UINavigationController) {
+        guard navigation.tabBarController === self, canOpenFulfillmentSetup(route) else { return }
+        pushRoute(route, in: navigation)
+    }
 
     private func pushRoute(_ route: String, in nav: UINavigationController?) {
         guard let nav, !route.isEmpty else { return }
@@ -1355,6 +1371,7 @@ private final class PPProTabTransitionAnimator: NSObject, UIViewControllerAnimat
 // MARK: - Typed Dashboard Host Bridge
 
 @objc public protocol PPProCommandCenterDashboardHost: AnyObject {
+    @objc(pp_allowsDashboardRoute:) func pp_allowsDashboardRoute(_ route: String) -> Bool
     @objc func pp_routeCommandCenterRoute(_ route: String, inNavigationController navigationController: UINavigationController?)
     @objc func pp_commandCenterSurfaceController() -> PPProCommandCenterSurfaceController?
 }
@@ -1755,7 +1772,9 @@ private struct PPProOperationsStudioView: View {
 
                     modulesSection
 
-                    fieldSupportSection
+                    if snapshot.canAccessBranches || canViewDeliveryMembers {
+                        fieldSupportSection
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -2058,17 +2077,21 @@ private struct PPProOperationsStudioView: View {
             )
 
             VStack(spacing: 0) {
-                PPProTabActionRow(
-                    title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
-                    subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
-                    symbol: "mappin.and.ellipse",
-                    tint: Color(uiColor: .ppInfo),
-                    palette: palette,
-                    onTap: { onRoute("branchesManagement") }
-                )
+                if snapshot.canAccessBranches {
+                    PPProTabActionRow(
+                        title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
+                        subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
+                        symbol: "mappin.and.ellipse",
+                        tint: Color(uiColor: .ppInfo),
+                        palette: palette,
+                        onTap: { onRoute("branchesManagement") }
+                    )
+                }
 
                 if canViewDeliveryMembers {
-                    Divider().overlay(palette.hairline).padding(.leading, 68)
+                    if snapshot.canAccessBranches {
+                        Divider().overlay(palette.hairline).padding(.leading, 68)
+                    }
                     PPProTabActionRow(
                         title: Language.get("DeliveryCompany_Tab_Members", alter: "Delivery Team"),
                         subtitle: Language.get("ProMore_DeliveryMembers_Subtitle", alter: "Active dispatchers, couriers & routes"),
@@ -2536,14 +2559,6 @@ private struct PPProBusinessHubView: View {
         return snapshot.companyName.isEmpty ? Language.get("ProSettings_FacilityTitle", alter: nil) : snapshot.companyName
     }
 
-    private var roleTags: [String] {
-        guard !snapshot.roleSummary.isEmpty else { return [] }
-        return snapshot.roleSummary
-            .components(separatedBy: CharacterSet(charactersIn: "&,•·|"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
     private var canViewDeliveryMembers: Bool {
         snapshot.capabilities.contains(where: { $0.id == "deliveryCompany" }) &&
         PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true
@@ -2570,6 +2585,8 @@ private struct PPProBusinessHubView: View {
                     facilitySection
                 }
 
+                legalSection
+
                 accountSection
             }
             .padding(.horizontal, 16)
@@ -2583,66 +2600,64 @@ private struct PPProBusinessHubView: View {
 
     private var identityCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
+            let identityLayout = sizeCategory.isAccessibilityCategory
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+            identityLayout {
                 PPProBusinessAvatarBadge(
                     urlString: hasProviderWorkspace ? snapshot.companyLogoURL : snapshot.avatarURLString,
                     displayName: resolvedDisplayName,
                     palette: palette,
-                    size: 58
+                    size: 60
                 )
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(Language.get(hasProviderWorkspace ? "ProSettings_FacilityTitle" : "ProSettings_ProfileTitle", alter: nil))
-                        .font(PPProType.medium(12, relativeTo: .caption))
-                        .foregroundStyle(palette.accent)
+                        .font(PPProType.bold(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.accentText)
                     Text(resolvedDisplayName)
-                        .font(PPProType.bold(22, relativeTo: .title2))
+                        .font(PPProType.bold(23, relativeTo: .title2))
                         .foregroundStyle(palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if hasProviderWorkspace && !snapshot.displayName.isEmpty {
                         Text(String(format: Language.get("ProProfile_Operator", alter: nil), snapshot.displayName))
-                            .font(PPProType.regular(13, relativeTo: .footnote))
+                            .font(PPProType.regular(14, relativeTo: .footnote))
                             .foregroundStyle(palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
             }
 
-            if !roleTags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
+            let roles = snapshot.capabilities.filter { !$0.title.isEmpty }
+            if !roles.isEmpty {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        ForEach(roleTags, id: \.self) { tag in
-                            Text(tag)
-                                .font(PPProType.medium(12, relativeTo: .caption))
-                                .foregroundStyle(palette.accent)
+                        ForEach(roles) { role in
+                            Text(role.title)
+                                .font(PPProType.medium(13, relativeTo: .caption))
+                                .foregroundStyle(palette.accentText)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(palette.accentSoft, in: Capsule())
                         }
                     }
+                    .fixedSize()
+                    Text(snapshot.roleSummary)
+                        .font(PPProType.medium(14, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             if hasProviderWorkspace {
-                Button {
+                businessButton(Language.get("ProBusiness_EditFacility", alter: nil), symbol: "square.and.pencil") {
                     onRoute("companyProfile")
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "building.2.crop.circle.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(Language.get("ProBusiness_EditFacility", alter: nil))
-                            .font(PPProType.bold(14, relativeTo: .subheadline))
-                    }
-                    .foregroundStyle(palette.accentText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(palette.accent, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
                 }
-                .buttonStyle(PPProTabCardPressStyle())
             }
         }
-        .padding(18)
+        .padding(16)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
@@ -2650,9 +2665,35 @@ private struct PPProBusinessHubView: View {
         )
     }
 
+    private func businessButton(_ title: String, symbol: String? = nil,
+                                foreground: Color = .white, fill: Color? = nil,
+                                action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(PPProType.bold(16, relativeTo: .subheadline))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(fill ?? palette.accent, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PPProTabCardPressStyle())
+    }
+
     private func planSection(_ card: PPProSubscriptionSummary) -> some View {
         let needsAttention = card.attentionCount > 0 || card.pendingCount > 0
-        let statusTint = Color(uiColor: needsAttention ? .ppWarning : .ppSuccess)
+        let statusTint = needsAttention ? Color(uiColor: .ppWarning)
+            : (card.activeCount > 0 ? Color(uiColor: .ppSuccess) : palette.secondary)
 
         return VStack(alignment: .leading, spacing: 12) {
             PPProTabSectionHeader(
@@ -2661,12 +2702,12 @@ private struct PPProBusinessHubView: View {
             )
 
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(statusTint.opacity(palette.isDark ? 0.22 : 0.12))
                             .frame(width: 40, height: 40)
-                        Image(systemName: card.symbolName.isEmpty ? "checkmark.seal.fill" : card.symbolName)
+                        Image(systemName: card.symbolName.isEmpty ? "rectangle.stack" : card.symbolName)
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(statusTint)
                     }
@@ -2674,13 +2715,14 @@ private struct PPProBusinessHubView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(card.title.isEmpty ? Language.get("ProBusiness_Plan_Title", alter: "Plan & Applications") : card.title)
-                            .font(PPProType.bold(16, relativeTo: .headline))
+                            .font(PPProType.bold(17, relativeTo: .headline))
                             .foregroundStyle(palette.text)
                             .fixedSize(horizontal: false, vertical: true)
                         if !card.status.isEmpty {
                             Text(card.status)
-                                .font(PPProType.medium(13, relativeTo: .footnote))
-                                .foregroundStyle(statusTint)
+                                .font(PPProType.medium(14, relativeTo: .footnote))
+                                .foregroundStyle(palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2691,88 +2733,78 @@ private struct PPProBusinessHubView: View {
                     }
                 }
 
-                if !card.message.isEmpty {
-                    Text(card.message)
-                        .font(PPProType.regular(14, relativeTo: .subheadline))
-                        .foregroundStyle(palette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if card.activeCount > 0 || card.attentionCount > 0 {
-                    HStack(spacing: 8) {
-                        if card.activeCount > 0 {
-                            let fmt = Language.get("ProBusiness_Plan_ActiveFormat", alter: "%d Active")
-                            Text(String(format: fmt, card.activeCount))
-                                .font(PPProType.bold(12, relativeTo: .caption))
-                                .foregroundStyle(Color(uiColor: .ppSuccess))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color(uiColor: .ppSuccess).opacity(palette.isDark ? 0.20 : 0.12), in: Capsule())
-                        }
-                        if card.attentionCount > 0 {
-                            let fmt = Language.get("ProBusiness_Plan_AttentionFormat", alter: "%d Attention")
-                            Text(String(format: fmt, card.attentionCount))
-                                .font(PPProType.bold(12, relativeTo: .caption))
-                                .foregroundStyle(Color(uiColor: .ppWarning))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color(uiColor: .ppWarning).opacity(palette.isDark ? 0.20 : 0.12), in: Capsule())
-                        }
+                if !card.message.isEmpty || card.activeCount > 0 || card.attentionCount > 0 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { planDetails(card) }
+                        VStack(alignment: .leading, spacing: 8) { planDetails(card) }
                     }
                 }
 
-                let actionLayout = sizeCategory.isAccessibilityCategory
-                    ? AnyLayout(VStackLayout(spacing: 8))
-                    : AnyLayout(HStackLayout(spacing: 8))
-
-                actionLayout {
-                    if !card.actionRoute.isEmpty, !card.actionTitle.isEmpty {
-                        Button {
-                            onRoute(card.actionRoute)
-                        } label: {
-                            Text(card.actionTitle)
-                                .font(PPProType.bold(14, relativeTo: .subheadline))
-                                .foregroundStyle(palette.accentText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(palette.accent, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-                        }
-                        .buttonStyle(PPProTabCardPressStyle())
-                    }
-
-                    if !card.pendingActionRoute.isEmpty, !card.pendingActionTitle.isEmpty {
-                        Button {
-                            onRoute(card.pendingActionRoute)
-                        } label: {
-                            Text(card.pendingActionTitle)
-                                .font(PPProType.bold(14, relativeTo: .subheadline))
-                                .foregroundStyle(Color(uiColor: .ppWarning))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(Color(uiColor: .ppWarning).opacity(palette.isDark ? 0.20 : 0.12), in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-                        }
-                        .buttonStyle(PPProTabCardPressStyle())
-                    } else if !card.additionalActionRoute.isEmpty, !card.additionalActionTitle.isEmpty {
-                        Button {
-                            onRoute(card.additionalActionRoute)
-                        } label: {
-                            Text(card.additionalActionTitle)
-                                .font(PPProType.bold(14, relativeTo: .subheadline))
-                                .foregroundStyle(palette.accent)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-                        }
-                        .buttonStyle(PPProTabCardPressStyle())
+                if sizeCategory.isAccessibilityCategory {
+                    VStack(spacing: 8) { planActions(card) }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { planActions(card) }
+                        VStack(spacing: 8) { planActions(card) }
                     }
                 }
             }
             .padding(16)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .stroke(needsAttention ? Color(uiColor: .ppWarning).opacity(0.45) : palette.hairline, lineWidth: needsAttention ? 1.2 : 0.8)
-            )
+                    .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func planDetails(_ card: PPProSubscriptionSummary) -> some View {
+        if !card.message.isEmpty {
+            Text(card.message)
+                .font(PPProType.regular(15, relativeTo: .subheadline))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if card.activeCount > 0 {
+            let format = Language.get("ProBusiness_Plan_ActiveFormat", alter: "%d Active")
+            planCount(String(format: format, card.activeCount), tint: Color(uiColor: .ppSuccess))
+        }
+        if card.attentionCount > 0 {
+            let format = Language.get("ProBusiness_Plan_AttentionFormat", alter: "%d Attention")
+            planCount(String(format: format, card.attentionCount), tint: Color(uiColor: .ppWarning))
+        }
+    }
+
+    private func planCount(_ title: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(tint).frame(width: 7, height: 7).accessibilityHidden(true)
+            Text(title)
+                .font(PPProType.bold(13, relativeTo: .footnote))
+                .foregroundStyle(palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(tint.opacity(palette.isDark ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: PPProRadius.chip, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func planActions(_ card: PPProSubscriptionSummary) -> some View {
+        if !card.actionRoute.isEmpty, !card.actionTitle.isEmpty {
+            businessButton(card.actionTitle) { onRoute(card.actionRoute) }
+        }
+        if !card.pendingActionRoute.isEmpty, !card.pendingActionTitle.isEmpty {
+            businessButton(card.pendingActionTitle, foreground: palette.text,
+                           fill: Color(uiColor: .ppWarning).opacity(palette.isDark ? 0.20 : 0.12)) {
+                onRoute(card.pendingActionRoute)
+            }
+        } else if !card.additionalActionRoute.isEmpty, !card.additionalActionTitle.isEmpty {
+            businessButton(card.additionalActionTitle, foreground: palette.accentText, fill: palette.accentSoft) {
+                onRoute(card.additionalActionRoute)
+            }
         }
     }
 
@@ -2793,16 +2825,18 @@ private struct PPProBusinessHubView: View {
                     onTap: { onRoute("companyProfile") }
                 )
 
-                Divider().overlay(palette.hairline).padding(.leading, 68)
+                if snapshot.canAccessBranches {
+                    Divider().overlay(palette.hairline).padding(.leading, 68)
 
-                PPProTabActionRow(
-                    title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
-                    subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
-                    symbol: "mappin.and.ellipse",
-                    tint: Color(uiColor: .ppInfo),
-                    palette: palette,
-                    onTap: { onRoute("branchesManagement") }
-                )
+                    PPProTabActionRow(
+                        title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
+                        subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
+                        symbol: "mappin.and.ellipse",
+                        tint: Color(uiColor: .ppInfo),
+                        palette: palette,
+                        onTap: { onRoute("branchesManagement") }
+                    )
+                }
 
                 if canViewDeliveryMembers {
                     Divider().overlay(palette.hairline).padding(.leading, 68)
@@ -2815,6 +2849,44 @@ private struct PPProBusinessHubView: View {
                         onTap: { onRoute("deliveryCompanyMembers") }
                     )
                 }
+            }
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
+            )
+        }
+    }
+
+    private var legalSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PPProTabSectionHeader(
+                title: Language.get("ProBusiness_Legal_Section", alter: "Legal & Policies"),
+                palette: palette
+            )
+
+            VStack(spacing: 0) {
+                PPProTabActionRow(
+                    title: Language.get("ProBusiness_Legal_PrivacyTitle", alter: "Privacy Policy"),
+                    subtitle: Language.get("ProBusiness_Legal_PrivacySubtitle", alter: "How Pure Pets Pro handles partner, facility, and order data"),
+                    symbol: "hand.raised.fill",
+                    tint: Color(uiColor: .ppSuccess),
+                    palette: palette,
+                    onTap: { PPProLegalPresenter.openPrivacyPolicy() }
+                )
+                .accessibilityIdentifier("pro.business.legal.privacy")
+
+                Divider().overlay(palette.hairline).padding(.leading, 68)
+
+                PPProTabActionRow(
+                    title: Language.get("ProBusiness_Legal_TermsTitle", alter: "Terms of Use"),
+                    subtitle: Language.get("ProBusiness_Legal_TermsSubtitle", alter: "Commercial, clinical, and operational rules for Pure Pets Pro"),
+                    symbol: "doc.text.fill",
+                    tint: Color(uiColor: .ppInfo),
+                    palette: palette,
+                    onTap: { PPProLegalPresenter.openTermsOfUse() }
+                )
+                .accessibilityIdentifier("pro.business.legal.terms")
             }
             .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
             .overlay(
@@ -2885,6 +2957,62 @@ private struct PPProBusinessHubView: View {
     }
 }
 
+
+// MARK: - In-App Legal Document Presenter
+
+@MainActor
+private enum PPProLegalPresenter {
+    static let privacyPolicyURLString = "https://pure-pets.net/pro/privacy"
+    static let termsOfUseURLString = "https://pure-pets.net/pro/terms"
+
+    static func openPrivacyPolicy() {
+        open(urlString: privacyPolicyURLString)
+    }
+
+    static func openTermsOfUse() {
+        open(urlString: termsOfUseURLString)
+    }
+
+    private static func open(urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+
+        if let presenter = topPresenterViewController() {
+            guard !(presenter is SFSafariViewController),
+                  presenter.transitionCoordinator == nil else { return }
+            let configuration = SFSafariViewController.Configuration()
+            configuration.entersReaderIfAvailable = false
+            configuration.barCollapsingEnabled = true
+
+            let safari = SFSafariViewController(url: url, configuration: configuration)
+            safari.preferredControlTintColor = .ppPrimary
+            safari.dismissButtonStyle = .done
+            safari.modalPresentationStyle = .pageSheet
+            presenter.present(safari, animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
+
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+
+    private static func topPresenterViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .sorted { lhs, rhs in
+                (lhs.activationState == .foregroundActive ? 0 : 1) < (rhs.activationState == .foregroundActive ? 0 : 1)
+            }
+
+        for scene in scenes {
+            let rootWindow = scene.windows.first(where: \.isKeyWindow)
+                ?? scene.windows.first(where: { !$0.isHidden && $0.windowLevel == .normal })
+            guard var current = rootWindow?.rootViewController else { continue }
+            while let presented = current.presentedViewController, !presented.isBeingDismissed {
+                current = presented
+            }
+            return current
+        }
+        return nil
+    }
+}
 
 // MARK: - Menu Table (superseded by the surface-backed Menu tab)
 //

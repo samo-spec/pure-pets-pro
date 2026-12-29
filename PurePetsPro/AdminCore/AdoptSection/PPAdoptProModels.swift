@@ -729,7 +729,7 @@ public struct PPAdoptApplicationModel: Identifiable, Hashable, Sendable {
         case "home_check": return Language.isRTL() ? "فحص المنزل" : "Home Check"
         case "approved": return Language.isRTL() ? "تمت الموافقة" : "Approved"
         case "rejected": return Language.isRTL() ? "مرفوض" : "Rejected"
-        case "withdrawn": return Language.isRTL() ? "ملغي" : "Withdrawn"
+        case "withdrawn": return orgText("withdrew")
         case "handover": return Language.isRTL() ? "تسليم الأليف" : "Handover"
         case "completed": return Language.isRTL() ? "مكتمل" : "Completed"
         case "not_selected": return Language.isRTL() ? "تم اختيار متقدم آخر" : "Not Selected"

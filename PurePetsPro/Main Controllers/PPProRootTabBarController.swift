@@ -28,6 +28,17 @@ private enum PPProDockArt: Int, CaseIterable {
         }
     }
 
+    func badgeDescription(_ value: String) -> String {
+        let key: String
+        switch self {
+        case .pulse: key = "pro.round.dock.updates"
+        case .manage: key = "pro.round.dock.tasks"
+        case .connect: key = "pro.round.dock.unread"
+        case .business: key = "pro.round.dock.review"
+        }
+        return String(format: Language.get(key, alter: nil), value)
+    }
+
     static func item(_ lane: PPProDockArt, title: String) -> UITabBarItem {
         let item = UITabBarItem(title: title, image: nil, tag: lane.rawValue)
         item.accessibilityLabel = title
@@ -119,19 +130,10 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     }
 
     private func enforceBottomDockSafeArea() {
-        guard view.bounds.width > 0, view.bounds.height > 0,
-              let window = view.window else { return }
-        let safeBottom = window.safeAreaInsets.bottom
-        let minimumDockContentHeight = customDock?.preferredContentHeight(forWidth: view.bounds.width) ?? 68
-        let desiredHeight = minimumDockContentHeight + max(10, safeBottom)
+        guard view.bounds.width > 0, view.bounds.height > 0, view.window != nil else { return }
+        // Match the transient overlay exactly, including the enlarged type layout.
         let current = tabBar.frame
-        let targetHeight = desiredHeight
-        let targetFrame = CGRect(
-            x: 0,
-            y: view.bounds.height - targetHeight,
-            width: view.bounds.width,
-            height: targetHeight
-        )
+        let targetFrame = expectedBottomDockFrame()
         guard abs(current.minX - targetFrame.minX) > 0.5 ||
               abs(current.minY - targetFrame.minY) > 0.5 ||
               abs(current.width - targetFrame.width) > 0.5 ||
@@ -148,7 +150,8 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 
     private func expectedBottomDockFrame() -> CGRect {
         let safeBottom = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
-        let minimumDockContentHeight = customDock?.preferredContentHeight(forWidth: view.bounds.width) ?? 68
+        let minimumDockContentHeight = customDock?.preferredContentHeight(forWidth: view.bounds.width)
+            ?? PPProCustomDockView.minimumContentHeight
         let targetHeight = minimumDockContentHeight + max(10, safeBottom)
         return CGRect(
             x: 0,
@@ -160,7 +163,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 
     private func makeTransitionDockOverlay(frame: CGRect) -> PPProCustomDockView {
         let overlay = PPProCustomDockView(frame: frame)
-        overlay.backgroundColor = .ppSurface
+        overlay.backgroundColor = .ppBackground
         overlay.isUserInteractionEnabled = false
         overlay.accessibilityElementsHidden = true
         if let controllers = viewControllers, controllers.count >= 4 {
@@ -362,7 +365,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         // is suppressed; the custom dock is rendered above it.
         let appearance = UITabBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = .ppSurface
+        appearance.backgroundColor = .ppBackground
         appearance.shadowColor = .clear
 
         for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
@@ -382,7 +385,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         tabBar.tintColor = .clear
         tabBar.unselectedItemTintColor = .clear
         tabBar.isTranslucent = false
-        tabBar.backgroundColor = .ppSurface
+        tabBar.backgroundColor = .ppBackground
         tabBar.clipsToBounds = false
         tabBar.layer.masksToBounds = false
     }
@@ -487,7 +490,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         manageNav.view.backgroundColor = .ppBackground
         manageHost.makeChild = { [weak self, weak manageNav] surface in
             surface.makeOperationsStudioViewController { route in
-                self?.pushRoute(route, in: manageNav)
+                self?.openFromRoot(route, in: manageNav)
             }
         }
         if manageNav.responds(to: Selector(("pp_applyPurePetsNavAppearance"))) {
@@ -509,7 +512,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         connectNav.view.backgroundColor = .ppBackground
         connectHost.makeChild = { [weak self, weak connectNav] surface in
             surface.makeConnectHubViewController { route in
-                self?.pushRoute(route, in: connectNav)
+                self?.openFromRoot(route, in: connectNav)
             }
         }
         if connectNav.responds(to: Selector(("pp_applyPurePetsNavAppearance"))) {
@@ -532,10 +535,10 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         businessHost.makeChild = { [weak self, weak businessNav] surface in
             surface.makeBusinessHubViewController(
                 onRoute: { route in
-                    self?.pushRoute(route, in: businessNav)
+                    self?.openFromRoot(route, in: businessNav)
                 },
                 onProfile: {
-                    self?.pushRoute("profileSettings", in: businessNav)
+                    self?.openFromRoot("profileSettings", in: businessNav)
                 }
             )
         }
@@ -608,7 +611,7 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
                 let item = vcs[index].tabBarItem
                 if let text = self.formattedBadge(count) {
                     item?.badgeValue = text
-                    item?.badgeColor = UIColor.ppPrimary
+                    item?.badgeColor = .clear
                 } else {
                     item?.badgeValue = nil
                 }
@@ -685,6 +688,13 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
     public func openFulfillmentSetup(_ route: String, in navigation: UINavigationController) {
         guard navigation.tabBarController === self, canOpenFulfillmentSetup(route) else { return }
         pushRoute(route, in: navigation)
+    }
+
+    private func openFromRoot(_ route: String, in nav: UINavigationController?) {
+        // Ignore a second tap after the first has already pushed a destination.
+        guard let nav, nav.topViewController is PPProSurfaceTabController,
+              nav.presentedViewController == nil else { return }
+        pushRoute(route, in: nav)
     }
 
     private func pushRoute(_ route: String, in nav: UINavigationController?) {
@@ -774,26 +784,28 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
 }
 
 
-// MARK: - Admin V6 matched bottom dock
+// MARK: - Pro inset tab bar
 
-/// UIKit rendering of Admin's V6GlobalTabBar command rail.
+/// A single, inset selection surface inside the native safe-area host.
 /// UITabBarController remains the sole navigation and visibility owner.
 @MainActor
 private final class PPProCustomDockView: UIView {
-    private let materialSurface = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    private let hairline = UIView()
+    private let surface = UIView()
     private let scrollView = UIScrollView()
     private let itemsStack = UIStackView()
     private let selectionPlate = UIView()
-    private let selectionSignature = UIView()
     private var buttons: [PPProDockItemControl] = []
     private var fillStackWidthConstraint: NSLayoutConstraint!
     private var fixedStackWidthConstraint: NSLayoutConstraint!
     private var selectedIndex = 0
     private var isScrollingRail = false
 
-    private let railSpacing: CGFloat = 4
-    private let phoneHorizontalInset: CGFloat = 12
+    private static let rowMinimum: CGFloat = 64
+    private static let topGap: CGFloat = 6
+    private static let innerInset: CGFloat = 5
+    static let minimumContentHeight = topGap + rowMinimum + 2 * innerInset
+    private let railSpacing: CGFloat = 2
+    private let phoneHorizontalInset: CGFloat = 13
     private let wideHorizontalInset: CGFloat = 20
     private let wideRailMaximum: CGFloat = 760
 
@@ -802,17 +814,19 @@ private final class PPProCustomDockView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
+        // This backing covers the transparent system items even in the
+        // margins. An opaque surface also respects Reduce Transparency.
+        backgroundColor = .ppBackground
         isAccessibilityElement = false
         clipsToBounds = false
 
-        materialSurface.translatesAutoresizingMaskIntoConstraints = false
-        materialSurface.clipsToBounds = true
-        materialSurface.layer.cornerRadius = 0
-        addSubview(materialSurface)
+        surface.backgroundColor = .ppSurface
+        surface.isAccessibilityElement = false
+        surface.layer.cornerCurve = .continuous
+        surface.layer.cornerRadius = 24
+        surface.clipsToBounds = true
+        addSubview(surface)
 
-        // The scroll viewport is laid out from the Admin rail's measured
-        // horizontal geometry; its content remains Auto Layout driven.
         scrollView.backgroundColor = .clear
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
@@ -820,7 +834,7 @@ private final class PPProCustomDockView: UIView {
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.clipsToBounds = true
         scrollView.isAccessibilityElement = false
-        materialSurface.contentView.addSubview(scrollView)
+        surface.addSubview(scrollView)
 
         itemsStack.axis = .horizontal
         itemsStack.alignment = .fill
@@ -831,29 +845,17 @@ private final class PPProCustomDockView: UIView {
         itemsStack.isAccessibilityElement = false
         scrollView.addSubview(itemsStack)
 
-        selectionPlate.layer.cornerRadius = 15
+        selectionPlate.layer.cornerRadius = 19
         selectionPlate.layer.cornerCurve = .continuous
         selectionPlate.isUserInteractionEnabled = false
         selectionPlate.isAccessibilityElement = false
         itemsStack.insertSubview(selectionPlate, at: 0)
-        selectionSignature.layer.cornerRadius = 1
-        selectionSignature.isUserInteractionEnabled = false
-        selectionSignature.isAccessibilityElement = false
-        selectionPlate.addSubview(selectionSignature)
-
-        hairline.isAccessibilityElement = false
-        materialSurface.contentView.addSubview(hairline)
 
         fillStackWidthConstraint = itemsStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
         fixedStackWidthConstraint = itemsStack.widthAnchor.constraint(equalToConstant: 0)
         fixedStackWidthConstraint.isActive = false
 
         NSLayoutConstraint.activate([
-            materialSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            materialSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            materialSurface.topAnchor.constraint(equalTo: topAnchor),
-            materialSurface.bottomAnchor.constraint(equalTo: bottomAnchor),
-
             itemsStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
             itemsStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
             itemsStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
@@ -899,6 +901,7 @@ private final class PPProCustomDockView: UIView {
         scrollView.semanticContentAttribute = direction
         itemsStack.semanticContentAttribute = direction
         accessibilityElements = buttons
+        isScrollingRail = false
         selectedIndex = min(selectedIndex, max(0, buttons.count - 1))
         setNeedsLayout()
     }
@@ -928,8 +931,8 @@ private final class PPProCustomDockView: UIView {
         let layout = railLayout(for: width)
         let labelWidth = max(1, layout.itemWidth - 6)
         let labelHeight = buttons.map { $0.preferredTitleHeight(for: labelWidth) }.max() ?? 16
-        let rowHeight = max(48, ceil(25 + 3 + labelHeight + 12))
-        return ceil(8 + rowHeight + 4)
+        let rowHeight = max(Self.rowMinimum, ceil(25 + 3 + labelHeight + 16))
+        return Self.topGap + rowHeight + 2 * Self.innerInset
     }
 
     func refreshForContentSizeCategory() {
@@ -938,44 +941,48 @@ private final class PPProCustomDockView: UIView {
         superview?.setNeedsLayout()
     }
 
-    private func railLayout(for width: CGFloat) -> (originX: CGFloat, width: CGFloat, itemWidth: CGFloat, needsScrolling: Bool, widePad: Bool) {
+    private func railLayout(for width: CGFloat) -> (originX: CGFloat, width: CGFloat, itemWidth: CGFloat, needsScrolling: Bool) {
         let widePad = UIDevice.current.userInterfaceIdiom == .pad && width >= 880
-        let railWidth = widePad
-            ? min(wideRailMaximum, max(0, width - wideHorizontalInset * 2))
-            : max(0, width - phoneHorizontalInset * 2)
-        let count = max(1, buttons.count)
-        let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let minimumScrollableWidth = CGFloat(count) * 60 + CGFloat(max(0, count - 1)) * railSpacing
-        let needsScrolling = accessibilitySize || railWidth < minimumScrollableWidth
-        let itemWidth = needsScrolling
-            ? (accessibilitySize ? 104 : 76)
-            : max(0, (railWidth - CGFloat(max(0, count - 1)) * railSpacing) / CGFloat(count))
-        return ((width - railWidth) / 2, railWidth, itemWidth, needsScrolling, widePad)
+        let insets = window?.safeAreaInsets ?? safeAreaInsets
+        let gutter = widePad ? wideHorizontalInset : phoneHorizontalInset
+        let available = max(0, width - insets.left - insets.right)
+        let surfaceWidth = min(wideRailMaximum, max(0, available - 2 * gutter))
+        let rowWidth = max(0, surfaceWidth - 2 * Self.innerInset)
+        let count = CGFloat(max(1, buttons.count))
+        let itemWidth = max(0, (rowWidth - (count - 1) * railSpacing) / count)
+        // Reserve the bold width even before selection. Rotating or choosing
+        // another tab must not move the other labels or change the safe area.
+        let desiredWidth = buttons.map { $0.preferredItemWidth }.max() ?? 68
+        let needsScrolling = itemWidth < desiredWidth
+        return (insets.left + (available - surfaceWidth) * 0.5, surfaceWidth,
+                max(itemWidth, desiredWidth), needsScrolling)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
 
-        // Match Admin's 8pt top / 4pt bottom rail rhythm and preserve the
-        // window's real home-indicator inset beneath the full-width material.
-        let bottomInset = min(bounds.height, window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom)
-        let bottomSpacer = max(10, bottomInset)
-        let rowHeight = max(48, bounds.height - bottomSpacer - 12)
+        let bottomSpacer = max(10, window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom)
+        let surfaceHeight = max(0, bounds.height - bottomSpacer - Self.topGap)
         let layout = railLayout(for: bounds.width)
+        let previousWidth = scrollView.bounds.width
+        let previousContentWidth = fixedStackWidthConstraint.constant
         let wasScrolling = isScrollingRail
         isScrollingRail = layout.needsScrolling
 
-        scrollView.frame = CGRect(x: layout.originX, y: 8, width: layout.width, height: rowHeight)
-        itemsStack.layoutMargins = layout.needsScrolling
-            ? UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
-            : .zero
-        itemsStack.isLayoutMarginsRelativeArrangement = layout.needsScrolling
-
+        surface.frame = CGRect(x: layout.originX, y: Self.topGap, width: layout.width, height: surfaceHeight)
+        scrollView.frame = CGRect(
+            x: Self.innerInset, y: Self.innerInset,
+            width: max(0, layout.width - 2 * Self.innerInset),
+            height: max(0, surfaceHeight - 2 * Self.innerInset)
+        )
+        if scrollView.isScrollEnabled != layout.needsScrolling {
+            scrollView.isScrollEnabled = layout.needsScrolling
+        }
         if layout.needsScrolling {
             fillStackWidthConstraint.isActive = false
             fixedStackWidthConstraint.constant = ceil(
                 layout.itemWidth * CGFloat(buttons.count) +
-                CGFloat(max(0, buttons.count - 1)) * railSpacing + 4
+                CGFloat(max(0, buttons.count - 1)) * railSpacing
             )
             fixedStackWidthConstraint.isActive = true
         } else {
@@ -983,11 +990,11 @@ private final class PPProCustomDockView: UIView {
             fillStackWidthConstraint.isActive = true
         }
 
-        let highContrast = traitCollection.accessibilityContrast == .high
-        hairline.frame = CGRect(x: 0, y: 0, width: bounds.width, height: highContrast ? 1 : 0.5)
         scrollView.layoutIfNeeded()
         itemsStack.layoutIfNeeded()
-        if layout.needsScrolling, !wasScrolling, buttons.indices.contains(selectedIndex) {
+        let resized = previousWidth != scrollView.bounds.width ||
+            previousContentWidth != fixedStackWidthConstraint.constant
+        if layout.needsScrolling, !wasScrolling || resized, buttons.indices.contains(selectedIndex) {
             scrollView.scrollRectToVisible(buttons[selectedIndex].frame, animated: false)
         }
         updateSelectionPlate(animated: false)
@@ -1015,31 +1022,19 @@ private final class PPProCustomDockView: UIView {
 
     private func refreshAppearance() {
         let highContrast = traitCollection.accessibilityContrast == .high
-        let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
-        if reduceTransparency || highContrast {
-            materialSurface.effect = nil
-            materialSurface.contentView.backgroundColor = .ppSurface
-        } else {
-            materialSurface.effect = UIBlurEffect(style: .systemMaterial)
-            let alpha: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.88 : 0.94
-            materialSurface.contentView.backgroundColor = UIColor.ppSurface.withAlphaComponent(alpha)
-        }
-
-        hairline.backgroundColor = UIColor.ppSurfaceBorder.withAlphaComponent(highContrast ? 1 : 0.55)
+        let border = highContrast ? UIColor.ppTextSecondary : UIColor.ppSurfaceBorder
+        surface.layer.borderColor = border.resolvedColor(with: traitCollection).cgColor
+        surface.layer.borderWidth = highContrast ? 1.5 : 1
         selectionPlate.backgroundColor = UIColor.ppPrimary.withAlphaComponent(
-            traitCollection.userInterfaceStyle == .dark ? 0.23 : 0.10
+            traitCollection.userInterfaceStyle == .dark ? 0.18 : 0.09
         )
         selectionPlate.layer.borderWidth = highContrast ? 1.5 : 0
-        selectionPlate.layer.borderColor = UIColor.ppPrimary.cgColor
-        selectionSignature.backgroundColor = .ppPrimary
+        selectionPlate.layer.borderColor = UIColor.ppTextPrimary.resolvedColor(with: traitCollection).cgColor
         setNeedsLayout()
     }
 
     private func setSelectionPlateHighlighted(_ highlighted: Bool) {
         let changes = {
-            self.selectionPlate.transform = highlighted
-                ? CGAffineTransform(scaleX: 0.96, y: 0.96)
-                : .identity
             self.selectionPlate.alpha = highlighted ? 0.76 : 1
         }
         if UIAccessibility.isReduceMotionEnabled {
@@ -1061,26 +1056,15 @@ private final class PPProCustomDockView: UIView {
         }
         selectionPlate.isHidden = false
         let targetFrame = buttons[selectedIndex].frame
-        let highContrast = traitCollection.accessibilityContrast == .high
         let changes = {
             self.selectionPlate.frame = targetFrame
-            self.selectionPlate.transform = .identity
             self.selectionPlate.alpha = 1
-            self.selectionPlate.layer.cornerRadius = 15
-            self.selectionSignature.frame = CGRect(
-                x: (targetFrame.width - 20) / 2,
-                y: 2,
-                width: 20,
-                height: highContrast ? 3 : 2
-            )
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
-                withDuration: 0.32,
+                withDuration: 0.23,
                 delay: 0,
-                usingSpringWithDamping: 0.86,
-                initialSpringVelocity: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction],
+                options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut],
                 animations: changes
             )
         } else {
@@ -1105,8 +1089,8 @@ private final class PPProDockItemControl: UIControl {
     private let titleLabel = UILabel()
     private let badgePill = UIView()
     private let badgeLabel = UILabel()
-    private var iconWidth: NSLayoutConstraint!
-    private var iconHeight: NSLayoutConstraint!
+    private(set) var preferredItemWidth: CGFloat = 68
+    private var displayedBadge: String?
     private var dockSelected = false
     var onHighlightChanged: ((Bool) -> Void)?
 
@@ -1148,17 +1132,16 @@ private final class PPProDockItemControl: UIControl {
 
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconWidth = iconView.widthAnchor.constraint(equalToConstant: 20)
-        iconHeight = iconView.heightAnchor.constraint(equalToConstant: 20)
         NSLayoutConstraint.activate([
             iconPlate.widthAnchor.constraint(equalToConstant: 25),
             iconPlate.heightAnchor.constraint(equalToConstant: 25),
             iconView.centerXAnchor.constraint(equalTo: iconPlate.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconPlate.centerYAnchor),
-            iconWidth,
-            iconHeight
+            iconView.widthAnchor.constraint(equalToConstant: 23),
+            iconView.heightAnchor.constraint(equalToConstant: 23)
         ])
 
+        contentStack.isUserInteractionEnabled = false
         contentStack.axis = .vertical
         contentStack.alignment = .center
         contentStack.distribution = .fill
@@ -1176,30 +1159,37 @@ private final class PPProDockItemControl: UIControl {
         contentStack.addArrangedSubview(titleLabel)
         addSubview(contentStack)
 
-        badgePill.backgroundColor = .ppPrimary
-        badgePill.layer.cornerRadius = 7.5
+        badgePill.isUserInteractionEnabled = false
+        badgePill.backgroundColor = .ppTextPrimary
+        badgePill.layer.cornerRadius = 9
         badgePill.clipsToBounds = true
         badgePill.isHidden = true
         badgePill.translatesAutoresizingMaskIntoConstraints = false
         badgePill.addSubview(badgeLabel)
-        badgeLabel.font = Styling.fontBold(9)
-        badgeLabel.textColor = .white
+        badgeLabel.textColor = .ppSurface
+        badgeLabel.semanticContentAttribute = .forceLeftToRight
         badgeLabel.textAlignment = .center
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badgePill)
 
+        // Prefer the outside corner. Longer counts move inward just enough
+        // to stay inside their own button at the narrowest phone width.
+        let badgePosition = badgePill.leadingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: -4)
+        badgePosition.priority = .defaultHigh
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             contentStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             contentStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 3),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -3),
 
-            badgePill.heightAnchor.constraint(equalToConstant: 15),
-            badgePill.widthAnchor.constraint(greaterThanOrEqualToConstant: 15),
-            badgePill.topAnchor.constraint(equalTo: iconPlate.topAnchor, constant: -3),
-            badgePill.trailingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: 7),
-            badgeLabel.leadingAnchor.constraint(equalTo: badgePill.leadingAnchor, constant: 4),
-            badgeLabel.trailingAnchor.constraint(equalTo: badgePill.trailingAnchor, constant: -4),
+            badgePill.heightAnchor.constraint(equalToConstant: 18),
+            badgePill.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
+            badgePill.centerYAnchor.constraint(equalTo: iconPlate.topAnchor, constant: 3),
+            badgePosition,
+            badgePill.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -1),
+            badgeLabel.centerXAnchor.constraint(equalTo: badgePill.centerXAnchor),
+            badgePill.widthAnchor.constraint(equalTo: badgeLabel.widthAnchor, constant: 8),
             badgeLabel.topAnchor.constraint(equalTo: badgePill.topAnchor),
             badgeLabel.bottomAnchor.constraint(equalTo: badgePill.bottomAnchor)
         ])
@@ -1211,15 +1201,33 @@ private final class PPProDockItemControl: UIControl {
         title = value
         titleLabel.text = value
         accessibilityLabel = value
+        accessibilityLanguage = Language.currentLanguageCode()
         accessibilityIdentifier = "pro.rootTab.\(index)"
         refreshTypography()
     }
 
     func setBadgeValue(_ value: String?) {
         let normalized = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        badgeLabel.text = normalized
-        badgePill.isHidden = normalized?.isEmpty != false
-        accessibilityValue = normalized
+        guard normalized != displayedBadge else { return }
+        displayedBadge = normalized
+        guard let normalized, !normalized.isEmpty, normalized != "0" else {
+            badgeLabel.text = nil
+            badgePill.isHidden = true
+            accessibilityValue = nil
+            return
+        }
+        // Keep the native badge contract (including 99+) independent of the
+        // selected app language and localize only its visible representation.
+        let display: String
+        if Language.isRTL(), let count = Int(normalized.prefix(while: { $0.isNumber })) {
+            let locale = Locale(identifier: "ar@numbers=arab")
+            display = count.formatted(.number.locale(locale)) + (normalized.hasSuffix("+") ? "+" : "")
+        } else {
+            display = normalized
+        }
+        badgeLabel.text = display
+        badgePill.isHidden = false
+        accessibilityValue = PPProDockArt(rawValue: index)?.badgeDescription(display) ?? display
     }
 
     func preferredTitleHeight(for width: CGFloat) -> CGFloat {
@@ -1229,9 +1237,16 @@ private final class PPProDockItemControl: UIControl {
     }
 
     func refreshTypography() {
-        let baseFont = dockSelected ? Styling.fontBold(13) : Styling.fontMedium(13)
-        titleLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
-            for: baseFont,
+        let metrics = UIFontMetrics(forTextStyle: .caption1)
+        let bold = metrics.scaledFont(for: Styling.fontBold(16), compatibleWith: traitCollection)
+        let normal = metrics.scaledFont(for: Styling.fontMedium(16), compatibleWith: traitCollection)
+        titleLabel.font = dockSelected ? bold : normal
+        let text = title as NSString
+        preferredItemWidth = max(68, ceil(max(text.size(withAttributes: [.font: bold]).width,
+                                              text.size(withAttributes: [.font: normal]).width)) + 8)
+        badgeLabel.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .monospacedDigitSystemFont(ofSize: 11.5, weight: .bold),
+            maximumPointSize: 14,
             compatibleWith: traitCollection
         )
         titleLabel.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : 2
@@ -1246,14 +1261,17 @@ private final class PPProDockItemControl: UIControl {
     }
 
     private func applyDockSelection(_ selected: Bool) {
-        iconView.tintColor = selected ? .ppPrimary : .ppTextSecondary
-        titleLabel.textColor = selected ? .ppTextPrimary : .ppTextSecondary
+        let highContrast = traitCollection.accessibilityContrast == .high
+        let active: UIColor = highContrast ? .ppTextPrimary : .ppAccentText
+        let inactive: UIColor = highContrast ? .ppTextPrimary : .ppTextSecondary
+        iconView.tintColor = selected ? active : inactive
+        titleLabel.textColor = selected ? active : inactive
         let symbolName = selected ? selectedSymbol : symbol
         iconView.image = UIImage(
             systemName: symbolName,
             withConfiguration: UIImage.SymbolConfiguration(
-                pointSize: 20,
-                weight: selected ? .semibold : .medium
+                pointSize: 22,
+                weight: selected ? .semibold : .regular
             )
         )
         refreshTypography()
@@ -1263,8 +1281,8 @@ private final class PPProDockItemControl: UIControl {
         didSet {
             onHighlightChanged?(isHighlighted)
             let changes = {
-                self.transform = self.isHighlighted
-                    ? CGAffineTransform(scaleX: 0.96, y: 0.96)
+                self.contentStack.transform = self.isHighlighted && !UIAccessibility.isReduceMotionEnabled
+                    ? CGAffineTransform(scaleX: 0.97, y: 0.97)
                     : .identity
                 self.alpha = self.isHighlighted ? 0.76 : 1
             }
@@ -1286,15 +1304,16 @@ private final class PPProDockItemControl: UIControl {
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             refreshTypography()
         }
-        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true ||
+            previousTraitCollection?.accessibilityContrast != traitCollection.accessibilityContrast {
             applyDockSelection(dockSelected)
         }
     }
 }
 
 
-/// Animates only the tab content. The system tab bar keeps its own selection
-/// treatment, safe areas and accessibility; each navigation stack stays alive.
+/// Animates only the tab content. The dock remains anchored while each
+/// navigation stack stays alive.
 @MainActor
 private final class PPProTabTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
     private let direction: CGFloat
@@ -1413,6 +1432,16 @@ private final class PPProSurfaceTabController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         embedIfPossible()
+        // The SwiftUI root supplies its own heading. Retain the UIKit title
+        // for back navigation and for the locked fallback before embedding.
+        navigationController?.setNavigationBarHidden(embedded != nil, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if let nav = navigationController, nav.topViewController !== self {
+            nav.setNavigationBarHidden(false, animated: animated)
+        }
     }
 
     private func embedIfPossible() {
@@ -1439,10 +1468,7 @@ private final class PPProSurfaceTabController: UIViewController {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
-// MARK: - LUMA Root Tab Screens (Manage · Connect · Business)
-//
-// Invented from first principles to replace Menu, Notifications, and More
-// while preserving Tab 0 (Pulse) and Objective-C fail-closed route authority.
+// MARK: - Provider tab roots and shared controls
 // ═══════════════════════════════════════════════════════════════════════════
 
 private struct PPProTabCardPressStyle: ButtonStyle {
@@ -1460,9 +1486,13 @@ private struct PPProTabDegradedBanner: View {
     let canRetry: Bool
     let palette: PPProPalette
     let onRetry: () -> Void
+    @Environment(\.sizeCategory) private var sizeCategory
 
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = sizeCategory >= .extraExtraLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Color(uiColor: .ppWarning))
@@ -1481,6 +1511,7 @@ private struct PPProTabDegradedBanner: View {
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(palette.accent, in: Capsule())
                 }
                 .buttonStyle(PPProTabCardPressStyle())
@@ -1526,30 +1557,6 @@ private struct PPProTabLoadingCard: View {
     }
 }
 
-private struct PPProTabSectionHeader: View {
-    let title: String
-    var subtitle: String? = nil
-    let palette: PPProPalette
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(PPProType.bold(18, relativeTo: .headline))
-                .foregroundStyle(palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(PPProType.regular(13, relativeTo: .footnote))
-                    .foregroundStyle(palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
 private struct PPProTabActionRow: View {
     let title: String
     let subtitle: String
@@ -1560,55 +1567,118 @@ private struct PPProTabActionRow: View {
     let palette: PPProPalette
     let onTap: () -> Void
 
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.sizeCategory) private var sizeCategory
 
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(tint.opacity(palette.isDark ? 0.22 : 0.12))
-                        .frame(width: 40, height: 40)
+                if !sizeCategory.isAccessibilityCategory {
                     Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 20, weight: .regular))
                         .foregroundStyle(tint)
+                        .frame(width: 25)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityHidden(true)
-
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(PPProType.bold(15, relativeTo: .body))
+                        .font(PPProType.bold(19))
                         .foregroundStyle(isDestructive ? Color(uiColor: .ppError) : palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(PPProType.regular(13, relativeTo: .footnote))
+                            .font(PPProType.regular(16, relativeTo: .subheadline))
                             .foregroundStyle(palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    if badgeCount > 0 && sizeCategory.isAccessibilityCategory { count }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                if badgeCount > 0 {
-                    Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
-                        .font(PPProType.bold(12, relativeTo: .caption))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(tint, in: Capsule())
-                }
-
+                if badgeCount > 0 && !sizeCategory.isAccessibilityCategory { count }
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.secondary.opacity(contrast == .increased ? 1 : 0.7))
+                    .foregroundStyle(palette.secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .padding(.vertical, 10)
+            .frame(minHeight: 60)
             .contentShape(Rectangle())
         }
         .buttonStyle(PPProTabCardPressStyle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var count: some View {
+        Text(badgeCount, format: .number)
+            .font(PPProType.bold(17, relativeTo: .subheadline))
+            .foregroundStyle(palette.text)
+            .fixedSize()
+    }
+}
+
+private struct PPProTabPrimaryAction: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    let title: String
+    let palette: PPProPalette
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Text(title)
+                .font(PPProType.bold(20, relativeTo: .headline))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 46)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, minHeight: 53)
+                .overlay(alignment: .trailing) {
+                    Image(systemName: "arrow.forward")
+                        .font(.system(size: 18, weight: .semibold))
+                        .padding(.trailing, 18)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.white)
+                .background(contrast == .increased ? palette.accentStrong : palette.accent,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PPProTabCardPressStyle())
+    }
+}
+
+private struct PPProRootHeading: View {
+    let title: String
+    var subtitle: String?
+    let palette: PPProPalette
+    var actionLabel: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(PPProType.bold(36, relativeTo: .largeTitle))
+                    .foregroundStyle(palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                if let action, let actionLabel {
+                    Button(action: action) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(palette.text)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text(actionLabel))
+                    .buttonStyle(PPProTabCardPressStyle())
+                }
+            }
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(PPProType.bold(18, relativeTo: .subheadline))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -1688,6 +1758,7 @@ struct PPProOperationsStudioDestinationView: View {
             onRoute: onRoute
         )
         .environment(\.layoutDirection, snapshot.isRTL ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
     }
 }
 
@@ -1711,414 +1782,421 @@ private struct PPProOperationsStudioView: View {
     let onRoute: (String) -> Void
 
     @Environment(\.sizeCategory) private var sizeCategory
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var selectedFilter: Filter = .all
-
-    private var activeQueues: [PPProCommandCapability] {
-        snapshot.capabilities
-            .filter { $0.actionCount > 0 }
-            .sorted { $0.actionCount > $1.actionCount }
-    }
-
-    private var filteredCapabilities: [PPProCommandCapability] {
-        switch selectedFilter {
-        case .all:
-            return snapshot.capabilities
-        case .active:
-            return snapshot.capabilities.filter { $0.actionCount > 0 }
-        case .commerce:
-            return snapshot.capabilities.filter { !isLogistics($0) }
-        case .logistics:
-            return snapshot.capabilities.filter(isLogistics)
-        }
-    }
-
-    private func isLogistics(_ capability: PPProCommandCapability) -> Bool {
-        ["delivery", "deliveryCompany", "driverCockpit", "fulfillment"].contains(capability.id)
-    }
+    @State private var selectedID: String?
+    @State private var showDirectory = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var canViewDeliveryMembers: Bool {
         snapshot.capabilities.contains(where: { $0.id == "deliveryCompany" }) &&
         PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                heroHeader
-
-                if snapshot.isOperationalDegraded {
-                    PPProTabDegradedBanner(
-                        canRetry: snapshot.canRetryOperationalData,
-                        palette: palette,
-                        onRetry: { onRoute("__retryCommandData") }
-                    )
-                }
-
-                if snapshot.isOperationalLoading && snapshot.capabilities.isEmpty {
-                    PPProTabLoadingCard(
-                        title: Language.get("ProManage_Loading_Title", alter: "Syncing workspaces…"),
-                        subtitle: Language.get("ProManage_Loading_Subtitle", alter: "Loading your authorized modules and live queues."),
-                        palette: palette
-                    )
-                } else if snapshot.capabilities.isEmpty {
-                    lockedCard
-                } else {
-                    if !activeQueues.isEmpty {
-                        liveQueueSection
-                    }
-
-                    modulesSection
-
-                    if snapshot.canAccessBranches || canViewDeliveryMembers {
-                        fieldSupportSection
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 880)
-            .frame(maxWidth: .infinity)
-        }
-        .background(palette.canvas.ignoresSafeArea())
+    private func isLogistics(_ capability: PPProCommandCapability) -> Bool {
+        ["delivery", "deliveryCompany", "driverCockpit", "fulfillment"].contains(capability.id)
     }
 
-    private var heroHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Language.get("ProManage_Eyebrow", alter: "Operations Studio"))
-                        .font(PPProType.medium(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.accent)
-                    Text(Language.get("ProManage_Title", alter: "Manage"))
-                        .font(PPProType.bold(28, relativeTo: .largeTitle))
-                        .foregroundStyle(palette.text)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                let isBusy = snapshot.actionCount > 0
-                let statusColor = Color(uiColor: isBusy ? .ppWarning : .ppSuccess)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 8, height: 8)
-                    Text(Language.get(isBusy ? "ProManage_Status_Active" : "ProManage_Status_Calm", alter: isBusy ? "Live" : "Clear"))
-                        .font(PPProType.bold(12, relativeTo: .caption))
-                        .foregroundStyle(statusColor)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(statusColor.opacity(palette.isDark ? 0.20 : 0.12), in: Capsule())
-            }
-
-            let metricLayout = sizeCategory.isAccessibilityCategory
-                ? AnyLayout(VStackLayout(spacing: 10))
-                : AnyLayout(HStackLayout(spacing: 10))
-
-            metricLayout {
-                metricTile(
-                    value: "\(snapshot.workspaceCount)",
-                    label: Language.get("ProManage_Metric_Modules", alter: "Modules"),
-                    symbol: "square.stack.3d.up.fill",
-                    tint: palette.accent
-                )
-                metricTile(
-                    value: "\(snapshot.actionCount)",
-                    label: Language.get("ProManage_Metric_Queue", alter: "In Queue"),
-                    symbol: "bolt.fill",
-                    tint: snapshot.actionCount > 0 ? Color(uiColor: .ppWarning) : Color(uiColor: .ppSuccess)
-                )
-            }
-        }
-        .padding(18)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.4 : 0.8)
-        )
-    }
-
-    private func metricTile(value: String, label: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(tint.opacity(palette.isDark ? 0.22 : 0.12))
-                    .frame(width: 34, height: 34)
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value)
-                    .font(PPProType.bold(20, relativeTo: .title3))
-                    .foregroundStyle(palette.text)
-                Text(label)
-                    .font(PPProType.regular(12, relativeTo: .caption))
-                    .foregroundStyle(palette.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(palette.canvas, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var liveQueueSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProManage_LiveQueue_Title", alter: "Live Demand"),
-                subtitle: Language.get("ProManage_LiveQueue_Subtitle", alter: "Active queues requiring immediate handling"),
-                palette: palette
-            )
-
-            VStack(spacing: 10) {
-                ForEach(activeQueues) { capability in
-                    let theme = PPProCapabilityTheme.resolve(for: capability, isDark: palette.isDark)
-                    Button {
-                        onRoute(capability.routeTag)
-                    } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(LinearGradient(colors: theme.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .frame(width: 44, height: 44)
-                                Image(systemName: capability.symbolName)
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(capability.title)
-                                    .font(PPProType.bold(16, relativeTo: .headline))
-                                    .foregroundStyle(palette.text)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(capability.subtitle)
-                                    .font(PPProType.regular(13, relativeTo: .footnote))
-                                    .foregroundStyle(palette.secondary)
-                                    .lineLimit(2)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Text(capability.actionCount > 99 ? "99+" : "\(capability.actionCount)")
-                                    .font(PPProType.bold(14, relativeTo: .subheadline))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(theme.accent, in: Capsule())
-
-                                Text(Language.get("ProManage_OpenQueue", alter: "Open"))
-                                    .font(PPProType.medium(12, relativeTo: .caption))
-                                    .foregroundStyle(theme.accent)
-                            }
-                        }
-                        .padding(14)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous)
-                                .stroke(theme.accent.opacity(contrast == .increased ? 0.8 : 0.35), lineWidth: 1.2)
-                        )
-                    }
-                    .buttonStyle(PPProTabCardPressStyle())
+    // Preserve the actual route of every workspace, including driver-only and read-only accounts.
+    // The three shortcuts stay in the same order as counts refresh.
+    private var shortcuts: [PPProCommandCapability] {
+        let capabilities = snapshot.capabilities
+        let groups = [
+            ["marketplace", "pharmacy"],
+            ["fulfillment", "deliveryCompany", "driverCockpit", "delivery"],
+            ["services", "veterinary", "adoption"]
+        ]
+        var result: [PPProCommandCapability] = []
+        for group in groups {
+            for id in group {
+                if let item = capabilities.first(where: { $0.id == id }) {
+                    result.append(item)
+                    break
                 }
             }
         }
+        for item in capabilities where result.count < 3 && !result.contains(where: { $0.id == item.id }) {
+            result.append(item)
+        }
+        return result
     }
 
-    private var modulesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProManage_Modules_Title", alter: "Authorized Workspaces"),
-                subtitle: Language.get("ProManage_Modules_Subtitle", alter: "Server-verified modules active on your account"),
-                palette: palette
-            )
+    private func taskLabel(_ item: PPProCommandCapability) -> String {
+        switch item.id {
+        case "marketplace": return Language.get("pro.round.manage.catalog", alter: "Catalog")
+        case "fulfillment": return Language.get("pro.round.manage.fulfill", alter: "Fulfill")
+        case "services": return Language.get("pro.round.manage.care", alter: "Care")
+        case "veterinary": return Language.get("pro.round.manage.vet", alter: "Vet care")
+        case "deliveryCompany" where item.routeTag == "driverCockpit":
+            return Language.get("pro.round.manage.driver", alter: "My route")
+        case "deliveryCompany": return Language.get("pro.round.manage.fleet", alter: "Fleet")
+        case "driverCockpit": return Language.get("pro.round.manage.driver", alter: "My route")
+        case "delivery": return Language.get("pro.round.manage.delivery", alter: "Delivery")
+        default: return item.title
+        }
+    }
 
-            if snapshot.capabilities.count >= 3 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Filter.allCases) { filter in
-                            let isSelected = selectedFilter == filter
-                            Button {
-                                guard selectedFilter != filter else { return }
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                if reduceMotion {
-                                    selectedFilter = filter
-                                } else {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                        selectedFilter = filter
-                                    }
-                                }
-                            } label: {
-                                Text(filter.title)
-                                    .font(isSelected ? PPProType.bold(13, relativeTo: .footnote) : PPProType.medium(13, relativeTo: .footnote))
-                                    .foregroundStyle(isSelected ? Color.white : palette.text)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .frame(minHeight: 36)
-                                    .background(
-                                        isSelected ? palette.accent : palette.surface,
-                                        in: Capsule()
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(
-                                                isSelected
-                                                    ? (contrast == .increased ? Color.white.opacity(0.85) : palette.accentStrong.opacity(0.35))
-                                                    : palette.hairline,
-                                                lineWidth: contrast == .increased ? 1.3 : 0.8
-                                            )
-                                    )
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                            .buttonStyle(PPProTabCardPressStyle())
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
+    private func openLabel(_ item: PPProCommandCapability) -> String {
+        if item.id == "fulfillment", item.actionCount > 0, !item.isReadOnly {
+            return Language.get("pro.round.reviewOrders", alter: "Review orders")
+        }
+        let format: String = Language.get("pro.round.open", alter: "Open %@")
+        return String(format: format, item.title)
+    }
 
-            if filteredCapabilities.isEmpty {
-                VStack(spacing: 10) {
-                    Text(Language.get("ProManage_FilterEmpty_Title", alter: "No modules match this filter"))
-                        .font(PPProType.medium(15, relativeTo: .body))
-                        .foregroundStyle(palette.secondary)
-                    Button {
-                        selectedFilter = .all
-                    } label: {
-                        Text(Language.get("ProManage_FilterEmpty_Reset", alter: "Show all"))
-                            .font(PPProType.bold(14, relativeTo: .subheadline))
-                            .foregroundStyle(palette.accent)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous))
+    private func detail(_ item: PPProCommandCapability) -> String {
+        var parts: [String] = []
+        if item.isReadOnly { parts.append(Language.get("ProManage_ReadOnly_Badge", alter: "Read-only")) }
+        if item.actionCount > 0 {
+            let number = item.actionCount.formatted(.number.locale(Locale(identifier: Language.currentLanguageCode())))
+            let label: String
+            if item.id == "fulfillment" {
+                label = item.actionCount == 1
+                    ? Language.get("pro.round.pulse.order", alter: "Order to review")
+                    : Language.get("pro.round.ordersToReview", alter: "Orders to review")
             } else {
-                let columns: [GridItem] = (horizontalSizeClass == .regular && !sizeCategory.isAccessibilityCategory)
-                    ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-                    : [GridItem(.flexible())]
+                label = Language.get("ProManage_Filter_Active", alter: "Needs Action")
+            }
+            parts.append(number + " · " + label)
+        } else if item.id == "marketplace" {
+            parts.append(Language.get("pro.round.pulse.catalog", alter: "Products and food"))
+        } else if !item.subtitle.isEmpty {
+            parts.append(item.subtitle)
+        }
+        return parts.joined(separator: " · ")
+    }
 
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(filteredCapabilities) { capability in
-                        moduleCard(capability)
+    private var directoryOpen: Bool { showDirectory || searchFocused || !query.isEmpty }
+
+    private func matches(_ values: String...) -> Bool {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || values.contains { $0.localizedStandardContains(value) }
+    }
+
+    private var filteredCapabilities: [PPProCommandCapability] {
+        let results = snapshot.capabilities.filter { item in
+            guard matches(item.title, item.subtitle, taskLabel(item), detail(item)) else { return false }
+            switch selectedFilter {
+            case .all: return true
+            case .active: return item.actionCount > 0
+            case .commerce: return !isLogistics(item)
+            case .logistics: return isLogistics(item)
+            }
+        }
+        return selectedFilter == .active ? results.sorted { $0.actionCount > $1.actionCount } : results
+    }
+
+    private var branchTitle: String { Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches") }
+    private var branchDetail: String { Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations") }
+    private var teamTitle: String { Language.get("DeliveryCompany_Tab_Members", alter: "Delivery Team") }
+    private var teamDetail: String { Language.get("ProMore_DeliveryMembers_Subtitle", alter: "Active dispatchers, couriers & routes") }
+
+    private func resetSearch() {
+        query = ""
+        searchFocused = false
+        selectedFilter = .all
+        showDirectory = false
+    }
+
+    private func open(_ route: String) {
+        guard !route.isEmpty else { return }
+        searchFocused = false
+        onRoute(route)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    PPProRootHeading(title: Language.get("ProManage_Title", alter: "Manage"), palette: palette)
+                        .id("manage.top")
+                    if !snapshot.capabilities.isEmpty { search }
+                    if snapshot.isOperationalDegraded {
+                        PPProTabDegradedBanner(canRetry: snapshot.canRetryOperationalData, palette: palette) {
+                            onRoute("__retryCommandData")
+                        }
                     }
+                    if snapshot.isOperationalLoading && snapshot.capabilities.isEmpty {
+                        PPProTabLoadingCard(
+                            title: Language.get("ProManage_Loading_Title", alter: "Syncing workspaces…"),
+                            subtitle: Language.get("ProManage_Loading_Subtitle", alter: "Loading your authorized modules and live queues."),
+                            palette: palette
+                        )
+                    } else if snapshot.capabilities.isEmpty {
+                        if !snapshot.isOperationalDegraded {
+                            lockedCard
+                        } else if let card = snapshot.subscriptionCard,
+                                  !card.actionRoute.isEmpty, !card.actionTitle.isEmpty {
+                            PPProTabPrimaryAction(title: card.actionTitle, palette: palette) {
+                                open(card.actionRoute)
+                            }
+                        }
+                    } else if directoryOpen {
+                        directory
+                    } else {
+                        workspace {
+                            showDirectory = true
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                proxy.scrollTo("manage.top", anchor: .top)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, 32)
+                .frame(maxWidth: 740)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background((palette.isDark ? palette.canvas : palette.surface).ignoresSafeArea())
+            .onDisappear { searchFocused = false }
+            .onChange(of: snapshot.capabilities.map(\.id)) { _, ids in
+                if let selectedID, !ids.contains(selectedID) { self.selectedID = nil }
+                if ids.isEmpty { resetSearch() }
+            }
+        }
+    }
+
+    private var search: some View {
+        let label: String = Language.get("pro.round.manage.search", alter: "Search your tools")
+        let layout = sizeCategory.isAccessibilityCategory
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 1) {
+                Button { searchFocused = true } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 19))
+                        .foregroundStyle(palette.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(label))
+                TextField(label, text: $query)
+                    .focused($searchFocused)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .font(PPProType.regular(20))
+                    .foregroundStyle(palette.text)
+                    .onChange(of: searchFocused) { _, focused in
+                        if focused { showDirectory = true }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(palette.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(Text(Language.get("pro.round.clear", alter: "Clear search")))
+                }
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 6)
+            .padding(.vertical, 4)
+            .frame(minHeight: 53)
+            .background(palette.isDark ? palette.surface : palette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(searchFocused ? palette.accentText : palette.hairline, lineWidth: searchFocused || contrast == .increased ? 1.5 : 0.5))
+            if directoryOpen {
+                Button(action: resetSearch) {
+                    Text(Language.get("Common_Done", alter: "Done"))
+                        .font(PPProType.bold(18))
+                        .foregroundStyle(palette.accentText)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
             }
         }
     }
 
-    private func moduleCard(_ capability: PPProCommandCapability) -> some View {
-        let theme = PPProCapabilityTheme.resolve(for: capability, isDark: palette.isDark)
-        return Button {
-            onRoute(capability.routeTag)
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(theme.soft)
-                        .frame(width: 46, height: 46)
-                    Image(systemName: capability.symbolName)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(theme.accent)
-                }
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(capability.title)
-                            .font(PPProType.bold(16, relativeTo: .headline))
-                            .foregroundStyle(palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if capability.isReadOnly {
-                            Text(Language.get("ProManage_ReadOnly_Badge", alter: "Read-only"))
-                                .font(PPProType.medium(11, relativeTo: .caption2))
-                                .foregroundStyle(palette.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(palette.canvas, in: Capsule())
+    @ViewBuilder
+    private func workspace(showAll: @escaping () -> Void) -> some View {
+        let items = shortcuts
+        let selected = items.first { $0.id == selectedID } ?? items.first { $0.id == "fulfillment" } ?? items.first
+        if let selected {
+            if items.count > 1 {
+                VStack(alignment: .leading, spacing: 15) {
+                    Text(Language.get("pro.round.manage.question", alter: "What do you need to do?"))
+                        .font(PPProType.bold(24, relativeTo: .title2))
+                        .foregroundStyle(palette.text)
+                        .accessibilityAddTraits(.isHeader)
+                    let layout = sizeCategory >= .extraExtraLarge
+                        ? AnyLayout(VStackLayout(spacing: 8))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 9))
+                    layout {
+                        ForEach(items) { item in
+                            taskButton(item, isSelected: selected.id == item.id)
                         }
                     }
-                    Text(capability.subtitle)
-                        .font(PPProType.regular(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if capability.actionCount > 0 {
-                    Text(capability.actionCount > 99 ? "99+" : "\(capability.actionCount)")
-                        .font(PPProType.bold(12, relativeTo: .caption))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(theme.accent, in: Capsule())
-                }
-
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.secondary)
-                    .accessibilityHidden(true)
+                .padding(.top, 4)
             }
-            .padding(14)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                Text(selected.title)
+                    .font(PPProType.bold(30, relativeTo: .title))
+                    .foregroundStyle(palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail(selected))
+                    .font(PPProType.regular(19))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                PPProTabPrimaryAction(title: openLabel(selected), palette: palette) {
+                    open(selected.routeTag)
+                }.padding(.top, 14)
+            }
+            .padding(.top, 10)
+            .accessibilityIdentifier("pro.manage.selection")
+            related(to: selected, showAll: showAll)
+        }
+    }
+
+    private func taskButton(_ item: PPProCommandCapability, isSelected: Bool) -> some View {
+        let stack = sizeCategory >= .extraExtraLarge
+            ? AnyLayout(HStackLayout(spacing: 14))
+            : AnyLayout(VStackLayout(spacing: 8))
+        let color = isSelected ? palette.accentText : palette.secondary
+        return Button {
+            guard !isSelected else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selectedID = item.id }
+        } label: {
+            stack {
+                Image(systemName: item.symbolName)
+                    .font(.system(size: 22, weight: .regular))
+                    .accessibilityHidden(true)
+                Text(taskLabel(item))
+                    .font(PPProType.bold(18, relativeTo: .callout))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if sizeCategory >= .extraExtraLarge && isSelected {
+                    Image(systemName: "checkmark").accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: sizeCategory >= .extraExtraLarge ? 56 : 92)
+            .background(isSelected ? palette.accentSoft : (palette.isDark ? palette.surface : palette.canvas),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if isSelected && sizeCategory < .extraExtraLarge {
+                    Capsule().fill(palette.accentText).frame(width: 32, height: 3).padding(.bottom, 6)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(PPProTabCardPressStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("pro.manage.task.\(item.id)")
     }
 
-    private var fieldSupportSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProManage_FieldSupport_Title", alter: "Locations & Crew"),
-                palette: palette
-            )
-
-            VStack(spacing: 0) {
-                if snapshot.canAccessBranches {
-                    PPProTabActionRow(
-                        title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
-                        subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
-                        symbol: "mappin.and.ellipse",
-                        tint: Color(uiColor: .ppInfo),
-                        palette: palette,
-                        onTap: { onRoute("branchesManagement") }
-                    )
-                }
-
-                if canViewDeliveryMembers {
-                    if snapshot.canAccessBranches {
-                        Divider().overlay(palette.hairline).padding(.leading, 68)
+    @ViewBuilder
+    private func related(to selected: PPProCommandCapability, showAll: @escaping () -> Void) -> some View {
+        let rest = snapshot.capabilities.filter { $0.id != selected.id }
+        let branch = snapshot.canAccessBranches
+        let team = canViewDeliveryMembers
+        if !rest.isEmpty || branch || team {
+            VStack(alignment: .leading, spacing: 0) {
+                let layout = sizeCategory >= .extraExtraLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text(Language.get("pro.round.manage.related", alter: "Related tools"))
+                        .font(PPProType.bold(23, relativeTo: .title3))
+                        .foregroundStyle(palette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                    Button(action: showAll) {
+                        Text(Language.get("pro.round.tools", alter: "All tools"))
+                            .font(PPProType.bold(18, relativeTo: .callout))
+                            .foregroundStyle(palette.accentText)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
-                    PPProTabActionRow(
-                        title: Language.get("DeliveryCompany_Tab_Members", alter: "Delivery Team"),
-                        subtitle: Language.get("ProMore_DeliveryMembers_Subtitle", alter: "Active dispatchers, couriers & routes"),
-                        symbol: "person.2.fill",
-                        tint: Color(uiColor: .ppQuickActionServices),
-                        palette: palette,
-                        onTap: { onRoute("deliveryCompanyMembers") }
-                    )
                 }
+                let locationsFirst = isLogistics(selected) || selected.id == "marketplace"
+                if locationsFirst { fieldRows(branch: branch, team: team) }
+                ForEach(rest) { item in
+                    moduleRow(item)
+                }
+                if !locationsFirst { fieldRows(branch: branch, team: team) }
             }
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
+        }
+    }
+
+    private func moduleRow(_ item: PPProCommandCapability) -> some View {
+        VStack(spacing: 0) {
+            PPProTabActionRow(title: item.title, subtitle: detail(item), symbol: item.symbolName,
+                              tint: palette.text, palette: palette) {
+                open(item.routeTag)
+            }
+            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+        }
+    }
+
+    @ViewBuilder
+    private func fieldRows(branch: Bool, team: Bool) -> some View {
+        if branch {
+            PPProTabActionRow(title: branchTitle, subtitle: branchDetail, symbol: "mappin.and.ellipse",
+                              tint: palette.text, palette: palette) { open("branchesManagement") }
+            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+        }
+        if team {
+            PPProTabActionRow(title: teamTitle, subtitle: teamDetail, symbol: "person.2",
+                              tint: palette.text, palette: palette) { open("deliveryCompanyMembers") }
+            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+        }
+    }
+
+    private var directory: some View {
+        let modules = filteredCapabilities
+        let support = selectedFilter == .all || selectedFilter == .logistics
+        let branch = support && snapshot.canAccessBranches && matches(branchTitle, branchDetail)
+        let team = support && canViewDeliveryMembers && matches(teamTitle, teamDetail)
+        let header = sizeCategory >= .extraExtraLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 2) {
+            header {
+                Text(Language.get("pro.round.tools", alter: "All tools"))
+                    .font(PPProType.bold(23, relativeTo: .title3))
+                    .foregroundStyle(palette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                Menu {
+                    Picker(selection: $selectedFilter) {
+                        ForEach(Filter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    } label: {
+                        Text(Language.get("pro.round.manage.filter", alter: "Filter tools"))
+                    }
+                } label: {
+                    Label(selectedFilter.title, systemImage: "line.3.horizontal.decrease.circle")
+                        .font(PPProType.bold(17))
+                        .foregroundStyle(palette.accentText)
+                        .frame(minHeight: 44)
+                }.accessibilityLabel(Text(Language.get("pro.round.manage.filter", alter: "Filter tools")))
+                .accessibilityValue(Text(selectedFilter.title))
+            }
+            if modules.isEmpty && !branch && !team {
+                Text(Language.get("pro.round.manage.none", alter: "No matching tools"))
+                    .font(PPProType.bold(20)).foregroundStyle(palette.text).padding(.top, 26)
+                Button {
+                    selectedFilter = .all
+                    query = ""
+                } label: {
+                    Text(Language.get("ProManage_FilterEmpty_Reset", alter: "Show all"))
+                        .foregroundStyle(palette.accentText)
+                        .font(PPProType.bold(18)).frame(minHeight: 44)
+                }
+            } else {
+                ForEach(modules) { item in moduleRow(item) }
+                fieldRows(branch: branch, team: team)
+            }
         }
     }
 
@@ -2145,10 +2223,11 @@ private struct PPProOperationsStudioView: View {
                     onRoute(card.actionRoute)
                 } label: {
                     Text(card.actionTitle)
-                        .font(PPProType.bold(15, relativeTo: .body))
+                        .font(PPProType.bold(17, relativeTo: .body))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 11)
+                        .frame(minHeight: 44)
                         .background(palette.accent, in: Capsule())
                 }
                 .buttonStyle(PPProTabCardPressStyle())
@@ -2184,6 +2263,7 @@ struct PPProConnectHubDestinationView: View {
             onRoute: onRoute
         )
         .environment(\.layoutDirection, snapshot.isRTL ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
     }
 }
 
@@ -2195,334 +2275,286 @@ private struct PPProConnectHubView: View {
 
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selection: Channel?
+    @ScaledMetric(relativeTo: .largeTitle) private var countSize: CGFloat = 46
 
-    private var totalUnread: Int {
-        snapshot.inboxUnreadCount + snapshot.supportUnreadCount
+    private enum Channel: String, Identifiable {
+        case chats = "providerSupportChats"
+        case alerts = "notificationsInbox"
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .chats: return Language.get("ProConnect_Channel_Chats_Title", alter: "Client chats")
+            case .alerts: return Language.get("ProConnect_Channel_Alerts_Title", alter: "Alert feed")
+            }
+        }
+
+        var heading: String {
+            switch self {
+            case .chats: return Language.get("pro.round.connect.clients", alter: "Customer inquiries")
+            case .alerts: return Language.get("pro.round.connect.updates", alter: "System updates")
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .chats: return Language.get("pro.round.connect.chats", alter: "Open chats")
+            case .alerts: return Language.get("pro.round.connect.alerts", alter: "View alerts")
+            }
+        }
     }
 
-    private var hasProviderWorkspace: Bool {
-        !snapshot.capabilities.isEmpty
+    private var hasProviderWorkspace: Bool { !snapshot.capabilities.isEmpty }
+    private var channels: [Channel] { hasProviderWorkspace ? [.chats, .alerts] : [.alerts] }
+    private var current: Channel {
+        guard hasProviderWorkspace else { return .alerts }
+        return selection ?? .chats
+    }
+
+    private var prioritySignals: [PPProCommandSignal] {
+        // Messages are already represented by the two channel counters.
+        signals.filter { !$0.routeTag.isEmpty && Channel(rawValue: $0.routeTag) == nil }
+    }
+
+    private var controls: String {
+        Language.get("ProConnect_Preferences_Title", alter: "Alert controls")
+    }
+
+    private func unread(_ channel: Channel) -> Int {
+        max(0, channel == .chats ? snapshot.supportUnreadCount : snapshot.inboxUnreadCount)
+    }
+
+    private func countText(_ channel: Channel, compact: Bool = false) -> String {
+        let count = unread(channel)
+        if count == 0 {
+            if snapshot.isOperationalLoading { return "…" }
+            if snapshot.isOperationalDegraded { return "—" }
+        }
+        let locale = Locale(identifier: snapshot.isRTL ? "ar@numbers=arab" : "en")
+        // The tile has limited width. Keep full counts for details and VoiceOver.
+        if compact && count > 99 { return 99.formatted(.number.locale(locale)) + "+" }
+        return count.formatted(.number.locale(locale))
+    }
+
+    private func detail(_ channel: Channel) -> String {
+        if unread(channel) == 0 {
+            if snapshot.isOperationalLoading { return Language.get("pro.round.connect.refresh", alter: "Checking for updates…") }
+            if snapshot.isOperationalDegraded { return Language.get("pro.round.connect.stale", alter: "Count unavailable") }
+            return channel == .chats
+                ? Language.get("pro.round.connect.noChats", alter: "No unread chats")
+                : Language.get("pro.round.connect.noAlerts", alter: "No unread alerts")
+        }
+        let format: String = channel == .chats
+            ? Language.get("pro.round.connect.unreadChats", alter: "Unread conversations: %@")
+            : Language.get("pro.round.connect.unreadAlerts", alter: "Unread alerts: %@")
+        return String(format: format, countText(channel))
+    }
+
+    private func open(_ channel: Channel) {
+        guard channels.contains(channel) else { return }
+        onRoute(channel.rawValue)
+    }
+
+    private func openControls() {
+        guard hasProviderWorkspace else { return }
+        onRoute("notificationSettings")
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                connectHero
-
+            VStack(alignment: .leading, spacing: 18) {
+                PPProRootHeading(title: Language.get("ProConnect_Title", alter: "Connect"),
+                                 subtitle: Language.get("pro.round.connect.inbox", alter: "Your inbox"),
+                                 palette: palette, actionLabel: controls,
+                                 action: hasProviderWorkspace ? { openControls() } : nil)
+                    .padding(.horizontal, 4)
                 if snapshot.isOperationalDegraded {
-                    PPProTabDegradedBanner(
-                        canRetry: snapshot.canRetryOperationalData,
-                        palette: palette,
-                        onRetry: { onRoute("__retryCommandData") }
-                    )
+                    PPProTabDegradedBanner(canRetry: snapshot.canRetryOperationalData, palette: palette) {
+                        onRoute("__retryCommandData")
+                    }
                 }
-
-                channelsSection
-
-                triageSection
-
-                if hasProviderWorkspace {
-                    preferencesCard
+                if snapshot.isOperationalLoading && !hasProviderWorkspace && snapshot.inboxUnreadCount == 0 && snapshot.displayName.isEmpty {
+                    PPProTabLoadingCard(title: Language.get("pro.round.connect.refresh", alter: "Checking for updates…"),
+                                        subtitle: Language.get("ProConnect_Channel_Alerts_Subtitle", alter: nil),
+                                        palette: palette)
+                } else {
+                    if channels.count > 1 { channelPicker }
+                    selectedChannel
+                    if hasProviderWorkspace {
+                        PPProTabActionRow(title: controls,
+                                          subtitle: Language.get("ProConnect_Preferences_Subtitle", alter: nil),
+                                          symbol: "slider.horizontal.3", tint: palette.text,
+                                          palette: palette, onTap: openControls)
+                    }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
             .padding(.bottom, 32)
-            .frame(maxWidth: 880)
+            .frame(maxWidth: 740)
             .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
-    }
-
-    private var connectHero: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Language.get("ProConnect_Eyebrow", alter: "Communications & Triage"))
-                        .font(PPProType.medium(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.accent)
-                    Text(Language.get("ProConnect_Title", alter: "Connect"))
-                        .font(PPProType.bold(28, relativeTo: .largeTitle))
-                        .foregroundStyle(palette.text)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                let badgeTint = totalUnread > 0 ? palette.accent : Color(uiColor: .ppSuccess)
-                Image(systemName: totalUnread > 0 ? "bubble.left.and.text.bubble.right.fill" : "checkmark.seal.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(badgeTint)
-                    .frame(width: 44, height: 44)
-                    .background(badgeTint.opacity(palette.isDark ? 0.20 : 0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityHidden(true)
-            }
-
-            if totalUnread > 0 {
-                let format = Language.get("ProConnect_Hero_PendingFormat", alter: "%d waiting for attention")
-                Text(String(format: format, totalUnread))
-                    .font(PPProType.bold(17, relativeTo: .headline))
-                    .foregroundStyle(palette.text)
-                Text(Language.get("ProConnect_Hero_PendingSubtitle", alter: "Client inquiries and system alerts in one place."))
-                    .font(PPProType.regular(14, relativeTo: .subheadline))
-                    .foregroundStyle(palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(Language.get("ProConnect_Hero_CaughtUp", alter: "All caught up"))
-                    .font(PPProType.bold(17, relativeTo: .headline))
-                    .foregroundStyle(Color(uiColor: .ppSuccess))
-                Text(Language.get("ProConnect_Hero_CaughtUpSubtitle", alter: "No unread client chats or system alerts right now."))
-                    .font(PPProType.regular(14, relativeTo: .subheadline))
-                    .foregroundStyle(palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        .onChange(of: hasProviderWorkspace) { _, available in
+            if !available { selection = nil }
         }
-        .padding(18)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.4 : 0.8)
-        )
     }
 
-    private var channelsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProConnect_Channels_Title", alter: "Live Channels"),
-                palette: palette
-            )
-
-            let layout = (sizeCategory.isAccessibilityCategory || !hasProviderWorkspace)
-                ? AnyLayout(VStackLayout(spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-
-            layout {
-                if hasProviderWorkspace {
-                    channelCard(
-                        title: Language.get("ProConnect_Channel_Chats_Title", alter: "Client Chats"),
-                        subtitle: Language.get("ProConnect_Channel_Chats_Subtitle", alter: "Direct customer inquiries and active threads"),
-                        symbol: "bubble.left.and.bubble.right.fill",
-                        tint: palette.accent,
-                        unreadCount: snapshot.supportUnreadCount,
-                        route: "providerSupportChats"
-                    )
-                }
-
-                channelCard(
-                    title: Language.get("ProConnect_Channel_Alerts_Title", alter: "Alert Feed"),
-                    subtitle: Language.get("ProConnect_Channel_Alerts_Subtitle", alter: "Orders, approvals, and system updates"),
-                    symbol: "bell.badge.fill",
-                    tint: Color(uiColor: .ppInfo),
-                    unreadCount: snapshot.inboxUnreadCount,
-                    route: "notificationsInbox"
-                )
+    private var channelPicker: some View {
+        let layout = sizeCategory >= .extraExtraLarge
+            ? AnyLayout(VStackLayout(spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return layout {
+            ForEach(channels) { channel in
+                channelButton(channel)
             }
         }
     }
 
-    private func channelCard(
-        title: String,
-        subtitle: String,
-        symbol: String,
-        tint: Color,
-        unreadCount: Int,
-        route: String
-    ) -> some View {
-        Button {
-            onRoute(route)
+    private func channelButton(_ channel: Channel) -> some View {
+        let active = current == channel
+        let ink = active ? Color.white : palette.text
+        let selectedSurface = palette.isDark
+            ? Color(red: 0.32, green: 0.19, blue: 0.24)
+            : Color(red: 0.196, green: 0.157, blue: 0.188)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return Button {
+            if !active { UISelectionFeedbackGenerator().selectionChanged() }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selection = channel }
         } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(tint.opacity(palette.isDark ? 0.22 : 0.12))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(tint)
-                    }
-                    .accessibilityHidden(true)
-
-                    Spacer()
-
-                    if unreadCount > 0 {
-                        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
-                            .font(PPProType.bold(13, relativeTo: .footnote))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(tint, in: Capsule())
-                    } else {
-                        Text(Language.get("ProConnect_Channel_Clear", alter: "Clear"))
-                            .font(PPProType.medium(12, relativeTo: .caption))
-                            .foregroundStyle(Color(uiColor: .ppSuccess))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(uiColor: .ppSuccess).opacity(palette.isDark ? 0.20 : 0.12), in: Capsule())
-                    }
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(countText(channel, compact: true))
+                        .font(.system(size: countSize, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.66)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: channel == .chats ? "bubble.left.and.bubble.right" : "bell")
+                        .font(.system(size: 22, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.white : palette.secondary)
+                        .accessibilityHidden(true)
                 }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(PPProType.bold(16, relativeTo: .headline))
-                        .foregroundStyle(palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(PPProType.regular(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.secondary)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                Text(channel.title)
+                    .font(PPProType.bold(20, relativeTo: .headline))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(ink)
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 126, alignment: .leading)
+            .background(active ? selectedSurface : palette.surface, in: shape)
+            .overlay {
+                if active {
+                    shape.strokeBorder(contrast == .increased ? palette.accentText : Color.clear, lineWidth: 2)
+                    VStack {
+                        Spacer()
+                        Capsule().fill(Color.white).frame(width: 26, height: 3).padding(.bottom, 8)
+                    }
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous)
-                    .stroke(unreadCount > 0 ? tint.opacity(0.45) : palette.hairline, lineWidth: unreadCount > 0 ? 1.2 : 0.8)
-            )
+            .contentShape(shape)
         }
         .buttonStyle(PPProTabCardPressStyle())
+        .accessibilityLabel(Text(channel.title))
+        .accessibilityValue(Text(detail(channel)))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("pro.connect.\(channel.id)")
+    }
+
+    private var selectedChannel: some View {
+        let channel = current
+        let layout = sizeCategory >= .extraExtraLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 6) {
+            layout {
+                Text(Language.get("pro.round.connect.selected", alter: "Selected channel"))
+                    .font(PPProType.bold(23, relativeTo: .title3))
+                    .foregroundStyle(palette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                Menu {
+                    ForEach(channels) { option in
+                        Button { open(option) } label: { Text(option.action) }
+                    }
+                    if hasProviderWorkspace {
+                        Button(action: openControls) { Text(controls) }
+                    }
+                    ForEach(prioritySignals) { signal in
+                        Button { onRoute(signal.routeTag) } label: { Text(signal.title) }
+                    }
+                } label: {
+                    Text(Language.get("pro.round.tools", alter: "All tools"))
+                        .font(PPProType.bold(18, relativeTo: .callout))
+                        .foregroundStyle(palette.accentText)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(channel.heading)
+                    .font(PPProType.bold(25, relativeTo: .title2))
+                    .foregroundStyle(palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail(channel))
+                    .font(PPProType.regular(18))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                PPProTabPrimaryAction(title: channel.action, palette: palette) {
+                    open(channel)
+                }
+                .padding(.top, 10)
+                if !prioritySignals.isEmpty || !snapshot.isOperationalDegraded {
+                    triageSection.padding(.top, 22)
+                }
+            }
+            .padding(18)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
     }
 
     private var triageSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProConnect_Triage_Title", alter: "Priority Signals"),
-                subtitle: Language.get("ProConnect_Triage_Subtitle", alter: "Urgent compliance, order, and fleet items"),
-                palette: palette
-            )
-
-            if signals.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: .ppSuccess))
-                        .accessibilityHidden(true)
+        let items = prioritySignals
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(Language.get("ProConnect_Triage_Title", alter: "Priority signals"))
+                .font(PPProType.bold(18, relativeTo: .headline))
+                .foregroundStyle(contrast == .increased ? palette.text : palette.secondary)
+                .accessibilityAddTraits(.isHeader)
+            if items.isEmpty {
+                if snapshot.isOperationalLoading {
+                    ProgressView().tint(palette.accentText).padding(.vertical, 10)
+                } else {
                     Text(Language.get("ProConnect_Triage_EmptyTitle", alter: "No active escalations"))
-                        .font(PPProType.bold(16, relativeTo: .headline))
-                        .foregroundStyle(palette.text)
-                    Text(Language.get("ProConnect_Triage_EmptySubtitle", alter: "Critical alerts, expiring documents, and urgent queues appear here automatically."))
-                        .font(PPProType.regular(13, relativeTo: .footnote))
+                        .font(PPProType.regular(17))
                         .foregroundStyle(palette.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 6)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .padding(.horizontal, 18)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                        .stroke(palette.hairline, lineWidth: 0.8)
-                )
             } else {
-                VStack(spacing: 10) {
-                    ForEach(signals) { signal in
-                        signalRow(signal)
-                    }
+                ForEach(items) { signal in
+                    if signal.id != items.first?.id { Divider().padding(.leading, 39) }
+                    signalRow(signal)
                 }
             }
         }
     }
 
     private func signalRow(_ signal: PPProCommandSignal) -> some View {
-        let tint: Color = {
-            switch signal.priority {
-            case .critical: return Color(uiColor: .ppError)
-            case .elevated: return Color(uiColor: .ppWarning)
-            case .normal: return palette.accent
-            }
-        }()
-        let severityLabel: String = {
-            switch signal.priority {
-            case .critical: return Language.get("ProConnect_Severity_Critical", alter: "Urgent")
-            case .elevated: return Language.get("ProConnect_Severity_Elevated", alter: "Action")
-            case .normal: return Language.get("ProConnect_Severity_Normal", alter: "Update")
-            }
-        }()
-
-        return Button {
+        let severity: String
+        switch signal.priority {
+        case .critical: severity = Language.get("ProConnect_Severity_Critical", alter: "Urgent")
+        case .elevated: severity = Language.get("ProConnect_Severity_Elevated", alter: "Action")
+        case .normal: severity = Language.get("ProConnect_Severity_Normal", alter: "Update")
+        }
+        return PPProTabActionRow(title: signal.title,
+                                 subtitle: [severity, signal.subtitle].filter { !$0.isEmpty }.joined(separator: " · "),
+                                 symbol: signal.symbolName,
+                                 tint: signal.priority == .critical ? Color(uiColor: .ppError) : palette.text,
+                                 badgeCount: signal.badgeCount, palette: palette) {
             onRoute(signal.routeTag)
-        } label: {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(tint)
-                    .frame(width: 4)
-                    .padding(.vertical, 4)
-                    .accessibilityHidden(true)
-
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(tint.opacity(palette.isDark ? 0.22 : 0.12))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: signal.symbolName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(severityLabel)
-                            .font(PPProType.bold(11, relativeTo: .caption2))
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(tint.opacity(palette.isDark ? 0.22 : 0.12), in: Capsule())
-                        if signal.badgeCount > 0 {
-                            Text("\(signal.badgeCount)")
-                                .font(PPProType.bold(11, relativeTo: .caption2))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(tint, in: Capsule())
-                        }
-                    }
-
-                    Text(signal.title)
-                        .font(PPProType.bold(15, relativeTo: .body))
-                        .foregroundStyle(palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !signal.subtitle.isEmpty {
-                        Text(signal.subtitle)
-                            .font(PPProType.regular(13, relativeTo: .footnote))
-                            .foregroundStyle(palette.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(14)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.tile, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
         }
-        .buttonStyle(PPProTabCardPressStyle())
-    }
-
-    private var preferencesCard: some View {
-        VStack(spacing: 0) {
-            PPProTabActionRow(
-                title: Language.get("ProConnect_Preferences_Title", alter: "Alert Controls"),
-                subtitle: Language.get("ProConnect_Preferences_Subtitle", alter: "Sounds, push channels, and quiet preferences"),
-                symbol: "slider.horizontal.3",
-                tint: palette.accent,
-                palette: palette,
-                onTap: { onRoute("notificationSettings") }
-            )
-        }
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-        )
     }
 }
 
@@ -2550,6 +2582,7 @@ struct PPProBusinessHubDestinationView: View {
             onLogout: onLogout
         )
         .environment(\.layoutDirection, snapshot.isRTL ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: Language.currentLanguageCode()))
     }
 }
 
@@ -2563,6 +2596,32 @@ private struct PPProBusinessHubView: View {
 
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Topic: String {
+        case applications, subscriptions, facility, branches, members, personal, policies
+    }
+
+    // Keep the selection only. A new snapshot must always replace old labels,
+    // counts and permitted destinations, including inside the shortcuts menu.
+    @State private var selection: Topic?
+    @State private var hasSelected = false
+
+    private struct Tool: Identifiable {
+        let id: String
+        let title: String
+        var destructive = false
+        let action: () -> Void
+    }
+
+    private struct BusinessEntry: Identifiable {
+        let id: Topic
+        let title: String
+        var count = 0
+        var detail = ""
+        var loading = false
+        let tools: [Tool]
+    }
 
     private var hasProviderWorkspace: Bool { !snapshot.capabilities.isEmpty }
 
@@ -2576,10 +2635,17 @@ private struct PPProBusinessHubView: View {
         PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true
     }
 
+    private var secondary: Color { contrast == .increased ? palette.text : palette.secondary }
+
     var body: some View {
+        let plans = planEntries
+        let account = accountEntries
+        let preferred = plans.first?.id ?? account.first?.id
+        let active = hasSelected ? selection : preferred
+
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                identityCard
+                header
 
                 if snapshot.isOperationalDegraded {
                     PPProTabDegradedBanner(
@@ -2589,386 +2655,327 @@ private struct PPProBusinessHubView: View {
                     )
                 }
 
-                if let subscriptionCard = snapshot.subscriptionCard {
-                    planSection(subscriptionCard)
+                if !plans.isEmpty {
+                    section(Language.get("pro.round.business.plan", alter: "Plan and applications"),
+                            entries: plans, active: active, shortcuts: plans + account)
                 }
-
-                if hasProviderWorkspace {
-                    facilitySection
-                }
-
-                legalSection
-
-                accountSection
+                section(hasProviderWorkspace
+                            ? Language.get("pro.round.business.account", alter: "Facility and account")
+                            : Language.get("ProBusiness_Account_Section", alter: nil),
+                        entries: account, active: active, shortcuts: plans.isEmpty ? account : [])
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
             .padding(.bottom, 32)
-            .frame(maxWidth: 880)
+            .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(palette.canvas.ignoresSafeArea())
-    }
-
-    private var identityCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            let identityLayout = sizeCategory.isAccessibilityCategory
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-            identityLayout {
-                PPProBusinessAvatarBadge(
-                    urlString: hasProviderWorkspace ? snapshot.companyLogoURL : snapshot.avatarURLString,
-                    displayName: resolvedDisplayName,
-                    palette: palette,
-                    size: 60
-                )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.get(hasProviderWorkspace ? "ProSettings_FacilityTitle" : "ProSettings_ProfileTitle", alter: nil))
-                        .font(PPProType.bold(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.accentText)
-                    Text(resolvedDisplayName)
-                        .font(PPProType.bold(23, relativeTo: .title2))
-                        .foregroundStyle(palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if hasProviderWorkspace && !snapshot.displayName.isEmpty {
-                        Text(String(format: Language.get("ProProfile_Operator", alter: nil), snapshot.displayName))
-                            .font(PPProType.regular(14, relativeTo: .footnote))
-                            .foregroundStyle(palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-
-            let roles = snapshot.capabilities.filter { !$0.title.isEmpty }
-            if !roles.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(roles) { role in
-                            Text(role.title)
-                                .font(PPProType.medium(13, relativeTo: .caption))
-                                .foregroundStyle(palette.accentText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(palette.accentSoft, in: Capsule())
-                        }
-                    }
-                    .fixedSize()
-                    Text(snapshot.roleSummary)
-                        .font(PPProType.medium(14, relativeTo: .subheadline))
-                        .foregroundStyle(palette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if hasProviderWorkspace {
-                businessButton(Language.get("ProBusiness_EditFacility", alter: nil), symbol: "square.and.pencil") {
-                    onRoute("companyProfile")
-                }
+        .background((palette.isDark ? palette.canvas : palette.surface).ignoresSafeArea())
+        .onChange(of: (plans + account).map(\.id)) { _, available in
+            if let selection, !available.contains(selection) {
+                self.selection = nil
+                hasSelected = false
             }
         }
-        .padding(16)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.4 : 0.8)
-        )
     }
 
-    private func businessButton(_ title: String, symbol: String? = nil,
-                                foreground: Color = .white, fill: Color? = nil,
-                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityHidden(true)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 12) {
+                Text(Language.get("ProDock_Tab_Business", alter: "Business"))
+                    .font(PPProType.bold(36, relativeTo: .largeTitle))
+                    .foregroundStyle(palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+
+                Button(action: onProfile) {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(palette.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                Text(title)
-                    .font(PPProType.bold(16, relativeTo: .subheadline))
-                    .multilineTextAlignment(.center)
+                .buttonStyle(PPProTabCardPressStyle())
+                .accessibilityLabel(Language.get("ProBusiness_Account_PersonalTitle", alter: nil))
+                .accessibilityIdentifier("pro.business.profile")
+            }
+            if !resolvedDisplayName.isEmpty {
+                Text(resolvedDisplayName)
+                    .font(PPProType.bold(18, relativeTo: .headline))
+                    .foregroundStyle(secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(fill ?? palette.accent, in: RoundedRectangle(cornerRadius: PPProRadius.control, style: .continuous))
+        }
+    }
+
+    // The onboarding application and a subscription change request are
+    // different records. Never derive one from the other's badge.
+    private var planEntries: [BusinessEntry] {
+        guard let card = snapshot.subscriptionCard else { return [] }
+        var entries: [BusinessEntry] = []
+        var tools: [Tool] = []
+        if !card.actionRoute.isEmpty, !card.actionTitle.isEmpty {
+            tools.append(Tool(id: "subscription", title: card.actionTitle) { onRoute(card.actionRoute) })
+        }
+        if !card.pendingActionRoute.isEmpty, !card.pendingActionTitle.isEmpty {
+            entries.append(BusinessEntry(
+                id: .applications,
+                title: Language.get("pro.round.business.applications", alter: "Service applications"),
+                count: card.pendingCount,
+                detail: Language.get("pro.round.business.awaiting", alter: "Awaiting review"),
+                tools: [Tool(id: "application.status", title: Language.get("pro.round.business.status", alter: "Review status")) {
+                    onRoute(card.pendingActionRoute)
+                }]
+            ))
+        } else if !card.additionalActionRoute.isEmpty, !card.additionalActionTitle.isEmpty {
+            tools.append(Tool(id: "subscription.additional", title: card.additionalActionTitle) {
+                onRoute(card.additionalActionRoute)
+            })
+        }
+
+        var status = [card.status]
+        if card.activeCount > 0 {
+            status.append(String(format: Language.get("ProBusiness_Plan_ActiveFormat", alter: nil), card.activeCount))
+        }
+        if card.attentionCount > 0 {
+            status.append(String(format: Language.get("ProBusiness_Plan_AttentionFormat", alter: nil), card.attentionCount))
+        }
+        if card.reviewCount > 0 {
+            status.append(Language.get("ProSubscriptions_UnderReview", alter: nil) + " " + number(card.reviewCount))
+        }
+        let summary = status.filter { !$0.isEmpty }.joined(separator: " · ")
+        let details = [summary, card.message, card.detail].filter { !$0.isEmpty }.joined(separator: "\n")
+        entries.append(BusinessEntry(id: .subscriptions,
+                             title: Language.get("ProHomeFocus_Plans", alter: "Subscriptions"),
+                             count: card.attentionCount, detail: details, loading: card.isLoading, tools: tools))
+        return entries
+    }
+
+    private var accountEntries: [BusinessEntry] {
+        var entries: [BusinessEntry] = []
+        if hasProviderWorkspace {
+            entries.append(BusinessEntry(
+                id: .facility,
+                title: Language.get("pro.round.business.facility", alter: "Facility profile"),
+                detail: Language.get("ProBusiness_Facility_ProfileSubtitle", alter: nil),
+                tools: [Tool(id: "facility.edit", title: Language.get("ProBusiness_EditFacility", alter: nil)) {
+                    onRoute("companyProfile")
+                }]
+            ))
+            if snapshot.canAccessBranches {
+                entries.append(BusinessEntry(
+                    id: .branches,
+                    title: Language.get("pro.round.business.branches", alter: "Pickup branches"),
+                    detail: Language.get("ProMore_Branches_Subtitle", alter: nil),
+                    tools: [Tool(id: "branches.open", title: Language.get("MarketplaceBranches_Manage", alter: nil)) {
+                        onRoute("branchesManagement")
+                    }]
+                ))
+            }
+            if canViewDeliveryMembers {
+                entries.append(BusinessEntry(
+                    id: .members,
+                    title: Language.get("DeliveryCompany_Tab_Members", alter: "Delivery Team"),
+                    detail: Language.get("ProMore_DeliveryMembers_Subtitle", alter: nil),
+                    tools: [Tool(id: "members.open", title: Language.get("pro.round.business.team", alter: "View team")) {
+                        onRoute("deliveryCompanyMembers")
+                    }]
+                ))
+            }
+        }
+        var personal = [Tool(id: "personal.edit", title: Language.get("ProfileSettings", alter: nil), action: onProfile)]
+        if hasProviderWorkspace {
+            personal.append(Tool(id: "notifications", title: Language.get("NotificationSettings", alter: nil)) {
+                onRoute("notificationSettings")
+            })
+        }
+        personal.append(Tool(id: "language", title: Language.get("ProBusiness_Account_LanguageTitle", alter: nil),
+                             action: onLanguageChange))
+        personal.append(Tool(id: "signout", title: Language.get("ProBusiness_Account_SignOut", alter: nil),
+                             destructive: true, action: onLogout))
+        entries.append(BusinessEntry(
+            id: .personal,
+            title: Language.get("ProBusiness_Account_PersonalTitle", alter: nil),
+            detail: Language.get("ProBusiness_Account_PersonalSubtitle", alter: nil),
+            tools: personal
+        ))
+        entries.append(BusinessEntry(
+            id: .policies,
+            title: Language.get("pro.round.business.policies", alter: "Policies"),
+            tools: [
+                Tool(id: "legal.privacy", title: Language.get("ProBusiness_Legal_PrivacyTitle", alter: nil)) {
+                    PPProLegalPresenter.openPrivacyPolicy()
+                },
+                Tool(id: "legal.terms", title: Language.get("ProBusiness_Legal_TermsTitle", alter: nil)) {
+                    PPProLegalPresenter.openTermsOfUse()
+                }
+            ]
+        ))
+        return entries
+    }
+
+    private func section(_ title: String, entries: [BusinessEntry], active: Topic?, shortcuts: [BusinessEntry]) -> some View {
+        let heading = sizeCategory.isAccessibilityCategory
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return VStack(alignment: .leading, spacing: 0) {
+            heading {
+                Text(title)
+                    .font(PPProType.bold(18, relativeTo: .headline))
+                    .foregroundStyle(secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                if !shortcuts.isEmpty {
+                    Menu {
+                        ForEach(shortcuts) { entry in
+                            if !entry.tools.isEmpty {
+                                Section {
+                                    ForEach(entry.tools) { tool in
+                                        Button(role: tool.destructive ? .destructive : nil, action: tool.action) {
+                                            Text(tool.title)
+                                        }
+                                    }
+                                } header: {
+                                    Text(entry.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(Language.get("pro.round.tools", alter: "All tools"))
+                            .font(PPProType.bold(18, relativeTo: .headline))
+                            .foregroundStyle(palette.accentText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("pro.business.tools")
+                }
+            }
+            ForEach(entries) { entry in
+                if entry.id != entries.first?.id {
+                    Rectangle()
+                        .fill(contrast == .increased ? secondary : palette.hairline)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
+                disclosure(entry, expanded: entry.id == active)
+            }
+        }
+    }
+
+    private func disclosure(_ entry: BusinessEntry, expanded: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    hasSelected = true
+                    selection = expanded ? nil : entry.id
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Text(entry.title)
+                        .font(PPProType.bold(22, relativeTo: .title3))
+                        .foregroundStyle(expanded ? palette.accentText : palette.text)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.loading {
+                        ProgressView().tint(palette.accentText)
+                    } else if entry.count > 0 {
+                        Text(number(entry.count))
+                            .font(.body.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(secondary)
+                            .fixedSize()
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(expanded ? palette.accentText : secondary)
+                        .frame(width: 20)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 8)
+                .frame(minHeight: 54)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PPProTabCardPressStyle())
+            .accessibilityValue(Language.get(expanded ? "Expanded" : "Collapsed", alter: nil))
+            .accessibilityIdentifier("pro.business.row." + entry.id.rawValue)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    if entry.id == .facility || entry.id == .personal {
+                        identity(facility: entry.id == .facility)
+                    }
+                    if !entry.detail.isEmpty {
+                        Text(entry.detail)
+                            .font(PPProType.regular(18, relativeTo: .body))
+                            .foregroundStyle(secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(entry.tools) { tool in
+                        actionRow(tool)
+                    }
+                }
+                .padding(.bottom, 6)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func identity(facility: Bool) -> some View {
+        let layout = sizeCategory.isAccessibilityCategory
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        let name = facility ? resolvedDisplayName : snapshot.displayName
+        let roles = snapshot.capabilities.map(\.title).filter { !$0.isEmpty }.joined(separator: " · ")
+        return layout {
+            PPProBusinessAvatarBadge(urlString: facility ? snapshot.companyLogoURL : snapshot.avatarURLString,
+                                     displayName: name, palette: palette, size: 50)
+            VStack(alignment: .leading, spacing: 3) {
+                if !name.isEmpty {
+                    Text(name).font(PPProType.bold(19, relativeTo: .headline)).foregroundStyle(palette.text)
+                }
+                if facility && !roles.isEmpty {
+                    Text(roles).font(PPProType.medium(16, relativeTo: .subheadline)).foregroundStyle(secondary)
+                }
+                if facility && !snapshot.displayName.isEmpty {
+                    Text(String(format: Language.get("ProProfile_Operator", alter: nil), snapshot.displayName))
+                        .font(PPProType.regular(16, relativeTo: .subheadline))
+                        .foregroundStyle(secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func actionRow(_ tool: Tool) -> some View {
+        Button(role: tool.destructive ? .destructive : nil, action: tool.action) {
+            HStack(spacing: 10) {
+                Text(tool.title)
+                    .font(PPProType.bold(20, relativeTo: .headline))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: tool.destructive ? "rectangle.portrait.and.arrow.right" : "arrow.forward")
+                    .font(.body.weight(.medium))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(tool.destructive ? Color(uiColor: .ppError) : palette.accentText)
+            .padding(.vertical, 6)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(PPProTabCardPressStyle())
+        .accessibilityIdentifier("pro.business." + tool.id)
     }
 
-    private func planSection(_ card: PPProSubscriptionSummary) -> some View {
-        let needsAttention = card.attentionCount > 0 || card.pendingCount > 0
-        let statusTint = needsAttention ? Color(uiColor: .ppWarning)
-            : (card.activeCount > 0 ? Color(uiColor: .ppSuccess) : palette.secondary)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProBusiness_Plan_Title", alter: "Plan & Applications"),
-                palette: palette
-            )
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(statusTint.opacity(palette.isDark ? 0.22 : 0.12))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: card.symbolName.isEmpty ? "rectangle.stack" : card.symbolName)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(statusTint)
-                    }
-                    .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(card.title.isEmpty ? Language.get("ProBusiness_Plan_Title", alter: "Plan & Applications") : card.title)
-                            .font(PPProType.bold(17, relativeTo: .headline))
-                            .foregroundStyle(palette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !card.status.isEmpty {
-                            Text(card.status)
-                                .font(PPProType.medium(14, relativeTo: .footnote))
-                                .foregroundStyle(palette.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if card.isLoading {
-                        ProgressView()
-                            .tint(palette.accent)
-                    }
-                }
-
-                if !card.message.isEmpty || card.activeCount > 0 || card.attentionCount > 0 {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { planDetails(card) }
-                        VStack(alignment: .leading, spacing: 8) { planDetails(card) }
-                    }
-                }
-
-                if sizeCategory.isAccessibilityCategory {
-                    VStack(spacing: 8) { planActions(card) }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { planActions(card) }
-                        VStack(spacing: 8) { planActions(card) }
-                    }
-                }
-            }
-            .padding(16)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func planDetails(_ card: PPProSubscriptionSummary) -> some View {
-        if !card.message.isEmpty {
-            Text(card.message)
-                .font(PPProType.regular(15, relativeTo: .subheadline))
-                .foregroundStyle(palette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        if card.activeCount > 0 {
-            let format = Language.get("ProBusiness_Plan_ActiveFormat", alter: "%d Active")
-            planCount(String(format: format, card.activeCount), tint: Color(uiColor: .ppSuccess))
-        }
-        if card.attentionCount > 0 {
-            let format = Language.get("ProBusiness_Plan_AttentionFormat", alter: "%d Attention")
-            planCount(String(format: format, card.attentionCount), tint: Color(uiColor: .ppWarning))
-        }
-    }
-
-    private func planCount(_ title: String, tint: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(title)
-                .font(PPProType.bold(13, relativeTo: .footnote))
-                .foregroundStyle(palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(tint.opacity(palette.isDark ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: PPProRadius.chip, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func planActions(_ card: PPProSubscriptionSummary) -> some View {
-        if !card.actionRoute.isEmpty, !card.actionTitle.isEmpty {
-            businessButton(card.actionTitle) { onRoute(card.actionRoute) }
-        }
-        if !card.pendingActionRoute.isEmpty, !card.pendingActionTitle.isEmpty {
-            businessButton(card.pendingActionTitle, foreground: palette.text,
-                           fill: Color(uiColor: .ppWarning).opacity(palette.isDark ? 0.20 : 0.12)) {
-                onRoute(card.pendingActionRoute)
-            }
-        } else if !card.additionalActionRoute.isEmpty, !card.additionalActionTitle.isEmpty {
-            businessButton(card.additionalActionTitle, foreground: palette.accentText, fill: palette.accentSoft) {
-                onRoute(card.additionalActionRoute)
-            }
-        }
-    }
-
-    private var facilitySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProBusiness_Facility_Section", alter: "Facility & Network"),
-                palette: palette
-            )
-
-            VStack(spacing: 0) {
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Facility_ProfileTitle", alter: "Company & Facility Profile"),
-                    subtitle: Language.get("ProBusiness_Facility_ProfileSubtitle", alter: "Trade name, logo, showcase, and service area"),
-                    symbol: "building.2.crop.circle.fill",
-                    tint: palette.accent,
-                    palette: palette,
-                    onTap: { onRoute("companyProfile") }
-                )
-
-                if snapshot.canAccessBranches {
-                    Divider().overlay(palette.hairline).padding(.leading, 68)
-
-                    PPProTabActionRow(
-                        title: Language.get("MarketplaceBranches_Manage", alter: "Pickup Branches"),
-                        subtitle: Language.get("ProMore_Branches_Subtitle", alter: "Pickup hubs, branch schedules & locations"),
-                        symbol: "mappin.and.ellipse",
-                        tint: Color(uiColor: .ppInfo),
-                        palette: palette,
-                        onTap: { onRoute("branchesManagement") }
-                    )
-                }
-
-                if canViewDeliveryMembers {
-                    Divider().overlay(palette.hairline).padding(.leading, 68)
-                    PPProTabActionRow(
-                        title: Language.get("DeliveryCompany_Tab_Members", alter: "Delivery Team"),
-                        subtitle: Language.get("ProMore_DeliveryMembers_Subtitle", alter: "Active dispatchers, couriers & routes"),
-                        symbol: "person.2.fill",
-                        tint: Color(uiColor: .ppQuickActionServices),
-                        palette: palette,
-                        onTap: { onRoute("deliveryCompanyMembers") }
-                    )
-                }
-            }
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
-        }
-    }
-
-    private var legalSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProBusiness_Legal_Section", alter: "Legal & Policies"),
-                palette: palette
-            )
-
-            VStack(spacing: 0) {
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Legal_PrivacyTitle", alter: "Privacy Policy"),
-                    subtitle: Language.get("ProBusiness_Legal_PrivacySubtitle", alter: "How Pure Pets Pro handles partner, facility, and order data"),
-                    symbol: "hand.raised.fill",
-                    tint: Color(uiColor: .ppSuccess),
-                    palette: palette,
-                    onTap: { PPProLegalPresenter.openPrivacyPolicy() }
-                )
-                .accessibilityIdentifier("pro.business.legal.privacy")
-
-                Divider().overlay(palette.hairline).padding(.leading, 68)
-
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Legal_TermsTitle", alter: "Terms of Use"),
-                    subtitle: Language.get("ProBusiness_Legal_TermsSubtitle", alter: "Commercial, clinical, and operational rules for Pure Pets Pro"),
-                    symbol: "doc.text.fill",
-                    tint: Color(uiColor: .ppInfo),
-                    palette: palette,
-                    onTap: { PPProLegalPresenter.openTermsOfUse() }
-                )
-                .accessibilityIdentifier("pro.business.legal.terms")
-            }
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
-        }
-    }
-
-    private var accountSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PPProTabSectionHeader(
-                title: Language.get("ProBusiness_Account_Section", alter: "Account & App"),
-                palette: palette
-            )
-
-            VStack(spacing: 0) {
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Account_PersonalTitle", alter: "Personal Account"),
-                    subtitle: Language.get("ProBusiness_Account_PersonalSubtitle", alter: "Profile details, appearance, and security"),
-                    symbol: "person.crop.circle.fill",
-                    tint: palette.accent,
-                    palette: palette,
-                    onTap: onProfile
-                )
-
-                if hasProviderWorkspace {
-                    Divider().overlay(palette.hairline).padding(.leading, 68)
-                    PPProTabActionRow(
-                        title: Language.get("NotificationSettings", alter: "Notification Settings"),
-                        subtitle: Language.get("ProMore_Notifications_Subtitle", alter: "Real-time alerts, chime signals & preferences"),
-                        symbol: "bell.badge.fill",
-                        tint: Color(uiColor: .ppWarning),
-                        palette: palette,
-                        onTap: { onRoute("notificationSettings") }
-                    )
-                }
-
-                Divider().overlay(palette.hairline).padding(.leading, 68)
-
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Account_LanguageTitle", alter: "App Language"),
-                    subtitle: Language.get("ProBusiness_Account_LanguageSubtitle", alter: "Switch between English and Arabic"),
-                    symbol: "globe",
-                    tint: Color(uiColor: .ppInfo),
-                    palette: palette,
-                    onTap: onLanguageChange
-                )
-
-                Divider().overlay(palette.hairline).padding(.leading, 68)
-
-                PPProTabActionRow(
-                    title: Language.get("ProBusiness_Account_SignOut", alter: "Sign Out"),
-                    subtitle: Language.get("ProBusiness_Account_SignOutSubtitle", alter: "End your current session on this device"),
-                    symbol: "rectangle.portrait.and.arrow.right",
-                    tint: Color(uiColor: .ppError),
-                    isDestructive: true,
-                    palette: palette,
-                    onTap: onLogout
-                )
-            }
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PPProRadius.card, style: .continuous)
-                    .stroke(palette.hairline, lineWidth: contrast == .increased ? 1.3 : 0.8)
-            )
-        }
+    private func number(_ count: Int) -> String {
+        count.formatted(.number.locale(Locale(identifier: snapshot.isRTL ? "ar" : "en")))
     }
 }
-
 
 // MARK: - In-App Legal Document Presenter
 

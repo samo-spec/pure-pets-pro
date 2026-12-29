@@ -931,6 +931,47 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         return true
     }
 
+    // Pharmacy edits use the catalog command for both identifiers and the ordered
+    // media list. Only the inventory route can change an existing branch balance.
+    private func pharmacyMedia(productID: String, colorID: String, keep: [String]?,
+                               additions: [UIImage], primary: UIImage?) async throws -> PPAccessoryVariantMediaCommit? {
+        let previous = originalImageURLs[productID] ?? []
+        let retained = keep ?? previous
+        guard retained != previous || !additions.isEmpty else { return nil }
+        guard Set(retained).isSubset(of: Set(previous)),
+              retained.count + additions.count <= PPAccessoryVariantMediaService.maxImagesPerVariant else {
+            throw PPAccessoryVariantServiceError.invalidResponse
+        }
+        let prior = stagedImages[productID] ?? []
+        var staged = additions.map { image in
+            prior.first(where: { $0.image === image }) ?? PPAccessoryVariantStagedImage(image: image)
+        }
+        let media = PPAccessoryVariantMediaService.shared
+        if !staged.isEmpty {
+            // The upload service skips staged images with a confirmed URL on retry.
+            defer { stagedImages[productID] = staged }
+            try await media.uploadStagedImages(&staged, productId: productID, colorId: colorID)
+        }
+        let change = media.commit(productId: productID, retainedURLs: retained, staged: staged,
+                                  previousURLs: previous, metadataByURL: imageMetadataByURL)
+        guard let primary, let url = staged.first(where: { $0.image === primary })?.uploadedURL,
+              let index = change.imageURLs.firstIndex(of: url), index > 0 else { return change }
+        var urls = change.imageURLs
+        var metadata = change.imageMeta
+        let first = urls.remove(at: index)
+        let firstMeta = metadata.remove(at: index)
+        urls.insert(first, at: 0)
+        metadata.insert(firstMeta, at: 0)
+        return PPAccessoryVariantMediaCommit(productId: productID, imageURLs: urls, imageMeta: metadata,
+                                             orphanedURLs: change.orphanedURLs)
+    }
+
+    private var currentPharmacyScope: Bool {
+        guard let owner = PPProSessionCoordinator.shared().activeUID, !owner.isEmpty,
+              let branch = PPProviderMarketplaceManager.shared().activeInventoryBranchID, !branch.isEmpty else { return false }
+        return canManageVariants && rootAccessory?.ownerID == owner && rootAccessory?.branchID == branch
+    }
+
     public func updateVariant(
         productId: String,
         color: PPAccessoryVariantColor,
@@ -943,7 +984,8 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         quantity: Int,
         newImages: [UIImage] = [],
         retainedURLs: [String]? = nil,
-        preferredPrimaryStagedImage: UIImage? = nil
+        preferredPrimaryStagedImage: UIImage? = nil,
+        pharmacy: Bool = false
     ) async -> Bool {
         guard !isSaving, !isCreatingVariant, !isDissolving, let currentDraft = draft else { return false }
 
@@ -962,16 +1004,33 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         defer { isSaving = false }
 
         do {
-            if !newImages.isEmpty {
+            let generation = PPProSessionCoordinator.shared().sessionGeneration
+            if !pharmacy && !newImages.isEmpty {
                 addImages(newImages, forProductId: productId)
                 await saveMedia(forProductId: productId, color: color)
                 guard failure == nil else { return false }
             }
 
-            var updateFields: [String: Any] = [
-                "price": retailPrice,
-                "quantity": quantity
-            ]
+            var updateFields: [String: Any] = ["price": retailPrice]
+            if pharmacy {
+                guard currentPharmacyScope, let existing = currentDraft.variant(forProductId: productId) else {
+                    throw PPAccessoryVariantServiceError.notAuthenticated
+                }
+                if sku != existing.sku { updateFields["sku"] = sku }
+                if barcode != existing.barcode { updateFields["barcode"] = barcode }
+                if wholesalePrice == nil && existing.wholesalePrice != nil { updateFields["wholesalePrice"] = NSNull() }
+                updateFields["expectedRevision"] = existing.revision
+                if let media = try await pharmacyMedia(productID: productId, colorID: existing.color.identifier,
+                                                       keep: retainedURLs, additions: newImages, primary: preferredPrimaryStagedImage) {
+                    updateFields["imageURLsArray"] = media.imageURLs
+                    updateFields["imageMeta"] = media.imageMeta
+                }
+                guard currentPharmacyScope, generation == PPProSessionCoordinator.shared().sessionGeneration else {
+                    throw PPAccessoryVariantServiceError.notAuthenticated
+                }
+            } else {
+                updateFields["quantity"] = quantity
+            }
             if let wholesalePrice { updateFields["wholesalePrice"] = wholesalePrice }
             if let costPrice { updateFields["costPrice"] = costPrice }
 
@@ -987,6 +1046,12 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
                 }
             }
             guard success else { throw PPAccessoryVariantServiceError.invalidResponse }
+            if pharmacy {
+                guard currentPharmacyScope, generation == PPProSessionCoordinator.shared().sessionGeneration else {
+                    throw PPAccessoryVariantServiceError.notAuthenticated
+                }
+                stagedImages[productId] = []
+            }
             try await refreshCommittedCatalog(productId: productId)
 
             if let selectedOptions, let variant = draft?.variant(forProductId: productId) {
@@ -1150,6 +1215,28 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 }
 
+// A presentation preference passed only by the three pharmacy entry points.
+// The underlying family, saved options and update callbacks remain shared.
+enum PPPharmacyOptionInk {
+    static let paper = Color(uiColor: .ppWarmPorcelain)
+    static let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.56, blue: 0.69, alpha: 1)
+            : .ppPrimaryDarker
+    })
+}
+
+private struct PPPharmacyVariantPresentationKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var pharmacyVariantPresentation: Bool {
+        get { self[PPPharmacyVariantPresentationKey.self] }
+        set { self[PPPharmacyVariantPresentationKey.self] = newValue }
+    }
+}
+
 // MARK: - Section View (SwiftUI)
 
 struct PPAccessoryVariantSection: View {
@@ -1157,6 +1244,10 @@ struct PPAccessoryVariantSection: View {
     var onOpenVariantProduct: ((String) -> Void)?
     var onDidRevertToNormal: (() -> Void)? = nil
     var onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil
+    private let pharmacyBranchDisplayName: String?
+
+    @Environment(\.pharmacyVariantPresentation) private var pharmacy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum VariantSectionTab: String, CaseIterable, Identifiable {
         case options
@@ -1176,8 +1267,12 @@ struct PPAccessoryVariantSection: View {
 
     @State private var selectedTab: VariantSectionTab = .options
     @State private var isPresentingRevertConfirmation = false
+    @State private var configuringPharmacyOptions = false
 
-    init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil, onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil) {
+    init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil,
+         onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil,
+         pharmacyBranchDisplayName: String? = nil) {
+        self.pharmacyBranchDisplayName = pharmacyBranchDisplayName
         self.model = model
         self.onOpenVariantProduct = onOpenVariantProduct
         self.onDidRevertToNormal = onDidRevertToNormal
@@ -1186,18 +1281,26 @@ struct PPAccessoryVariantSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if pharmacy, let item = model.rootAccessory {
+                pharmacyProduct(item)
+                Divider()
+            }
             if model.isLoading {
                 loadingState
             } else if model.isLegacyUngrouped {
                 conversionInvitation
                     .disabled(model.isEditingLocked)
             } else if let draft = model.draft {
-                studioHeaderDeck(for: draft)
+                if pharmacy {
+                    pharmacyOptions
+                } else {
+                    studioHeaderDeck(for: draft)
+                }
 
-                if selectedTab == .options {
+                if !pharmacy, selectedTab == .options {
                     PPAccessoryOptionEditorView(model: model, showHeader: false)
                         .disabled(model.isEditingLocked)
-                } else {
+                } else if !pharmacy {
                     PPAccessoryVariantMatrixView(
                         model: model,
                         onOpenVariantProduct: onOpenVariantProduct
@@ -1218,7 +1321,7 @@ struct PPAccessoryVariantSection: View {
             if model.isDirty {
                 saveDock
             }
-            if !model.isLegacyUngrouped && model.canManageVariants {
+            if !model.isLegacyUngrouped && model.canManageVariants && (!pharmacy || configuringPharmacyOptions) {
                 revertToNormalButton
                     .padding(.top, 4)
                     .padding(.bottom, 24)
@@ -1248,11 +1351,57 @@ struct PPAccessoryVariantSection: View {
 
     // MARK: - Subviews
 
+    private func pharmacyProduct(_ item: PetAccessory) -> some View {
+        let name = Language.isRTL() ? item.name : (item.nameEn ?? "")
+        let fallback = Language.isRTL() ? (item.nameEn ?? "") : item.name
+        return HStack(spacing: 14) {
+            AdminRemoteImage(url: PetAccessory.firstImageURL(for: item), contentMode: .fit,
+                             targetSize: CGSize(width: 62, height: 62)) {
+                Image(systemName: "pills").foregroundStyle(AdminCommandInk.secondary)
+            }
+            .frame(width: 62, height: 62)
+            .background(PPPharmacyOptionInk.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name.isEmpty ? fallback : name)
+                    .font(AdminType.title3).foregroundStyle(AdminCommandInk.primary)
+                if let branch = pharmacyBranchDisplayName ?? item.branchCode, !branch.isEmpty {
+                    Text(branch)
+                        .font(AdminType.body).foregroundStyle(AdminCommandInk.secondary)
+                } else if let sku = item.sku, !sku.isEmpty {
+                    Text(sku).font(AdminType.body).foregroundStyle(AdminCommandInk.secondary)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var pharmacyOptions: some View {
+        if configuringPharmacyOptions {
+            Button {
+                configuringPharmacyOptions = false
+            } label: {
+                Label(Language.get("Rx_VariantSizes", alter: nil), systemImage: "chevron.backward")
+                    .font(AdminType.bodyBold).frame(minHeight: 44)
+            }
+            .disabled(model.isEditingLocked)
+            PPAccessoryOptionEditorView(model: model, showHeader: false)
+                .disabled(model.isEditingLocked)
+        } else {
+            PPAccessoryVariantMatrixView(model: model, onOpenVariantProduct: onOpenVariantProduct,
+                                         onConfigurePharmacyOptions: { configuringPharmacyOptions = true })
+                .disabled(model.isEditingLocked)
+        }
+    }
+
     private var loadingState: some View {
         HStack(spacing: 12) {
             ProgressView()
                 .tint(AdminSurface.primary)
-            Text(Language.get("Variant_Studio_Loading", alter: "جارٍ تحميل خيارات المنتج..."))
+            Text(Language.get(pharmacy ? "Loading" : "Variant_Studio_Loading", alter: "جارٍ تحميل خيارات المنتج..."))
                 .font(AdminType.body)
                 .foregroundStyle(AdminSurface.secondaryText)
         }
@@ -1290,7 +1439,8 @@ struct PPAccessoryVariantSection: View {
                     ForEach(presets) { preset in
                         Button {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            withAnimation(pharmacy && reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
+                                if pharmacy { configuringPharmacyOptions = true }
                                 model.convertWithPresetOption(preset)
                             }
                         } label: {
@@ -1462,7 +1612,7 @@ struct PPAccessoryVariantSection: View {
     private var saveDock: some View {
         HStack(spacing: 12) {
             Button {
-                withAnimation(.spring()) {
+                withAnimation(pharmacy && reduceMotion ? nil : .spring()) {
                     model.discardChanges()
                 }
             } label: {
@@ -1535,6 +1685,8 @@ struct PPAccessoryVariantSection: View {
     private let model = PPAccessoryVariantSectionModel()
     private var hostingController: UIViewController?
     private var onSavedHandler: ((PetAccessory) -> Void)?
+    @objc public var pharmacyPresentation = false
+    @objc public var pharmacyBranchDisplayName: String?
 
     @objc public init(accessory: PetAccessory) {
         super.init(nibName: nil, bundle: nil)
@@ -1566,15 +1718,20 @@ struct PPAccessoryVariantSection: View {
         super.viewDidLoad()
         isModalInPresentation = true
         navigationController?.isModalInPresentation = true
-        view.backgroundColor = .ppBackground
+        view.backgroundColor = pharmacyPresentation ? .ppSurface : .ppBackground
         title = Language.get("Variant_Studio_Title", alter: "خيارات المنتج والمصفوفة")
 
-        let closeItem = UIBarButtonItem(
-            title: Language.get("Common_Done", alter: "تم"),
-            style: .done,
-            target: self,
-            action: #selector(handleDone)
-        )
+        let closeItem: UIBarButtonItem
+        if pharmacyPresentation {
+            closeItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(handleDone))
+        } else {
+            closeItem = UIBarButtonItem(
+                title: Language.get("Common_Done", alter: "تم"),
+                style: .done,
+                target: self,
+                action: #selector(handleDone)
+            )
+        }
         closeItem.tintColor = .ppPrimary
         navigationItem.rightBarButtonItem = closeItem
 
@@ -1585,7 +1742,8 @@ struct PPAccessoryVariantSection: View {
             },
             onRootAccessoryUpdated: { [weak self] acc in
                 self?.onSavedHandler?(acc)
-            }
+            },
+            pharmacyBranchDisplayName: pharmacyBranchDisplayName
         )
 
         let scrollWrapper = ScrollView {
@@ -1594,7 +1752,12 @@ struct PPAccessoryVariantSection: View {
                 .padding(.vertical, 16)
         }
 
-        let host = UIHostingController(rootView: scrollWrapper)
+        let host = UIHostingController(rootView: scrollWrapper
+            .environment(\.pharmacyVariantPresentation, pharmacyPresentation))
+        if pharmacyPresentation {
+            host.view.backgroundColor = .ppSurface
+            navigationController?.sheetPresentationController?.prefersGrabberVisible = true
+        }
         hostingController = host
         addChild(host)
         view.addSubview(host.view)
@@ -1674,10 +1837,16 @@ struct PPAccessoryVariantStudioSheet: View {
     var optionDefinitions: [PPAccessoryOptionDefinition] = []
     var canViewCosts: Bool = false
     var hasPendingSave: Bool = false
+    let pharmacyCombination: PPAccessoryMatrixCombination?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.pharmacyVariantPresentation) private var pharmacy
+    private enum PharmacyPhotoAction { case camera, library }
+    @State private var showsPharmacyPhoto = false
+    @State private var showsPharmacyQuantity = false
+    @State private var pendingPhotoAction: PharmacyPhotoAction?
     private enum StudioField: Hashable { case retail, cost, wholesale, barcode, sku }
     @FocusState private var focusedField: StudioField?
     @State private var initialFingerprint: String?
@@ -1737,8 +1906,10 @@ struct PPAccessoryVariantStudioSheet: View {
         errorMessage: (() -> String?)? = nil,
         optionDefinitions: [PPAccessoryOptionDefinition] = [],
         canViewCosts: Bool = false,
-        hasPendingSave: Bool = false
+        hasPendingSave: Bool = false,
+        pharmacyCombination: PPAccessoryMatrixCombination? = nil
     ) {
+        self.pharmacyCombination = pharmacyCombination
         self.mode = mode
         self.usedColorIdentifiers = usedColorIdentifiers
         self.isSubmitting = isSubmitting
@@ -1879,44 +2050,44 @@ struct PPAccessoryVariantStudioSheet: View {
     private var submitIssue: SubmitIssue? {
         if hasGenericOptions, combinationConflictMessage != nil {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_CombinationGuidance", alter: "هذه التوليفة مستخدمة بالفعل. غيّر أحد الخيارات، أو أغلق هذا المحرر وافتح المتغير الموجود لتعديله."),
+                message: Language.get(pharmacy ? "Variant_Error_CombinationTaken" : "Variant_Studio_CombinationGuidance", alter: "هذه التوليفة مستخدمة بالفعل. غيّر أحد الخيارات، أو أغلق هذا المحرر وافتح المتغير الموجود لتعديله."),
                 sectionID: "studio.identity"
             )
         }
         if !hasGenericOptions, usedColorIdentifiers.contains(color.identifier), color.identifier != originalColorID {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_ColorGuidance", alter: "هذا اللون مستخدم بالفعل. اختر لونًا آخر من تغيير اللون، أو أغلق هذا المحرر وافتح اللون الموجود لتعديله."),
+                message: Language.get(pharmacy ? "Variant_Error_ColorTaken" : "Variant_Studio_ColorGuidance", alter: "هذا اللون مستخدم بالفعل. اختر لونًا آخر من تغيير اللون، أو أغلق هذا المحرر وافتح اللون الموجود لتعديله."),
                 sectionID: "studio.identity"
             )
         }
         if barcodeConflictMessage != nil {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_BarcodeGuidance", alter: "الباركود مستخدم لمتغير آخر. أدخل باركودًا مختلفًا أو اضغط توليد باركود PP، ثم احفظ."),
+                message: Language.get(pharmacy ? "Variant_Error_DuplicateBarcodeServer" : "Variant_Studio_BarcodeGuidance", alter: "الباركود مستخدم لمتغير آخر. أدخل باركودًا مختلفًا أو اضغط توليد باركود PP، ثم احفظ."),
                 sectionID: "studio.identifiers", field: .barcode
             )
         }
         if skuConflictMessage != nil {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_SKUGuidance", alter: "رمز المنتج مستخدم لمتغير آخر. أدخل رمزًا مختلفًا أو اضغط توليد SKU، ثم احفظ."),
+                message: Language.get(pharmacy ? "Variant_Error_DuplicateSkuServer" : "Variant_Studio_SKUGuidance", alter: "رمز المنتج مستخدم لمتغير آخر. أدخل رمزًا مختلفًا أو اضغط توليد SKU، ثم احفظ."),
                 sectionID: "studio.identifiers", field: .sku
             )
         }
         guard let retailPrice, retailPrice.isFinite, retailPrice > 0 else {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_RetailGuidance", alter: "أدخل سعر البيع أكبر من صفر وحتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، ثم احفظ."),
+                message: Language.get(pharmacy ? "Rx_PriceInvalid" : "Variant_Studio_RetailGuidance", alter: "أدخل سعر البيع أكبر من صفر وحتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، ثم احفظ."),
                 sectionID: "studio.pricing", field: .retail
             )
         }
         if canViewCosts, !costPriceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, costPrice == nil {
             return SubmitIssue(
-                message: Language.get("Variant_Studio_CostGuidance", alter: "أدخل تكلفة من صفر حتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، أو اترك حقل التكلفة الاختياري فارغًا، ثم احفظ."),
+                message: Language.get(pharmacy ? "Pharmacy_Validation_PriceRequired" : "Variant_Studio_CostGuidance", alter: "أدخل تكلفة من صفر حتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، أو اترك حقل التكلفة الاختياري فارغًا، ثم احفظ."),
                 sectionID: "studio.pricing", field: .cost
             )
         }
         if wholesaleEnabled {
             guard let wholesalePrice, wholesalePrice.isFinite, wholesalePrice > 0 else {
                 return SubmitIssue(
-                    message: Language.get("Variant_Studio_WholesaleGuidance", alter: "أدخل سعر الجملة أكبر من صفر وحتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، أو أوقف سعر جملة مستقل، ثم احفظ."),
+                    message: Language.get(pharmacy ? "Rx_PriceInvalid" : "Variant_Studio_WholesaleGuidance", alter: "أدخل سعر الجملة أكبر من صفر وحتى 999,999,999.99 ر.ق، بمنزلتين عشريتين كحد أقصى، أو أوقف سعر جملة مستقل، ثم احفظ."),
                     sectionID: "studio.pricing", field: .wholesale
                 )
             }
@@ -1955,19 +2126,25 @@ struct PPAccessoryVariantStudioSheet: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if let localFailure { failureBanner(localFailure).id("studio.failure") }
                         if hasPendingSave {
-                            Text(Language.get("Variant_Studio_PendingHint", alter: "لم يكتمل تأكيد الحفظ. أعد المحاولة بنفس التعديلات لإكمال العملية بأمان."))
+                            Text(Language.get(pharmacy ? "Rx_KeepDraft" : "Variant_Studio_PendingHint", alter: "لم يكتمل تأكيد الحفظ. أعد المحاولة بنفس التعديلات لإكمال العملية بأمان."))
                                 .font(AdminType.footnote)
                                 .foregroundStyle(AdminCommandInk.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        VStack(alignment: .leading, spacing: 20) {
-                            chromaticAtelierCard
-                            genericOptionsCard
-                        }.modifier(PPVariantStudioPanel()).id("studio.identity")
-                        photosAtelierCard.modifier(PPVariantStudioPanel())
-                        stockQuantityDialCard.modifier(PPVariantStudioPanel())
-                        commercePricingCard.modifier(PPVariantStudioPanel()).id("studio.pricing")
-                        identifiersCard.modifier(PPVariantStudioPanel()).id("studio.identifiers")
+                        if pharmacy {
+                            pharmacyIdentity.id("studio.identity")
+                            pharmacyCodes.id("studio.identifiers")
+                            pharmacyPricing.id("studio.pricing")
+                        } else {
+                            VStack(alignment: .leading, spacing: 20) {
+                                chromaticAtelierCard
+                                genericOptionsCard
+                            }.modifier(PPVariantStudioPanel()).id("studio.identity")
+                            photosAtelierCard.modifier(PPVariantStudioPanel())
+                            stockQuantityDialCard.modifier(PPVariantStudioPanel())
+                            commercePricingCard.modifier(PPVariantStudioPanel()).id("studio.pricing")
+                            identifiersCard.modifier(PPVariantStudioPanel()).id("studio.identifiers")
+                        }
                         if mode.isEdit, let onOpenFullRecord, case .edit(let variant) = mode {
                             deepLinkRecordButton(variant: variant, action: onOpenFullRecord)
                         }
@@ -1984,13 +2161,14 @@ struct PPAccessoryVariantStudioSheet: View {
                     withAnimation(studioMotion) { proxy.scrollTo("studio.failure", anchor: .top) }
                     UIAccessibility.post(notification: .announcement, argument: failure)
                 }
-                .background(AdminSurface.background.ignoresSafeArea())
+                .background((pharmacy ? AdminSurface.surface : AdminSurface.background).ignoresSafeArea())
                 .safeAreaInset(edge: .bottom, spacing: 0) { studioSaveDock(proxy: proxy) }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .principal) {
-                        Text(Language.get("Variant_Studio_Workspace", alter: "تحرير المتغير"))
+                        Text(pharmacy ? Language.get(mode.isEdit ? "Rx_VariantEdit" : "Rx_VariantAdd", alter: nil)
+                             : Language.get("Variant_Studio_Workspace", alter: "تحرير المتغير"))
                             .font(AdminType.headlineBold)
                             .foregroundStyle(AdminSurface.primaryText)
                     }
@@ -2010,20 +2188,26 @@ struct PPAccessoryVariantStudioSheet: View {
                 }
             }
         }
-        .tint(AdminSurface.primary)
+        .tint(pharmacy ? PPPharmacyOptionInk.accent : AdminSurface.primary)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .interactiveDismissDisabled(busy || hasPendingSave || hasUnsavedChanges)
         .onAppear {
             PPBrandFont.registerIfNeeded()
-            if initialFingerprint == nil { initialFingerprint = draftFingerprint }
+            if initialFingerprint == nil {
+                if let pharmacyCombination { seedPharmacyCombination(pharmacyCombination) }
+                initialFingerprint = draftFingerprint
+            }
         }
-        .confirmationDialog(Language.get("Variant_Studio_DiscardTitle", alter: "تجاهل التعديلات؟"),
+        .confirmationDialog(Language.get(pharmacy ? "Rx_DiscardTitle" : "Variant_Studio_DiscardTitle", alter: "تجاهل التعديلات؟"),
                             isPresented: $showsDiscardConfirmation, titleVisibility: .visible) {
             Button(Language.get("Discard", alter: "تجاهل"), role: .destructive) {
                 dismiss()
                 if let pendingRecordID { onOpenFullRecord?(pendingRecordID) }
             }
-            Button(Language.get("Variant_Studio_KeepEditing", alter: "متابعة التعديل"), role: .cancel) { pendingRecordID = nil }
+            Button(Language.get(pharmacy ? "Rx_Keep" : "Variant_Studio_KeepEditing", alter: "متابعة التعديل"), role: .cancel) { pendingRecordID = nil }
+        }
+        .sheet(isPresented: $showsPharmacyPhoto, onDismiss: presentPhotoPicker) {
+            pharmacyPhotoSheet
         }
         .sheet(isPresented: $isChoosingColorFullStudio) {
             PPAccessoryVariantColorEditorSheet(
@@ -2053,23 +2237,23 @@ struct PPAccessoryVariantStudioSheet: View {
         .fullScreenCover(isPresented: $showStudioCameraPicker) {
             PPLivePetCameraPicker { image in
                 withAnimation(studioMotion) {
-                    if stagedImages.count < remainingImageSlots {
+                    if (pharmacy ? remainingImageSlots > 0 : stagedImages.count < remainingImageSlots) {
                         stagedImages.append(image)
                     }
                 }
             }
         }
         .alert(
-            Language.get("Inventory_CameraPermission_Title", alter: "السماح باستخدام الكاميرا"),
+            Language.get(pharmacy ? "Camera" : "Inventory_CameraPermission_Title", alter: "السماح باستخدام الكاميرا"),
             isPresented: $showStudioCameraAccessAlert
         ) {
-            Button(Language.get("LivePetIntake_OpenSettings", alter: "فتح الإعدادات")) {
+            Button(Language.get(pharmacy ? "Settings" : "LivePetIntake_OpenSettings", alter: "فتح الإعدادات")) {
                 guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
                 UIApplication.shared.open(settingsURL)
             }
             Button(Language.get("Cancel", alter: "إلغاء"), role: .cancel) {}
         } message: {
-            Text(studioCameraAlertMessage.isEmpty ? Language.get("Inventory_CameraPermission_Message", alter: "يحتاج التطبيق إذن الوصول للكاميرا لالتقاط الصور. يمكنك تفعيل الإذن من إعدادات الجهاز.") : studioCameraAlertMessage)
+            Text(studioCameraAlertMessage.isEmpty ? Language.get(pharmacy ? "camera_permission_needed" : "Inventory_CameraPermission_Message", alter: "يحتاج التطبيق إذن الوصول للكاميرا لالتقاط الصور. يمكنك تفعيل الإذن من إعدادات الجهاز.") : studioCameraAlertMessage)
         }
         .sheet(isPresented: $isPresentingImagePicker) {
             PPVariantImagePickerSheet(maxSelection: max(1, remainingImageSlots)) { picked in
@@ -2078,6 +2262,310 @@ struct PPAccessoryVariantStudioSheet: View {
             }
         }
         .fullScreenCover(item: $previewMedia) { media in PPLivePetMediaPreview(media: media) }
+    }
+
+    // MARK: Pharmacy option label and media
+
+    // A new option must use the exact combination chosen in the family.
+    // Only a new presentation inherits pricing and codes, never a retry.
+    private func seedPharmacyCombination(_ item: PPAccessoryMatrixCombination) {
+        selectedOptions = item.selectedOptions
+        if let option = item.colorValue {
+            color = PPAccessoryVariantColor(optionValue: option)
+        }
+        if let first = existingVariants.first {
+            matchPharmacyBasePrice(first)
+            if !first.sku.isEmpty {
+                sku = first.sku + "-" + item.optionValues.map(\.canonicalValue).joined(separator: "-")
+            }
+        }
+        generatePPBarcode()
+    }
+
+    private func matchPharmacyBasePrice(_ first: PPAccessoryVariant) {
+        if let retail = first.retailPrice {
+            retailPriceText = String(format: "%.2f", retail.doubleValue)
+        }
+        if canViewCosts, let cost = first.costPrice {
+            costPriceText = String(format: "%.2f", cost.doubleValue)
+        }
+        if let wholesale = first.wholesalePrice, wholesale.doubleValue > 0 {
+            wholesaleEnabled = true
+            wholesalePriceText = String(format: "%.2f", wholesale.doubleValue)
+        }
+    }
+
+    private var pharmacyIdentity: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            adaptiveRow {
+                Button {
+                    focusedField = nil
+                    showsPharmacyPhoto = true
+                } label: {
+                    pharmacyPhoto
+                        .frame(width: 86, height: 86)
+                        .background(PPPharmacyOptionInk.paper)
+                        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "camera").frame(width: 34, height: 34)
+                                .background(AdminSurface.surface, in: Circle()).padding(4)
+                        }
+                }
+                .buttonStyle(PPVariantStudioPressStyle())
+                .accessibilityLabel(Language.get("Rx_VariantPhoto", alter: nil))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Language.get("Rx_VariantSizes", alter: nil))
+                        .font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+                    Text(pharmacyCombination?.localizedTitle ?? optionIdentity).font(AdminType.title3)
+                    studioRule
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if pharmacyCombination == nil { genericOptionsCard }
+            if meaningfulColor && pharmacyCombination == nil {
+                Button {
+                    focusedField = nil
+                    isChoosingColorFullStudio = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "paintpalette").foregroundStyle(PPPharmacyOptionInk.accent)
+                            .frame(width: 40, height: 40)
+                            .background(AdminSurface.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Language.get("Rx_VariantColor", alter: nil))
+                                .font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+                            Text(color.localizedName).font(AdminType.title3)
+                        }
+                        Spacer(minLength: 0)
+                        Circle().fill(color.uiColorValue).frame(width: 30, height: 30)
+                            .overlay(Circle().strokeBorder(AdminSurface.hairline))
+                        Image(systemName: "chevron.forward").foregroundStyle(AdminCommandInk.secondary)
+                    }
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PPVariantStudioPressStyle())
+            }
+            if !retainedRemoteURLs.isEmpty || !stagedImages.isEmpty {
+                DisclosureGroup {
+                    photosAtelierCard.padding(.top, 8)
+                } label: {
+                    Text(Language.get("Variant_Studio_Media_Title", alter: nil))
+                        .font(AdminType.body).frame(minHeight: 44)
+                }
+            }
+            studioRule
+        }
+    }
+
+    @ViewBuilder private var pharmacyPhoto: some View {
+        if let image = preferredPrimaryStagedImage ?? (retainedRemoteURLs.isEmpty ? stagedImages.first : nil) {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else if let url = retainedRemoteURLs.first {
+            AdminRemoteImage(url: URL(string: url), contentMode: .fit) { Image(systemName: "photo") }
+        } else {
+            Image(systemName: "photo").font(.title).foregroundStyle(AdminCommandInk.secondary)
+        }
+    }
+
+    private var pharmacyPhotoSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    pharmacyPhoto
+                        .frame(maxWidth: .infinity, minHeight: 184, maxHeight: 208)
+                        .padding(16)
+                        .background(PPPharmacyOptionInk.paper, in: RoundedRectangle(cornerRadius: 20))
+                    if remainingImageSlots > 0 {
+                        pharmacyPhotoRow("Rx_Camera", symbol: "camera") {
+                            pendingPhotoAction = .camera
+                            showsPharmacyPhoto = false
+                        }
+                        Divider()
+                        pharmacyPhotoRow("Rx_Library", symbol: "photo") {
+                            pendingPhotoAction = .library
+                            showsPharmacyPhoto = false
+                        }
+                    }
+                    if !stagedImages.isEmpty || !retainedRemoteURLs.isEmpty {
+                        Divider()
+                        pharmacyPhotoRow("Rx_RemovePhoto", symbol: "trash", destructive: true) {
+                            if let image = preferredPrimaryStagedImage {
+                                if let index = stagedImages.firstIndex(where: { $0 === image }) {
+                                    stagedImages.remove(at: index)
+                                }
+                                preferredPrimaryStagedImage = nil
+                            } else if !retainedRemoteURLs.isEmpty {
+                                retainedRemoteURLs.removeFirst()
+                            } else if !stagedImages.isEmpty {
+                                stagedImages.removeFirst()
+                            }
+                            showsPharmacyPhoto = false
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle(Language.get("Rx_VariantPhoto", alter: nil))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { showsPharmacyPhoto = false } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(Language.get("Cancel", alter: nil))
+                }
+            }
+        }
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(552), .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func pharmacyPhotoRow(_ key: String, symbol: String, destructive: Bool = false,
+                                  action: @escaping () -> Void) -> some View {
+        Button(role: destructive ? .destructive : nil, action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).foregroundStyle(destructive ? AdminSurface.crimson : PPPharmacyOptionInk.accent)
+                Text(Language.get(key, alter: nil))
+                    .foregroundStyle(destructive ? AdminSurface.crimson : AdminCommandInk.primary)
+                Spacer(minLength: 0)
+                if !destructive { Image(systemName: "chevron.forward").foregroundStyle(AdminCommandInk.secondary) }
+            }
+            .font(AdminType.title3).frame(minHeight: 64).contentShape(Rectangle())
+        }
+        .buttonStyle(PPVariantStudioPressStyle())
+    }
+
+    // Wait until the source sheet has closed before presenting a system picker.
+    private func presentPhotoPicker() {
+        defer { pendingPhotoAction = nil }
+        guard !busy, !hasPendingSave, remainingImageSlots > 0 else { return }
+        switch pendingPhotoAction {
+        case .camera: requestStudioCamera()
+        case .library: isPresentingImagePicker = true
+        case nil: break
+        }
+    }
+
+    private var pharmacyCodes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Language.get("Rx_VariantCodes", alter: nil))
+                .font(AdminType.title3Bold).accessibilityAddTraits(.isHeader)
+            adaptiveRow {
+                pharmacyCode("Rx_SKU", value: $sku, field: .sku)
+                pharmacyCode("Rx_Barcode", value: $barcode, field: .barcode)
+            }
+            if let message = barcodeConflictMessage { failureBanner(message) }
+            if let message = skuConflictMessage { failureBanner(message) }
+            studioRule
+        }
+    }
+
+    private func pharmacyCode(_ key: String, value: Binding<String>, field: StudioField) -> some View {
+        let title = Language.get(key, alter: nil)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+            TextField(title, text: value)
+                .font(AdminType.bodyBold)
+                .englishAlphanumericInput(text: value)
+                .focused($focusedField, equals: field)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(minHeight: 44)
+                .accessibilityLabel(title)
+                .contextMenu {
+                    if !value.wrappedValue.isEmpty {
+                        Button(Language.get("Rx_VariantCopy", alter: nil)) { UIPasteboard.general.string = value.wrappedValue }
+                        Button(Language.get("MarketplaceBranches_Editor_ClearField", alter: nil)) { value.wrappedValue = "" }
+                    }
+                }
+            Divider().overlay(focusedField == field ? PPPharmacyOptionInk.accent : AdminSurface.hairline)
+            HStack(spacing: 6) {
+                Button {
+                    if field == .barcode { generatePPBarcode() } else { generateVariantSKU() }
+                } label: {
+                    Text(Language.get(field == .barcode ? "Rx_VariantGenerateBarcode" : "Rx_VariantGenerateSKU", alter: nil))
+                        .font(AdminType.bodyBold).multilineTextAlignment(.leading)
+                        .frame(minHeight: 44)
+                }
+                if field == .barcode {
+                    AdminBarcodeScanButton { barcode = $0 }.frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            .foregroundStyle(PPPharmacyOptionInk.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var pharmacyPricing: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Language.get("Rx_VariantPricing", alter: nil))
+                .font(AdminType.title3Bold).accessibilityAddTraits(.isHeader)
+            if pharmacyCombination != nil, let first = existingVariants.first {
+                Button(Language.get("Variant_Studio_Match_Base_Price", alter: nil)) {
+                    matchPharmacyBasePrice(first)
+                }
+                .font(AdminType.bodyBold).frame(minHeight: 44)
+            }
+            adaptiveRow {
+                pharmacyAmount("Rx_Price", text: $retailPriceText, field: .retail)
+                if case .edit = mode {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Language.get("Rx_CurrentUnits", alter: nil)).font(AdminType.callout)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                        Label(quantity.englishDigits, systemImage: "lock").font(AdminType.title3).frame(minHeight: 44)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Button {
+                        focusedField = nil
+                        withAnimation(studioMotion) { showsPharmacyQuantity.toggle() }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Language.get("Quantity", alter: nil))
+                                .font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+                            HStack {
+                                Text(quantity.englishDigits).font(AdminType.title3).foregroundStyle(AdminCommandInk.primary)
+                                Spacer(minLength: 8)
+                                Image(systemName: showsPharmacyQuantity ? "chevron.up" : "chevron.down")
+                                    .foregroundStyle(PPPharmacyOptionInk.accent)
+                            }.frame(minHeight: 44)
+                            Divider()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PPVariantStudioPressStyle())
+                    .accessibilityAddTraits(showsPharmacyQuantity ? .isSelected : [])
+                }
+            }
+            if case .edit = mode {
+                Text(Language.get("Rx_BranchStock", alter: nil)).font(AdminType.footnote)
+                    .foregroundStyle(AdminCommandInk.secondary)
+            } else if showsPharmacyQuantity { stockQuantityDialCard }
+            Toggle(Language.get("Variant_Add_Wholesale", alter: nil), isOn: $wholesaleEnabled.animation(studioMotion))
+                .font(AdminType.body).frame(minHeight: 44)
+            if wholesaleEnabled {
+                pharmacyAmount("Rx_Wholesale", text: $wholesalePriceText, field: .wholesale)
+            }
+            if canViewCosts {
+                pharmacyAmount("Price_Cost", text: $costPriceText, field: .cost)
+                if let retail = retailPrice, let cost = costPrice, retail > 0 {
+                    marginNote(amount: retail - cost, percentage: ((retail - cost) / retail) * 100)
+                }
+            }
+        }
+    }
+
+    private func pharmacyAmount(_ key: String, text: Binding<String>, field: StudioField) -> some View {
+        let title = Language.get(key, alter: nil)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+            TextField(title, text: text, prompt: Text("0.00"))
+                .font(AdminType.title3)
+                .keyboardType(.decimalPad)
+                .focused($focusedField, equals: field)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(minHeight: 44)
+                .accessibilityLabel(title)
+            Divider().overlay(focusedField == field ? PPPharmacyOptionInk.accent : AdminSurface.hairline)
+        }
     }
 
     private var studioRule: some View {
@@ -2262,20 +2750,24 @@ struct PPAccessoryVariantStudioSheet: View {
 
     // MARK: Photos
 
+    private var imageLimit: Int {
+        pharmacyCombination == nil ? PPAccessoryVariantMediaService.maxImagesPerVariant : 6
+    }
+
     private var remainingImageSlots: Int {
-        max(0, PPAccessoryVariantMediaService.maxImagesPerVariant - retainedRemoteURLs.count - stagedImages.count)
+        max(0, imageLimit - retainedRemoteURLs.count - stagedImages.count)
     }
 
     private var photosAtelierCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             adaptiveRow {
-                sectionHeading(Language.get("Variant_Studio_Photos_Heading", alter: "صور المتغير"), symbol: "photo.on.rectangle.angled")
+                sectionHeading(Language.get(pharmacy ? "Variant_Studio_Media_Title" : "Variant_Studio_Photos_Heading", alter: "صور المتغير"), symbol: "photo.on.rectangle.angled")
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                Text("\(retainedRemoteURLs.count + stagedImages.count) / \(PPAccessoryVariantMediaService.maxImagesPerVariant)")
+                Text("\(retainedRemoteURLs.count + stagedImages.count) / \(imageLimit)")
                     .font(AdminType.captionBold).foregroundStyle(AdminCommandInk.secondary)
                     .environment(\.layoutDirection, .leftToRight)
             }
-            Text(Language.get("Variant_Studio_PhotoHint", alter: "الصورة الرئيسية تظهر أولاً. اضغط على النجمة لتغييرها."))
+            Text(Language.get(pharmacy ? "Variant_Studio_Photos_MakePrimary" : "Variant_Studio_PhotoHint", alter: "الصورة الرئيسية تظهر أولاً. اضغط على النجمة لتغييرها."))
                 .font(AdminType.footnote).foregroundStyle(AdminCommandInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -2292,7 +2784,9 @@ struct PPAccessoryVariantStudioSheet: View {
                                 Image(systemName: "photo").foregroundStyle(AdminCommandInk.tertiary)
                             }
                         }
-                        .accessibilityLabel(String(format: Language.get("Variant_Media_Preview_Format", alter: "معاينة الصورة رقم %ld"), index + 1))
+                        .accessibilityLabel(pharmacy
+                            ? Language.get("Rx_VariantPhoto", alter: nil) + " " + (index + 1).formatted()
+                            : String(format: Language.get("Variant_Media_Preview_Format", alter: "معاينة الصورة رقم %ld"), index + 1))
                     }
                     ForEach(Array(stagedImages.enumerated()), id: \.offset) { index, image in
                         let primary = preferredPrimaryStagedImage.map { $0 === image }
@@ -2308,7 +2802,9 @@ struct PPAccessoryVariantStudioSheet: View {
                         }
                     }
                     if remainingImageSlots > 0 {
-                        Button { showStudioPhotoSourceDialog = true } label: {
+                        Button {
+                            if pharmacy { showsPharmacyPhoto = true } else { showStudioPhotoSourceDialog = true }
+                        } label: {
                             VStack(spacing: 12) {
                                 Image(systemName: "plus").font(.system(size: 25, weight: .light))
                                 Text(Language.get("Variant_Studio_Photos_Add", alter: "إضافة صور"))
@@ -2334,7 +2830,7 @@ struct PPAccessoryVariantStudioSheet: View {
                     .background(AdminSurface.primaryText.opacity(0.04))
             }
             .buttonStyle(PPVariantStudioPressStyle())
-            .accessibilityLabel(Language.get("Variant_Media_Staged_Preview", alter: "معاينة الصورة المحددة"))
+            .accessibilityLabel(Language.get(pharmacy ? "Rx_VariantPhoto" : "Variant_Media_Staged_Preview", alter: "معاينة الصورة المحددة"))
             HStack(spacing: 0) {
                 Button(action: promote) {
                     Image(systemName: primary ? "star.fill" : "star")
@@ -2407,7 +2903,7 @@ struct PPAccessoryVariantStudioSheet: View {
                         }.buttonStyle(PPVariantStudioPressStyle()).foregroundStyle(AdminSurface.primaryText)
                     }
                     Button { withAnimation(studioMotion) { quantity = 0 } } label: {
-                        Text(Language.get("Reset", alter: "تصفير")).font(AdminType.footnoteBold)
+                        Text(Language.get(pharmacy ? "Rx_ZeroUnits" : "Reset", alter: "تصفير")).font(AdminType.footnoteBold)
                             .padding(.horizontal, 12).frame(minHeight: 44)
                     }.buttonStyle(PPVariantStudioPressStyle()).foregroundStyle(AdminCommandInk.secondary).disabled(quantity == 0)
                 }
@@ -2420,7 +2916,7 @@ struct PPAccessoryVariantStudioSheet: View {
                 .font(AdminType.largeTitle)
                 .contentTransition(.numericText())
                 .foregroundStyle(AdminSurface.primaryText)
-            Text(Language.get("Piece", alter: "حبة"))
+            Text(Language.get(pharmacy ? "Rx_ItemsUnits" : "Piece", alter: "حبة"))
                 .font(AdminType.footnote).foregroundStyle(AdminCommandInk.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -2452,7 +2948,9 @@ struct PPAccessoryVariantStudioSheet: View {
                 .opacity(delta < 0 && quantity == 0 ? 0.35 : 1)
         }
         .buttonStyle(PPVariantStudioPressStyle()).disabled(delta < 0 && quantity == 0)
-        .accessibilityLabel(Language.get(delta > 0 ? "Variant_Studio_IncreaseQuantity" : "Variant_Studio_DecreaseQuantity", alter: delta > 0 ? "زيادة" : "تقليل"))
+        .accessibilityLabel(pharmacy
+            ? Language.get(delta > 0 ? "Rx_PlusOne" : "Rx_MinusOne", alter: nil)
+            : Language.get(delta > 0 ? "Variant_Studio_IncreaseQuantity" : "Variant_Studio_DecreaseQuantity", alter: delta > 0 ? "زيادة" : "تقليل"))
     }
 
     // MARK: Pricing
@@ -2628,7 +3126,7 @@ struct PPAccessoryVariantStudioSheet: View {
         VStack(spacing: 0) {
             studioRule
             if busy {
-                Text(Language.get("Variant_Studio_SavingGuidance", alter: "جارٍ حفظ هذا المتغير وتأكيد النتيجة. انتظر قبل إجراء تعديلات أخرى."))
+                Text(Language.get(pharmacy ? "Rx_Saving" : "Variant_Studio_SavingGuidance", alter: "جارٍ حفظ هذا المتغير وتأكيد النتيجة. انتظر قبل إجراء تعديلات أخرى."))
                     .font(AdminType.footnote)
                     .foregroundStyle(AdminCommandInk.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2641,7 +3139,7 @@ struct PPAccessoryVariantStudioSheet: View {
                         .foregroundStyle(AdminSurface.crimson)
                         .fixedSize(horizontal: false, vertical: true)
                     if !hasPendingSave {
-                        Button(Language.get("Variant_Studio_ReviewField", alter: "انتقل إلى الحقل المطلوب")) {
+                        Button(Language.get(pharmacy ? "Edit" : "Variant_Studio_ReviewField", alter: "انتقل إلى الحقل المطلوب")) {
                             focusedField = issue.field
                             withAnimation(studioMotion) { proxy.scrollTo(issue.sectionID, anchor: .top) }
                         }
@@ -2655,7 +3153,7 @@ struct PPAccessoryVariantStudioSheet: View {
                 .frame(maxWidth: 720, alignment: .leading)
                 .accessibilityIdentifier("variant.studio.saveIssue")
             } else if hasPendingSave {
-                Text(Language.get("Variant_Studio_PendingHint", alter: "لم يكتمل تأكيد الحفظ. أعد المحاولة بنفس التعديلات لإكمال العملية بأمان."))
+                Text(Language.get(pharmacy ? "Rx_KeepDraft" : "Variant_Studio_PendingHint", alter: "لم يكتمل تأكيد الحفظ. أعد المحاولة بنفس التعديلات لإكمال العملية بأمان."))
                     .font(AdminType.footnote)
                     .foregroundStyle(AdminCommandInk.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2667,7 +3165,8 @@ struct PPAccessoryVariantStudioSheet: View {
                     if busy { ProgressView().tint(.white) }
                     else { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)) }
                     Text(busy ? Language.get("Saving", alter: "جارٍ الحفظ...")
-                         : hasPendingSave ? Language.get("Variant_Studio_ResumeSave", alter: "إكمال الحفظ")
+                         : hasPendingSave ? Language.get(pharmacy ? "Rx_RetryChanges" : "Variant_Studio_ResumeSave", alter: "إكمال الحفظ")
+                         : pharmacy ? Language.get("Rx_VariantSave", alter: nil)
                          : Language.get(mode.isEdit ? "Variant_Studio_Save" : "Variant_Add_Create",
                                         alter: mode.isEdit ? "حفظ التعديلات" : "إنشاء اللون"))
                         .font(AdminType.bodyBold)
@@ -2697,7 +3196,7 @@ struct PPAccessoryVariantStudioSheet: View {
         .accessibilityElement(children: .combine)
     }
     private var safetyNoteCard: some View {
-        Text(Language.get("Variant_Studio_SaveScope", alter: "تُحفظ الصور والأسعار والمخزون لهذا المتغير فقط."))
+        Text(Language.get(pharmacy ? "Rx_VariantHint" : "Variant_Studio_SaveScope", alter: "تُحفظ الصور والأسعار والمخزون لهذا المتغير فقط."))
             .font(AdminType.footnote).foregroundStyle(AdminCommandInk.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -2759,7 +3258,8 @@ struct PPAccessoryVariantStudioSheet: View {
             localSubmitting = false
             if success {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                dismiss()
+                // Creation already closes the matrix sheet in its completion.
+                if pharmacyCombination == nil { dismiss() }
             } else {
                 localFailure = errorMessage?() ?? Language.get(
                     "Variant_Studio_SaveFailed",
@@ -2813,11 +3313,171 @@ struct PPAccessoryVariantColorEditorSheet: View {
     @State private var selectedSwiftUIColor: Color = .gray
     @State private var isHexCopied = false
 
+    @Environment(\.pharmacyVariantPresentation) private var pharmacy
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private let neutralsIds: Set<String> = ["black", "white", "grey", "beige", "brown"]
     private let warmIds: Set<String> = ["crimson-red", "rose-pink", "amber-orange", "sun-yellow"]
     private let coolIds: Set<String> = ["forest-green", "teal", "ocean-blue", "navy", "violet"]
 
     var body: some View {
+        if pharmacy {
+            pharmacyPalette
+        } else {
+            standardPalette
+        }
+    }
+
+    private var pharmacyPalette: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(spacing: 16) {
+                        Circle().fill(previewColor.uiColorValue)
+                            .frame(width: 64, height: 64)
+                            .overlay(Circle().strokeBorder(AdminSurface.hairline))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(previewColor.localizedName).font(AdminType.title3)
+                            Button {
+                                UIPasteboard.general.string = hex
+                                isHexCopied = true
+                            } label: {
+                                Text(isHexCopied ? Language.get("Variant_Hex_Copied", alter: nil) : hex)
+                                    .font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityHint(Language.get("Rx_VariantCopy", alter: nil))
+                            .onChange(of: hex) { _, _ in isHexCopied = false }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(PPPharmacyOptionInk.paper, in: RoundedRectangle(cornerRadius: 20))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 138 : 82),
+                                                 spacing: 10, alignment: .top)], spacing: 16) {
+                        ForEach(PPAccessoryVariantColorLibrary.entries, id: \.identifier) { entry in
+                            pharmacySwatch(entry)
+                        }
+                    }
+                    pharmacyCustomColor
+                    if let problem { conflictWarningBanner(problem) }
+                }
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button {
+                    guard problem == nil else { return }
+                    onPick(previewColor)
+                    dismiss()
+                } label: {
+                    Label(Language.get("Rx_VariantUseColor", alter: nil), systemImage: "checkmark")
+                        .font(AdminType.title3).foregroundStyle(problem == nil ? Color.white : AdminCommandInk.secondary)
+                        .padding(8).frame(maxWidth: .infinity, minHeight: 56)
+                        .background(problem == nil ? AdminSurface.primary : AdminSurface.control,
+                                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                }
+                .buttonStyle(PPVariantStudioPressStyle())
+                .disabled(problem != nil)
+                .frame(maxWidth: 640)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(AdminSurface.surface)
+            }
+            .navigationTitle(Language.get("Rx_VariantColor", alter: nil))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(Language.get("Cancel", alter: nil))
+                }
+            }
+        }
+        .tint(PPPharmacyOptionInk.accent)
+        .presentationDragIndicator(.visible)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .onAppear(perform: seed)
+    }
+
+    private func pharmacySwatch(_ entry: PPAccessoryVariantColor) -> some View {
+        let selected = previewColor.identifier == entry.identifier
+        let taken = usedIdentifiers.contains(entry.identifier) && entry.identifier != excludingIdentifier
+        return Button {
+            nameAr = entry.nameAr
+            nameEn = entry.nameEn
+            hex = entry.hex
+            identifier = entry.identifier
+            isCustom = false
+            selectedSwiftUIColor = entry.uiColorValue
+        } label: {
+            VStack(spacing: 6) {
+                Circle().fill(entry.uiColorValue)
+                    .frame(width: 40, height: 40)
+                    .overlay(Circle().strokeBorder(AdminSurface.primaryText.opacity(0.22)))
+                    .padding(5)
+                    .overlay(Circle().strokeBorder(selected ? PPPharmacyOptionInk.accent : Color.clear, lineWidth: 2))
+                    .overlay {
+                        if taken || selected {
+                            Image(systemName: taken ? "lock.fill" : "checkmark")
+                                .font(.footnote.bold()).foregroundStyle(entry.uiColor.isDarkTone ? Color.white : .black)
+                        }
+                    }
+                Text(entry.localizedName).font(selected ? AdminType.bodyBold : AdminType.body)
+                    .foregroundStyle(selected ? PPPharmacyOptionInk.accent : AdminCommandInk.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PPVariantStudioPressStyle())
+        .disabled(taken)
+        .accessibilityLabel(taken ? entry.accessibilityName + ", " + Language.get("Variant_AlreadyUsed", alter: nil)
+                            : entry.accessibilityName)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var pharmacyCustomColor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Language.get("Variant_Hex", alter: nil)).font(AdminType.callout)
+                .foregroundStyle(AdminCommandInk.secondary)
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    Text("#")
+                    TextField("RRGGBB", text: hexDigitsBinding)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                        .accessibilityLabel(Language.get("Variant_Hex", alter: nil))
+                }
+                .font(AdminType.title3)
+                .environment(\.layoutDirection, .leftToRight)
+                ColorPicker(Language.get("Variant_Spectrum_Picker", alter: nil), selection: Binding(
+                    get: { selectedSwiftUIColor },
+                    set: { value in
+                        selectedSwiftUIColor = value
+                        handleColorPickerChange(value)
+                    }
+                ), supportsOpacity: false)
+                .labelsHidden().frame(minWidth: 44, minHeight: 44)
+            }
+            Divider()
+            TextField(Language.get("Variant_NameAr", alter: nil), text: Binding(
+                get: { nameAr }, set: { nameAr = $0; isCustom = true }
+            ))
+            .environment(\.layoutDirection, .rightToLeft).frame(minHeight: 44)
+            Divider()
+            TextField(Language.get("Variant_NameEn", alter: nil), text: Binding(
+                get: { nameEn }, set: { nameEn = $0; isCustom = true }
+            ))
+            .environment(\.layoutDirection, .leftToRight).frame(minHeight: 44)
+        }
+        .font(AdminType.bodyBold)
+        .padding(16)
+        .background(PPPharmacyOptionInk.paper, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var standardPalette: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {

@@ -5,10 +5,18 @@ const read = name => fs.readFileSync(path.resolve(__dirname, '..', name), 'utf8'
 const inbox = read('PurePetsPro/NotificationsSection/NotificationsListViewController.m');
 const tabs = read('PurePetsPro/Main Controllers/PPProRootTabBarController.swift');
 const navbar = read('PurePetsPro/ThirdParty/PPStyles/UIViewController+PPNavBar.m');
-assert.match(tabs, /UINavigationController\(rootViewController: notifVC\)/);
+assert.match(tabs, /UINavigationController\(rootViewController: connectHost\)/);
 assert.match(tabs, /dashNav\.tabBarItem\.tag = 0/);
-assert.match(tabs, /notifNavInstance\.tabBarItem\.tag = 2/);
+assert.match(tabs, /connectNav\.tabBarItem\.tag = 2/);
 assert.match(navbar, /action:@selector\(onBack\)/);
+// Connect owns stack 2. Opening the feed pushes onto that stack so the shared
+// back button returns to Connect. Also retain the existing stand-alone fallback.
+const dashboard = read('PurePetsPro/AdminDashboardViewController.m');
+assert(tabs.includes('case alerts = "notificationsInbox"'));
+assert(tabs.includes('self?.openFromRoot(route, in: connectNav)'));
+assert(tabs.includes('host.pp_routeCommandCenterRoute(route, inNavigationController: nav)'));
+assert.match(dashboard, /isEqualToString:@"notificationsInbox"\]\)\s*\{[^}]*NotificationsListViewController[^}]*pp_pushRouteViewController:vc/);
+assert(dashboard.includes('self.pp_activeRouteNavigationController ?: self.navigationController'));
 const back = inbox.match(/- \(void\)onBack\s*\{([\s\S]*?)\n\}/);
 assert.ok(back, 'Inbox must handle back when its navigation stack is at the tab root');
 assert.match(back[1], /nav\.viewControllers\.count == 1/);

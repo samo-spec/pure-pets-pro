@@ -34,6 +34,8 @@ typedef NS_ENUM(NSInteger, PPPharmacyFilterLens) {
 };
 
 static NSInteger const PPPharmacyLowLimit = 3;
+// Branch commands must round-trip as exact JSON integers.
+static NSInteger const PPRxMaxUnits = 9007199254740991LL;
 
 static BOOL PPPharmacyInStock(PPVetMedicineModel *item) {
     return item.stockQuantity > 0 && !item.stockPaused && !item.isDisabled;
@@ -123,14 +125,120 @@ static UIView *PPPharmacyDivider(void) {
     return line;
 }
 
+// Pharmacy labels share the editor's paper, plum and rose palette.
+static UIColor *PPRxColor(NSUInteger day, NSUInteger night) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        NSUInteger rgb = traits.userInterfaceStyle == UIUserInterfaceStyleDark ? night : day;
+        return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0
+                               blue:(rgb & 255) / 255.0 alpha:1];
+    }];
+}
+
+static UIColor *PPRxDesk(void) { return PPRxColor(0xF6F1ED, 0x0E0B0C); }
+static UIColor *PPRxPaper(void) { return PPRxColor(0xFFFFFF, 0x1E171B); }
+static UIColor *PPRxCrown(void) { return PPRxColor(0x302028, 0x20161A); }
+static UIColor *PPRxRose(void) { return PPRxColor(0xB71E4A, 0xFF8AAD); }
+static UIColor *PPRxGreen(void) { return PPRxColor(0x216760, 0x82D1CA); }
+static UIColor *PPRxRed(void) { return PPRxColor(0xAC2418, 0xFFAE92); }
+
+static NSString *PPRxItemName(PPVetMedicineModel *medicine) {
+    NSString *name = !Language.isRTL && medicine.titleEn.length ? medicine.titleEn : medicine.title;
+    return name.length ? name : kLang(@"PharmacyAdmin_Untitled");
+}
+
+static NSString *PPRxUnitCount(NSInteger count) {
+    return [NSString stringWithFormat:@"%@ %@", PPPharmacyNumber(MAX(0, count)), kLang(@"Rx_ItemsUnits")];
+}
+
+static void PPRxMargins(UIStackView *stack, CGFloat horizontal, CGFloat vertical) {
+    stack.layoutMarginsRelativeArrangement = YES;
+    stack.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(vertical, horizontal, vertical, horizontal);
+}
+
+static UIView *PPRxPaperGroup(NSArray<UIView *> *rows, CGFloat gap) {
+    UIStackView *stack = PPPharmacyStack(rows, gap, NO);
+    PPRxMargins(stack, 16, 16);
+    stack.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(stack, 22);
+    return stack;
+}
+
+static UIImageView *PPRxPhoto(PPVetMedicineModel *medicine, CGFloat side) {
+    UIImageView *photo = [UIImageView new];
+    photo.contentMode = UIViewContentModeScaleAspectFit;
+    photo.backgroundColor = PPRxDesk();
+    photo.tintColor = PPRxRose();
+    PPApplyContinuousCorners(photo, 15);
+    photo.clipsToBounds = YES;
+    photo.isAccessibilityElement = NO;
+    [photo.widthAnchor constraintEqualToConstant:side].active = YES;
+    [photo.heightAnchor constraintEqualToConstant:side].active = YES;
+    if (medicine) [photo sd_setImageWithURL:medicine.imageUrl.length ? [NSURL URLWithString:medicine.imageUrl] : nil
+                           placeholderImage:[UIImage systemImageNamed:@"pills"]];
+    return photo;
+}
+
+static UIView *PPRxItemHeading(PPVetMedicineModel *medicine, NSString *branch) {
+    UILabel *name = PPPharmacyLabel(PPRxItemName(medicine), UIFontTextStyleHeadline, UIColor.ppTextPrimary);
+    UILabel *scope = PPPharmacyLabel(branch.length ? branch : kLang(@"PharmacyAdmin_SelectedBranch"),
+                                    UIFontTextStyleSubheadline, UIColor.ppTextSecondary);
+    return PPPharmacyStack(@[PPRxPhoto(medicine, 58), PPPharmacyStack(@[name, scope], 2, NO)], 12, YES);
+}
+
+// Let long values and accessibility text flow onto their own line.
+static UIView *PPRxDataRow(NSString *label, NSString *value, BOOL compact) {
+    UILabel *caption = PPPharmacyLabel(label, UIFontTextStyleCallout, UIColor.ppTextSecondary);
+    UILabel *detail = PPPharmacyLabel(value, UIFontTextStyleHeadline, UIColor.ppTextPrimary);
+    BOOL vertical = compact || value.length > 34;
+    if (!vertical) detail.textAlignment = Language.isRTL ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    [caption setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh + 1 forAxis:UILayoutConstraintAxisHorizontal];
+    [caption setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = PPPharmacyStack(@[caption, detail], vertical ? 3 : 14, !vertical);
+    row.isAccessibilityElement = YES;
+    row.accessibilityLabel = label;
+    row.accessibilityValue = value;
+    return row;
+}
+
+// Separate shared catalog facts from the balance of the selected branch.
+@interface PPRxBranchRule : UIView
+@end
+
+@implementation PPRxBranchRule
+
+- (instancetype)init {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.opaque = NO;
+        self.userInteractionEnabled = NO;
+        self.contentMode = UIViewContentModeRedraw;
+        [self.heightAnchor constraintEqualToConstant:8].active = YES;
+        [self registerForTraitChanges:UITraitCollection.systemTraitsAffectingColorAppearance withAction:@selector(setNeedsDisplay)];
+    }
+    return self;
+}
+
+- (void)drawRect:(CGRect)rect {
+    [UIColor.ppSeparator setStroke];
+    UIBezierPath *line = [UIBezierPath bezierPath];
+    CGFloat pattern[] = {6, 5};
+    [line setLineDash:pattern count:2 phase:0];
+    [line moveToPoint:CGPointMake(0, CGRectGetMidY(self.bounds))];
+    [line addLineToPoint:CGPointMake(CGRectGetWidth(self.bounds), CGRectGetMidY(self.bounds))];
+    [line stroke];
+}
+
+@end
+
 static UIButton *PPPharmacyButton(NSString *title, NSString *symbol, BOOL filled) {
     UIButtonConfiguration *config = filled ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.plainButtonConfiguration;
     config.title = title;
     config.image = symbol.length ? [UIImage systemImageNamed:symbol] : nil;
     config.imagePadding = 8;
-    config.baseForegroundColor = filled ? UIColor.whiteColor : UIColor.ppPrimary;
+    config.baseForegroundColor = filled ? UIColor.whiteColor : PPRxRose();
     if (filled) config.baseBackgroundColor = UIColor.ppPrimary;
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    config.background.cornerRadius = filled ? 17 : 13;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(filled ? 12 : 7, 10, filled ? 12 : 7, 10);
     config.titleLineBreakMode = NSLineBreakByWordWrapping;
     UIFontTextStyle titleStyle = filled ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline;
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
@@ -145,9 +253,71 @@ static UIButton *PPPharmacyButton(NSString *title, NSString *symbol, BOOL filled
     };
     UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
     button.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [button.widthAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    NSLayoutConstraint *height = [button.heightAnchor constraintGreaterThanOrEqualToConstant:(filled ? 54 : 44)];
+    NSLayoutConstraint *width = [button.widthAnchor constraintGreaterThanOrEqualToConstant:44];
+    height.priority = width.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[height, width]];
     return button;
+}
+
+static UIButton *PPRxHeaderButton(NSString *title, NSString *symbol) {
+    UIButton *button = PPPharmacyButton(nil, symbol, NO);
+    UIButtonConfiguration *config = button.configuration;
+    config.baseForegroundColor = UIColor.whiteColor;
+    config.contentInsets = NSDirectionalEdgeInsetsZero;
+    button.configuration = config;
+    button.accessibilityLabel = title;
+    button.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.10];
+    PPApplyContinuousCorners(button, 22);
+    [button.widthAnchor constraintEqualToConstant:44].active = YES;
+    [button.heightAnchor constraintEqualToConstant:44].active = YES;
+    return button;
+}
+
+static UIView *PPRxHeader(UIViewController *owner, UIView *identity, UIButton *tools) {
+    UIButton *back = PPRxHeaderButton(kLang(@"Rx_Back"), @"chevron.backward");
+    [back addTarget:owner action:@selector(onBack) forControlEvents:UIControlEventTouchUpInside];
+    UIView *header = [UIView new];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    header.backgroundColor = PPRxCrown();
+    [owner.view addSubview:header];
+    UIStackView *bar = PPPharmacyStack(@[back, identity, tools], 12, YES);
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:bar];
+    UILayoutGuide *safe = owner.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:owner.view.topAnchor],
+        [header.leadingAnchor constraintEqualToAnchor:owner.view.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:owner.view.trailingAnchor],
+        [bar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [bar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [bar.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
+        [bar.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-10]
+    ]];
+    return header;
+}
+
+static UIScrollView *PPRxSheetContent(UIView *view, UIStackView *stack, UIButton *primary) {
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.alwaysBounceVertical = YES;
+    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    scroll.translatesAutoresizingMaskIntoConstraints = primary.translatesAutoresizingMaskIntoConstraints = NO;
+    [view addSubview:scroll];
+    [view addSubview:primary];
+    PPPharmacyEmbed(scroll, stack, 18, 20);
+    UILayoutGuide *safe = view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36],
+        [primary.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:8],
+        [primary.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
+        [primary.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [primary.bottomAnchor constraintEqualToAnchor:view.keyboardLayoutGuide.topAnchor constant:-8]
+    ]];
+    return scroll;
 }
 
 static UIAction *PPPharmacyAction(NSString *title, NSString *symbol, void (^action)(void)) {
@@ -172,7 +342,7 @@ static BOOL PPPharmacyAcceptVariant(PPVetMedicineModel *medicine, PetAccessory *
 
 static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
                                   void (^completion)(BOOL, NSString *, NSError *)) {
-    if (!item.pharmacyScopeIsCurrent || item.usesTrackedStock || quantity < 0) {
+    if (!item.pharmacyScopeIsCurrent || item.usesTrackedStock || quantity < 0 || quantity > PPRxMaxUnits) {
         completion(NO, kLang(@"Rx_ScopeChanged"), nil);
         return;
     }
@@ -190,11 +360,21 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 @property (nonatomic, assign) NSInteger currentQuantity;
 
 @property (nonatomic, strong) UILabel *counterLabel;
-@property (nonatomic, strong) UILabel *statusBadgeLabel;
-@property (nonatomic, strong) UIView *statusBadgeView;
+@property (nonatomic, strong) UILabel *changeLabel;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIStackView *comparison;
+@property (nonatomic, strong) UILabel *directionLabel;
+@property (nonatomic, strong) UIStackView *destinations;
+@property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UITextField *directInputField;
+@property (nonatomic, strong) UIButton *increase;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *stepButtons;
+@property (nonatomic, strong) UIButton *decrease;
 @property (nonatomic, strong) UIButton *confirmButton;
-@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, copy) NSString *branchDisplayName;
+@property (nonatomic, copy) NSArray<PPMarketplaceBranch *> *transferTargets;
+@property (nonatomic, strong) PPMarketplaceBranch *destination;
+@property (nonatomic, copy) void (^submitTransfer)(NSString *, NSInteger, NSString *);
 @end
 
 @implementation PPPharmacyQuickStockSheet
@@ -223,320 +403,253 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
                 [UISheetPresentationControllerDetent largeDetent]
             ];
             sheet.prefersGrabberVisible = YES;
-            sheet.preferredCornerRadius = 24.0;
+            sheet.preferredCornerRadius = 30.0;
+            if (self.submitTransfer || UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) {
+                sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+            }
         }
     }
     
     [self setupUI];
-    [self updateCounterDisplay];
+    if (self.submitTransfer) {
+        self.currentQuantity = 0;
+        [self directInputChanged];
+    } else {
+        [self updateCounterDisplay];
+    }
 }
 
 - (void)setupUI {
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
-    scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    scroll.alwaysBounceVertical = YES;
-    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    [self.view addSubview:scroll];
-    
-    UIView *contentView = [[UIView alloc] init];
-    contentView.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:contentView];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [contentView.topAnchor constraintEqualToAnchor:scroll.topAnchor],
-        [contentView.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
-        [contentView.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
-        [contentView.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
-        [contentView.widthAnchor constraintEqualToAnchor:scroll.widthAnchor]
-    ]];
-    
-    // Header Info Card
-    UIView *headerCard = [[UIView alloc] init];
-    headerCard.translatesAutoresizingMaskIntoConstraints = NO;
-    headerCard.backgroundColor = [UIColor ppSurface];
-    headerCard.layer.borderWidth = 1.0;
-    headerCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(headerCard, PPCornerCard);
-    [contentView addSubview:headerCard];
-    
-    UIImageView *thumb = [[UIImageView alloc] init];
-    thumb.translatesAutoresizingMaskIntoConstraints = NO;
-    thumb.contentMode = UIViewContentModeScaleAspectFill;
-    thumb.clipsToBounds = YES;
-    PPApplyContinuousCorners(thumb, PPCornerSmall);
-    thumb.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.08];
-    if (self.medicine.imageUrl.length > 0) {
-        [thumb sd_setImageWithURL:[NSURL URLWithString:self.medicine.imageUrl]
-                 placeholderImage:[UIImage systemImageNamed:@"pills.fill"]];
-    } else {
-        thumb.image = [UIImage systemImageNamed:@"pills.fill"];
-        thumb.tintColor = [UIColor ppPrimary];
+    self.view.backgroundColor = PPRxPaper();
+    BOOL moving = self.submitTransfer != nil;
+    BOOL compact = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UILabel *heading = PPPharmacyLabel(moving ? kLang(@"Rx_TransferBranch") : kLang(@"Rx_Adjust"),
+                                     UIFontTextStyleTitle2, UIColor.ppTextPrimary);
+    heading.accessibilityTraits |= UIAccessibilityTraitHeader;
+    UIButton *cancel = PPPharmacyButton(nil, @"xmark", NO);
+    cancel.accessibilityLabel = kLang(@"Close");
+    cancel.backgroundColor = PPRxDesk();
+    PPApplyContinuousCorners(cancel, 22);
+    [cancel.widthAnchor constraintEqualToConstant:44].active = YES;
+    [cancel addTarget:self action:@selector(closeSheet) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *form = PPPharmacyStack(@[PPPharmacyStack(@[heading, cancel], 10, YES),
+        PPRxItemHeading(self.medicine, self.branchDisplayName)], 16, NO);
+    if (moving) {
+        [form addArrangedSubview:PPPharmacyDivider()];
+        [form addArrangedSubview:PPPharmacyLabel(kLang(@"Rx_TransferTo"), UIFontTextStyleHeadline, UIColor.ppTextPrimary)];
+        self.destinations = PPPharmacyStack(@[], 3, NO);
+        for (PPMarketplaceBranch *branch in self.transferTargets) {
+            UIButton *option = PPPharmacyButton(branch.displayName.length ? branch.displayName : branch.branchID, @"circle", NO);
+            option.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+            option.tag = self.destinations.arrangedSubviews.count;
+            [option addTarget:self action:@selector(selectDestination:) forControlEvents:UIControlEventTouchUpInside];
+            [self.destinations addArrangedSubview:option];
+        }
+        [form addArrangedSubview:self.destinations];
     }
-    [headerCard addSubview:thumb];
-    
-    UILabel *titleLabel = [[UILabel alloc] init];
-    titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    titleLabel.text = self.medicine.title.length ? self.medicine.title : @"—";
-    titleLabel.font = [Styling fontBold:17.0];
-    titleLabel.textColor = [UIColor ppTextPrimary];
-    titleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    titleLabel.numberOfLines = 1;
-    [headerCard addSubview:titleLabel];
-    
-    UILabel *subtitleLabel = [[UILabel alloc] init];
-    subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    subtitleLabel.text = kLang(@"Pharmacy_Section_Pricing_Hint");
-    subtitleLabel.font = [Styling fontMedium:12.5];
-    subtitleLabel.textColor = [UIColor ppPrimary];
-    subtitleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [headerCard addSubview:subtitleLabel];
-    
-    // Big Digital Counter Area
-    UIView *counterBox = [[UIView alloc] init];
-    counterBox.translatesAutoresizingMaskIntoConstraints = NO;
-    counterBox.backgroundColor = [UIColor ppSurface];
-    counterBox.layer.borderWidth = 1.0;
-    counterBox.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(counterBox, PPCornerCard);
-    [contentView addSubview:counterBox];
-    
-    self.counterLabel = [[UILabel alloc] init];
-    self.counterLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.counterLabel.font = [Styling fontBold:44.0];
-    self.counterLabel.textColor = [UIColor ppTextPrimary];
-    self.counterLabel.textAlignment = NSTextAlignmentCenter;
-    [counterBox addSubview:self.counterLabel];
-    
-    UILabel *unitLabel = [[UILabel alloc] init];
-    unitLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    unitLabel.text = kLang(@"Pharmacy_Field_Quantity");
-    unitLabel.font = [Styling fontMedium:13.0];
-    unitLabel.textColor = [UIColor ppTextSecondary];
-    unitLabel.textAlignment = NSTextAlignmentCenter;
-    [counterBox addSubview:unitLabel];
-    
-    self.statusBadgeView = [[UIView alloc] init];
-    self.statusBadgeView.translatesAutoresizingMaskIntoConstraints = NO;
-    PPApplyContinuousCorners(self.statusBadgeView, PPCornerPill);
-    [counterBox addSubview:self.statusBadgeView];
-    
-    self.statusBadgeLabel = [[UILabel alloc] init];
-    self.statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusBadgeLabel.font = [Styling fontBold:11.5];
-    self.statusBadgeLabel.textAlignment = NSTextAlignmentCenter;
-    [self.statusBadgeView addSubview:self.statusBadgeLabel];
-    
-    // Stepper Container
-    UIStackView *steppersStack = [[UIStackView alloc] init];
-    steppersStack.translatesAutoresizingMaskIntoConstraints = NO;
-    steppersStack.axis = UILayoutConstraintAxisVertical;
-    steppersStack.spacing = 10;
-    steppersStack.distribution = UIStackViewDistributionFillEqually;
-    [contentView addSubview:steppersStack];
-    
-    // Row 1: Increments
-    UIStackView *incRow = [[UIStackView alloc] init];
-    incRow.axis = UILayoutConstraintAxisHorizontal;
-    incRow.spacing = 8;
-    incRow.distribution = UIStackViewDistributionFillEqually;
-    [incRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"+1" delta:1 isAdd:YES]];
-    [incRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"+5" delta:5 isAdd:YES]];
-    [incRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"+10" delta:10 isAdd:YES]];
-    [incRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"+50" delta:50 isAdd:YES]];
-    [steppersStack addArrangedSubview:incRow];
-    
-    // Row 2: Decrements & Zero
-    UIStackView *decRow = [[UIStackView alloc] init];
-    decRow.axis = UILayoutConstraintAxisHorizontal;
-    decRow.spacing = 8;
-    decRow.distribution = UIStackViewDistributionFillEqually;
-    [decRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"-1" delta:-1 isAdd:NO]];
-    [decRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"-5" delta:-5 isAdd:NO]];
-    [decRow addArrangedSubview:[self makeDeltaButtonWithTitle:@"-10" delta:-10 isAdd:NO]];
-    [decRow addArrangedSubview:[self makeZeroButton]];
-    [steppersStack addArrangedSubview:decRow];
-    
-    // Direct Numeric Input Box
-    UIView *inputContainer = [[UIView alloc] init];
-    inputContainer.translatesAutoresizingMaskIntoConstraints = NO;
-    inputContainer.backgroundColor = [UIColor ppSurface];
-    inputContainer.layer.borderWidth = 1.0;
-    inputContainer.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(inputContainer, PPCornerMedium);
-    [contentView addSubview:inputContainer];
-    
-    self.directInputField = [[UITextField alloc] init];
-    self.directInputField.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UILabel *original = PPPharmacyLabel(PPPharmacyNumber(self.medicine.stockQuantity), UIFontTextStyleLargeTitle, UIColor.ppTextPrimary);
+    UILabel *left = PPPharmacyLabel(kLang(@"Rx_CurrentUnits"), UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    NSString *after = moving ? [NSString stringWithFormat:kLang(@"Rx_TransferLeft"), self.branchDisplayName ?: @""] : kLang(@"Rx_AfterConfirm");
+    UILabel *right = PPPharmacyLabel(after, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    self.counterLabel = PPPharmacyLabel(nil, UIFontTextStyleLargeTitle, PPRxRose());
+    self.counterLabel.accessibilityIdentifier = @"pro.pharmacy.proposed";
+    self.changeLabel = PPPharmacyLabel(nil, UIFontTextStyleHeadline, PPRxGreen());
+    UILabel *arrow = PPPharmacyLabel(compact ? @"↓" : (Language.isRTL ? @"←" : @"→"), UIFontTextStyleTitle2, UIColor.ppTextSecondary);
+    arrow.isAccessibilityElement = NO;
+    self.directionLabel = arrow;
+    for (UILabel *label in @[left, right, original, self.counterLabel, self.changeLabel, arrow]) label.textAlignment = NSTextAlignmentCenter;
+    UIStackView *current = PPPharmacyStack(@[left, original], 4, NO);
+    UIStackView *proposed = PPPharmacyStack(@[right, self.counterLabel], 4, NO);
+    self.comparison = PPPharmacyStack(@[current, arrow, proposed, self.changeLabel], 8, !compact);
+    [current.widthAnchor constraintEqualToAnchor:proposed.widthAnchor].active = YES;
+    self.comparison.backgroundColor = PPRxColor(0xFAF6F3, 0x261E21);
+    PPApplyContinuousCorners(self.comparison, 17);
+    PPRxMargins(self.comparison, 12, 12);
+    [form addArrangedSubview:self.comparison];
+
+    NSString *question = moving ? kLang(@"Rx_TransferQuantity") : kLang(@"Rx_NewQuantity");
+    UILabel *caption = PPPharmacyLabel(question, UIFontTextStyleSubheadline, UIColor.ppTextSecondary);
+    caption.textAlignment = NSTextAlignmentCenter;
+    [form addArrangedSubview:caption];
+    self.directInputField = [UITextField new];
     self.directInputField.keyboardType = UIKeyboardTypeNumberPad;
     self.directInputField.textAlignment = NSTextAlignmentCenter;
-    self.directInputField.font = [Styling fontBold:18.0];
-    self.directInputField.textColor = [UIColor ppTextPrimary];
-    self.directInputField.placeholder = kLang(@"Pharmacy_Field_Quantity");
+    self.directInputField.font = PPPharmacyFont(UIFontTextStyleLargeTitle);
+    self.directInputField.adjustsFontForContentSizeCategory = YES;
+    self.directInputField.textColor = UIColor.ppTextPrimary;
+    self.directInputField.accessibilityLabel = question;
+    self.directInputField.accessibilityIdentifier = @"pro.pharmacy.quantity";
     self.directInputField.delegate = self;
+    [self.directInputField.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
     [self.directInputField addTarget:self action:@selector(directInputChanged) forControlEvents:UIControlEventEditingChanged];
-    [inputContainer addSubview:self.directInputField];
-    
-    // Confirm Button
-    self.confirmButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.confirmButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.confirmButton.backgroundColor = [UIColor ppPrimary];
-    [self.confirmButton setTitle:kLang(@"Save") forState:UIControlStateNormal];
-    [self.confirmButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    self.confirmButton.titleLabel.font = [Styling fontBold:17.0];
-    PPApplyContinuousCorners(self.confirmButton, PPCornerMedium);
-    PPApplyButtonShadow(self.confirmButton);
+    self.increase = [self changeButton:1 compact:YES];
+    self.decrease = [self changeButton:-1 compact:YES];
+    [form addArrangedSubview:PPPharmacyStack(@[self.increase, self.directInputField, self.decrease], 10, YES)];
+
+    if (!moving) {
+        self.stepButtons = [NSMutableArray array];
+        UIStackView *buttons = PPPharmacyStack(@[], 7, NO);
+        NSInteger columns = compact || self.view.bounds.size.width < 360 ? 2 : 4;
+        UIStackView *line = nil;
+        for (NSNumber *step in @[@1, @5, @10, @50, @(-1), @(-5), @(-10), @0]) {
+            if (!line || line.arrangedSubviews.count == columns) {
+                line = PPPharmacyStack(@[], 7, YES);
+                line.distribution = UIStackViewDistributionFillEqually;
+                line.alignment = UIStackViewAlignmentFill;
+                [buttons addArrangedSubview:line];
+            }
+            UIButton *button = [self changeButton:step.integerValue compact:NO];
+            [self.stepButtons addObject:button];
+            [line addArrangedSubview:button];
+        }
+        [form addArrangedSubview:buttons];
+    }
+
+    self.statusLabel = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    [form addArrangedSubview:self.statusLabel];
+    self.confirmButton = PPPharmacyButton(moving ? kLang(@"Rx_TransferConfirm") : kLang(@"Rx_ConfirmUnits"), @"checkmark", YES);
+    self.confirmButton.accessibilityIdentifier = @"pro.pharmacy.confirmQuantity";
     [self.confirmButton addTarget:self action:@selector(saveStockTapped) forControlEvents:UIControlEventTouchUpInside];
-    [contentView addSubview:self.confirmButton];
-    
-    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    self.spinner.color = UIColor.whiteColor;
-    self.spinner.hidesWhenStopped = YES;
-    [self.confirmButton addSubview:self.spinner];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [headerCard.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:20],
-        [headerCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [headerCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [headerCard.heightAnchor constraintEqualToConstant:68],
-        
-        [thumb.leadingAnchor constraintEqualToAnchor:headerCard.leadingAnchor constant:12],
-        [thumb.centerYAnchor constraintEqualToAnchor:headerCard.centerYAnchor],
-        [thumb.widthAnchor constraintEqualToConstant:48],
-        [thumb.heightAnchor constraintEqualToConstant:48],
-        
-        [titleLabel.topAnchor constraintEqualToAnchor:headerCard.topAnchor constant:12],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:thumb.trailingAnchor constant:12],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:headerCard.trailingAnchor constant:-12],
-        
-        [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:4],
-        [subtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [subtitleLabel.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        
-        [counterBox.topAnchor constraintEqualToAnchor:headerCard.bottomAnchor constant:16],
-        [counterBox.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [counterBox.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [counterBox.heightAnchor constraintEqualToConstant:140],
-        
-        [self.counterLabel.topAnchor constraintEqualToAnchor:counterBox.topAnchor constant:14],
-        [self.counterLabel.centerXAnchor constraintEqualToAnchor:counterBox.centerXAnchor],
-        
-        [unitLabel.topAnchor constraintEqualToAnchor:self.counterLabel.bottomAnchor constant:2],
-        [unitLabel.centerXAnchor constraintEqualToAnchor:counterBox.centerXAnchor],
-        
-        [self.statusBadgeView.bottomAnchor constraintEqualToAnchor:counterBox.bottomAnchor constant:-12],
-        [self.statusBadgeView.centerXAnchor constraintEqualToAnchor:counterBox.centerXAnchor],
-        [self.statusBadgeView.heightAnchor constraintEqualToConstant:24],
-        
-        [self.statusBadgeLabel.leadingAnchor constraintEqualToAnchor:self.statusBadgeView.leadingAnchor constant:12],
-        [self.statusBadgeLabel.trailingAnchor constraintEqualToAnchor:self.statusBadgeView.trailingAnchor constant:-12],
-        [self.statusBadgeLabel.centerYAnchor constraintEqualToAnchor:self.statusBadgeView.centerYAnchor],
-        
-        [steppersStack.topAnchor constraintEqualToAnchor:counterBox.bottomAnchor constant:16],
-        [steppersStack.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [steppersStack.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [steppersStack.heightAnchor constraintEqualToConstant:96],
-        
-        [inputContainer.topAnchor constraintEqualToAnchor:steppersStack.bottomAnchor constant:14],
-        [inputContainer.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [inputContainer.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [inputContainer.heightAnchor constraintEqualToConstant:50],
-        
-        [self.directInputField.topAnchor constraintEqualToAnchor:inputContainer.topAnchor],
-        [self.directInputField.leadingAnchor constraintEqualToAnchor:inputContainer.leadingAnchor constant:12],
-        [self.directInputField.trailingAnchor constraintEqualToAnchor:inputContainer.trailingAnchor constant:-12],
-        [self.directInputField.bottomAnchor constraintEqualToAnchor:inputContainer.bottomAnchor],
-        
-        [self.confirmButton.topAnchor constraintEqualToAnchor:inputContainer.bottomAnchor constant:20],
-        [self.confirmButton.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [self.confirmButton.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [self.confirmButton.heightAnchor constraintEqualToConstant:54],
-        [self.confirmButton.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-30],
-        
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.confirmButton.centerYAnchor],
-        [self.spinner.trailingAnchor constraintEqualToAnchor:self.confirmButton.trailingAnchor constant:-20]
-    ]];
+    self.scroll = PPRxSheetContent(self.view, form, self.confirmButton);
 }
 
-- (UIButton *)makeDeltaButtonWithTitle:(NSString *)title delta:(NSInteger)delta isAdd:(BOOL)isAdd {
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn setTitle:title forState:UIControlStateNormal];
-    btn.titleLabel.font = [Styling fontBold:15.0];
-    [btn setTitleColor:isAdd ? [UIColor ppPrimary] : [UIColor ppTextPrimary] forState:UIControlStateNormal];
-    btn.backgroundColor = [UIColor ppSurface];
-    btn.layer.borderWidth = 1.0;
-    btn.layer.borderColor = isAdd ? [[UIColor ppPrimary] colorWithAlphaComponent:0.25].CGColor : [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(btn, PPCornerSmall);
-    btn.tag = delta;
-    [btn addTarget:self action:@selector(deltaTapped:) forControlEvents:UIControlEventTouchUpInside];
-    return btn;
+- (void)closeSheet {
+    if (!self.modalInPresentation) [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (UIButton *)makeZeroButton {
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn setTitle:@"0" forState:UIControlStateNormal];
-    btn.titleLabel.font = [Styling fontBold:15.0];
-    [btn setTitleColor:[UIColor ppError] forState:UIControlStateNormal];
-    btn.backgroundColor = [[UIColor ppError] colorWithAlphaComponent:0.08];
-    btn.layer.borderWidth = 1.0;
-    btn.layer.borderColor = [[UIColor ppError] colorWithAlphaComponent:0.25].CGColor;
-    PPApplyContinuousCorners(btn, PPCornerSmall);
-    [btn addTarget:self action:@selector(zeroTapped) forControlEvents:UIControlEventTouchUpInside];
-    return btn;
+- (UIButton *)changeButton:(NSInteger)step compact:(BOOL)compact {
+    NSString *label = step ? [NSString stringWithFormat:@"%+ld", (long)step] : kLang(@"Rx_ZeroUnits");
+    UIButton *button = PPPharmacyButton(compact ? nil : label, compact ? (step > 0 ? @"plus" : @"minus") : nil, NO);
+    button.tag = step;
+    button.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    if (compact) {
+        [button.widthAnchor constraintEqualToConstant:48].active = YES;
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
+        button.accessibilityLabel = step > 0 ? kLang(@"Rx_PlusOne") : kLang(@"Rx_MinusOne");
+    }
+    UIButtonConfiguration *config = button.configuration;
+    config.baseForegroundColor = (compact || step <= 0) ? UIColor.ppTextPrimary : PPRxRose();
+    config.background.backgroundColor = (compact || step <= 0) ? PPRxDesk() : UIColor.ppSurfaceOverlay;
+    config.background.cornerRadius = compact ? 24 : 12;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(6, 4, 6, 4);
+    button.configuration = config;
+    [button addTarget:self action:@selector(deltaTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)selectDestination:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= self.transferTargets.count) return;
+    self.destination = self.transferTargets[sender.tag];
+    for (UIButton *button in self.destinations.arrangedSubviews) {
+        BOOL picked = button == sender;
+        UIButtonConfiguration *config = button.configuration;
+        config.image = [UIImage systemImageNamed:picked ? @"checkmark.circle.fill" : @"circle"];
+        config.baseForegroundColor = picked ? PPRxRose() : UIColor.ppTextPrimary;
+        button.configuration = config;
+        button.accessibilityTraits = UIAccessibilityTraitButton | (picked ? UIAccessibilityTraitSelected : 0);
+    }
+    [self directInputChanged];
 }
 
 - (void)deltaTapped:(UIButton *)sender {
+    if (!sender.enabled || (sender.tag > 0 && self.currentQuantity > PPRxMaxUnits - sender.tag)) return;
+    NSInteger next = sender.tag ? MAX(0, self.currentQuantity + sender.tag) : 0;
+    if (self.submitTransfer && (next < 1 || next > self.medicine.stockQuantity)) return;
     [PPFunc pp_playTapEffect];
-    if (sender.tag > 0 && self.currentQuantity > NSIntegerMax - sender.tag) return;
-    self.currentQuantity = MAX(0, self.currentQuantity + sender.tag);
+    self.currentQuantity = next;
     [self updateCounterDisplay];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, PPPharmacyNumber(next));
 }
 
-- (void)zeroTapped {
-    [PPFunc pp_playTapEffect];
-    self.currentQuantity = 0;
-    [self updateCounterDisplay];
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    [self.view setNeedsLayout];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UITextField *field = self.directInputField;
+    if (field.isFirstResponder && self.scroll.bounds.size.height > 0) {
+        CGRect rect = [field convertRect:field.bounds toView:self.scroll];
+        if (!CGRectContainsRect(self.scroll.bounds, rect)) [self.scroll scrollRectToVisible:rect animated:NO];
+    }
 }
 
 - (void)directInputChanged {
-    NSNumberFormatter *parser = [[NSNumberFormatter alloc] init];
-    parser.numberStyle = NSNumberFormatterDecimalStyle;
-    parser.locale = [NSLocale localeWithLocaleIdentifier:Language.isRTL ? @"ar_QA" : @"en_QA"];
-    NSString *value = self.directInputField.text;
-    NSNumber *parsed = [parser numberFromString:value];
-    self.confirmButton.enabled = parsed && [value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound &&
-        [parsed compare:@(NSIntegerMax)] != NSOrderedDescending;
-    if (!self.confirmButton.enabled) return;
-    self.currentQuantity = MAX(0, parsed.integerValue);
-    [self updateCounterDisplayOnly];
+    NSString *value = PPRxDigits(self.directInputField.text ?: @"");
+    BOOL valid = value.length && [value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet].location == NSNotFound;
+    NSInteger units = 0;
+    for (NSUInteger i = 0; valid && i < value.length; i++) {
+        NSInteger digit = [value characterAtIndex:i] - '0';
+        if (units > (PPRxMaxUnits - digit) / 10) { valid = NO; break; }
+        units = units * 10 + digit;
+    }
+    if (self.submitTransfer) valid = valid && units > 0 && units <= self.medicine.stockQuantity;
+    if (valid) self.currentQuantity = units;
+    else if (!value.length) self.currentQuantity = 0;
+    [self updateCounterDisplayOnly:valid];
 }
 
 - (void)updateCounterDisplay {
-    self.confirmButton.enabled = YES;
-    [self updateCounterDisplayOnly];
     self.directInputField.text = [NSString stringWithFormat:@"%ld", (long)self.currentQuantity];
+    [self updateCounterDisplayOnly:self.currentQuantity <= PPRxMaxUnits];
 }
 
-- (void)updateCounterDisplayOnly {
-    self.counterLabel.text = [NSString stringWithFormat:@"%ld", (long)self.currentQuantity];
-    
-    if (self.currentQuantity == 0) {
-        self.statusBadgeView.backgroundColor = [[UIColor ppError] colorWithAlphaComponent:0.12];
-        self.statusBadgeLabel.textColor = [UIColor ppError];
-        self.statusBadgeLabel.text = [Language isRTL] ? @"نفد المخزون" : @"Out of Stock";
-    } else if (self.currentQuantity <= PPPharmacyLowLimit) {
-        self.statusBadgeView.backgroundColor = [[UIColor ppWarning] colorWithAlphaComponent:0.15];
-        self.statusBadgeLabel.textColor = [UIColor ppWarning];
-        self.statusBadgeLabel.text = [Language isRTL] ? @"مخزون منخفض" : @"Low Stock";
-    } else {
-        self.statusBadgeView.backgroundColor = [[UIColor ppSuccess] colorWithAlphaComponent:0.12];
-        self.statusBadgeLabel.textColor = [UIColor ppSuccess];
-        self.statusBadgeLabel.text = [Language isRTL] ? @"متوفر ومناسب" : @"In Stock";
+- (void)updateCounterDisplayOnly:(BOOL)valid {
+    BOOL moving = self.submitTransfer != nil;
+    NSInteger current = MAX(0, self.medicine.stockQuantity);
+    NSInteger after = moving ? current - self.currentQuantity : self.currentQuantity;
+    NSInteger delta = after - current;
+    self.confirmButton.enabled = valid && (!moving || self.destination.branchID.length > 0);
+    BOOL empty = !self.directInputField.text.length;
+    self.decrease.enabled = valid && self.currentQuantity > (moving ? 1 : 0);
+    self.increase.enabled = (empty || valid) && self.currentQuantity < (moving ? current : PPRxMaxUnits);
+    for (UIButton *button in self.stepButtons) {
+        button.enabled = !button.tag || ((empty || valid) &&
+            (button.tag < 0 ? self.currentQuantity > 0 : self.currentQuantity <= PPRxMaxUnits - button.tag));
     }
+    self.counterLabel.text = valid ? PPPharmacyNumber(after) : @"—";
+    self.changeLabel.text = delta > 0 ? [NSString stringWithFormat:@"\u2066+%@\u2069", PPPharmacyNumber(delta)] : PPPharmacyNumber(delta);
+    self.changeLabel.hidden = !valid || !delta;
+    BOOL stacked = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ||
+        current > 9999 || after > 9999 || self.view.bounds.size.width < 350;
+    self.comparison.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.comparison.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    self.directionLabel.text = stacked ? @"↓" : (Language.isRTL ? @"←" : @"→");
+    self.changeLabel.textColor = delta < 0 ? PPRxRed() : PPRxGreen();
+    self.statusLabel.textColor = valid ? UIColor.ppTextSecondary : PPRxRed();
+    if (empty && moving) {
+        self.statusLabel.textColor = UIColor.ppTextSecondary;
+        self.statusLabel.text = [NSString stringWithFormat:@"1–%@ %@", PPPharmacyNumber(current), kLang(@"Rx_ItemsUnits")];
+    } else if (!valid) {
+        self.statusLabel.text = moving ? [NSString stringWithFormat:@"%@ · 1–%@", kLang(@"Rx_TransferQuantity"), PPPharmacyNumber(current)] : kLang(@"Rx_QuantityInvalid");
+    } else if (moving) {
+        self.statusLabel.text = self.destination.branchID.length ? nil : kLang(@"PharmacyAdmin_ChooseBranch");
+    } else {
+        NSString *state = after == 0 ? kLang(@"PharmacyAdmin_Out") :
+            (after <= PPPharmacyLowLimit ? kLang(@"PharmacyAdmin_RunningLow") : kLang(@"PharmacyAdmin_WithStock"));
+        self.statusLabel.text = [NSString stringWithFormat:@"%@ · %@", state, kLang(@"Rx_BalanceScope")];
+    }
+    self.statusLabel.hidden = !self.statusLabel.text.length;
 }
 
 - (void)saveStockTapped {
     if (!self.confirmButton.enabled || !PPPharmacyCanOpen(self, self.medicine, YES)) return;
+    if (self.submitTransfer) {
+        PPMarketplaceBranch *target = self.destination;
+        NSString *destination = target.branchID;
+        NSInteger quantity = self.currentQuantity;
+        if (![self.transferTargets containsObject:target] || !target.active || target.deletedBranch ||
+            !destination.length || [destination isEqualToString:self.medicine.inventoryBranch] ||
+            self.medicine.usesOfficialCatalog || quantity < 1 || quantity > self.medicine.stockQuantity) return;
+        self.confirmButton.enabled = NO;
+        self.modalInPresentation = YES;
+        self.view.userInteractionEnabled = NO;
+        void (^submit)(NSString *, NSInteger, NSString *) = self.submitTransfer;
+        NSString *commandID = NSUUID.UUID.UUIDString;
+        [self dismissViewControllerAnimated:YES completion:^{ submit(destination, quantity, commandID); }];
+        return;
+    }
     if (self.currentQuantity == self.medicine.stockQuantity) {
         [self dismissViewControllerAnimated:YES completion:nil];
         return;
@@ -547,8 +660,10 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     self.confirmButton.enabled = NO;
     self.modalInPresentation = YES;
     self.view.userInteractionEnabled = NO;
-    [self.spinner startAnimating];
-    
+    UIButtonConfiguration *progress = self.confirmButton.configuration;
+    progress.showsActivityIndicator = YES;
+    self.confirmButton.configuration = progress;
+
     NSInteger targetQuantity = self.currentQuantity;
     __weak typeof(self) weakSelf = self;
     PPPharmacySetBalance(self.medicine, targetQuantity, ^(BOOL success, NSString * _Nullable message, NSError * _Nullable error) {
@@ -559,8 +674,10 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
             self.modalInPresentation = NO;
             if (!self.medicine.pharmacyScopeIsCurrent) { [self dismissViewControllerAnimated:YES completion:nil]; return; }
             self.confirmButton.enabled = YES;
-            [self.spinner stopAnimating];
-            
+            UIButtonConfiguration *result = self.confirmButton.configuration;
+            result.showsActivityIndicator = NO;
+            self.confirmButton.configuration = result;
+
             if (!success || error) {
                 [PPAlertHelper showErrorIn:self title:kLang(@"Error") subtitle:(message ?: error.localizedDescription ?: kLang(@"Market_LoadError"))];
                 return;
@@ -583,20 +700,15 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 
 #pragma mark - 2. Medicine Detail & Inspection Screen (PPPharmacyMedicineDetailViewController)
 
+static void PPRxPresentLots(UIViewController *owner, PPVetMedicineModel *item, NSString *branch);
+
 @interface PPPharmacyMedicineDetailViewController ()
 @property (nonatomic, strong) PPVetMedicineModel *medicine;
 @property (nonatomic, copy, nullable) void (^onUpdated)(void);
-@property (nonatomic, strong) UIImageView *heroImageView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *categoryPillLabel;
-@property (nonatomic, strong) UILabel *priceLabel;
-@property (nonatomic, strong) UILabel *stockValueLabel;
-@property (nonatomic, strong) UIProgressView *stockProgressView;
-@property (nonatomic, strong) UILabel *stockStatusLabel;
-@property (nonatomic, strong) UILabel *descLabel;
-@property (nonatomic, strong) UIStackView *animalTagsStack;
-@property (nonatomic, strong) UILabel *visibilityStatusLabel;
-@property (nonatomic, strong) UIView *visibilityDot;
+@property (nonatomic, copy) NSString *branchDisplayName;
+@property (nonatomic, strong) UIStackView *details;
+@property (nonatomic, strong) UILabel *scope;
+@property (nonatomic) BOOL restoreHidden;
 @end
 
 @implementation PPPharmacyMedicineDetailViewController
@@ -610,427 +722,178 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     return self;
 }
 
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.restoreHidden = self.navigationController.navigationBarHidden;
+    [self.navigationController setNavigationBarHidden:YES animated:animated];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.navigationController setNavigationBarHidden:self.restoreHidden animated:animated];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor ppBackground];
-    self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    
-    [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto
-                      button:nil
-                       title:[Language isRTL] ? @"تفاصيل المستحضر" : @"Medicine Details"
-                    showBack:YES];
-    
-    [self setupContent];
+    self.view.backgroundColor = PPRxDesk();
+    self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    UILabel *title = PPPharmacyLabel(kLang(@"Rx_Details"), UIFontTextStyleTitle3, UIColor.whiteColor);
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    title.numberOfLines = 1;
+    self.scope = PPPharmacyLabel(self.branchDisplayName, UIFontTextStyleFootnote, [UIColor.whiteColor colorWithAlphaComponent:0.88]);
+    self.scope.numberOfLines = 1;
+    self.scope.hidden = !self.branchDisplayName.length;
+    UIButton *tools = PPRxHeaderButton(kLang(@"PharmacyAdmin_Manage"), @"ellipsis");
+    __weak typeof(self) ws = self;
+    UIAction *remove = PPPharmacyAction(kLang(@"Delete"), @"trash", ^{ [ws confirmDelete]; });
+    remove.attributes = UIMenuElementAttributesDestructive;
+    tools.menu = [UIMenu menuWithChildren:@[
+        PPPharmacyAction(kLang(@"Pharmacy_Edit_Title"), @"pencil", ^{ [ws openFullEditor]; }),
+        PPPharmacyAction(kLang(@"PharmacyAdmin_LotsExpiry"), @"square.stack", ^{ [ws openLots]; }), remove]];
+    tools.showsMenuAsPrimaryAction = YES;
+    UIView *header = PPRxHeader(self, PPPharmacyStack(@[title, self.scope], 1, NO), tools);
+
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.alwaysBounceVertical = YES;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+    self.details = PPPharmacyStack(@[], 12, NO);
+    PPPharmacyEmbed(scroll, self.details, 16, 16);
+    UIButton *edit = PPPharmacyButton(kLang(@"Pharmacy_Edit_Title"), @"pencil", YES);
+    [edit addTarget:self action:@selector(openFullEditor) forControlEvents:UIControlEventTouchUpInside];
+    edit.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:edit];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor],
+        [self.details.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+        [edit.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:8],
+        [edit.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
+        [edit.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [edit.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8]
+    ]];
     [self reloadMedicineData];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resizeDetail:) name:UIContentSizeCategoryDidChangeNotification object:nil];
 }
 
-- (void)setupContent {
-    UIScrollView *scrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
-    scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    scrollView.alwaysBounceVertical = YES;
-    [self.view addSubview:scrollView];
-    
-    UIView *contentView = [[UIView alloc] init];
-    contentView.translatesAutoresizingMaskIntoConstraints = NO;
-    [scrollView addSubview:contentView];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [contentView.topAnchor constraintEqualToAnchor:scrollView.topAnchor],
-        [contentView.leadingAnchor constraintEqualToAnchor:scrollView.leadingAnchor],
-        [contentView.trailingAnchor constraintEqualToAnchor:scrollView.trailingAnchor],
-        [contentView.bottomAnchor constraintEqualToAnchor:scrollView.bottomAnchor],
-        [contentView.widthAnchor constraintEqualToAnchor:scrollView.widthAnchor]
-    ]];
-    
-    // Hero Image Container Card
-    UIView *heroCard = [[UIView alloc] init];
-    heroCard.translatesAutoresizingMaskIntoConstraints = NO;
-    heroCard.backgroundColor = [UIColor ppSurfaceElevated];
-    heroCard.layer.borderWidth = 0;
-    heroCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(heroCard, PPCornerHero);
-    heroCard.layer.shadowOpacity = 0;
-    [contentView addSubview:heroCard];
-    
-    self.heroImageView = [[UIImageView alloc] init];
-    self.heroImageView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.heroImageView.contentMode = UIViewContentModeScaleAspectFill;
-    self.heroImageView.clipsToBounds = YES;
-    PPApplyContinuousCorners(self.heroImageView, PPCornerCard);
-    self.heroImageView.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.06];
-    [heroCard addSubview:self.heroImageView];
-    
-    // Metadata Header Card
-    UIView *metaCard = [[UIView alloc] init];
-    metaCard.translatesAutoresizingMaskIntoConstraints = NO;
-    metaCard.backgroundColor = [UIColor ppSurfaceElevated];
-    metaCard.layer.borderWidth = 0;
-    metaCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(metaCard, PPCornerCard);
-    metaCard.layer.shadowOpacity = 0;
-    [contentView addSubview:metaCard];
-    
-    UIView *catPill = [[UIView alloc] init];
-    catPill.translatesAutoresizingMaskIntoConstraints = NO;
-    catPill.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.1];
-    PPApplyContinuousCorners(catPill, PPCornerPill);
-    [metaCard addSubview:catPill];
-    
-    self.categoryPillLabel = [[UILabel alloc] init];
-    self.categoryPillLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.categoryPillLabel.font = [Styling fontBold:12.0];
-    self.categoryPillLabel.textColor = [UIColor ppPrimary];
-    [catPill addSubview:self.categoryPillLabel];
-    
-    self.visibilityDot = [[UIView alloc] init];
-    self.visibilityDot.translatesAutoresizingMaskIntoConstraints = NO;
-    PPApplyContinuousCorners(self.visibilityDot, 4);
-    [metaCard addSubview:self.visibilityDot];
-    
-    self.visibilityStatusLabel = [[UILabel alloc] init];
-    self.visibilityStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.visibilityStatusLabel.font = [Styling fontMedium:12.5];
-    self.visibilityStatusLabel.textColor = [UIColor ppTextSecondary];
-    [metaCard addSubview:self.visibilityStatusLabel];
-    
-    self.titleLabel = [[UILabel alloc] init];
-    self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.titleLabel.font = [Styling fontBold:22.0];
-    self.titleLabel.textColor = [UIColor ppTextPrimary];
-    self.titleLabel.numberOfLines = 0;
-    self.titleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [metaCard addSubview:self.titleLabel];
-    
-    self.priceLabel = [[UILabel alloc] init];
-    self.priceLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.priceLabel.font = [Styling fontBold:26.0];
-    self.priceLabel.textColor = [UIColor ppPrimary];
-    self.priceLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [metaCard addSubview:self.priceLabel];
-    
-    // Stock & Inventory Card
-    UIView *stockCard = [[UIView alloc] init];
-    stockCard.translatesAutoresizingMaskIntoConstraints = NO;
-    stockCard.backgroundColor = [UIColor ppSurfaceElevated];
-    stockCard.layer.borderWidth = 0;
-    stockCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(stockCard, PPCornerCard);
-    stockCard.layer.shadowOpacity = 0;
-    [contentView addSubview:stockCard];
-    
-    UILabel *stockHeader = [[UILabel alloc] init];
-    stockHeader.translatesAutoresizingMaskIntoConstraints = NO;
-    stockHeader.text = [Language isRTL] ? @"إدارة مخزون الصيدلية" : @"Pharmacy Stock Control";
-    stockHeader.font = [Styling fontBold:15.0];
-    stockHeader.textColor = [UIColor ppTextPrimary];
-    stockHeader.textAlignment = Language.alignmentForCurrentLanguage;
-    [stockCard addSubview:stockHeader];
-    
-    self.stockValueLabel = [[UILabel alloc] init];
-    self.stockValueLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.stockValueLabel.font = [Styling fontBold:18.0];
-    self.stockValueLabel.textColor = [UIColor ppTextPrimary];
-    self.stockValueLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [stockCard addSubview:self.stockValueLabel];
-    
-    self.stockProgressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    self.stockProgressView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.stockProgressView.layer.cornerRadius = 4;
-    self.stockProgressView.clipsToBounds = YES;
-    self.stockProgressView.trackTintColor = [[UIColor ppSurfaceBorder] colorWithAlphaComponent:0.6];
-    [stockCard addSubview:self.stockProgressView];
-    
-    self.stockStatusLabel = [[UILabel alloc] init];
-    self.stockStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.stockStatusLabel.font = [Styling fontMedium:12.0];
-    self.stockStatusLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [stockCard addSubview:self.stockStatusLabel];
-    
-    UIButton *quickStockBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    quickStockBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [quickStockBtn setTitle:[Language isRTL] ? @"تعديل فوري للمخزون" : @"Quick Stock Adjust" forState:UIControlStateNormal];
-    [quickStockBtn setTitleColor:[UIColor ppPrimary] forState:UIControlStateNormal];
-    quickStockBtn.titleLabel.font = [Styling fontBold:14.0];
-    quickStockBtn.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.08];
-    PPApplyContinuousCorners(quickStockBtn, PPCornerSmall);
-    [quickStockBtn addTarget:self action:@selector(openQuickStock) forControlEvents:UIControlEventTouchUpInside];
-    [stockCard addSubview:quickStockBtn];
-    
-    // Description Card
-    UIView *descCard = [[UIView alloc] init];
-    descCard.translatesAutoresizingMaskIntoConstraints = NO;
-    descCard.backgroundColor = [UIColor ppSurfaceElevated];
-    descCard.layer.borderWidth = 0;
-    descCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(descCard, PPCornerCard);
-    descCard.layer.shadowOpacity = 0;
-    [contentView addSubview:descCard];
-    
-    UILabel *descHeader = [[UILabel alloc] init];
-    descHeader.translatesAutoresizingMaskIntoConstraints = NO;
-    descHeader.text = kLang(@"Pharmacy_Field_Description");
-    descHeader.font = [Styling fontBold:15.0];
-    descHeader.textColor = [UIColor ppTextPrimary];
-    descHeader.textAlignment = Language.alignmentForCurrentLanguage;
-    [descCard addSubview:descHeader];
-    
-    self.descLabel = [[UILabel alloc] init];
-    self.descLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.descLabel.font = [Styling fontRegular:14.5];
-    self.descLabel.textColor = [UIColor ppTextSecondary];
-    self.descLabel.numberOfLines = 0;
-    self.descLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    [descCard addSubview:self.descLabel];
-    
-    // Animals Target Row Card
-    UIView *animalsCard = [[UIView alloc] init];
-    animalsCard.translatesAutoresizingMaskIntoConstraints = NO;
-    animalsCard.backgroundColor = [UIColor ppSurfaceElevated];
-    animalsCard.layer.borderWidth = 0;
-    animalsCard.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-    PPApplyContinuousCorners(animalsCard, PPCornerCard);
-    animalsCard.layer.shadowOpacity = 0;
-    [contentView addSubview:animalsCard];
-    
-    UILabel *animalsHeader = [[UILabel alloc] init];
-    animalsHeader.translatesAutoresizingMaskIntoConstraints = NO;
-    animalsHeader.text = kLang(@"Pharmacy_Field_AnimalTypes");
-    animalsHeader.font = [Styling fontBold:15.0];
-    animalsHeader.textColor = [UIColor ppTextPrimary];
-    animalsHeader.textAlignment = Language.alignmentForCurrentLanguage;
-    [animalsCard addSubview:animalsHeader];
-    
-    self.animalTagsStack = [[UIStackView alloc] init];
-    self.animalTagsStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.animalTagsStack.axis = UILayoutConstraintAxisVertical;
-    self.animalTagsStack.spacing = 8;
-    self.animalTagsStack.alignment = UIStackViewAlignmentCenter;
-    [animalsCard addSubview:self.animalTagsStack];
-    
-    // Bottom Action Buttons (enabled for both partners and Official Super Admin)
-    UIButton *variantStudioBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    variantStudioBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    variantStudioBtn.backgroundColor = [UIColor ppSurface];
-    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
-    [variantStudioBtn setImage:[UIImage systemImageNamed:@"slider.horizontal.2.square.on.square" withConfiguration:symCfg] forState:UIControlStateNormal];
-    [variantStudioBtn setTitle:Language.isRTL ? @"  استوديو الخيارات والمصفوفة" : @"  Options & Matrix Studio" forState:UIControlStateNormal];
-    [variantStudioBtn setTitleColor:[UIColor ppPrimary] forState:UIControlStateNormal];
-    variantStudioBtn.titleLabel.font = [Styling fontBold:15.0];
-    variantStudioBtn.layer.borderWidth = 1.0;
-    variantStudioBtn.layer.borderColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.35].CGColor;
-    PPApplyContinuousCorners(variantStudioBtn, PPCornerMedium);
-    [variantStudioBtn addTarget:self action:@selector(openVariantStudio) forControlEvents:UIControlEventTouchUpInside];
-    [contentView addSubview:variantStudioBtn];
-
-    UIButton *editBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    editBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    editBtn.backgroundColor = [UIColor ppPrimary];
-    [editBtn setTitle:kLang(@"Edit") forState:UIControlStateNormal];
-    [editBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    editBtn.titleLabel.font = [Styling fontBold:16.0];
-    PPApplyContinuousCorners(editBtn, PPCornerMedium);
-    PPApplyButtonShadow(editBtn);
-    [editBtn addTarget:self action:@selector(openFullEditor) forControlEvents:UIControlEventTouchUpInside];
-    [contentView addSubview:editBtn];
-    
-    UIButton *deleteBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    deleteBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    deleteBtn.backgroundColor = [[UIColor ppError] colorWithAlphaComponent:0.08];
-    [deleteBtn setTitle:kLang(@"Delete") forState:UIControlStateNormal];
-    [deleteBtn setTitleColor:[UIColor ppError] forState:UIControlStateNormal];
-    deleteBtn.titleLabel.font = [Styling fontBold:16.0];
-    deleteBtn.layer.borderWidth = 1.0;
-    deleteBtn.layer.borderColor = [[UIColor ppError] colorWithAlphaComponent:0.25].CGColor;
-    PPApplyContinuousCorners(deleteBtn, PPCornerMedium);
-    [deleteBtn addTarget:self action:@selector(confirmDelete) forControlEvents:UIControlEventTouchUpInside];
-    [contentView addSubview:deleteBtn];
-    
-    [NSLayoutConstraint activateConstraints:@[
-        [heroCard.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:16],
-        [heroCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [heroCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [heroCard.heightAnchor constraintEqualToConstant:220],
-        
-        [self.heroImageView.topAnchor constraintEqualToAnchor:heroCard.topAnchor constant:12],
-        [self.heroImageView.leadingAnchor constraintEqualToAnchor:heroCard.leadingAnchor constant:12],
-        [self.heroImageView.trailingAnchor constraintEqualToAnchor:heroCard.trailingAnchor constant:-12],
-        [self.heroImageView.bottomAnchor constraintEqualToAnchor:heroCard.bottomAnchor constant:-12],
-        
-        [metaCard.topAnchor constraintEqualToAnchor:heroCard.bottomAnchor constant:14],
-        [metaCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [metaCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        
-        [catPill.topAnchor constraintEqualToAnchor:metaCard.topAnchor constant:16],
-        [catPill.leadingAnchor constraintEqualToAnchor:metaCard.leadingAnchor constant:16],
-        [catPill.heightAnchor constraintEqualToConstant:26],
-        
-        [self.categoryPillLabel.leadingAnchor constraintEqualToAnchor:catPill.leadingAnchor constant:12],
-        [self.categoryPillLabel.trailingAnchor constraintEqualToAnchor:catPill.trailingAnchor constant:-12],
-        [self.categoryPillLabel.centerYAnchor constraintEqualToAnchor:catPill.centerYAnchor],
-        
-        [self.visibilityDot.centerYAnchor constraintEqualToAnchor:catPill.centerYAnchor],
-        [self.visibilityDot.leadingAnchor constraintEqualToAnchor:catPill.trailingAnchor constant:14],
-        [self.visibilityDot.widthAnchor constraintEqualToConstant:8],
-        [self.visibilityDot.heightAnchor constraintEqualToConstant:8],
-        
-        [self.visibilityStatusLabel.centerYAnchor constraintEqualToAnchor:self.visibilityDot.centerYAnchor],
-        [self.visibilityStatusLabel.leadingAnchor constraintEqualToAnchor:self.visibilityDot.trailingAnchor constant:6],
-        [self.visibilityStatusLabel.trailingAnchor constraintLessThanOrEqualToAnchor:metaCard.trailingAnchor constant:-16],
-        
-        [self.titleLabel.topAnchor constraintEqualToAnchor:catPill.bottomAnchor constant:12],
-        [self.titleLabel.leadingAnchor constraintEqualToAnchor:metaCard.leadingAnchor constant:16],
-        [self.titleLabel.trailingAnchor constraintEqualToAnchor:metaCard.trailingAnchor constant:-16],
-        
-        [self.priceLabel.topAnchor constraintEqualToAnchor:self.titleLabel.bottomAnchor constant:8],
-        [self.priceLabel.leadingAnchor constraintEqualToAnchor:metaCard.leadingAnchor constant:16],
-        [self.priceLabel.trailingAnchor constraintEqualToAnchor:metaCard.trailingAnchor constant:-16],
-        [self.priceLabel.bottomAnchor constraintEqualToAnchor:metaCard.bottomAnchor constant:-16],
-        
-        [stockCard.topAnchor constraintEqualToAnchor:metaCard.bottomAnchor constant:14],
-        [stockCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [stockCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        
-        [stockHeader.topAnchor constraintEqualToAnchor:stockCard.topAnchor constant:16],
-        [stockHeader.leadingAnchor constraintEqualToAnchor:stockCard.leadingAnchor constant:16],
-        [stockHeader.trailingAnchor constraintEqualToAnchor:stockCard.trailingAnchor constant:-16],
-        
-        [self.stockValueLabel.topAnchor constraintEqualToAnchor:stockHeader.bottomAnchor constant:10],
-        [self.stockValueLabel.leadingAnchor constraintEqualToAnchor:stockCard.leadingAnchor constant:16],
-        [self.stockValueLabel.trailingAnchor constraintEqualToAnchor:stockCard.trailingAnchor constant:-16],
-        
-        [self.stockProgressView.topAnchor constraintEqualToAnchor:self.stockValueLabel.bottomAnchor constant:10],
-        [self.stockProgressView.leadingAnchor constraintEqualToAnchor:stockCard.leadingAnchor constant:16],
-        [self.stockProgressView.trailingAnchor constraintEqualToAnchor:stockCard.trailingAnchor constant:-16],
-        [self.stockProgressView.heightAnchor constraintEqualToConstant:8],
-        
-        [self.stockStatusLabel.topAnchor constraintEqualToAnchor:self.stockProgressView.bottomAnchor constant:8],
-        [self.stockStatusLabel.leadingAnchor constraintEqualToAnchor:stockCard.leadingAnchor constant:16],
-        [self.stockStatusLabel.trailingAnchor constraintEqualToAnchor:stockCard.trailingAnchor constant:-16],
-        
-        [quickStockBtn.topAnchor constraintEqualToAnchor:self.stockStatusLabel.bottomAnchor constant:14],
-        [quickStockBtn.leadingAnchor constraintEqualToAnchor:stockCard.leadingAnchor constant:16],
-        [quickStockBtn.trailingAnchor constraintEqualToAnchor:stockCard.trailingAnchor constant:-16],
-        [quickStockBtn.heightAnchor constraintEqualToConstant:42],
-        [quickStockBtn.bottomAnchor constraintEqualToAnchor:stockCard.bottomAnchor constant:-16],
-        
-        [descCard.topAnchor constraintEqualToAnchor:stockCard.bottomAnchor constant:14],
-        [descCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [descCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        
-        [descHeader.topAnchor constraintEqualToAnchor:descCard.topAnchor constant:16],
-        [descHeader.leadingAnchor constraintEqualToAnchor:descCard.leadingAnchor constant:16],
-        [descHeader.trailingAnchor constraintEqualToAnchor:descCard.trailingAnchor constant:-16],
-        
-        [self.descLabel.topAnchor constraintEqualToAnchor:descHeader.bottomAnchor constant:8],
-        [self.descLabel.leadingAnchor constraintEqualToAnchor:descCard.leadingAnchor constant:16],
-        [self.descLabel.trailingAnchor constraintEqualToAnchor:descCard.trailingAnchor constant:-16],
-        [self.descLabel.bottomAnchor constraintEqualToAnchor:descCard.bottomAnchor constant:-16],
-        
-        [animalsCard.topAnchor constraintEqualToAnchor:descCard.bottomAnchor constant:14],
-        [animalsCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [animalsCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        
-        [animalsHeader.topAnchor constraintEqualToAnchor:animalsCard.topAnchor constant:16],
-        [animalsHeader.leadingAnchor constraintEqualToAnchor:animalsCard.leadingAnchor constant:16],
-        [animalsHeader.trailingAnchor constraintEqualToAnchor:animalsCard.trailingAnchor constant:-16],
-        
-        [self.animalTagsStack.topAnchor constraintEqualToAnchor:animalsHeader.bottomAnchor constant:12],
-        [self.animalTagsStack.leadingAnchor constraintEqualToAnchor:animalsCard.leadingAnchor constant:16],
-        [self.animalTagsStack.trailingAnchor constraintLessThanOrEqualToAnchor:animalsCard.trailingAnchor constant:-16],
-        [self.animalTagsStack.bottomAnchor constraintEqualToAnchor:animalsCard.bottomAnchor constant:-16],
-        
-        [variantStudioBtn.topAnchor constraintEqualToAnchor:animalsCard.bottomAnchor constant:20],
-        [variantStudioBtn.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [variantStudioBtn.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [variantStudioBtn.heightAnchor constraintEqualToConstant:50],
-
-        [editBtn.topAnchor constraintEqualToAnchor:variantStudioBtn.bottomAnchor constant:12],
-        [editBtn.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [editBtn.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [editBtn.heightAnchor constraintEqualToConstant:54],
-        
-        [deleteBtn.topAnchor constraintEqualToAnchor:editBtn.bottomAnchor constant:12],
-        [deleteBtn.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:20],
-        [deleteBtn.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-20],
-        [deleteBtn.heightAnchor constraintEqualToConstant:50],
-        [deleteBtn.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-40]
-    ]];
-}
+- (void)resizeDetail:(NSNotification *)note { [self reloadMedicineData]; }
 
 - (void)reloadMedicineData {
-    if (self.medicine.imageUrl.length > 0) {
-        [self.heroImageView sd_setImageWithURL:[NSURL URLWithString:self.medicine.imageUrl]
-                              placeholderImage:[UIImage systemImageNamed:@"pills.fill"]];
-    } else {
-        self.heroImageView.image = [UIImage systemImageNamed:@"pills.fill"];
-        self.heroImageView.tintColor = [UIColor ppPrimary];
+    for (UIView *row in self.details.arrangedSubviews) [row removeFromSuperview];
+    PPVetMedicineModel *item = self.medicine;
+    if (!item.pharmacyScopeIsCurrent) {
+        [self.details addArrangedSubview:PPPharmacyLabel(kLang(@"Rx_ScopeChanged"), UIFontTextStyleHeadline, PPRxRed())];
+        return;
     }
-    
-    self.titleLabel.text = !Language.isRTL && self.medicine.titleEn.length ? self.medicine.titleEn : self.medicine.title;
-    self.categoryPillLabel.text = [PPPharmacyMedicinesViewController humanizedCategoryTitle:self.medicine.catalogCategoryID.length ? self.medicine.catalogCategoryID : self.medicine.category];
-    self.priceLabel.text = PPPharmacyMoney(self.medicine.price, self.medicine.currency);
+    BOOL compact = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UILabel *arabic = PPPharmacyLabel(item.title, UIFontTextStyleTitle2, UIColor.ppTextPrimary);
+    UILabel *english = PPPharmacyLabel(item.titleEn, UIFontTextStyleHeadline, UIColor.ppTextSecondary);
+    english.hidden = !item.titleEn.length || [item.titleEn isEqualToString:item.title];
+    if (!Language.isRTL && !english.hidden) {
+        arabic.font = PPPharmacyFont(UIFontTextStyleHeadline);
+        arabic.textColor = UIColor.ppTextSecondary;
+        english.font = PPPharmacyFont(UIFontTextStyleTitle2);
+        english.textColor = UIColor.ppTextPrimary;
+    }
+    UILabel *price = PPPharmacyLabel(PPPharmacyMoney(item.price, item.currency), UIFontTextStyleTitle1, UIColor.ppTextPrimary);
+    UIStackView *identity = PPPharmacyStack(Language.isRTL ? @[arabic, english, price] : @[english, arabic, price], 3, NO);
+    UIStackView *pair = PPPharmacyStack(@[PPRxPhoto(item, 98), identity], 14, !compact);
+    if (compact) pair.alignment = UIStackViewAlignmentLeading;
+    NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithObject:pair];
 
-    BOOL isAvailable = self.medicine.isAvailable && PPPharmacyInStock(self.medicine) && self.medicine.isPublished && !self.medicine.isDisabled;
-    self.visibilityDot.backgroundColor = isAvailable ? [UIColor ppSuccess] : [UIColor ppError];
-    self.visibilityStatusLabel.text = isAvailable ? kLang(@"Pharmacy_Status_Available") : kLang(@"Pharmacy_Status_NotAvailable");
-    
-    self.stockValueLabel.text = [NSString stringWithFormat:@"%ld %@", (long)MAX(0, self.medicine.stockQuantity), kLang(@"Pharmacy_Field_Quantity")];
-
-    self.stockProgressView.progress = 0;
-    self.stockProgressView.hidden = YES;
-    if (self.medicine.stockPaused || self.medicine.isDisabled) {
-        self.stockStatusLabel.text = kLang(@"PharmacyAdmin_SalesPaused");
-        self.stockStatusLabel.textColor = UIColor.ppTextSecondary;
-    } else if (self.medicine.stockQuantity == 0) {
-        self.stockProgressView.progressTintColor = [UIColor ppError];
-        self.stockStatusLabel.textColor = [UIColor ppError];
-        self.stockStatusLabel.text = [Language isRTL] ? @"تنبيه: نفد المخزون بالكامل، لن يظهر المستحضر للطلب." : @"Alert: Out of stock.";
-    } else if (self.medicine.stockQuantity <= PPPharmacyLowLimit) {
-        self.stockProgressView.progressTintColor = [UIColor ppWarning];
-        self.stockStatusLabel.textColor = [UIColor ppWarning];
-        self.stockStatusLabel.text = kLang(@"PharmacyAdmin_RunningLow");
-    } else {
-        self.stockProgressView.progressTintColor = [UIColor ppSuccess];
-        self.stockStatusLabel.textColor = [UIColor ppSuccess];
-        self.stockStatusLabel.text = kLang(@"PharmacyAdmin_WithStock");
+    NSString *group = [PPPharmacyMedicinesViewController humanizedCategoryTitle:item.catalogCategoryID.length ? item.catalogCategoryID : item.category];
+    NSMutableArray<NSString *> *animals = [NSMutableArray array];
+    for (NSString *target in item.animalTypes) {
+        NSString *name = [PPVetMedicineModel localizedAnimalTarget:target];
+        if (name.length) [animals addObject:name];
     }
-
-    NSString *descriptionText = !Language.isRTL && self.medicine.medicineDescriptionEn.length ?
-        self.medicine.medicineDescriptionEn : self.medicine.medicineDescription;
-    self.descLabel.text = descriptionText.length ? descriptionText : ([Language isRTL] ? @"لا يوجد وصف طبي مضاف لهذا المستحضر." : @"No medical description provided.");
-    if (self.medicine.variantOptionDescription.length > 0) {
-        self.descLabel.text = [NSString stringWithFormat:@"%@\n\n%@", self.medicine.variantOptionDescription, self.descLabel.text];
+    NSString *species = item.targetsAllSpecies ? kLang(@"Rx_AllSpecies") : [animals componentsJoinedByString:Language.isRTL ? @"، " : @", "];
+    NSString *expiry = item.expiryDate ? [NSDateFormatter localizedStringFromDate:item.expiryDate dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle] : kLang(@"Rx_NoExpiry");
+    for (NSArray<NSString *> *entry in @[
+        @[kLang(@"Rx_GroupLabel"), group ?: @""],
+        @[kLang(@"Rx_CustomForm"), item.dosageForm ?: @""],
+        @[kLang(@"Pharmacy_Field_AnimalTypes"), species.length ? species : @"—"],
+        @[kLang(@"Rx_Expiry"), expiry]]) {
+        if (!entry.lastObject.length) continue;
+        [rows addObject:PPPharmacyDivider()];
+        [rows addObject:PPRxDataRow(entry.firstObject, entry.lastObject, compact)];
     }
-    
-    for (UIView *sub in self.animalTagsStack.arrangedSubviews) {
-        [self.animalTagsStack removeArrangedSubview:sub];
-        [sub removeFromSuperview];
+    BOOL available = item.isAvailable && PPPharmacyInStock(item) && item.isPublished;
+    NSString *state = item.stockPaused || item.isDisabled ? kLang(@"PharmacyAdmin_SalesPaused") :
+        (item.stockQuantity <= 0 ? kLang(@"PharmacyAdmin_Out") :
+         (PPPharmacyRunningLow(item) ? kLang(@"PharmacyAdmin_RunningLow") : kLang(@"PharmacyAdmin_WithStock")));
+    NSString *sale = available ? kLang(@"Pharmacy_Status_Available") : kLang(@"Pharmacy_Status_NotAvailable");
+    UILabel *location = PPPharmacyLabel(self.branchDisplayName.length ? self.branchDisplayName : kLang(@"PharmacyAdmin_SelectedBranch"),
+                                        UIFontTextStyleHeadline, UIColor.ppTextPrimary);
+    UILabel *balance = PPPharmacyLabel(PPRxUnitCount(item.stockQuantity), UIFontTextStyleTitle1, UIColor.ppTextPrimary);
+    UILabel *status = PPPharmacyLabel([NSString stringWithFormat:@"%@ · %@", state, sale], UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    [rows addObject:[PPRxBranchRule new]];
+    [rows addObject:PPPharmacyStack(@[PPPharmacyStack(@[location, status], 2, NO), balance], 10, !compact)];
+    if (item.usesTrackedStock) [rows addObject:PPPharmacyLabel(kLang(@"Rx_Tracked"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)];
+    UIButton *adjust = PPPharmacyButton(kLang(@"Rx_Adjust"), @"shippingbox", NO);
+    [adjust addTarget:self action:@selector(openQuickStock) forControlEvents:UIControlEventTouchUpInside];
+    adjust.hidden = item.usesTrackedStock;
+    UIButton *lots = PPPharmacyButton(kLang(@"PharmacyAdmin_LotsExpiry"), @"square.stack", NO);
+    [lots addTarget:self action:@selector(openLots) forControlEvents:UIControlEventTouchUpInside];
+    for (UIButton *button in @[adjust, lots]) {
+        button.backgroundColor = UIColor.ppSurfaceOverlay;
+        PPApplyContinuousCorners(button, 14);
     }
-    NSArray *animals = self.medicine.animalTypes.count ? self.medicine.animalTypes : @[[Language isRTL] ? @"الفصائل غير محددة" : @"Species not specified"];
-    for (NSString *animal in animals) {
-        UIView *tag = [[UIView alloc] init];
-        tag.backgroundColor = [UIColor ppSurface];
-        tag.layer.borderWidth = 1.0;
-        tag.layer.borderColor = [UIColor ppSurfaceBorder].CGColor;
-        PPApplyContinuousCorners(tag, PPCornerPill);
-        
-        UILabel *lbl = [[UILabel alloc] init];
-        lbl.translatesAutoresizingMaskIntoConstraints = NO;
-        lbl.text = [PPVetMedicineModel localizedAnimalTarget:animal];
-        lbl.numberOfLines = 0;
-        lbl.font = [Styling fontMedium:12.0];
-        lbl.textColor = [UIColor ppTextSecondary];
-        [tag addSubview:lbl];
-        
-        [NSLayoutConstraint activateConstraints:@[
-            [lbl.topAnchor constraintEqualToAnchor:tag.topAnchor constant:4],
-            [lbl.bottomAnchor constraintEqualToAnchor:tag.bottomAnchor constant:-4],
-            [lbl.leadingAnchor constraintEqualToAnchor:tag.leadingAnchor constant:10],
-            [lbl.trailingAnchor constraintEqualToAnchor:tag.trailingAnchor constant:-10]
-        ]];
-        [self.animalTagsStack addArrangedSubview:tag];
-    }
+    UIStackView *actions = PPPharmacyStack(item.usesTrackedStock ? @[lots] : @[adjust, lots], 8, !compact);
+    actions.distribution = UIStackViewDistributionFillEqually;
+    actions.alignment = UIStackViewAlignmentFill;
+    [rows addObject:actions];
+    [self.details addArrangedSubview:PPRxPaperGroup(rows, 12)];
+    UIButton *options = PPPharmacyButton(kLang(@"Variant_Studio_Title"), @"square.stack.3d.up", NO);
+    [options addTarget:self action:@selector(openVariantStudio) forControlEvents:UIControlEventTouchUpInside];
+    UIButton *codes = PPPharmacyButton(kLang(@"Rx_RecordCodes"), @"barcode", NO);
+    [codes addTarget:self action:@selector(openCodes) forControlEvents:UIControlEventTouchUpInside];
+    for (UIButton *button in @[options, codes]) button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [self.details addArrangedSubview:PPRxPaperGroup(@[options, PPPharmacyDivider(), codes], 8)];
 }
+
+- (void)openLots {
+    if (!PPPharmacyCanOpen(self, self.medicine, NO)) return;
+    PPRxPresentLots(self, self.medicine, self.branchDisplayName);
+}
+
+- (void)openCodes {
+    if (!PPPharmacyCanOpen(self, self.medicine, NO)) return;
+    PPVetMedicineModel *item = self.medicine;
+    UIViewController *sheet = [UIViewController new];
+    sheet.view.backgroundColor = PPRxPaper();
+    sheet.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    BOOL compact = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UILabel *heading = PPPharmacyLabel(kLang(@"Rx_RecordCodes"), UIFontTextStyleTitle2, UIColor.ppTextPrimary);
+    heading.accessibilityTraits |= UIAccessibilityTraitHeader;
+    UIStackView *rows = PPPharmacyStack(@[heading, PPRxItemHeading(item, self.branchDisplayName)], 14, NO);
+    for (NSString *copy in @[item.medicineDescription ?: @"", item.medicineDescriptionEn ?: @"", item.variantOptionDescription ?: @""]) {
+        if (!copy.length) continue;
+        UILabel *paragraph = PPPharmacyLabel(copy, UIFontTextStyleBody, UIColor.ppTextPrimary);
+        paragraph.textAlignment = NSTextAlignmentNatural;
+        [rows addArrangedSubview:paragraph];
+    }
+    for (NSArray<NSString *> *entry in @[
+        @[kLang(@"Rx_SKU"), item.sku ?: @""], @[kLang(@"Rx_Barcode"), item.barcode ?: @""],
+        @[kLang(@"Rx_Batch"), item.batchNumber ?: @""], @[kLang(@"Rx_Volume"), item.volume ?: @""],
+        @[kLang(@"Rx_Strength"), item.strength ?: @""], @[kLang(@"Rx_Pack"), item.packSize ?: @""]]) {
+        [rows addArrangedSubview:PPPharmacyDivider()];
+        [rows addArrangedSubview:PPRxDataRow(entry.firstObject, entry.lastObject.length ? entry.lastObject : @"—", compact)];
+    }
+    UIButton *done = PPPharmacyButton(kLang(@"Done"), @"checkmark", YES);
+    [done addTarget:self action:@selector(closeCodes) forControlEvents:UIControlEventTouchUpInside];
+    PPRxSheetContent(sheet.view, rows, done);
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    sheet.sheetPresentationController.prefersGrabberVisible = YES;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)closeCodes { [self dismissViewControllerAnimated:YES completion:nil]; }
 
 - (void)openQuickStock {
     if (!PPPharmacyCanOpen(self, self.medicine, YES)) return;
@@ -1042,6 +905,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         [self reloadMedicineData];
         if (self.onUpdated) self.onUpdated();
     }];
+    sheet.branchDisplayName = self.branchDisplayName;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -1056,6 +920,7 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
             [self reloadMedicineData];
             if (self.onUpdated) self.onUpdated();
         }];
+    editor.branchDisplayName = self.branchDisplayName;
     [self.navigationController pushViewController:editor animated:YES];
 }
 
@@ -1098,6 +963,8 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     [PPFunc pp_playTapEffect];
     PetAccessory *acc = [self.medicine asPetAccessory];
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:acc];
+    host.pharmacyPresentation = YES;
+    host.pharmacyBranchDisplayName = self.branchDisplayName;
     __weak typeof(self) weakSelf = self;
     host.onSaved = ^(PetAccessory *savedAcc) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -1122,10 +989,23 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 
 @interface PPPharmacyLotsController : UITableViewController
 @property (nonatomic, strong) PPVetMedicineModel *item;
+@property (nonatomic, copy) NSString *branchDisplayName;
 @property (nonatomic, copy) NSArray<NSDictionary *> *records;
 @property (nonatomic, copy) NSString *status;
 @property (nonatomic) NSUInteger generation;
 @end
+
+static void PPRxPresentLots(UIViewController *owner, PPVetMedicineModel *item, NSString *branch) {
+    PPPharmacyLotsController *lots = [[PPPharmacyLotsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    lots.item = item;
+    lots.branchDisplayName = branch;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:lots];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.view.tintColor = PPRxRose();
+    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+    nav.sheetPresentationController.prefersGrabberVisible = YES;
+    [owner presentViewController:nav animated:YES completion:nil];
+}
 
 @implementation PPPharmacyLotsController
 
@@ -1137,6 +1017,8 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
         target:self action:@selector(closeLots)];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 86;
+    self.tableView.backgroundColor = PPRxDesk();
+    self.tableView.tintColor = PPRxRose();
     self.tableView.allowsSelection = NO;
     if (self.item.usesOfficialCatalog) {
         self.refreshControl = [UIRefreshControl new];
@@ -1177,10 +1059,14 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return !Language.isRTL && self.item.titleEn.length ? self.item.titleEn : self.item.title;
+    return self.item.usesTrackedStock ? kLang(@"Rx_TrackedLabel") : nil;
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return MAX(1, self.records.count); }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return self.item.usesTrackedStock ? kLang(@"Rx_Tracked") : nil;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1 + MAX(1, self.records.count); }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"Batch"];
@@ -1189,10 +1075,18 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     content.textProperties.font = PPPharmacyFont(UIFontTextStyleHeadline);
     content.secondaryTextProperties.font = PPPharmacyFont(UIFontTextStyleFootnote);
     content.textProperties.numberOfLines = content.secondaryTextProperties.numberOfLines = 0;
-    if (!self.records.count) {
+    cell.backgroundColor = PPRxPaper();
+    if (indexPath.row == 0) {
+        content.text = PPRxItemName(self.item);
+        content.secondaryText = [NSString stringWithFormat:@"%@ · %@", self.branchDisplayName.length ? self.branchDisplayName : kLang(@"PharmacyAdmin_SelectedBranch"), PPRxUnitCount(self.item.stockQuantity)];
+        content.secondaryTextProperties.font = PPPharmacyFont(UIFontTextStyleHeadline);
+        content.secondaryTextProperties.color = PPRxGreen();
+        content.image = [UIImage systemImageNamed:@"square.stack"];
+        content.imageProperties.tintColor = PPRxGreen();
+    } else if (!self.records.count) {
         content.text = self.status;
     } else {
-        NSDictionary *row = self.records[indexPath.row];
+        NSDictionary *row = self.records[indexPath.row - 1];
         NSString *number = PPSafeString(row[@"lotNumber"]);
         content.text = number.length ? number : kLang(@"Rx_Batch");
         id raw = row[@"expiryDate"];
@@ -1201,6 +1095,10 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
             NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
             iso.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
             date = [iso dateFromString:raw];
+            if (!date) {
+                iso.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+                date = [iso dateFromString:raw];
+            }
         }
         NSMutableArray *lines = [NSMutableArray array];
         if (date) [lines addObject:[NSString stringWithFormat:@"%@  %@",kLang(@"Rx_Expiry"),
@@ -1223,21 +1121,22 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
 #pragma mark - Pharmacy inventory row
 
 @interface PPPharmacyMedicineCardCell : UITableViewCell
+@property (nonatomic, strong) UIStackView *layout;
 @property (nonatomic, strong) UIStackView *identity;
-@property (nonatomic, strong) UIStackView *balance;
 @property (nonatomic, strong) UIStackView *actions;
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *separator;
 @property (nonatomic, strong) UIImageView *photo;
 @property (nonatomic, strong) UILabel *nameLabel;
-@property (nonatomic, strong) UILabel *categoryLabel;
 @property (nonatomic, strong) UILabel *variantLabel;
 @property (nonatomic, strong) UILabel *priceLabel;
-@property (nonatomic, strong) UILabel *stockLabel;
 @property (nonatomic, strong) UILabel *listingLabel;
 @property (nonatomic, strong) UIButton *lotsButton;
 @property (nonatomic, strong) UIButton *moreButton;
 @property (nonatomic, strong) UIButton *openButton;
 @property (nonatomic, copy) void (^openRecord)(void);
 @property (nonatomic, copy) void (^openLots)(void);
+@property (nonatomic, copy) void (^openActions)(void);
 @end
 
 @implementation PPPharmacyMedicineCardCell
@@ -1248,109 +1147,108 @@ static void PPPharmacySetBalance(PPVetMedicineModel *item, NSInteger quantity,
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     self.backgroundColor = UIColor.clearColor;
     self.isAccessibilityElement = NO;
-    UIView *card = [UIView new];
-    card.backgroundColor = UIColor.ppSurface;
-    PPApplyContinuousCorners(card, 24);
-    card.clipsToBounds = YES;
-    card.layer.borderWidth = 0.75;
-    card.layer.borderColor = UIColor.ppSurfaceBorder.CGColor;
-    PPPharmacyEmbed(self.contentView, card, 20, 9);
-
-    _photo = [UIImageView new];
-    _photo.backgroundColor = UIColor.ppBackground;
-    _photo.tintColor = UIColor.ppPrimary;
-    _photo.clipsToBounds = YES;
-    _photo.contentMode = UIViewContentModeScaleAspectFit;
-    PPApplyContinuousCorners(_photo, 16);
-    [_photo.widthAnchor constraintEqualToConstant:76].active = YES;
-    [_photo.heightAnchor constraintEqualToConstant:76].active = YES;
-    _nameLabel = PPPharmacyLabel(nil, UIFontTextStyleTitle3, UIColor.ppTextPrimary);
-    _categoryLabel = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    _card = [UIView new];
+    _card.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(_card, 20);
+    _card.clipsToBounds = YES;
+    PPPharmacyEmbed(self.contentView, _card, 16, 0);
+    _photo = PPRxPhoto(nil, 68);
+    _nameLabel = PPPharmacyLabel(nil, UIFontTextStyleHeadline, UIColor.ppTextPrimary);
     _variantLabel = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
     _priceLabel = PPPharmacyLabel(nil, UIFontTextStyleHeadline, UIColor.ppTextPrimary);
-    UIStackView *copy = PPPharmacyStack(@[_nameLabel, _categoryLabel, _variantLabel, _priceLabel], 6, NO);
+    _listingLabel = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
+    UIStackView *copy = PPPharmacyStack(@[_nameLabel, _variantLabel, _priceLabel, _listingLabel], 4, NO);
     [copy setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
-    UIImageView *arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.forward"]];
-    arrow.tintColor = UIColor.ppTextSecondary;
-    [arrow setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [arrow setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    _identity = PPPharmacyStack(@[_photo, copy, arrow], 16, YES);
+    [copy setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    _identity = PPPharmacyStack(@[_photo, copy], 12, YES);
     _identity.accessibilityElementsHidden = YES;
     UIView *record = [UIView new];
-    PPPharmacyEmbed(record, _identity, 0, 18);
+    PPPharmacyEmbed(record, _identity, 0, 0);
     _openButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_openButton addTarget:self action:@selector(showRecord) forControlEvents:UIControlEventTouchUpInside];
     _openButton.accessibilityHint = kLang(@"PharmacyAdmin_OpenHint");
     PPPharmacyEmbed(record, _openButton, 0, 0);
 
-    _stockLabel = PPPharmacyLabel(nil, UIFontTextStyleHeadline, UIColor.ppTextPrimary);
-    _listingLabel = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
-    _balance = PPPharmacyStack(@[_stockLabel, _listingLabel], 10, YES);
-    _balance.layoutMarginsRelativeArrangement = YES;
-    _balance.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(16, 0, 16, 0);
-    UIStackView *top = PPPharmacyStack(@[record, PPPharmacyDivider(), _balance], 0, NO);
-    top.layoutMarginsRelativeArrangement = YES;
-    top.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
-
-    _lotsButton = PPPharmacyButton(kLang(@"PharmacyAdmin_LotsExpiry"), @"calendar", NO);
+    _lotsButton = PPPharmacyButton(nil, @"shippingbox", NO);
+    PPApplyContinuousCorners(_lotsButton, 12);
     [_lotsButton addTarget:self action:@selector(showLots) forControlEvents:UIControlEventTouchUpInside];
-    _moreButton = PPPharmacyButton(kLang(@"PharmacyAdmin_Manage"), @"ellipsis.circle", NO);
-    _moreButton.showsMenuAsPrimaryAction = YES;
-    _actions = PPPharmacyStack(@[_lotsButton, [UIView new], _moreButton], 6, YES);
-    _actions.backgroundColor = [UIColor.ppBackground colorWithAlphaComponent:0.66];
-    _actions.layoutMarginsRelativeArrangement = YES;
-    _actions.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(8, 8, 8, 8);
-    PPPharmacyEmbed(card, PPPharmacyStack(@[top, _actions], 0, NO), 0, 0);
+    _moreButton = PPPharmacyButton(nil, @"ellipsis", NO);
+    [_moreButton addTarget:self action:@selector(showActions) forControlEvents:UIControlEventTouchUpInside];
+    _actions = PPPharmacyStack(@[_moreButton, _lotsButton], 0, NO);
+    _actions.alignment = UIStackViewAlignmentTrailing;
+    _layout = PPPharmacyStack(@[record, _actions], 8, YES);
+    _separator = PPPharmacyDivider();
+    UIStackView *body = PPPharmacyStack(@[_layout, _separator], 6, NO);
+    body.layoutMarginsRelativeArrangement = YES;
+    body.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, 14, 0, 14);
+    PPPharmacyEmbed(_card, body, 0, 0);
     return self;
 }
 
 - (void)showRecord { if (self.openRecord) self.openRecord(); }
 - (void)showLots { if (self.openLots) self.openLots(); }
+- (void)showActions { if (self.openActions) self.openActions(); }
 
 - (void)prepareForReuse {
     [super prepareForReuse];
     [self.photo sd_cancelCurrentImageLoad];
-    self.moreButton.menu = nil;
+    self.photo.image = nil;
     self.openRecord = nil;
     self.openLots = nil;
+    self.openActions = nil;
 }
 
-- (void)configureWithMedicine:(PPVetMedicineModel *)item width:(CGFloat)width {
+- (void)configureWithMedicine:(PPVetMedicineModel *)item width:(CGFloat)width first:(BOOL)first last:(BOOL)last {
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    BOOL vertical = large || width < 350 || item.stockQuantity > 99999;
+    _card.layer.maskedCorners = (first ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 0) |
+                                (last ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);
+    _separator.backgroundColor = last ? UIColor.clearColor : UIColor.ppSeparator;
     _identity.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    _identity.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentTop;
-    _identity.arrangedSubviews.lastObject.hidden = large;
-    _balance.axis = large || width < 410 ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    _balance.alignment = _balance.axis == UILayoutConstraintAxisVertical ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
-    BOOL vertical = large || width < 370;
-    _actions.axis = vertical ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    _actions.arrangedSubviews[1].hidden = vertical;
-    _actions.alignment = vertical ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
-    NSString *name = !Language.isRTL && item.titleEn.length ? item.titleEn : item.title;
-    _nameLabel.text = name.length ? name : kLang(@"PharmacyAdmin_Untitled");
-    NSString *group = item.catalogCategoryID.length ? item.catalogCategoryID : item.category;
-    _categoryLabel.hidden = !group.length;
-    _categoryLabel.text = group.length ? [PPPharmacyMedicinesViewController humanizedCategoryTitle:group] : @"";
+    _identity.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    _layout.axis = vertical ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    _layout.alignment = vertical ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    _actions.axis = vertical ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _actions.alignment = vertical ? UIStackViewAlignmentCenter : UIStackViewAlignmentTrailing;
+    _actions.distribution = vertical ? UIStackViewDistributionEqualSpacing : UIStackViewDistributionFill;
+    _nameLabel.text = PPRxItemName(item);
+    NSString *group = [PPPharmacyMedicinesViewController humanizedCategoryTitle:item.catalogCategoryID.length ? item.catalogCategoryID : item.category];
     NSMutableOrderedSet *options = [NSMutableOrderedSet orderedSet];
-    for (NSString *value in @[item.variantOptionDescription ?: @"", item.strength ?: @"", item.packSize ?: @""]) {
+    for (NSString *value in @[item.variantOptionDescription ?: @"", item.volume ?: @"", item.strength ?: @"", item.packSize ?: @""]) {
         if (value.length) [options addObject:value];
     }
-    _variantLabel.text = [options.array componentsJoinedByString:@" · "];
-    _variantLabel.hidden = !options.count;
+    _variantLabel.text = options.count ? [options.array componentsJoinedByString:@" · "] : group;
     _priceLabel.text = PPPharmacyMoney(item.price, item.currency);
     [_photo sd_cancelCurrentImageLoad];
     [_photo sd_setImageWithURL:item.imageUrl.length ? [NSURL URLWithString:item.imageUrl] : nil
               placeholderImage:[UIImage systemImageNamed:@"pills"]];
-    _openButton.accessibilityLabel = [@[_nameLabel.text, _categoryLabel.text, _variantLabel.text, _priceLabel.text] componentsJoinedByString:@" "];
-    _openButton.accessibilityIdentifier = [@"pro.pharmacy.record." stringByAppendingString:item.medicineID];
-    NSString *status = (item.isDisabled || item.stockPaused) ? kLang(@"PharmacyAdmin_SalesPaused") :
-        (item.stockQuantity <= 0 ? kLang(@"PharmacyAdmin_Out") :
-         (PPPharmacyRunningLow(item) ? kLang(@"PharmacyAdmin_RunningLow") : kLang(@"PharmacyAdmin_AvailableUnits")));
-    _stockLabel.text = [NSString stringWithFormat:@"%@  %@", PPPharmacyNumber(MAX(0,item.stockQuantity)), status];
-    if (item.usesTrackedStock) _stockLabel.text = [_stockLabel.text stringByAppendingFormat:@" · %@", kLang(@"Rx_TrackedLabel")];
+    BOOL paused = item.isDisabled || item.stockPaused;
+    BOOL low = PPPharmacyRunningLow(item);
     BOOL listed = item.isPublished && !item.isDisabled && (!item.productFamilyId.length || item.isDefaultVariant);
-    _listingLabel.text = listed ? kLang(@"PharmacyAdmin_Listed") : kLang(@"PharmacyAdmin_NotListed");
+    NSString *status = paused ? kLang(@"PharmacyAdmin_SalesPaused") :
+        (item.stockQuantity <= 0 ? kLang(@"PharmacyAdmin_Out") :
+         (low ? kLang(@"PharmacyAdmin_RunningLow") : kLang(@"PharmacyAdmin_AvailableUnits")));
+    _listingLabel.text = paused || low || item.stockQuantity <= 0 ? status : kLang(@"PharmacyAdmin_NotListed");
+    _listingLabel.hidden = listed && !paused && !low && item.stockQuantity > 0;
+    if (!listed && (paused || low || item.stockQuantity <= 0)) {
+        _listingLabel.text = [NSString stringWithFormat:@"%@ · %@", status, kLang(@"PharmacyAdmin_NotListed")];
+    }
+    _listingLabel.textColor = low ? PPRxRed() : UIColor.ppTextSecondary;
+    _openButton.accessibilityLabel = [@[_nameLabel.text, _variantLabel.text ?: @"", _priceLabel.text ?: @"",
+        listed ? kLang(@"PharmacyAdmin_Listed") : kLang(@"PharmacyAdmin_NotListed")] componentsJoinedByString:@", "];
+    _openButton.accessibilityIdentifier = [@"pro.pharmacy.record." stringByAppendingString:item.medicineID];
+    UIColor *tone = !PPPharmacyInStock(item) ? UIColor.ppTextSecondary : (low ? PPRxRed() : PPRxGreen());
+    UIButtonConfiguration *quantity = _lotsButton.configuration;
+    quantity.title = PPPharmacyNumber(MAX(0, item.stockQuantity));
+    quantity.image = [UIImage systemImageNamed:item.usesTrackedStock ? @"square.stack" : @"shippingbox"];
+    quantity.baseForegroundColor = tone;
+    quantity.contentInsets = NSDirectionalEdgeInsetsMake(6, 8, 6, 8);
+    quantity.imagePadding = 5;
+    _lotsButton.configuration = quantity;
+    _lotsButton.backgroundColor = [tone colorWithAlphaComponent:0.10];
     _lotsButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", kLang(@"PharmacyAdmin_LotsExpiry"), _nameLabel.text];
+    _lotsButton.accessibilityValue = [NSString stringWithFormat:@"%@, %@%@", quantity.title, status,
+        item.usesTrackedStock ? [@" · " stringByAppendingString:kLang(@"Rx_TrackedLabel")] : @""];
     _moreButton.accessibilityLabel = [NSString stringWithFormat:kLang(@"PharmacyAdmin_ActionsFor"), _nameLabel.text];
 }
 
@@ -1465,15 +1363,15 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     [super viewDidLoad];
     self.title = kLang(@"PharmacyAdmin_ChooseBranch");
     self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    self.tableView.backgroundColor = UIColor.ppBackground;
-    self.tableView.tintColor = UIColor.ppPrimary;
+    self.tableView.backgroundColor = PPRxDesk();
+    self.tableView.tintColor = PPRxRose();
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.estimatedRowHeight = 68;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
                                                                                          target:self action:@selector(closePicker)];
     self.rows = self.branches;
-    if (self.branches.count > 5) {
+    if (self.branches.count) {
         UISearchBar *find = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 56)];
         find.searchBarStyle = UISearchBarStyleMinimal;
         find.placeholder = kLang(@"Rx_FindBranch");
@@ -1521,17 +1419,20 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     if (branch.defaultBranch) context = [@[kLang(@"Rx_DefaultBranch"), context ?: @""] componentsJoinedByString:@" · "];
     UIListContentConfiguration *content = cell.defaultContentConfiguration;
     content.text = branch.displayName;
+    content.image = [UIImage systemImageNamed:selected ? @"storefront.fill" : @"storefront"];
+    content.imageProperties.tintColor = selected ? PPRxRose() : UIColor.ppTextSecondary;
     content.textProperties.font = PPPharmacyFont(UIFontTextStyleHeadline);
-    content.textProperties.color = UIColor.ppTextPrimary;
+    content.textProperties.color = selected ? PPRxRose() : UIColor.ppTextPrimary;
     content.textProperties.numberOfLines = 0;
+    if (selected) context = [NSString stringWithFormat:@"%@ · %@", kLang(@"PharmacyAdmin_SelectedBranch"), context ?: @""];
     content.secondaryText = context;
     content.secondaryTextProperties.font = PPPharmacyFont(UIFontTextStyleCallout);
     content.secondaryTextProperties.color = UIColor.ppTextSecondary;
     content.secondaryTextProperties.numberOfLines = 0;
     content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
     cell.contentConfiguration = content;
-    cell.backgroundColor = UIColor.ppSurface;
-    cell.tintColor = UIColor.ppPrimary;
+    cell.backgroundColor = PPRxPaper();
+    cell.tintColor = PPRxRose();
     cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     cell.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
     cell.accessibilityLabel = branch.displayName;
@@ -1546,6 +1447,80 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     NSString *branchID = self.rows[path.row].branchID;
     void (^choose)(NSString *) = self.choose;
     [self dismissViewControllerAnimated:YES completion:^{ if (choose) choose(branchID); }];
+}
+@end
+
+// Pharmacy sheets dismiss before routing so the next controller has a free presenter.
+@interface PPRxOptionSheet : UIViewController
+@property (nonatomic, strong) UIStackView *options;
+@end
+
+@implementation PPRxOptionSheet
+
+- (instancetype)initWithHeading:(NSString *)title {
+    if ((self = [super init])) {
+        self.title = title;
+        _options = PPPharmacyStack(@[], 5, NO);
+        self.modalPresentationStyle = UIModalPresentationPageSheet;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = PPRxPaper();
+    self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    UILabel *title = PPPharmacyLabel(self.title, UIFontTextStyleTitle2, UIColor.ppTextPrimary);
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    UIButton *close = PPPharmacyButton(nil, @"xmark", NO);
+    close.accessibilityLabel = kLang(@"Close");
+    close.backgroundColor = PPRxDesk();
+    PPApplyContinuousCorners(close, 22);
+    [close.widthAnchor constraintEqualToConstant:44].active = YES;
+    [close addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *heading = PPPharmacyStack(@[title, close], 10, YES);
+    heading.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:heading];
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:scroll];
+    PPPharmacyEmbed(scroll, self.options, 20, 14);
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [heading.topAnchor constraintEqualToAnchor:safe.topAnchor constant:18],
+        [heading.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
+        [heading.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
+        [scroll.topAnchor constraintEqualToAnchor:heading.bottomAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [self.options.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40]
+    ]];
+    self.sheetPresentationController.prefersGrabberVisible = YES;
+    self.sheetPresentationController.preferredCornerRadius = 30;
+}
+
+- (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (UIButton *)addRow:(NSString *)title symbol:(NSString *)symbol selected:(BOOL)selected perform:(void (^)(void))perform {
+    UIButton *button = PPPharmacyButton(title, symbol, NO);
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    UIButtonConfiguration *config = button.configuration;
+    config.baseForegroundColor = selected ? PPRxRose() : UIColor.ppTextPrimary;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(12, 0, 12, 0);
+    config.imagePadding = 14;
+    button.configuration = config;
+    button.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
+    __weak typeof(self) ws = self;
+    [button addAction:[UIAction actionWithHandler:^(__unused UIAction *sender) {
+        if (!ws || ws.isBeingDismissed || !ws.view.userInteractionEnabled) return;
+        ws.view.userInteractionEnabled = NO;
+        [ws dismissViewControllerAnimated:YES completion:perform];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [self.options addArrangedSubview:PPPharmacyDivider()];
+    [self.options addArrangedSubview:button];
+    return button;
 }
 @end
 
@@ -1571,16 +1546,16 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 @property (nonatomic, strong) UIStackView *overview;
 @property (nonatomic, strong) UIButton *scopeButton;
 @property (nonatomic, strong) UIButton *addButton;
-@property (nonatomic, strong) UILabel *totalCountLabel;
+@property (nonatomic, strong) UIView *crown;
+@property (nonatomic, strong) UIButton *workspaceButton;
+@property (nonatomic) BOOL previousNavigationHidden;
+@property (nonatomic, copy) NSArray<NSNumber *> *lensTotals;
 @property (nonatomic, strong) UILabel *valuationLabel;
-@property (nonatomic, strong) UILabel *availableCountLabel;
-@property (nonatomic, strong) UIStackView *attention;
 @property (nonatomic, strong) UIView *catalogControls;
 @property (nonatomic, strong) UISearchTextField *searchField;
 @property (nonatomic, strong) UILabel *searchResultBadge;
 @property (nonatomic, strong) UILabel *shelfTitle;
 @property (nonatomic, strong) UILabel *branchTitle;
-@property (nonatomic, strong) UILabel *branchSubtitle;
 @property (nonatomic, strong) UIImageView *branchIndicator;
 @property (nonatomic, strong) UIStackView *metrics;
 @property (nonatomic, strong) UIStackView *counts;
@@ -1588,6 +1563,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 @property (nonatomic, strong) UIStackView *resultsRow;
 @property (nonatomic, strong) UIButton *filterButton;
 @property (nonatomic, strong) UIView *searchDock;
+@property (nonatomic, strong) UIButton *saveNotice;
 @property (nonatomic, strong) NSLayoutConstraint *searchLeading;
 @property (nonatomic, strong) UIButton *doneSearching;
 @property (nonatomic, strong) NSOperationQueue *searchQueue;
@@ -1634,11 +1610,12 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.ppBackground;
+    self.view.backgroundColor = PPRxDesk();
     self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
     self.allMedicines = @[];
     self.expandedFamilies = [NSMutableSet set];
     [self setupTableView];
+    [self setupNavigation];
     [self setupOverview];
     [self setupCatalogControls];
     [self setupStatePanel];
@@ -1651,7 +1628,8 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self setupNavigation];
+    self.previousNavigationHidden = self.navigationController.navigationBarHidden;
+    [self.navigationController setNavigationBarHidden:YES animated:animated];
     [self loadPharmacyCompany];
     if (self.loaded && ![self hasCurrentInventory] && self.pp_currentPartnerUID.length) [self pp_reloadMedicines];
 }
@@ -1674,12 +1652,14 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         self.searchLeading.constant = sideWidth;
         [self updateShelfVisibility];
     }
-    CGFloat bottom = MIN(CGRectGetMaxY(area), CGRectGetMinY(self.searchDock.frame));
-    CGFloat height = MAX(0, bottom - CGRectGetMinY(area));
+    CGFloat top = MAX(area.origin.y, CGRectGetMaxY(self.searchDock.frame));
+    CGFloat keyboardTop = CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame);
+    CGFloat bottom = keyboardTop > 0 ? MIN(CGRectGetMaxY(area), keyboardTop) : CGRectGetMaxY(area);
+    if (!self.addButton.hidden) bottom = MIN(bottom, CGRectGetMinY(self.addButton.frame) - 8);
     self.sidebar.hidden = !wide;
-    self.sidebar.frame = CGRectMake(rtl ? CGRectGetMaxX(area)-sideWidth : area.origin.x, area.origin.y, sideWidth,
-                                    MAX(0, CGRectGetMaxY(self.searchDock.frame)-area.origin.y));
-    self.tableView.frame = CGRectMake(area.origin.x + (rtl ? 0 : sideWidth), area.origin.y, MAX(0, area.size.width-sideWidth), height);
+    CGFloat branchTop = CGRectGetMaxY(self.crown.frame);
+    self.sidebar.frame = CGRectMake(rtl ? CGRectGetMaxX(area) - sideWidth : area.origin.x, branchTop, sideWidth, MAX(0, bottom - branchTop));
+    self.tableView.frame = CGRectMake(area.origin.x + (rtl ? 0 : sideWidth), top, MAX(0, area.size.width - sideWidth), MAX(0, bottom - top));
     CGFloat width = wide ? sideWidth : area.size.width;
     if (width <= 0) return;
     CGSize size = [self.overview systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
@@ -1740,40 +1720,56 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         [self.selectedOfficialBranchID isEqualToString:PPProviderMarketplaceManager.sharedManager.activeInventoryBranchID];
 }
 
-- (void)setupNavigation {
-    [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto button:nil title:kLang(@"Pharmacy_Section_Title") showBack:YES];
-    self.addButton = PPPharmacyButton(nil, @"plus", YES);
-    self.addButton.accessibilityLabel = kLang(@"Pharmacy_Add_Title");
-    self.addButton.accessibilityIdentifier = @"pro.pharmacy.add";
-    self.addButton.enabled = self.hasCurrentInventory && !self.writing;
-    self.addButton.hidden = self.loaded && !self.allMedicines.count;
-    [self.addButton addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self pp_navBarAddActionButton:self.addButton key:@"pharma_add"];
-    UIButton *tools = PPPharmacyButton(nil, @"ellipsis", NO);
-    tools.backgroundColor = UIColor.ppSurface;
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
-    tools.accessibilityLabel = kLang(@"PharmacyAdmin_WorkspaceActions");
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self clearSaveNotice];
+    [self.navigationController setNavigationBarHidden:self.previousNavigationHidden animated:animated];
+}
+
+- (void)setupNavigation {
+    if (self.crown) return;
+    UIButton *tools = PPRxHeaderButton(kLang(@"PharmacyAdmin_WorkspaceActions"), @"storefront");
+    self.workspaceButton = tools;
     __weak typeof(self) ws = self;
-    NSMutableArray *actions = [@[
+    tools.menu = [UIMenu menuWithChildren:@[
         PPPharmacyAction(kLang(@"PharmacyAdmin_SearchAction"), @"magnifyingglass", ^{ [ws focusSearchField]; }),
-        PPPharmacyAction(kLang(@"Rx_Refresh"), @"arrow.clockwise", ^{ [ws pp_reloadMedicines]; })
-    ] mutableCopy];
-    [actions addObject:PPPharmacyAction(kLang(@"PharmacyAdmin_ChangeBranch"), @"building.2", ^{ [ws presentOfficialBranchPicker]; })];
-    tools.menu = [UIMenu menuWithChildren:actions];
+        PPPharmacyAction(kLang(@"Rx_Refresh"), @"arrow.clockwise", ^{ [ws pp_reloadMedicines]; }),
+        PPPharmacyAction(kLang(@"PharmacyAdmin_ChangeBranch"), @"building.2", ^{ [ws presentOfficialBranchPicker]; })
+    ]];
     tools.showsMenuAsPrimaryAction = YES;
-    for (UIButton *button in @[tools,self.addButton]) {
-        UIButtonConfiguration *style = button.configuration;
-        style.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-        UIBackgroundConfiguration *background = style.background;
-        background.cornerRadius = 13;
-        style.background = background;
-        button.configuration = style;
-        PPApplyContinuousCorners(button, 13);
-        button.translatesAutoresizingMaskIntoConstraints = NO;
-        [button.widthAnchor constraintEqualToConstant:44].active = YES;
-        [button.heightAnchor constraintEqualToConstant:44].active = YES;
-    }
-    [self pp_navBarAddActionButton:tools key:@"pharma_tools"];
+    UILabel *title = PPPharmacyLabel(kLang(@"Rx_ShelfTitle"), UIFontTextStyleTitle2, UIColor.whiteColor);
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    title.numberOfLines = 1;
+    self.branchTitle = PPPharmacyLabel(nil, UIFontTextStyleSubheadline, [UIColor.whiteColor colorWithAlphaComponent:0.92]);
+    self.branchTitle.numberOfLines = 1;
+    self.branchIndicator = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.down"]];
+    self.branchIndicator.tintColor = self.branchTitle.textColor;
+    [self.branchIndicator setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *scope = PPPharmacyStack(@[self.branchTitle, self.branchIndicator], 5, YES);
+    self.scopeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.scopeButton.accessibilityIdentifier = @"pro.pharmacy.branch";
+    UIStackView *identity = PPPharmacyStack(@[title, scope], 2, NO);
+    identity.userInteractionEnabled = NO;
+    identity.accessibilityElementsHidden = YES;
+    PPPharmacyEmbed(self.scopeButton, identity, 0, 5);
+    [self.scopeButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [self.scopeButton addTarget:self action:@selector(presentOfficialBranchPicker) forControlEvents:UIControlEventTouchUpInside];
+    self.crown = PPRxHeader(self, self.scopeButton, tools);
+
+    self.addButton = PPPharmacyButton(kLang(@"Pharmacy_Add_Title"), @"plus", YES);
+    self.addButton.accessibilityIdentifier = @"pro.pharmacy.add";
+    self.addButton.enabled = NO;
+    [self.addButton addTarget:self action:@selector(addMedicineTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.addButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.addButton];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.addButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
+        [self.addButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [self.addButton.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8]
+    ]];
 }
 
 - (void)setupTableView {
@@ -1783,7 +1779,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     _tableView.delegate = self;
     _tableView.dataSource = self;
-    _tableView.estimatedRowHeight = 260;
+    _tableView.estimatedRowHeight = 114;
     _tableView.rowHeight = UITableViewAutomaticDimension;
     _tableView.sectionHeaderTopPadding = 0;
     _tableView.sectionHeaderHeight = UITableViewAutomaticDimension;
@@ -1804,53 +1800,16 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     self.sidebar.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:self.sidebar];
 
-    self.shelfTitle = PPPharmacyLabel(kLang(@"PharmacyAdmin_Medicines"), UIFontTextStyleLargeTitle, UIColor.ppTextPrimary);
-    self.shelfTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
-
-    // One control conveys scope, including when the results have been filtered.
-    UIButtonConfiguration *scopeStyle = UIButtonConfiguration.plainButtonConfiguration;
-    scopeStyle.contentInsets = NSDirectionalEdgeInsetsZero;
-    self.scopeButton = [UIButton buttonWithConfiguration:scopeStyle primaryAction:nil];
-    self.scopeButton.backgroundColor = UIColor.ppSurface;
-    self.scopeButton.accessibilityIdentifier = @"pro.pharmacy.branch";
-    PPApplyContinuousCorners(self.scopeButton, 16);
-    self.scopeButton.layer.cornerRadius = 16;
-    self.branchTitle = PPPharmacyLabel(nil, UIFontTextStyleHeadline, UIColor.ppTextPrimary);
-    self.branchSubtitle = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
-    UIImageView *building = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"building.2"]];
-    building.tintColor = UIColor.ppTextSecondary;
-    self.branchIndicator = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.up.chevron.down"]];
-    self.branchIndicator.tintColor = UIColor.ppPrimary;
-    for (UIImageView *icon in @[building, self.branchIndicator]) {
-        [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    }
-    UIStackView *identity = PPPharmacyStack(@[self.branchTitle, self.branchSubtitle], 1, NO);
-    UIStackView *branchRow = PPPharmacyStack(@[building, identity, self.branchIndicator], 12, YES);
-    branchRow.userInteractionEnabled = NO;
-    branchRow.accessibilityElementsHidden = YES;
-    PPPharmacyEmbed(self.scopeButton, branchRow, 16, 11);
-    [self.scopeButton.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
-    [self.scopeButton addTarget:self action:@selector(presentOfficialBranchPicker) forControlEvents:UIControlEventTouchUpInside];
-    self.scopeButton.configurationUpdateHandler = ^(UIButton *sender) {
-        sender.backgroundColor = sender.highlighted ? [UIColor.ppPrimary colorWithAlphaComponent:0.09] : UIColor.ppSurface;
-    };
-
-    self.totalCountLabel = PPPharmacyLabel(@"—", UIFontTextStyleTitle2, UIColor.ppTextPrimary);
-    self.availableCountLabel = PPPharmacyLabel(@"—", UIFontTextStyleTitle2, UIColor.ppTextPrimary);
-    self.valuationLabel = PPPharmacyLabel(@"—", UIFontTextStyleTitle3, UIColor.ppTextPrimary);
-    UIStackView *total = PPPharmacyStack(@[self.totalCountLabel, PPPharmacyLabel(kLang(@"Rx_ItemCount"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)], 1, NO);
-    UIStackView *inStock = PPPharmacyStack(@[self.availableCountLabel, PPPharmacyLabel(kLang(@"PharmacyAdmin_WithStock"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)], 1, NO);
-    self.counts = PPPharmacyStack(@[total, inStock], 12, YES);
-    self.counts.alignment = UIStackViewAlignmentTop;
+    self.counts = PPPharmacyStack(@[], 4, YES);
+    self.counts.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(self.counts, 18);
+    PPRxMargins(self.counts, 5, 5);
+    self.valuationLabel = PPPharmacyLabel(nil, UIFontTextStyleSubheadline, UIColor.ppTextPrimary);
     self.valueRow = PPPharmacyStack(@[PPPharmacyLabel(kLang(@"Rx_Value"), UIFontTextStyleFootnote, UIColor.ppTextSecondary), self.valuationLabel], 8, YES);
-    [self.valuationLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
     [self.valuationLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh + 1 forAxis:UILayoutConstraintAxisHorizontal];
-    self.metrics = PPPharmacyStack(@[self.counts, PPPharmacyDivider(), self.valueRow], 10, NO);
-    self.attention = PPPharmacyStack(@[], 4, NO);
-    self.overview = PPPharmacyStack(@[self.shelfTitle, self.scopeButton, self.metrics, self.attention], 16, NO);
-    self.overview.layoutMarginsRelativeArrangement = YES;
-    self.overview.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(14, 20, 8, 20);
+    self.metrics = PPPharmacyStack(@[self.counts, self.valueRow], 8, NO);
+    self.overview = PPPharmacyStack(@[self.metrics], 0, NO);
+    PPRxMargins(self.overview, 16, 6);
 }
 
 - (void)setupCatalogControls {
@@ -1882,39 +1841,81 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     [self.doneSearching setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
     self.searchDock = [UIView new];
-    self.searchDock.backgroundColor = UIColor.ppBackground;
+    self.searchDock.backgroundColor = PPRxDesk();
     self.searchDock.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.searchDock];
-    UIStackView *tools = PPPharmacyStack(@[self.searchField, self.doneSearching], 6, YES);
-    PPPharmacyEmbed(self.searchDock, tools, 16, 8);
+    self.searchField.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(self.searchField, 15);
+    self.filterButton = PPPharmacyButton(nil, @"slider.horizontal.3", NO);
+    self.filterButton.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(self.filterButton, 15);
+    self.filterButton.accessibilityIdentifier = @"pro.pharmacy.filter";
+    self.filterButton.accessibilityLabel = kLang(@"PharmacyAdmin_MoreFilters");
+    self.filterButton.accessibilityHint = kLang(@"Rx_FilterHint");
+    NSLayoutConstraint *filterWidth = [self.filterButton.widthAnchor constraintEqualToConstant:48];
+    filterWidth.priority = UILayoutPriorityRequired - 1;
+    filterWidth.active = YES;
+    [self.filterButton.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
+    [self.filterButton addTarget:self action:@selector(showFilters) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *tools = PPPharmacyStack(@[self.searchField, self.filterButton, self.doneSearching], 8, YES);
+    self.saveNotice = PPPharmacyButton(nil, @"xmark", NO);
+    self.saveNotice.hidden = YES;
+    self.saveNotice.backgroundColor = PPRxColor(0xE9F5F2, 0x173330);
+    PPApplyContinuousCorners(self.saveNotice, 14);
+    self.saveNotice.accessibilityIdentifier = @"pro.pharmacy.saved";
+    [self.saveNotice addTarget:self action:@selector(clearSaveNotice) forControlEvents:UIControlEventTouchUpInside];
+    PPPharmacyEmbed(self.searchDock, PPPharmacyStack(@[self.saveNotice, tools], 8, NO), 16, 8);
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     self.searchLeading = [self.searchDock.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor];
     [NSLayoutConstraint activateConstraints:@[
         self.searchLeading,
         [self.searchDock.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [self.searchDock.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
+        [self.searchDock.topAnchor constraintEqualToAnchor:self.crown.bottomAnchor]
     ]];
 
-    self.filterButton = PPPharmacyButton(nil, @"line.3.horizontal.decrease.circle", NO);
-    [self.filterButton setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-    self.filterButton.showsMenuAsPrimaryAction = YES;
-    self.filterButton.accessibilityIdentifier = @"pro.pharmacy.filter";
-    self.filterButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    self.shelfTitle = PPPharmacyLabel(kLang(@"PharmacyAdmin_Medicines"), UIFontTextStyleHeadline, UIColor.ppTextPrimary);
+    self.shelfTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
     self.searchResultBadge = PPPharmacyLabel(nil, UIFontTextStyleFootnote, UIColor.ppTextSecondary);
     self.searchResultBadge.accessibilityIdentifier = @"pro.pharmacy.results";
     self.searchResultBadge.accessibilityTraits |= UIAccessibilityTraitHeader;
     [self.searchResultBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow + 1 forAxis:UILayoutConstraintAxisHorizontal];
-    self.resultsRow = PPPharmacyStack(@[self.filterButton, self.searchResultBadge], 10, YES);
+    self.resultsRow = PPPharmacyStack(@[self.shelfTitle, self.searchResultBadge], 10, YES);
     self.catalogControls = [UIView new];
-    self.catalogControls.backgroundColor = UIColor.ppBackground;
-    PPPharmacyEmbed(self.catalogControls, self.resultsRow, 20, 4);
+    self.catalogControls.backgroundColor = PPRxDesk();
+    PPPharmacyEmbed(self.catalogControls, self.resultsRow, 20, 8);
     [self updateTypeLayout];
+}
+
+- (void)clearSaveNotice {
+    self.saveNotice.hidden = YES;
+    self.saveNotice.accessibilityLabel = nil;
+    UIButtonConfiguration *config = self.saveNotice.configuration;
+    config.title = nil;
+    config.subtitle = nil;
+    self.saveNotice.configuration = config;
+}
+
+- (void)showSaveNotice:(PPVetMedicineModel *)item {
+    if (!item.pharmacyScopeIsCurrent || ![item.inventoryBranch isEqualToString:self.selectedOfficialBranchID]) return;
+    UIButtonConfiguration *config = self.saveNotice.configuration;
+    config.baseForegroundColor = PPRxGreen();
+    config.title = kLang(@"Rx_ConfirmedSave");
+    config.subtitle = [NSString stringWithFormat:@"%@ · %@", PPRxItemName(item), PPRxUnitCount(item.stockQuantity)];
+    config.imagePlacement = NSDirectionalRectEdgeTrailing;
+    config.titleAlignment = UIButtonConfigurationTitleAlignmentLeading;
+    self.saveNotice.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    self.saveNotice.configuration = config;
+    self.saveNotice.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", config.title, config.subtitle];
+    self.saveNotice.accessibilityHint = kLang(@"Rx_DismissReceipt");
+    self.saveNotice.hidden = NO;
+    [self.view setNeedsLayout];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.saveNotice.accessibilityLabel);
 }
 
 - (void)updateTypeLayout {
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     self.counts.axis = self.valueRow.axis = self.resultsRow.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    self.counts.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
+    self.counts.alignment = UIStackViewAlignmentFill;
     self.counts.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
     self.valueRow.alignment = self.resultsRow.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
     self.resultsRow.spacing = large ? 2 : 10;
@@ -1934,11 +1935,13 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 - (void)updateShelfVisibility {
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     BOOL wide = self.view.safeAreaLayoutGuide.layoutFrame.size.width >= 900 && !large;
-    BOOL focused = !wide && (self.searchField.isFirstResponder || self.searchQuery.length);
-    self.shelfTitle.hidden = focused;
+    BOOL focused = !wide && self.searchField.isFirstResponder;
     self.metrics.hidden = focused || !self.loaded || !self.allMedicines.count;
-    self.attention.hidden = self.metrics.hidden;
     self.doneSearching.hidden = !self.searchField.isFirstResponder;
+    self.filterButton.hidden = self.searchField.isFirstResponder && (large || self.view.bounds.size.width < 370);
+    self.filterButton.enabled = self.hasCurrentInventory && self.allMedicines.count && !self.writing;
+    self.addButton.hidden = !self.hasCurrentInventory || !self.allMedicines.count || self.searchField.isFirstResponder;
+    self.shelfTitle.hidden = self.searchField.isFirstResponder;
     [self.view setNeedsLayout];
 }
 
@@ -1951,6 +1954,8 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     self.stateAction = PPPharmacyButton(nil, nil, YES);
     [self.stateAction addTarget:self action:@selector(handleStateAction) forControlEvents:UIControlEventTouchUpInside];
     self.statePanel = PPPharmacyStack(@[self.spinner, self.stateTitle, self.stateHint, self.stateAction], 10, NO);
+    self.statePanel.backgroundColor = PPRxPaper();
+    PPApplyContinuousCorners(self.statePanel, 22);
     self.statePanel.alignment = UIStackViewAlignmentCenter;
     self.statePanel.layoutMarginsRelativeArrangement = YES;
     self.statePanel.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(38, 24, 28, 24);
@@ -1976,8 +1981,6 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     self.stateAction.enabled = !self.searchPending && !self.loading && !self.writing;
     [self updateShelfVisibility];
     BOOL empty = self.allMedicines.count == 0;
-    // The empty state already offers the primary add action.
-    self.addButton.hidden = self.loaded && empty;
     if (self.filteredMedicines.count) {
         [self.spinner stopAnimating];
         self.tableView.tableFooterView = nil;
@@ -2065,59 +2068,80 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         value += item.price * MAX(0, item.stockQuantity);
     }
     NSInteger missing = self.allMedicines.count - available;
-    self.totalCountLabel.text = self.loaded ? PPPharmacyNumber(self.allMedicines.count) : @"—";
-    self.availableCountLabel.text = self.loaded ? PPPharmacyNumber(available) : @"—";
     PPMarketplaceBranch *selected = nil;
     for (PPMarketplaceBranch *branch in self.officialBranches) {
         if ([branch.branchID isEqualToString:self.selectedOfficialBranchID]) { selected = branch; break; }
     }
     NSString *currency = selected.currency.length ? selected.currency : self.allMedicines.firstObject.currency;
     self.valuationLabel.text = self.loaded ? PPPharmacyMoney(value, currency) : @"—";
+    UIButtonConfiguration *workspace = self.workspaceButton.configuration;
+    workspace.image = self.pharmacyCompanyLogo ?: [UIImage systemImageNamed:@"storefront"];
+    self.workspaceButton.configuration = workspace;
+    self.workspaceButton.accessibilityValue = self.pharmacyCompanyName;
     NSString *context = PPRxBranchContext(selected);
-    self.branchTitle.text = selected.displayName.length ? selected.displayName : kLang(@"PharmacyAdmin_ChooseBranch");
-    self.branchSubtitle.text = self.loading ? kLang(@"Rx_LoadingBranch") :
-        (context.length ? context : kLang(@"PharmacyAdmin_SelectedBranch"));
+    self.branchTitle.text = self.loading ? kLang(@"Rx_LoadingBranch") :
+        (selected.displayName.length ? selected.displayName : kLang(@"PharmacyAdmin_ChooseBranch"));
     self.scopeButton.enabled = !self.writing && !self.loading && self.pp_currentPartnerUID.length;
     self.branchIndicator.hidden = !self.scopeButton.enabled;
-    self.scopeButton.accessibilityLabel = kLang(@"PharmacyAdmin_ChangeBranch");
-    self.scopeButton.accessibilityValue = [@[self.branchTitle.text ?: @"", self.branchSubtitle.text ?: @""] componentsJoinedByString:@", "];
+    self.scopeButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", kLang(@"Rx_ShelfTitle"), kLang(@"PharmacyAdmin_ChangeBranch")];
+    self.scopeButton.accessibilityValue = context.length ? [NSString stringWithFormat:@"%@, %@", self.branchTitle.text, context] : self.branchTitle.text;
     self.scopeButton.accessibilityHint = kLang(@"Rx_BranchMessage");
-    for (UIView *v in self.attention.arrangedSubviews) [v removeFromSuperview];
-    self.attention.hidden = !self.loaded || !self.allMedicines.count;
-    if (low || missing) {
-        [self.attention addArrangedSubview:PPPharmacyLabel(kLang(@"PharmacyAdmin_Replenishment"), UIFontTextStyleHeadline, UIColor.ppTextPrimary)];
-        for (NSNumber *option in @[@(PPPharmacyFilterLensLowStock), @(PPPharmacyFilterLensUnavailable)]) {
-            BOOL isLow = option.integerValue == PPPharmacyFilterLensLowStock;
-            if ((isLow ? low : missing) == 0) continue;
-            NSString *title = [NSString stringWithFormat:@"%@  %@", PPPharmacyNumber(isLow ? low : missing),
-                               isLow ? kLang(@"PharmacyAdmin_RunningLow") : kLang(@"PharmacyAdmin_Unavailable")];
-            UIButton *button = PPPharmacyButton(title, isLow ? @"exclamationmark.triangle" : @"shippingbox", NO);
-            button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-            button.tag = option.integerValue;
-            [button addTarget:self action:@selector(shortageTapped:) forControlEvents:UIControlEventTouchUpInside];
-            [self.attention addArrangedSubview:button];
-        }
-        [self.attention addArrangedSubview:PPPharmacyLabel(kLang(@"PharmacyAdmin_LowThreshold"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)];
-    } else {
-        [self.attention addArrangedSubview:PPPharmacyLabel(kLang(@"PharmacyAdmin_NoShortages"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)];
+    NSArray<NSString *> *labels = [self stockLabels];
+    self.lensTotals = @[@(self.allMedicines.count), @(low), @(available), @(missing)];
+    for (UIView *button in self.counts.arrangedSubviews) [button removeFromSuperview];
+    for (NSNumber *choice in @[@(PPPharmacyFilterLensAll), @(PPPharmacyFilterLensLowStock), @(PPPharmacyFilterLensUnavailable)]) {
+        PPPharmacyFilterLens lens = choice.integerValue;
+        BOOL selectedLens = self.currentLens == lens;
+        UIButton *button = PPPharmacyButton(PPPharmacyNumber(self.lensTotals[lens].integerValue), nil, NO);
+        UIButtonConfiguration *config = button.configuration;
+        config.baseForegroundColor = selectedLens ? UIColor.whiteColor : UIColor.ppTextSecondary;
+        config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+        config.subtitle = labels[lens];
+        config.contentInsets = NSDirectionalEdgeInsetsMake(8, 4, 8, 4);
+        config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *source) {
+            NSMutableDictionary *attrs = source.mutableCopy;
+            attrs[NSFontAttributeName] = PPPharmacyFont(UIFontTextStyleTitle2);
+            return attrs;
+        };
+        button.configuration = config;
+        button.backgroundColor = selectedLens ? PPRxColor(0x39252C, 0x563B46) : UIColor.clearColor;
+        PPApplyContinuousCorners(button, 14);
+        button.tag = lens;
+        button.accessibilityTraits = UIAccessibilityTraitButton | (selectedLens ? UIAccessibilityTraitSelected : 0);
+        button.accessibilityLabel = labels[lens];
+        button.accessibilityValue = config.title;
+        button.accessibilityHint = kLang(@"PharmacyAdmin_LowThreshold");
+        [button addTarget:self action:@selector(shortageTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.counts addArrangedSubview:button];
     }
-    // All lenses fit one menu in either direction, including large Arabic type.
-    NSArray<NSString *> *labels = @[kLang(@"PharmacyAdmin_All"), kLang(@"PharmacyAdmin_RunningLow"),
-        kLang(@"PharmacyAdmin_WithStock"), kLang(@"PharmacyAdmin_Unavailable")];
-    NSArray<NSNumber *> *counts = @[@(self.allMedicines.count), @(low), @(available), @(missing)];
+    NSString *lens = self.currentLens == PPPharmacyFilterLensCategory ?
+        [self.class humanizedCategoryTitle:self.selectedCategoryName] : labels[self.currentLens];
+    self.shelfTitle.text = self.currentLens == PPPharmacyFilterLensAll ? kLang(@"PharmacyAdmin_Medicines") : lens;
+    self.filterButton.accessibilityValue = lens;
+    self.filterButton.backgroundColor = self.currentLens == PPPharmacyFilterLensAll ? PPRxPaper() : UIColor.ppPrimaryShiner;
+    [self updateShelfVisibility];
+}
+
+- (NSArray<NSString *> *)stockLabels {
+    return @[kLang(@"PharmacyAdmin_All"), kLang(@"PharmacyAdmin_RunningLow"),
+             kLang(@"PharmacyAdmin_WithStock"), kLang(@"PharmacyAdmin_Unavailable")];
+}
+
+- (void)showFilters {
+    if (!self.hasCurrentInventory || self.writing || self.presentedViewController) return;
+    [self endSearchEditing];
+    PPRxOptionSheet *sheet = [[PPRxOptionSheet alloc] initWithHeading:kLang(@"PharmacyAdmin_MoreFilters")];
     __weak typeof(self) ws = self;
     NSUInteger generation = self.inventoryRequestGeneration;
-    NSMutableArray<UIMenuElement *> *stock = [NSMutableArray array];
-    for (NSNumber *choice in @[@(PPPharmacyFilterLensAll), @(PPPharmacyFilterLensLowStock),
-                                @(PPPharmacyFilterLensUnavailable), @(PPPharmacyFilterLensAvailable)]) {
-        PPPharmacyFilterLens lens = choice.integerValue;
-        UIAction *action = [UIAction actionWithTitle:labels[lens] image:nil identifier:nil handler:^(__unused UIAction *sender) {
-            if (ws.inventoryRequestGeneration == generation && ws.hasCurrentInventory && !ws.writing) [ws selectLens:lens category:nil];
+    NSArray<NSString *> *labels = [self stockLabels];
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        BOOL picked = self.currentLens == i;
+        NSString *title = [NSString stringWithFormat:@"%@  ·  %@", labels[i], PPPharmacyNumber(self.lensTotals[i].integerValue)];
+        [sheet addRow:title symbol:picked ? @"checkmark.circle.fill" : @"circle" selected:picked perform:^{
+            if (generation == ws.inventoryRequestGeneration && ws.hasCurrentInventory && !ws.writing) [ws selectLens:(PPPharmacyFilterLens)i category:nil];
         }];
-        action.subtitle = PPPharmacyNumber(counts[lens].integerValue);
-        action.state = self.currentLens == lens ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [stock addObject:action];
     }
+    [sheet.options addArrangedSubview:PPPharmacyLabel(kLang(@"PharmacyAdmin_LowThreshold"), UIFontTextStyleFootnote, UIColor.ppTextSecondary)];
     NSMutableSet<NSString *> *categories = [NSMutableSet set];
     for (PPVetMedicineModel *item in self.allMedicines) {
         NSString *category = item.catalogCategoryID.length ? item.catalogCategoryID : item.category;
@@ -2125,26 +2149,19 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     }
     if (self.selectedCategoryName.length) [categories addObject:self.selectedCategoryName];
     if (categories.count) {
-        NSMutableArray *choices = [NSMutableArray array];
+        UILabel *heading = PPPharmacyLabel(kLang(@"Rx_GroupLabel"), UIFontTextStyleHeadline, UIColor.ppTextSecondary);
+        heading.accessibilityTraits |= UIAccessibilityTraitHeader;
+        [sheet.options setCustomSpacing:20 afterView:sheet.options.arrangedSubviews.lastObject];
+        [sheet.options addArrangedSubview:heading];
         for (NSString *category in [categories.allObjects sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)]) {
-            UIAction *choice = [UIAction actionWithTitle:[self.class humanizedCategoryTitle:category] image:nil identifier:nil handler:^(__unused UIAction *sender) {
-                if (ws.inventoryRequestGeneration == generation && ws.hasCurrentInventory && !ws.writing)
+            BOOL picked = [category isEqualToString:self.selectedCategoryName];
+            [sheet addRow:[self.class humanizedCategoryTitle:category] symbol:picked ? @"checkmark.circle.fill" : @"circle" selected:picked perform:^{
+                if (generation == ws.inventoryRequestGeneration && ws.hasCurrentInventory && !ws.writing)
                     [ws selectLens:PPPharmacyFilterLensCategory category:category];
             }];
-            if ([category isEqualToString:self.selectedCategoryName]) choice.state = UIMenuElementStateOn;
-            [choices addObject:choice];
         }
-        [stock addObject:[UIMenu menuWithTitle:kLang(@"Rx_CategoryFilter") children:choices]];
     }
-    UIButtonConfiguration *filter = self.filterButton.configuration;
-    filter.title = self.currentLens == PPPharmacyFilterLensCategory ?
-        [self.class humanizedCategoryTitle:self.selectedCategoryName] : labels[self.currentLens];
-    filter.contentInsets = NSDirectionalEdgeInsetsMake(6, 0, 6, 4);
-    filter.baseForegroundColor = self.currentLens == PPPharmacyFilterLensAll ? UIColor.ppTextPrimary : UIColor.ppPrimary;
-    self.filterButton.configuration = filter;
-    self.filterButton.accessibilityHint = kLang(@"Rx_FilterHint");
-    self.filterButton.menu = [UIMenu menuWithChildren:stock];
-    [self updateShelfVisibility];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)selectLens:(PPPharmacyFilterLens)lens category:(NSString *)category {
@@ -2155,12 +2172,10 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 }
 
 - (void)shortageTapped:(UIButton *)sender {
+    if (!self.hasCurrentInventory || self.writing) return;
     self.searchField.text = self.searchQuery = @"";
-    [self selectLens:sender.tag category:nil];
-    if (self.medicineGroups.count) {
-        [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
-                              atScrollPosition:UITableViewScrollPositionTop animated:!UIAccessibilityIsReduceMotionEnabled()];
-    }
+    [self selectLens:(PPPharmacyFilterLens)sender.tag category:nil];
+    [self.tableView setContentOffset:CGPointZero animated:!UIAccessibilityIsReduceMotionEnabled()];
 }
 
 - (void)showLoadError:(NSString *)message {
@@ -2181,6 +2196,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 
 - (void)pp_inventorySessionChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self clearSaveNotice];
         self.inventoryRequestGeneration++;
         self.companyLoadGeneration++;
         self.pharmacyCompanyName = nil;
@@ -2210,7 +2226,6 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         [self.expandedFamilies removeAllObjects];
         [self showLoadError:kLang(@"Rx_ScopeChanged")];
         if ([note.name isEqualToString:PPProSessionDidChangeActiveRuntimeNotification] && self.pp_currentPartnerUID.length) {
-            if (self.navigationController.topViewController == self) [self setupNavigation];
             [self loadPharmacyCompany];
             [self pp_reloadMedicines];
         }
@@ -2218,6 +2233,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 }
 
 - (void)pp_reloadMedicines {
+    [self clearSaveNotice];
     if (self.writing) { [self.tableView.refreshControl endRefreshing]; return; }
     NSString *uid = self.pp_currentPartnerUID;
     NSUInteger requestGeneration = ++self.inventoryRequestGeneration;
@@ -2306,6 +2322,14 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
             [self applyFilter];
         });
     }];
+}
+
+- (NSString *)displayNameForBranch:(NSString *)identifier {
+    if (!identifier.length) return nil;
+    for (PPMarketplaceBranch *branch in self.officialBranches) {
+        if (branch.active && !branch.deletedBranch && [branch.branchID isEqualToString:identifier]) return branch.displayName;
+    }
+    return nil;
 }
 
 - (void)presentOfficialBranchPicker {
@@ -2472,6 +2496,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
 }
 
 - (void)searchChanged {
+    [self clearSaveNotice];
     if (self.searchField.markedTextRange) {
         [self.searchQueue cancelAllOperations];
         self.searchRevision++;
@@ -2543,6 +2568,8 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
             PPVetMedicineModel *medicine = ws.medicineByID[group.defaultMember.itemID];
             if (!medicine || ![ws canActOn:medicine stock:NO]) return;
             PPAccessoryVariantStudioHostController *studio = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:medicine.asPetAccessory];
+            studio.pharmacyPresentation = YES;
+            studio.pharmacyBranchDisplayName = [ws displayNameForBranch:medicine.inventoryBranch];
             studio.onSaved = ^(PetAccessory *saved) { if (!PPPharmacyAcceptVariant(medicine, saved)) return; [medicine applyVariantAccessory:saved]; [ws pp_reloadMedicines]; };
             UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:studio];
             nav.modalPresentationStyle = UIModalPresentationPageSheet;
@@ -2555,32 +2582,45 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     PPVetMedicineModel *medicine = self.medicineByID[group.defaultMember.itemID];
     cell.contentView.hidden = !medicine.pharmacyScopeIsCurrent;
     if (cell.contentView.hidden) return cell;
-    [cell configureWithMedicine:medicine width:tableView.bounds.size.width];
+    NSInteger row = indexPath.row;
+    BOOL first = row == 0 || self.medicineGroups[row - 1].isFamily;
+    BOOL last = row + 1 >= self.medicineGroups.count || self.medicineGroups[row + 1].isFamily;
+    [cell configureWithMedicine:medicine width:tableView.bounds.size.width first:first last:last];
     __weak typeof(self) ws = self;
     cell.openRecord = ^{ [ws openDetailForMedicine:medicine]; };
     cell.openLots = ^{ [ws openLotsForMedicine:medicine]; };
-    NSMutableArray *menu = [NSMutableArray arrayWithObjects:
-        PPPharmacyAction(kLang(@"Rx_Details"), @"doc.text", cell.openRecord),
-        PPPharmacyAction(kLang(@"Pharmacy_Edit_Title"), @"pencil", ^{ [ws editMedicine:medicine]; }), nil];
+    cell.openActions = ^{ [ws showActionsForMedicine:medicine]; };
+    return cell;
+}
+
+- (void)showActionsForMedicine:(PPVetMedicineModel *)medicine {
+    if (![self canActOn:medicine stock:NO] || self.presentedViewController) return;
+    [self endSearchEditing];
+    __weak typeof(self) ws = self;
+    PPRxOptionSheet *sheet = [[PPRxOptionSheet alloc] initWithHeading:kLang(@"PharmacyAdmin_Manage")];
+    [sheet.options addArrangedSubview:PPRxItemHeading(medicine, [self displayNameForBranch:medicine.inventoryBranch])];
+    [sheet.options setCustomSpacing:14 afterView:sheet.options.arrangedSubviews.lastObject];
+    [sheet addRow:kLang(@"Rx_Details") symbol:@"list.bullet" selected:NO perform:^{ [ws openDetailForMedicine:medicine]; }];
+    [sheet addRow:kLang(@"Pharmacy_Edit_Title") symbol:@"pencil" selected:NO perform:^{ [ws editMedicine:medicine]; }];
     if (!medicine.usesTrackedStock) {
-        [menu addObject:PPPharmacyAction(kLang(@"Rx_Adjust"), @"shippingbox", ^{ [ws openQuickStockForMedicine:medicine]; })];
+        [sheet addRow:kLang(@"Rx_Adjust") symbol:@"shippingbox" selected:NO perform:^{ [ws openQuickStockForMedicine:medicine]; }];
         if (!medicine.usesOfficialCatalog && medicine.stockQuantity > 0 && self.officialBranches.count > 1) {
-            [menu addObject:PPPharmacyAction([Language isRTL] ? @"نقل إلى فرع آخر" : @"Transfer to another branch",
-                @"arrow.left.arrow.right", ^{ [ws transferMedicine:medicine]; })];
+            [sheet addRow:kLang(@"Rx_TransferBranch") symbol:@"arrow.left.arrow.right" selected:NO perform:^{ [ws transferMedicine:medicine]; }];
         }
-        [menu addObject:PPPharmacyAction(kLang(@"Rx_PlusOne"), @"plus", ^{ [ws quickAdjustStockForMedicine:medicine delta:1]; })];
-        UIAction *minus = PPPharmacyAction(kLang(@"Rx_MinusOne"), @"minus", ^{ [ws quickAdjustStockForMedicine:medicine delta:-1]; });
-        if (medicine.stockQuantity <= 0) minus.attributes = UIMenuElementAttributesDisabled;
-        [menu addObject:minus];
+    }
+    [sheet addRow:kLang(@"PharmacyAdmin_LotsExpiry") symbol:@"square.stack" selected:NO perform:^{ [ws openLotsForMedicine:medicine]; }];
+    if (!medicine.usesTrackedStock) {
+        UIButton *plus = [sheet addRow:kLang(@"Rx_PlusOne") symbol:@"plus" selected:NO perform:^{ [ws quickAdjustStockForMedicine:medicine delta:1]; }];
+        plus.enabled = medicine.stockQuantity < PPRxMaxUnits;
+        UIButton *minus = [sheet addRow:kLang(@"Rx_MinusOne") symbol:@"minus" selected:NO perform:^{ [ws quickAdjustStockForMedicine:medicine delta:-1]; }];
+        minus.enabled = medicine.stockQuantity > 0;
     }
     if (!medicine.productFamilyId.length) {
         BOOL listed = medicine.isPublished && !medicine.isDisabled;
-        [menu addObject:PPPharmacyAction(listed ? kLang(@"Rx_Hide") : kLang(@"Rx_Show"), listed ? @"eye.slash" : @"eye", ^{
-            [ws toggleVisibilityForMedicine:medicine];
-        })];
+        [sheet addRow:listed ? kLang(@"Rx_Hide") : kLang(@"Rx_Show") symbol:listed ? @"eye.slash" : @"eye"
+            selected:NO perform:^{ [ws toggleVisibilityForMedicine:medicine]; }];
     }
-    cell.moreButton.menu = [UIMenu menuWithChildren:menu];
-    return cell;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (BOOL)canActOn:(PPVetMedicineModel *)medicine stock:(BOOL)stock {
@@ -2621,8 +2661,19 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     NSUInteger generation = self.inventoryRequestGeneration;
     NSInteger revision = medicine.revision;
     __weak typeof(self) ws = self;
-    [PPProviderTransferSheet presentFrom:self name:medicine.title sourceID:medicine.inventoryBranch available:medicine.stockQuantity
-        branches:self.officialBranches submit:^(NSString *destination, NSInteger quantity, NSString *commandID) {
+    NSMutableArray<PPMarketplaceBranch *> *targets = [NSMutableArray array];
+    PPMarketplaceBranch *source = nil;
+    for (PPMarketplaceBranch *branch in self.officialBranches) {
+        if (!branch.active || branch.deletedBranch || !branch.branchID.length) continue;
+        if ([branch.branchID isEqualToString:medicine.inventoryBranch]) source = branch;
+        else [targets addObject:branch];
+    }
+    if (!source || !targets.count || medicine.stockQuantity <= 0) return;
+    NSString *sourceName = source.displayName.length ? source.displayName : source.branchID;
+    PPPharmacyQuickStockSheet *sheet = [[PPPharmacyQuickStockSheet alloc] initWithMedicine:medicine onUpdated:nil];
+    sheet.branchDisplayName = sourceName;
+    sheet.transferTargets = targets;
+    sheet.submitTransfer = ^(NSString *destination, NSInteger quantity, NSString *commandID) {
             __strong typeof(ws) self = ws;
             if (generation != self.inventoryRequestGeneration || ![self canActOn:medicine stock:YES] ||
                 medicine.revision != revision || quantity <= 0 || quantity > medicine.stockQuantity) return;
@@ -2631,16 +2682,19 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
                     destination:destination quantity:quantity expectedRevision:revision commandID:commandID
                     completion:^(BOOL ok, NSString *message, NSError *error) {
                         done(ok, message, error);
-                        if (ok && medicine.pharmacyScopeIsCurrent) {
-                            [PPHUD showSuccess:[Language isRTL] ? @"تم نقل المخزون." : @"Stock transferred." subtitle:nil];
+                        if (ok && !error) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (medicine.pharmacyScopeIsCurrent) [PPHUD showSuccess:kLang(@"Rx_TransferDone") subtitle:nil];
+                            });
                         }
                     }];
             }];
-        }];
+        };
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)quickAdjustStockForMedicine:(PPVetMedicineModel *)medicine delta:(NSInteger)delta {
-    if (![self canActOn:medicine stock:YES] || (delta > 0 && medicine.stockQuantity == NSIntegerMax)) return;
+    if (![self canActOn:medicine stock:YES] || (delta > 0 && medicine.stockQuantity >= PPRxMaxUnits)) return;
     NSInteger quantity = MAX(0, medicine.stockQuantity + delta);
     if (quantity == medicine.stockQuantity) return;
     [self performWrite:medicine command:^(void (^done)(BOOL, NSString *, NSError *)) {
@@ -2653,7 +2707,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
     BOOL listed = medicine.isPublished && !medicine.isDisabled;
     __weak typeof(self) ws = self;
     [PPAlertHelper showConfirmationIn:self title:listed ? kLang(@"Rx_Hide") : kLang(@"Rx_Show")
-        subtitle:medicine.title placeholder:nil confirmButton:listed ? kLang(@"Rx_Hide") : kLang(@"Rx_Show")
+        subtitle:[NSString stringWithFormat:@"%@\n\n%@", PPRxItemName(medicine), kLang(@"Rx_OfficialScope")] placeholder:nil confirmButton:listed ? kLang(@"Rx_Hide") : kLang(@"Rx_Show")
         cancelButton:kLang(@"Cancel") confirmBlock:^{
             [ws performWrite:medicine command:^(void (^done)(BOOL, NSString *, NSError *)) {
                 PPProviderMarketplaceManager *market = PPProviderMarketplaceManager.sharedManager;
@@ -2691,9 +2745,10 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         initWithMedicine:medicine completion:^(PPVetMedicineModel *saved, UIImage *image) {
             [ws pp_reloadMedicines];
         }];
+    editor.branchDisplayName = [self displayNameForBranch:medicine ? medicine.inventoryBranch : self.selectedOfficialBranchID];
+    editor.onConfirmedSave = ^(PPVetMedicineModel *saved) { [ws showSaveNotice:saved]; };
     [self.navigationController pushViewController:editor animated:YES];
 }
-
 
 - (void)openDetailForMedicine:(PPVetMedicineModel *)medicine {
     if (![self canActOn:medicine stock:NO]) return;
@@ -2703,16 +2758,13 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         if (!self) return;
         [self pp_reloadMedicines];
     }];
+    detail.branchDisplayName = [self displayNameForBranch:medicine.inventoryBranch];
     [self.navigationController pushViewController:detail animated:YES];
 }
 
 - (void)openLotsForMedicine:(PPVetMedicineModel *)medicine {
     if (![self canActOn:medicine stock:NO]) return;
-    PPPharmacyLotsController *lots = [[PPPharmacyLotsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    lots.item = medicine;
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:lots];
-    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
-    [self presentViewController:nav animated:YES completion:nil];
+    PPRxPresentLots(self, medicine, [self displayNameForBranch:medicine.inventoryBranch]);
 }
 
 - (void)openQuickStockForMedicine:(PPVetMedicineModel *)medicine {
@@ -2724,6 +2776,7 @@ static NSString *PPRxBranchContext(PPMarketplaceBranch *branch) {
         if (!self) return;
         [self pp_reloadMedicines];
     }];
+    sheet.branchDisplayName = [self displayNameForBranch:medicine.inventoryBranch];
     [self presentViewController:sheet animated:YES completion:nil];
 }
 

@@ -1,5 +1,6 @@
 #import "PPPharmacyMedicineEditorViewController.h"
 #import "PPVetManager.h"
+#import "PPPharmacyMedicinesViewController.h"
 #import "Language.h"
 #import "PPDesignTokens.h"
 #import "PPHUD.h"
@@ -12,6 +13,7 @@
 @property (nonatomic, copy) PPPharmacyMedicineEditorCompletion completion;
 @property (nonatomic, strong) PPPharmacyEditorState *editorState;
 @property (nonatomic) BOOL saving;
+@property (nonatomic) BOOL reviewingLabel;
 @property (nonatomic) BOOL wasSwipeEnabled;
 @property (nonatomic) BOOL wasNavigationHidden;
 @end
@@ -20,19 +22,30 @@
 
 - (instancetype)initWithMedicine:(PPVetMedicineModel *)medicine completion:(PPPharmacyMedicineEditorCompletion)completion {
     if ((self = [super init])) {
-        _medicine = medicine ? [medicine copy] : [PPVetMedicineModel pharmacyDraft];
+        // Seed the model's shared upload cache before the first save attempt.
+        _medicine = [(medicine ?: [PPVetMedicineModel pharmacyDraft]) copy];
         _completion = [completion copy];
     }
     return self;
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return self.reviewingLabel ? UIStatusBarStyleDefault : UIStatusBarStyleLightContent;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.ppBackground;
     self.view.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    if (!self.medicine.pharmacyScopeIsCurrent) return;
+    if (!self.medicine) return;
     self.editorState = [PPPharmacyEditorState new];
+    self.editorState.branchDisplayName = self.branchDisplayName ?: @"";
+    if (!self.medicine.pharmacyScopeIsCurrent) [self.editorState scopeChanged];
     __weak typeof(self) ws = self;
+    self.editorState.onLabelVisibilityChanged = ^(BOOL visible) {
+        ws.reviewingLabel = visible;
+        [ws setNeedsStatusBarAppearanceUpdate];
+    };
     UIViewController *host = [PPPharmacyMedicineStudioHostingBridge makeViewControllerWithMedicine:self.medicine
         state:self.editorState onSave:^(PPVetMedicineModel *draft, UIImage *image) {
             [ws saveDraft:draft image:image];
@@ -63,7 +76,8 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (!self.medicine.pharmacyScopeIsCurrent) [self pp_performBackNavigation];
+    if (!self.medicine) [self pp_performBackNavigation];
+    else if (!self.medicine.pharmacyScopeIsCurrent) [self.editorState scopeChanged];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -76,7 +90,7 @@
     if (self.saving) return;
     if (!self.medicine.pharmacyScopeIsCurrent || !draft.pharmacyScopeIsCurrent ||
         ![self.medicine.medicineID isEqualToString:draft.medicineID]) {
-        [self.editorState failWithMessage:kLang(@"Rx_ScopeChanged")];
+        [self.editorState scopeChanged];
         return;
     }
     self.saving = YES;
@@ -88,17 +102,25 @@
             if (!self) return;
             self.saving = NO;
             if (!draft.pharmacyScopeIsCurrent) {
-                [self.editorState failWithMessage:kLang(@"Rx_ScopeChanged")];
+                [self.editorState scopeChanged];
                 return;
             }
             if (error) {
-                [self.editorState failWithMessage:error.localizedDescription ?: kLang(@"ProInventory_SaveFailed")];
+                // Only the manager's photo failure offers image recovery. Never classify an
+                // ambiguous write result or a changed account as a failed upload.
+                if (image && [error.domain isEqualToString:@"pp.vet.manager"] && error.code == 409 &&
+                    [error.localizedDescription isEqualToString:kLang(@"Rx_UploadFailed")]) {
+                    [self.editorState photoUploadFailed];
+                } else {
+                    [self.editorState failWithMessage:error.localizedDescription ?: kLang(@"ProInventory_SaveFailed")];
+                }
                 return;
             }
             if (self.completion) self.completion(draft, image);
             if (self.navigationController.topViewController == self || !self.navigationController) {
                 [self pp_performBackNavigation];
-                [PPHUD showSuccess:adding ? kLang(@"Pharmacy_Added_Success") : kLang(@"Pharmacy_Updated_Success") subtitle:nil];
+                if (self.onConfirmedSave) self.onConfirmedSave(draft);
+                else [PPHUD showSuccess:adding ? kLang(@"Pharmacy_Added_Success") : kLang(@"Pharmacy_Updated_Success") subtitle:nil];
             }
         });
     };
@@ -108,10 +130,12 @@
 
 - (void)pp_openVariantStudioForMedicine:(PPVetMedicineModel *)med {
     if (self.saving || med != self.medicine || !med.medicineID.length || !med.pharmacyScopeIsCurrent) {
-        [self.editorState failWithMessage:kLang(@"Rx_ScopeChanged")];
+        [self.editorState scopeChanged];
         return;
     }
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:med.asPetAccessory];
+    host.pharmacyPresentation = YES;
+    host.pharmacyBranchDisplayName = self.branchDisplayName;
     __weak typeof(self) ws = self;
     host.onSaved = ^(PetAccessory *saved) {
         __strong typeof(ws) self = ws;
@@ -131,6 +155,14 @@
 - (void)pp_performBackNavigation {
     if (self.saving) return;
     if (self.navigationController.viewControllers.count > 1 && self.navigationController.topViewController == self) {
+        if (!self.medicine.pharmacyScopeIsCurrent) {
+            for (UIViewController *controller in self.navigationController.viewControllers.reverseObjectEnumerator) {
+                if ([controller isKindOfClass:PPPharmacyMedicinesViewController.class]) {
+                    [self.navigationController popToViewController:controller animated:YES];
+                    return;
+                }
+            }
+        }
         [self.navigationController popViewControllerAnimated:YES];
     } else if (self.presentingViewController || self.navigationController.presentingViewController) {
         [self dismissViewControllerAnimated:YES completion:nil];

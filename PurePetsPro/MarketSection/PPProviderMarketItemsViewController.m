@@ -4426,11 +4426,19 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     }
 }
 
+- (PPMarketplaceBranch *)editorBranchForID:(NSString *)branchID {
+    for (PPMarketplaceBranch *branch in self.inventoryBranches) {
+        if (branch.active && !branch.deletedBranch && [branch.branchID isEqualToString:branchID]) return branch;
+    }
+    return nil;
+}
+
 - (void)addTapped {
     if (self.loadFailed) { [self startListening]; return; }
     if (self.inventoryKind == 3) return;
     PPProviderMarketItemEditorViewController *vc = [[PPProviderMarketItemEditorViewController alloc] initForCreate];
     vc.initialAccessKindType = self.inventoryKind;
+    vc.inventoryBranch = [self editorBranchForID:self.inventoryBranchID];
     __weak typeof(self) ws = self;
     vc.onSave = ^{ [ws updateUI]; };
     [self.navigationController pushViewController:vc animated:YES];
@@ -4444,6 +4452,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 - (void)openEditorForItem:(PPProviderMarketItem *)item {
     if (!item) return;
     PPProviderMarketItemEditorViewController *vc = [[PPProviderMarketItemEditorViewController alloc] initWithItem:item];
+    vc.inventoryBranch = [self editorBranchForID:item.inventoryBranchID ?: self.inventoryBranchID];
     __weak typeof(self) ws = self;
     vc.onSave = ^{ [ws updateUI]; };
     [self.navigationController pushViewController:vc animated:YES];

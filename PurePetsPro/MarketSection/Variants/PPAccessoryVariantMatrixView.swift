@@ -44,6 +44,8 @@ enum PPAccessoryMatrixSheetItem: Identifiable {
 struct PPAccessoryVariantMatrixView: View {
     @ObservedObject var model: PPAccessoryVariantSectionModel
     var onOpenVariantProduct: ((String) -> Void)?
+    var onConfigurePharmacyOptions: (() -> Void)? = nil
+    @State private var showingMatrix = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -56,19 +58,20 @@ struct PPAccessoryVariantMatrixView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            matrixHeaderBar
-
-            if let banner = copiedTextBanner {
-                copiedToast(banner)
-            }
-
-            if let draft = model.draft {
-                let groups = draft.generateMatrixGroups()
-                if groups.isEmpty {
-                    emptyMatrixState
+            if let configure = onConfigurePharmacyOptions, let draft = model.draft {
+                if showingMatrix {
+                    Button {
+                        showingMatrix = false
+                    } label: {
+                        Label(Language.get("Rx_VariantSizes", alter: nil), systemImage: "chevron.backward")
+                            .font(AdminType.bodyBold).frame(minHeight: 44)
+                    }
+                    fullMatrix
                 } else {
-                    matrixGroupsStack(groups: groups, draft: draft)
+                    pharmacyList(draft, configure: configure)
                 }
+            } else {
+                fullMatrix
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +114,8 @@ struct PPAccessoryVariantMatrixView: View {
                                 )
                                 if succeeded { activeSheet = nil }
                                 return succeeded
-                        }
+                        },
+                        pharmacyCosts: onConfigurePharmacyOptions != nil && !showingMatrix ? model.canViewCosts : nil
                     )
                 case .editVariant(let variant):
                     PPAccessoryVariantStudioSheet(
@@ -134,13 +138,11 @@ struct PPAccessoryVariantMatrixView: View {
                                 quantity: quantity,
                                 newImages: newImages,
                                 retainedURLs: retainedURLs,
-                                preferredPrimaryStagedImage: primaryImage
+                                preferredPrimaryStagedImage: primaryImage,
+                                pharmacy: onConfigurePharmacyOptions != nil
                             )
                         },
-                        onOpenFullRecord: { productId in
-                            activeSheet = nil
-                            onOpenVariantProduct?(productId)
-                        },
+                        onOpenFullRecord: openFullRecord,
                         errorMessage: {
                             model.failure?.message
                         },
@@ -183,6 +185,157 @@ struct PPAccessoryVariantMatrixView: View {
                 alter: "هل أنت متأكد من إزالة هذا المتغير من مجموعة المنتج؟ لن يتم حذف المنتج نفسه من النظام بل سيفك ارتباطه بالمجموعة."
             ))
         }
+    }
+
+    private var openFullRecord: ((String) -> Void)? {
+        if onConfigurePharmacyOptions != nil && onOpenVariantProduct == nil { return nil }
+        return { productId in
+            activeSheet = nil
+            onOpenVariantProduct?(productId)
+        }
+    }
+
+    @ViewBuilder private var fullMatrix: some View {
+        matrixHeaderBar
+        if let banner = copiedTextBanner {
+            copiedToast(banner)
+        }
+        if let draft = model.draft {
+            let groups = draft.generateMatrixGroups()
+            if groups.isEmpty {
+                emptyMatrixState
+            } else {
+                matrixGroupsStack(groups: groups, draft: draft)
+            }
+        }
+    }
+
+    // The list and the full matrix share one sheet router, including creation
+    // from the exact combination selected and the existing write callbacks.
+    private func pharmacyList(_ draft: PPAccessoryVariantFamily, configure: @escaping () -> Void) -> some View {
+        let combinations = draft.generateMatrixCombinations()
+        let available = combinations.filter { !$0.isCreated }
+        let configured = combinations.filter(\.isCreated)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(Language.get("Rx_VariantSizes", alter: nil))
+                    .font(AdminType.title3).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Text(configured.count.formatted()).font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+                Menu {
+                    Button(Language.get("Rx_ManageOptions", alter: nil), action: configure)
+                    Button(Language.get("Options_Tab_Variants_Matrix", alter: nil)) {
+                        showingMatrix = true
+                    }
+                    if model.canManageVariants && !draft.variants.isEmpty {
+                        Button(Language.get("Variant_Bulk_Pricing_Action", alter: nil)) {
+                            activeSheet = .bulkPricing(group: nil)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(Language.get("Rx_ManageOptions", alter: nil))
+            }
+            LazyVStack(spacing: 0) {
+                ForEach(configured, id: \.productId) { item in
+                    if let variant = item.existingVariant {
+                        if model.canManageVariants {
+                            Button {
+                                activeSheet = .editVariant(variant: variant)
+                            } label: {
+                                pharmacyRow(item)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint(Language.get("Rx_VariantEdit", alter: nil))
+                        } else {
+                            pharmacyRow(item).accessibilityElement(children: .combine)
+                        }
+                        Divider()
+                    }
+                }
+            }
+            Label(Language.get("Rx_VariantHint", alter: nil), systemImage: "info.circle")
+                .font(AdminType.callout)
+                .foregroundStyle(AdminCommandInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.canManageVariants {
+                if available.count > 1 {
+                    Menu {
+                        ForEach(available) { item in
+                            Button(item.localizedTitle) {
+                                activeSheet = .createCombination(combination: item)
+                            }
+                        }
+                        Button(Language.get("Rx_ManageOptions", alter: nil), action: configure)
+                    } label: { pharmacyAddLabel }
+                } else {
+                    Button {
+                        if let item = available.first {
+                            activeSheet = .createCombination(combination: item)
+                        } else {
+                            configure()
+                        }
+                    } label: { pharmacyAddLabel }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var pharmacyAddLabel: some View {
+        Label(Language.get("Rx_VariantAdd", alter: nil), systemImage: "plus")
+            .font(AdminType.title3Bold)
+            .foregroundStyle(Color.white)
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+    }
+
+    private func pharmacyRow(_ item: PPAccessoryMatrixCombination) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            AdminRemoteImage(urlString: item.primaryImageURL, contentMode: .fit,
+                             targetSize: CGSize(width: 64, height: 64)) {
+                Image(systemName: "pills").foregroundStyle(AdminCommandInk.secondary)
+            }
+            .frame(width: 64, height: 64)
+            .background(PPPharmacyOptionInk.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let color = item.colorValue?.uiColor {
+                        Circle().fill(Color(uiColor: color)).frame(width: 14, height: 14)
+                            .overlay(Circle().strokeBorder(AdminSurface.hairline))
+                    }
+                    Text(item.localizedTitle).font(AdminType.bodyBold)
+                }
+                if !item.sku.isEmpty {
+                    Text(item.sku).font(AdminType.callout)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 4) {
+                if let retail = item.retailPrice {
+                    Text(PetAccessory.formatCurrency(retail)).font(AdminType.bodyBold)
+                }
+                Text(item.isArchived ? Language.get("Variant_Status_Inactive", alter: nil)
+                     : String(format: Language.get("Rx_VariantStock", alter: nil), item.quantity))
+                    .font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
+            }
+            if model.canManageVariants && !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "chevron.forward").foregroundStyle(AdminCommandInk.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
     }
 
     // MARK: - Header & Telemetry Bar
@@ -1794,6 +1947,7 @@ struct PPAccessoryCreateCombinationSheet: View {
     let family: PPAccessoryVariantFamily?
     let errorMessage: () -> String?
     let onCreate: (String, String, Double, Double?, Double?, Int, [UIImage]) async -> Bool
+    var pharmacyCosts: Bool? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.layoutDirection) private var layoutDirection
@@ -1865,6 +2019,27 @@ struct PPAccessoryCreateCombinationSheet: View {
     }
 
     var body: some View {
+        if let pharmacyCosts {
+            PPAccessoryVariantStudioSheet(
+                mode: .create,
+                usedColorIdentifiers: [],
+                isSubmitting: isSubmitting,
+                existingVariants: family?.variants ?? [],
+                onCreate: { _, _, sku, barcode, retail, cost, wholesale, quantity, images in
+                    await onCreate(sku, barcode, retail, cost, wholesale, quantity, images)
+                },
+                onUpdate: { _, _, _, _, _, _, _, _, _, _, _, _ in false },
+                errorMessage: errorMessage,
+                optionDefinitions: family?.optionDefinitions ?? [],
+                canViewCosts: pharmacyCosts,
+                pharmacyCombination: combination
+            )
+        } else {
+            standardCreation
+        }
+    }
+
+    private var standardCreation: some View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 // Background

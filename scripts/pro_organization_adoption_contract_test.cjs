@@ -63,7 +63,20 @@ contains(workspace, 'organization_workspace', 'communityOrganizationMemberComman
 contains(review, 'member.canReview', 'item.orgString("organizationId") == organizationID', 'permittedActions',
   'expectedListingVersion', 'expectedVersion', 'appointmentRevision', 'TimeZone.current.identifier', 'start_handover',
   'record_release', 'listing.manage', 'released', 'held', 'report_handover_issue', 'chatHistoryAvailable', 'readOnly',
-  'adoption_case', 'chatMessageCommand', 'nextCursor', 'unreadCount', 'session.current', 'request("read")');
+  'adoption_case', 'chatMessageCommand', 'nextCursor', 'unreadCount', 'session.current', 'request("read", readThrough: id)');
+contains(workspace, 'selection.canReview', 'pageRows(page, selection: selection, chosen: "applications")',
+  'rows = first + rows.filter', 'queueStale', 'reviewReply', 'caseReference');
+contains(review, 'readBoundarySupported', 'readCandidate == candidate', 'bounds(of: .named("orgChatViewport"))',
+  'fields["readThrough"] = readThrough', 'record.orgString("id")', 'text == submitted', 'suspendDraft()',
+  'fields["expectedThreadId"] = threadID', 'incomingThread == threadID', 'discardStaleThread(error)',
+  'threadID = nil', 'prior != member', 'reviewedMembership = nil',
+  'draftVersion != next.application.version', 'latestReply(review.lastReply)', 'answer.orgString("prompt")',
+  'eventTitle(event)', 'escalate_hold', 'caseReference', 'homeCheckPrivacy', 'minimumNote');
+assert(review.indexOf('latestReply(review.lastReply)') < review.indexOf('controls(review)'));
+assert.doesNotMatch(review, /payload\["homeCheckDetails"\][^\n]*"location"|unreadCount[^\n]*request\("read"/);
+assert.match(review, /needsPlace: Bool \{ needsDate && selectedAction != "request_home_check" \}/);
+console.log('PASS foreground queue, protected drafts, paired replies, event titles, home-check privacy and bounded visible reads');
+
 assert.doesNotMatch(review + workspace, /confirm_receipt|import_adopted_pet|complete_handover|createChatThread/);
 console.log('PASS paged queues, versioned review, release boundary, disputes and case-only messaging');
 

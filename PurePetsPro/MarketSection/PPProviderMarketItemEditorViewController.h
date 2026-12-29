@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-@class PPProviderMarketItem;
+@class PPProviderMarketItem, PPMarketplaceBranch;
 
 @interface PPProviderMarketItemEditorViewController : UIViewController
 
@@ -9,6 +9,7 @@
 
 @property (nonatomic, copy) void (^onSave)(void);
 @property (nonatomic, assign) NSInteger initialAccessKindType;
+@property (nonatomic, strong, nullable) PPMarketplaceBranch *inventoryBranch;
 
 // Private methods
 - (UIColor *)pp_canvasColor;

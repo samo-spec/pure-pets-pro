@@ -389,6 +389,215 @@ private struct PPVariantSendableDictionary: @unchecked Sendable {
     let dict: [String: Any]
 }
 
+// MARK: - Branch lots
+
+struct PPInventoryLot: Identifiable, Sendable {
+    let number: String
+    let expiry: Date?
+    let quantity: Int
+    var status: String = "active"
+    var officialID: String? = nil
+    var id: String { officialID ?? number }
+    var expiryMillis: Int64 { expiry.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0 }
+    var isExpired: Bool { status == "expired" || (expiry.map { $0 <= Date() } ?? false) }
+}
+
+struct PPInventoryLotSnapshot: Sendable {
+    let quantity: Int
+    let unassigned: Int
+    let revision: Int
+    let lots: [PPInventoryLot]
+    let editable: Bool
+    let legacyBatch: String
+    let legacyExpiry: Date?
+    var official: Bool = false
+    var hasLotData: Bool = true
+}
+
+struct PPInventoryLotScope: Sendable {
+    let productID: String
+    let branchID: String
+    let ownerID: String
+    let generation: UInt
+}
+
+struct PPInventoryLotCommand: Sendable {
+    let action: String
+    let number: String
+    let expiryMillis: Int64
+    let quantity: Int
+    let revision: Int
+    let commandID: String
+}
+
+extension PPAccessoryVariantService {
+    private static let largestLotInteger = 9_007_199_254_740_991
+
+    private static func lotCount(_ raw: Any?) throws -> Int {
+        guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+              let number = Int(exactly: value.doubleValue), (0...largestLotInteger).contains(number)
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        return number
+    }
+
+    private static func validLotNumber(_ value: String) -> Bool {
+        !value.isEmpty && value.utf16.count <= 100 &&
+        value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
+        !value.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
+    }
+
+    private func checkLotScope(_ scope: PPInventoryLotScope, official: Bool) throws {
+        let session = PPProSessionCoordinator.shared()
+        let market = PPProviderMarketplaceManager.shared()
+        guard !scope.productID.isEmpty, !scope.productID.contains("/"),
+              !scope.branchID.isEmpty, !scope.branchID.contains("/"),
+              try requireActiveUID() == scope.ownerID, session.currentUser()?.uid == scope.ownerID,
+              session.sessionGeneration == scope.generation,
+              market.activeInventoryBranchID == scope.branchID,
+              market.isOfficialSuperAdminSession() == official,
+              !official || market.activeOfficialBranchID == scope.branchID else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
+    }
+
+    // Do not use a general catalog fallback or replay uncertain writes automatically.
+    private func lotCall(_ name: String, scope: PPInventoryLotScope, official: Bool,
+                         fields: [String: Any]) async throws -> [String: Any] {
+        try Task.checkCancellation()
+        try checkLotScope(scope, official: official)
+        let fn = try activeFunctions().httpsCallable(name)
+        fn.timeoutInterval = Self.callableTimeout
+        let request = PPVariantSendableDictionary(dict: fields)
+        let result: HTTPSCallableResult
+        do {
+            result = try await fn.call(request.dict)
+        } catch {
+            try checkLotScope(scope, official: official)
+            throw error
+        }
+        try checkLotScope(scope, official: official)
+        guard let data = result.data as? [String: Any], data["ok"] as? Bool == true
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        return data
+    }
+
+    func inventoryLots(_ scope: PPInventoryLotScope) async throws -> PPInventoryLotSnapshot {
+        let official = PPProviderMarketplaceManager.shared().isOfficialSuperAdminSession()
+        let data = try await lotCall("providerListInventoryV1", scope: scope, official: official,
+                                     fields: ["branchId": scope.branchID, "itemIDs": [scope.productID]])
+        try checkLotScope(scope, official: official)
+        // The official envelope carries its scope on the record only.
+        guard data["schemaVersion"] as? Int == 1,
+              official || (data["branchStockVersion"] as? Int == 1 && data["branchId"] as? String == scope.branchID),
+              let rows = data["items"] as? [[String: Any]], rows.count == 1, let item = rows.first,
+              item["ownerID"] as? String == scope.ownerID, item["itemID"] as? String == scope.productID,
+              item["branchId"] as? String == scope.branchID, item["branchStockConfirmed"] as? Bool == true,
+              let kind = item["accessKindType"] as? Int, [1, 2, 4].contains(kind)
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+
+        let quantity = try Self.lotCount(item["quantity"])
+        let revision = try Self.lotCount(item["revision"] ?? 0)
+        let batch = item["batchNumber"] as? String ?? ""
+        let legacy = (item["expiryDateMillis"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+        if official {
+            let inventory = try await lotCall("listBranchInventoryLots", scope: scope, official: true, fields: [
+                "branchId": scope.branchID, "productId": scope.productID,
+                "includeExpired": true, "includeDepleted": true
+            ])
+            try checkLotScope(scope, official: true)
+            let lots = try Self.officialLots(inventory, scope: scope)
+            return PPInventoryLotSnapshot(quantity: quantity, unassigned: 0, revision: revision, lots: lots,
+                                          editable: false, legacyBatch: batch, legacyExpiry: legacy, official: true)
+        }
+
+        guard item["lotVersion"] != nil else {
+            // A catalog batch label says nothing about the branch's allocated balance.
+            return PPInventoryLotSnapshot(quantity: quantity, unassigned: 0, revision: revision, lots: [],
+                                          editable: false, legacyBatch: batch, legacyExpiry: legacy, hasLotData: false)
+        }
+        guard try Self.lotCount(item["lotVersion"]) == 1,
+              let entries = item["branchLots"] as? [[String: Any]], entries.count <= 500
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+
+        var seen = Set<String>()
+        var remaining = quantity
+        let lots = try entries.map { entry -> PPInventoryLot in
+            let count = try Self.lotCount(entry["quantity"])
+            let millis = try Self.lotCount(entry["expiryMillis"])
+            guard entry["branchId"] as? String == scope.branchID,
+                  let number = entry["lotNumber"] as? String, Self.validLotNumber(number),
+                  seen.insert(number).inserted, count <= remaining, (1...253_402_300_799_999).contains(millis)
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            remaining -= count
+            return PPInventoryLot(number: number, expiry: Date(timeIntervalSince1970: Double(millis) / 1000),
+                                  quantity: count, status: count == 0 ? "depleted" : "active")
+        }
+        guard try Self.lotCount(item["unassignedQuantity"]) == remaining
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        let policy = (item["inventoryTrackingPolicy"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let editable = canManageVariants && item["revision"] != nil && item["isArchived"] as? Bool != true &&
+            item["inventoryMode"] as? String != "INDIVIDUAL_TRACKED" && policy != "unit" && policy != "lot"
+        return PPInventoryLotSnapshot(quantity: quantity, unassigned: remaining, revision: revision, lots: lots,
+                                      editable: editable, legacyBatch: batch, legacyExpiry: legacy)
+    }
+
+    private static func officialLots(_ data: [String: Any], scope: PPInventoryLotScope) throws -> [PPInventoryLot] {
+        guard let entries = data["lots"] as? [[String: Any]]
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        var seen = Set<String>()
+        return try entries.map { row in
+            guard row["branchId"] as? String == scope.branchID, row["productId"] as? String == scope.productID,
+                  let id = row["id"] as? String, !id.isEmpty, seen.insert(id).inserted,
+                  let number = row["lotNumber"] as? String, let status = row["status"] as? String,
+                  let expired = row["isExpired"] as? Bool
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            var expiry: Date?
+            if let value = row["expiryDate"], !(value is NSNull) {
+                guard let text = value as? String, let date = iso.date(from: text) ?? plain.date(from: text)
+                else { throw PPAccessoryVariantServiceError.invalidResponse }
+                expiry = date
+            }
+            return PPInventoryLot(number: number.isEmpty ? id : number, expiry: expiry,
+                                  quantity: try lotCount(row["availableQuantity"]),
+                                  status: expired ? "expired" : status, officialID: id)
+        }
+    }
+
+    func changeLot(_ command: PPInventoryLotCommand, scope: PPInventoryLotScope) async throws {
+        try checkLotScope(scope, official: false)
+        guard canManageVariants else { throw PPAccessoryVariantServiceError.notAuthenticated }
+        guard ["receive", "assign", "remove"].contains(command.action), Self.validLotNumber(command.number),
+              (1...253_402_300_799_999).contains(command.expiryMillis),
+              (1...Self.largestLotInteger).contains(command.quantity),
+              (0..<Self.largestLotInteger).contains(command.revision),
+              !command.commandID.isEmpty, command.commandID.utf16.count <= 128, !command.commandID.contains("/"),
+              command.commandID.trimmingCharacters(in: .whitespacesAndNewlines) == command.commandID
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+
+        // Preserve the original revision and command ID on retry. The server checks its durable
+        // receipt before the current revision, so a second read must not suppress a true replay.
+        let data = try await lotCall("providerUpdateMarketStock", scope: scope, official: false, fields: [
+            "itemID": scope.productID, "branchId": scope.branchID, "lotAction": command.action,
+            "lotNumber": command.number, "expiryMillis": command.expiryMillis, "lotQuantity": command.quantity,
+            "expectedRevision": command.revision, "commandId": command.commandID
+        ])
+        try checkLotScope(scope, official: false)
+        guard data["status"] as? String == "lot_updated", data["itemID"] as? String == scope.productID,
+              data["branchId"] as? String == scope.branchID,
+              try Self.lotCount(data["revision"]) == command.revision + 1
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        let quantity = try Self.lotCount(data["quantity"])
+        if let previous = data["previousQuantity"] {
+            let delta = command.action == "assign" ? 0 : (command.action == "remove" ? -command.quantity : command.quantity)
+            guard try Self.lotCount(previous) + delta == quantity
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+        }
+    }
+}
+
 // MARK: - Errors
 
 public enum PPAccessoryVariantServiceError: LocalizedError {

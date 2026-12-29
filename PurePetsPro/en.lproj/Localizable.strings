@@ -2510,6 +2510,12 @@
 "DeliveryCompany_Status_Reassigned" = "Driver reassigned";
 
 "DeliveryCompany_Members_NavTitle" = "Drivers & Members";
+"DeliveryCompany_Members_TotalMembers" = "Members";
+"DeliveryCompany_Members_ActiveDrivers" = "Active drivers";
+"DeliveryCompany_Members_AvailableNow" = "Available now";
+"DeliveryCompany_Members_ColumnMember" = "Member";
+"DeliveryCompany_Members_Sheet_Availability" = "Availability";
+"DeliveryCompany_Members_InviteSheet_IdentifierOrder" = "Enter one or more identifiers. We check UID first, then email, then mobile.";
 "DeliveryCompany_Members_Eyebrow" = "Company access";
 "DeliveryCompany_Members_Title" = "Drivers and members";
 "DeliveryCompany_Members_Subtitle" = "Review roles, availability, and active delivery workload.";
@@ -3550,6 +3556,7 @@
 "InventoryCell_Low" = "Low stock";
 "InventoryCell_CatalogQuantity" = "Catalog quantity";
 "InventoryCell_LotTracking" = "Tracked by lot and expiry";
+"ProInventory_VariantStockHint" = "In Inventory, use Lots & expiry for batches or Adjust stock for the branch balance.";
 "InventoryCell_Lots" = "Lots & expiry";
 "InventoryCell_AnimalRecords" = "Animal records";
 "InventoryCell_OpenHint" = "Opens product details and actions";
@@ -3650,6 +3657,10 @@
 "Options_Canonical_Value" = "Value (e.g. M or 500g)";
 "Options_Error_TooMany" = "Maximum of %@ options allowed.";
 "Options_Error_Duplicate_Option" = "This option is duplicated.";
+"Options_ReadOnlyBody" = "Product options are read-only for this account and branch.";
+"Options_SaveUnconfirmed" = "Save not confirmed";
+"Options_UnconfirmedClose" = "Your changes may already be saved. Closing won’t undo them. Refresh the product before editing again.";
+"Options_WaitForSave" = "Wait for the save to finish before closing product options.";
 "Options_Error_NoValues" = "Option %@ requires at least one value.";
 "Options_Error_TooManyValues" = "Option %@ exceeds maximum limit (%@ values).";
 "Options_Error_Duplicate_Value" = "Value %@ is duplicated in option %@.";
@@ -5631,6 +5642,10 @@
 "Rx_Wholesale" = "Wholesale price (QAR), optional";
 "Validation_MedicineCare_Category_Required" = "Select item category to proceed.";
 "Variant_Studio_Title" = "Product options";
+"Rx_LotsAfterSave" = "Open lots & expiry after saving";
+"Rx_StockToolHint" = "Choose what opens first. For multiple strengths or sizes, set up variants first, then add lots to each variant.";
+"Rx_LotsViewOnly" = "Lots are view-only for this account or catalog.";
+"Rx_OptionsNext" = "Manage variants after saving";
 "PharmacyAdmin_LotsExpiry" = "Lots & expiry";
 "Rx_BalanceChanged" = "The balance changed. Refresh inventory before adjusting stock.";
 "Rx_NoLots" = "No lots are recorded for this product at the selected branch.";

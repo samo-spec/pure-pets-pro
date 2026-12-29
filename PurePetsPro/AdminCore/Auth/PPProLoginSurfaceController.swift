@@ -5540,6 +5540,7 @@ struct PPProPulseView: View {
         case profile, photo, language, logout, addAccount
         case switchAccount(String)
     }
+    @State private var refreshDetailsPresented = false
     @State private var accountMenuPresented = false
     @State private var accountMenuActiveUID = ""
     @State private var accountMenuRoster: [[String: String]] = []
@@ -6145,10 +6146,6 @@ struct PPProPulseView: View {
                 streamingState
             } else if !snapshot.isOperationalDegraded {
                 lockedNotice
-            }
-
-            if snapshot.isOperationalDegraded {
-                degradedBanner.padding(.vertical, 8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -6896,6 +6893,42 @@ struct PPProPulseView: View {
             .contentShape(Rectangle())
     }
 
+    // A refresh must never insert a row between the workspace and its actions.
+    // Keep the same header width for the title, even while the warning is absent.
+    private var phoneRefreshStatus: some View {
+        Button {
+            refreshDetailsPresented = true
+        } label: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(palette.accentText)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .opacity(snapshot.isOperationalDegraded ? 1 : 0)
+        .allowsHitTesting(snapshot.isOperationalDegraded)
+        .accessibilityHidden(!snapshot.isOperationalDegraded)
+        .accessibilityLabel(localized("PulseCommand_DegradedTitle"))
+        .accessibilityValue(localized("PulseCommand_DegradedSubtitle"))
+        .accessibilityIdentifier("pro.home.refreshStatus")
+        .alert(localized("PulseCommand_DegradedTitle"), isPresented: $refreshDetailsPresented) {
+            if snapshot.canRetryOperationalData {
+                Button(localized("PulseCommand_Retry")) {
+                    guard snapshot.isOperationalDegraded, snapshot.canRetryOperationalData else { return }
+                    activate("__retryCommandData")
+                }
+            }
+            Button(localized("Common_Close"), role: .cancel) {}
+        } message: {
+            Text(localized("PulseCommand_DegradedSubtitle"))
+        }
+        .onChange(of: snapshot.isOperationalDegraded) { _, degraded in
+            if !degraded { refreshDetailsPresented = false }
+        }
+        .onDisappear { refreshDetailsPresented = false }
+    }
+
     private var commandBar: some View {
         HStack(spacing: 2) {
             Text(localized("PulseCommand_Dock_Pulse"))
@@ -6904,6 +6937,7 @@ struct PPProPulseView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
+            phoneRefreshStatus
             avatarMenu
             Button(action: openNotifications) {
                 Image(systemName: "bell")

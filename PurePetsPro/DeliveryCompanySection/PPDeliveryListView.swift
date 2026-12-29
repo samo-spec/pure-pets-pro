@@ -1145,12 +1145,16 @@ public struct PPDeliveryListView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             AdminSquircleBackButton(action: close)
-            Text(deliveryText("DeliveryCompany_NavTitle"))
-                .font(AdminType.headline)
-                .foregroundStyle(AdminSurface.primaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            if viewModel.selectedTab == .drivers && viewModel.canManageDrivers {
+                Spacer(minLength: 0)
+            } else {
+                Text(deliveryText("DeliveryCompany_NavTitle"))
+                    .font(AdminType.headline)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Button { viewModel.load(refresh: true) } label: {
                 ZStack {
                     if viewModel.isLoading || viewModel.isRefreshing {
@@ -1168,10 +1172,35 @@ public struct PPDeliveryListView: View {
             .disabled(viewModel.isLoading || viewModel.isRefreshing)
             .accessibilityLabel(deliveryText("CommandCenter_Refresh"))
             .accessibilityValue(viewModel.isLoading || viewModel.isRefreshing ? deliveryText("Delivery_Loading_Operations") : "")
+            if viewModel.selectedTab == .drivers && viewModel.canManageDrivers {
+                driverInviteButton
+            }
         }
         .padding(.horizontal, AdminSpacing.screenMargin)
         .padding(.vertical, 8)
         .background(AdminSurface.background)
+    }
+
+    private var driverInviteButton: some View {
+        let title = deliveryText("Delivery_Driver_Invite")
+        return Button {
+            viewModel.prepareDriverManagementAction()
+            presentsInviteDriver = true
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: "person.badge.plus")
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "person.badge.plus")
+            }
+            .font(AdminType.headline)
+            .foregroundStyle(Color(uiColor: .ppAccentText))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DeliveryCompanyCardButtonStyle())
+        .disabled(viewModel.isExecuting)
+        .accessibilityLabel(title)
+        .accessibilityHint(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Hint" : "DeliveryCompany_Driver_Invite_Hint"))
     }
 
     private var fleetHeader: some View {
@@ -1721,7 +1750,7 @@ public struct PPDeliveryListView: View {
                         if let incident = viewModel.commandIncident, viewModel.selectedRequestID == nil {
                             DeliveryIncidentPanel(incident: incident, retry: nil)
                         }
-                        queueHeading
+                        if viewModel.selectedTab != .drivers { queueHeading }
                         tabRail
                         if viewModel.selectedTab.isDeliveryFilter {
                             searchField
@@ -1923,239 +1952,8 @@ public struct PPDeliveryListView: View {
     }
 
     private var drivers: some View {
-        VStack(spacing: 14) {
-            driverManagementHero
-            if let confirmationKey = viewModel.memberConfirmationKey {
-                Label(deliveryText(confirmationKey), systemImage: "checkmark.circle.fill")
-                    .font(AdminType.calloutBold)
-                    .foregroundColor(.green)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityElement(children: .combine)
-            }
-            if let incident = viewModel.memberIncident {
-                DeliveryIncidentPanel(incident: incident, retry: { viewModel.loadMembers() })
-            }
-            if let errorKey = viewModel.memberErrorKey {
-                Label(deliveryText(errorKey), systemImage: "exclamationmark.triangle.fill")
-                    .font(AdminType.calloutBold)
-                    .foregroundColor(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityElement(children: .combine)
-            }
-            if viewModel.isLoadingMembers && viewModel.companyMembers.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView().tint(AdminSurface.primary)
-                    Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Loading_Members" : "DeliveryCompany_Driver_Loading_Members"))
-                        .font(AdminType.callout)
-                        .foregroundColor(AdminSurface.secondaryText)
-                }
-                .frame(maxWidth: .infinity, minHeight: 88)
-                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            }
-            if viewModel.drivers.isEmpty {
-                AdminEmptyStateView(symbol: "person.2.slash",
-                                    title: deliveryText("Delivery_Drivers_Empty"),
-                                    subtitle: deliveryText("Delivery_Driver_Evidence_Empty"))
-                    .frame(minHeight: 300)
-            } else {
-                ForEach(viewModel.drivers, id: \.uid) { driver in
-                    driverCard(driver)
-                }
-            }
-        }
-    }
-
-    private var driverManagementHero: some View {
-        let activeCount = viewModel.drivers.filter { $0.accountStatus.uppercased() == "ACTIVE" }.count
-        let availableCount = viewModel.drivers.filter {
-            driverCanReceiveOffers($0, member: viewModel.member(for: $0.uid))
-        }.count
-        return AdminCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "person.3.sequence.fill")
-                        .font(.system(size: 21, weight: .semibold))
-                        .foregroundColor(AdminSurface.primary)
-                        .frame(width: 48, height: 48)
-                        .background(AdminSurface.primary.opacity(0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(deliveryText("Delivery_Driver_Management_Title"))
-                            .font(AdminType.title2)
-                            .foregroundColor(AdminSurface.primaryText)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Management_Subtitle" : "DeliveryCompany_Driver_Management_Subtitle"))
-                            .font(AdminType.caption1)
-                            .foregroundColor(AdminSurface.secondaryText)
-                    }
-                    Spacer(minLength: 8)
-                    if viewModel.canManageDrivers {
-                        Button {
-                            viewModel.prepareDriverManagementAction()
-                            presentsInviteDriver = true
-                        } label: {
-                            Label(deliveryText("Delivery_Driver_Invite"), systemImage: "person.badge.plus")
-                                .font(AdminType.captionBold)
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: 44)
-                                .foregroundColor(.white)
-                                .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Invite_Hint" : "DeliveryCompany_Driver_Invite_Hint"))
-                    }
-                }
-                HStack(spacing: 10) {
-                    driverSummaryMetric("\(viewModel.drivers.count)", "Delivery_Driver_Total")
-                    driverSummaryMetric("\(activeCount)", "Delivery_Driver_Active")
-                    driverSummaryMetric("\(availableCount)", "Delivery_Driver_Available")
-                }
-            }
-            .padding(18)
-        }
-    }
-
-    private func driverSummaryMetric(_ value: String, _ titleKey: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(value)
-                .font(AdminType.headline)
-                .monospacedDigit()
-                .foregroundColor(AdminSurface.primaryText)
-            Text(deliveryText(titleKey))
-                .font(AdminType.caption2)
-                .foregroundColor(AdminSurface.secondaryText)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .padding(.horizontal, 12)
-        .background(AdminSurface.background.opacity(0.82), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func driverCard(_ driver: PPDeliveryDriverRecord) -> some View {
-        let member = viewModel.member(for: driver.uid)
-        let available = driverCanReceiveOffers(driver, member: member)
-        let availabilityColor: Color = available ? .green : .orange
-        return Button {
-            viewModel.prepareDriverManagementAction()
-            selectedDriver = driver
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(AdminSurface.surface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(AdminSurface.hairline.opacity(0.42), lineWidth: 0.5)
-                    }
-                    .shadow(color: .black.opacity(0.07), radius: 20, y: 10)
-
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 12) {
-                        driverAvatar(member, name: driver.displayName)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(driver.displayName)
-                            .font(AdminType.title3)
-                            .foregroundColor(AdminSurface.primaryText)
-                        Text(driver.phone.isEmpty
-                             ? driver.uid
-                             : deliveryFormat("DeliveryCompany_Members_Phone_Format", driver.phone))
-                            .font(AdminType.caption1)
-                            .foregroundColor(AdminSurface.secondaryText)
-                            .textSelection(.enabled)
-                    }
-                    Spacer(minLength: 8)
-                    Text(available
-                         ? deliveryText("DeliveryCompany_Members_Available")
-                         : deliveryText("DeliveryCompany_Members_Unavailable"))
-                        .font(AdminType.caption2Bold)
-                        .foregroundColor(availabilityColor)
-                        .padding(.horizontal, 11)
-                        .frame(minHeight: 23)
-                        .background(availabilityColor.opacity(0.10), in: Capsule())
-                    }
-
-                    HStack(spacing: 8) {
-                        memberPill(deliveryEnumText(driver.shiftStatus), symbol: "clock")
-                        memberPill(deliveryEnumText(driver.workState), symbol: "steeringwheel")
-                        memberPill(deliveryFormat("DeliveryCompany_Members_ActiveCount_Format", driver.activeDeliveryCount),
-                                   symbol: "shippingbox.fill")
-                    }
-
-                    if !available {
-                        Label(driverBlockerText(driver, member: member), systemImage: "info.circle")
-                            .font(AdminType.caption1)
-                            .foregroundColor(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    HStack(spacing: 8) {
-                        Label(deliveryText("Delivery_Driver_Open_Profile"), systemImage: "person.text.rectangle")
-                            .font(AdminType.captionBold)
-                            .foregroundColor(AdminSurface.primary)
-                        Spacer()
-                        Image(systemName: Language.isRTL() ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(AdminSurface.secondaryText)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(18)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(deliveryText("Delivery_Driver_Open_Profile_Hint"))
-    }
-
-    @ViewBuilder
-    private func driverAvatar(_ member: PPDeliveryCompanyMemberRecord?, name: String) -> some View {
-        if let rawURL = member?.photoURL,
-           let url = URL(string: rawURL),
-           !rawURL.isEmpty {
-            AdminRemoteImage(url: url, contentMode: .fill, targetSize: CGSize(width: 48, height: 48), loading: {
-                PPPeekabooAvatar(name: name)
-            }) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(AdminSurface.primary)
-                    .background(AdminSurface.primary.opacity(0.10))
-            }
-            .frame(width: 48, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-            .accessibilityHidden(true)
-        } else {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(AdminSurface.primary)
-                .frame(width: 48, height: 48)
-                .background(AdminSurface.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func memberPill(_ title: String, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .font(AdminType.caption2)
-            .foregroundColor(AdminSurface.secondaryText)
-            .lineLimit(1)
-            .minimumScaleFactor(0.76)
-            .padding(.horizontal, 9)
-            .frame(minHeight: 30)
-            .background(AdminSurface.background.opacity(0.78), in: Capsule())
-            .frame(maxWidth: .infinity)
-    }
-
-    private func driverFact(_ key: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(deliveryText(key)).font(AdminType.caption1).foregroundColor(AdminSurface.secondaryText)
-            Text(value).font(AdminType.captionBold).foregroundColor(AdminSurface.primaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        DeliveryDriverRoster(viewModel: viewModel, selectedDriver: $selectedDriver)
+            .id("delivery-queue")
     }
 
     private var exceptions: some View {
@@ -2275,6 +2073,354 @@ public struct PPDeliveryListView: View {
 
     private func close() {
         if let onDismiss { onDismiss() } else { dismiss() }
+    }
+}
+
+// MARK: - Company Deliveries · driver workload
+
+private struct DeliveryDriverRoster: View {
+    @ObservedObject var viewModel: DeliveryCommandCenterViewModel
+    @Binding var selectedDriver: PPDeliveryDriverRecord?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var narrow = false
+
+    // Use the same text contrast as the standalone Drivers & Members directory.
+    private var availableInk: Color {
+        colorScheme == .dark ? Color(red: 0.396, green: 0.859, blue: 0.675)
+                             : Color(red: 0, green: 0.455, blue: 0.298)
+    }
+
+    private var destructiveInk: Color {
+        colorScheme == .dark ? Color(red: 1, green: 0.549, blue: 0.518)
+                             : Color(red: 0.702, green: 0.149, blue: 0.125)
+    }
+
+    // Keep the member lookup linear for the whole roster, including the totals.
+    private struct Entry: Identifiable {
+        let driver: PPDeliveryDriverRecord
+        let member: PPDeliveryCompanyMemberRecord?
+        let available: Bool
+        var id: String { driver.uid }
+        var name: String {
+            if !driver.displayName.isEmpty { return driver.displayName }
+            if let member, !member.displayName.isEmpty { return member.displayName }
+            return driver.uid
+        }
+        var contact: String {
+            if let member, !member.phone.isEmpty { return member.phone }
+            if !driver.phone.isEmpty { return driver.phone }
+            if let member, !member.email.isEmpty { return member.email }
+            return name == driver.uid ? "" : driver.uid
+        }
+    }
+
+    private var stacked: Bool { narrow || dynamicTypeSize >= .xLarge }
+    private var workloadWidth: CGFloat { direction == .rightToLeft ? 76 : 90 }
+    private var actionWidth: CGFloat { direction == .rightToLeft ? 62 : 70 }
+
+    var body: some View {
+        let members = Dictionary(viewModel.companyMembers.map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = viewModel.drivers.map { driver in
+            let member = members[driver.uid]
+            return Entry(driver: driver, member: member, available: driverCanReceiveOffers(driver, member: member))
+        }
+        let actorUID = PPDeliveryCompanyService.currentAccountUID()
+        let showActions = entries.contains { canDisable($0.member, actorUID: actorUID) }
+        VStack(alignment: .leading, spacing: 0) {
+            heading
+            summary(entries)
+            feedback
+            if entries.isEmpty {
+                if !viewModel.isLoadingMembers && viewModel.memberIncident == nil && viewModel.memberErrorKey == nil {
+                    AdminEmptyStateView(symbol: "person.2.slash",
+                                        title: deliveryText("Delivery_Drivers_Empty"),
+                                        subtitle: deliveryText("Delivery_Driver_Evidence_Empty"))
+                        .frame(maxWidth: .infinity, minHeight: 240)
+                }
+            } else {
+                if !stacked {
+                    columnHeadings(showActions: showActions)
+                }
+                LazyVStack(spacing: 0) {
+                    ForEach(entries) { entry in
+                        row(entry, showActions: showActions, actorUID: actorUID)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width < 330
+        } action: { narrow = $0 }
+    }
+
+    private var heading: some View {
+        Text(deliveryText("DeliveryCompany_Members_NavTitle"))
+            .font(AdminType.title)
+            .foregroundStyle(AdminSurface.primaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, 12)
+    }
+
+    private func summary(_ entries: [Entry]) -> some View {
+        let active = entries.filter { $0.driver.accountStatus.uppercased() == "ACTIVE" }.count
+        let available = entries.filter(\.available).count
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return VStack(spacing: 0) {
+            Divider()
+            layout {
+                metric(entries.count, "Delivery_Driver_Total")
+                if !stacked { Divider() }
+                metric(active, "DeliveryCompany_Members_ActiveDrivers")
+                if !stacked { Divider() }
+                metric(available, "DeliveryCompany_Members_AvailableNow")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+            Divider()
+        }
+    }
+
+    private func metric(_ count: Int, _ key: String) -> some View {
+        let layout = stacked
+            ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+        return layout {
+            Text(deliveryNumber(count))
+                .font(.system(.title2, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(AdminSurface.primaryText)
+            Text(deliveryText(key))
+                .font(AdminType.callout)
+                .foregroundStyle(AdminSurface.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(deliveryText(key))
+        .accessibilityValue(deliveryNumber(count))
+    }
+
+    @ViewBuilder
+    private var feedback: some View {
+        if let confirmation = viewModel.memberConfirmationKey {
+            Label(deliveryText(confirmation), systemImage: "checkmark.circle.fill")
+                .font(AdminType.calloutBold)
+                .foregroundStyle(availableInk)
+                .padding(.vertical, 12)
+        }
+        if let incident = viewModel.memberIncident {
+            DeliveryIncidentPanel(incident: incident, retry: { viewModel.loadMembers() })
+                .padding(.vertical, 12)
+        }
+        if let error = viewModel.memberErrorKey {
+            Label(deliveryText(error), systemImage: "exclamationmark.triangle.fill")
+                .font(AdminType.calloutBold)
+                .foregroundStyle(destructiveInk)
+                .padding(.vertical, 12)
+        }
+        if viewModel.isLoadingMembers && viewModel.companyMembers.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView().tint(AdminSurface.primary)
+                Text(deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Loading_Members" : "DeliveryCompany_Driver_Loading_Members"))
+                    .font(AdminType.callout)
+                    .foregroundStyle(AdminSurface.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func columnHeadings(showActions: Bool) -> some View {
+        HStack(spacing: 0) {
+            Text(deliveryText("DeliveryCompany_Members_ColumnMember"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(deliveryText("DeliveryCompany_Members_Sheet_ActiveDeliveries"))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: workloadWidth)
+            if showActions { Color.clear.frame(width: actionWidth, height: 1) }
+        }
+        .font(AdminType.callout)
+        .foregroundStyle(AdminSurface.secondaryText)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+        .accessibilityHidden(true)
+    }
+
+    private func row(_ entry: Entry, showActions: Bool, actorUID: String) -> some View {
+        let details = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 5))
+        let line = stacked
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 0))
+        return VStack(spacing: 0) {
+            line {
+                Button {
+                    viewModel.prepareDriverManagementAction()
+                    selectedDriver = entry.driver
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        details {
+                            identity(entry)
+                            workload(entry)
+                        }
+                        if !entry.available {
+                            Text(driverBlockerText(entry.driver, member: entry.member))
+                                .font(AdminType.footnote)
+                                .foregroundStyle(AdminSurface.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(deliveryText("Delivery_Driver_Open_Profile_Hint"))
+                if canDisable(entry.member, actorUID: actorUID) {
+                    Button(role: .destructive) {
+                        confirmDisable(entry, actorUID: actorUID)
+                    } label: {
+                        Text(deliveryText("DeliveryCompany_Members_Disable"))
+                            .font(AdminType.subheadlineBold)
+                            .foregroundStyle(destructiveInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: stacked ? nil : actionWidth)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(membershipActionsBlocked)
+                    .accessibilityLabel(deliveryText("DeliveryCompany_Members_Disable") + ", " + entry.name)
+                } else if showActions && !stacked {
+                    Color.clear.frame(width: actionWidth, height: 1).accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 14)
+            Divider()
+        }
+    }
+
+    private func identity(_ entry: Entry) -> some View {
+        HStack(spacing: 10) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                avatar(entry)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.name)
+                    .font(AdminType.title3)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                let role = deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Role" : "DeliveryCompany_Role_Driver")
+                let state = entry.driver.workState
+                Text(state.isEmpty ? role : role + " · " + deliveryEnumText(state))
+                    .font(AdminType.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityValue(entry.driver.shiftStatus.isEmpty ? "" :
+                        deliveryText("Delivery_Driver_Shift") + ", " + deliveryEnumText(entry.driver.shiftStatus))
+                if !entry.contact.isEmpty {
+                    Text(verbatim: "\u{2066}\(entry.contact)\u{2069}")
+                        .font(AdminType.subheadline)
+                        .lineLimit(stacked ? nil : 1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+            .foregroundStyle(AdminSurface.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func avatar(_ entry: Entry) -> some View {
+        let words = entry.name.split(whereSeparator: { $0.isWhitespace })
+        let first = String(words.first?.prefix(1) ?? "")
+        let last = words.count > 1 ? String(words.last?.prefix(1) ?? "") : ""
+        let colors: [Color] = [.teal, .indigo, .brown, .pink]
+        let tint = colors[entry.id.utf8.reduce(0) { ($0 + Int($1)) % colors.count }]
+        let initials = Text(verbatim: (first + last).localizedUppercase)
+            .font(AdminType.headline)
+            .foregroundStyle(AdminSurface.primaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .frame(width: 38, height: 38)
+            .background(tint.opacity(0.16))
+        return AdminRemoteImage(urlString: entry.member?.photoURL, targetSize: CGSize(width: 38, height: 38),
+                                loading: { initials }, placeholder: { initials })
+            .frame(width: 38, height: 38)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+
+    private func workload(_ entry: Entry) -> some View {
+        let key = entry.available ? "DeliveryCompany_Members_Available" : "DeliveryCompany_Members_Unavailable"
+        let count = deliveryNumber(entry.driver.activeDeliveryCount)
+        return VStack(alignment: stacked ? .leading : .center, spacing: 4) {
+            if stacked {
+                Text(deliveryText("DeliveryCompany_Members_Sheet_ActiveDeliveries"))
+                    .font(AdminType.subheadline)
+                    .foregroundStyle(AdminSurface.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            Text(count)
+                .font(.system(.title3, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(AdminSurface.primaryText)
+                .accessibilityLabel(deliveryText("DeliveryCompany_Members_Sheet_ActiveDeliveries"))
+                .accessibilityValue(count)
+            HStack(spacing: 4) {
+                Circle().fill().frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(deliveryText(key))
+                    .font(AdminType.footnoteBold)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(entry.available ? availableInk : AdminSurface.secondaryText)
+        }
+        .frame(width: stacked ? nil : workloadWidth)
+    }
+
+    private var membershipActionsBlocked: Bool {
+        viewModel.isExecuting || viewModel.isRefreshing || viewModel.isLoadingMembers ||
+            viewModel.incident != nil || viewModel.memberIncident != nil
+    }
+
+    private func canDisable(_ member: PPDeliveryCompanyMemberRecord?, actorUID: String) -> Bool {
+        guard viewModel.canManageDrivers, !viewModel.officialCompanyID.isEmpty, !actorUID.isEmpty,
+              let member, !member.uid.isEmpty, member.uid != actorUID else { return false }
+        return member.role.lowercased() == "driver" && member.status.lowercased() == "active"
+    }
+
+    private func confirmDisable(_ entry: Entry, actorUID: String) {
+        guard !membershipActionsBlocked, canDisable(entry.member, actorUID: actorUID), let member = entry.member else { return }
+        let uid = entry.id
+        let revision = member.revision
+        let companyID = viewModel.officialCompanyID
+        let message = deliveryText(viewModel.isOfficialFleet ? "Delivery_Driver_Disable_Confirm_Message" : "DeliveryCompany_Driver_Disable_Confirm_Message")
+        PPAlertHelper.showConfirmation(
+            in: nil,
+            title: deliveryText("Delivery_Driver_Disable_Confirm_Title"),
+            subtitle: entry.name + "\n" + message,
+            confirmButton: deliveryText("DeliveryCompany_Members_Disable"),
+            cancelButton: deliveryText("Cancel"),
+            icon: UIImage(systemName: "person.crop.circle.badge.minus"),
+            confirmBlock: { _, didConfirm in
+                guard didConfirm, PPDeliveryCompanyService.currentAccountUID() == actorUID,
+                      viewModel.officialCompanyID == companyID, viewModel.selectedTab == .drivers,
+                      !membershipActionsBlocked,
+                      viewModel.drivers.contains(where: { $0.uid == uid }),
+                      let current = viewModel.member(for: uid), current.revision == revision,
+                      canDisable(current, actorUID: actorUID) else { return }
+                viewModel.disableDriver(uid) { _ in }
+            },
+            cancelBlock: nil
+        )
     }
 }
 

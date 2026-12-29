@@ -41,11 +41,19 @@ assert(!projection.includes("badgeCount"), "a large inbox must never select a wo
 required(home, ["[.delivery, .attention, .workspaces]", "case .attention:", "case .workspaces:",
   "ProHomeFocus_WhatsNext", "selectedID: store.selectedCapabilityID",
   "phoneFocus.primary?.routeTag == driverRoute", "activate(item.routeTag)",
-  "driverWorkspaceRoute != nil", "degradedBanner.padding", "activate(summary.pendingActionRoute)"]);
+  "driverWorkspaceRoute != nil", "activate(summary.pendingActionRoute)"]);
 const section = block(home, "private var workspaceFocus:", "private func providerFocus(");
-assert(section.indexOf("providerFocus(item)") >= 0 &&
-  section.indexOf("providerFocus(item)") < section.indexOf("degradedBanner"),
-  "a transient warning must stay below the active workspace");
+required(section, ["providerFocus(item)", "streamingState", "lockedNotice"]);
+assert(!section.includes("degradedBanner"), "refresh warnings must not displace workspace actions");
+const bar = block(home, "private var commandBar:", "private var avatarInitials:");
+assert.match(bar, /phoneRefreshStatus\s+avatarMenu/, "keep a stable iPhone status slot");
+const status = block(home, "private var phoneRefreshStatus:", "private var commandBar:");
+required(status, [".frame(width: 44, height: 44)", ".opacity(snapshot.isOperationalDegraded ? 1 : 0)",
+  ".allowsHitTesting(snapshot.isOperationalDegraded)", ".accessibilityHidden(!snapshot.isOperationalDegraded)",
+  "PulseCommand_DegradedTitle", "PulseCommand_DegradedSubtitle", "PulseCommand_Retry",
+  "guard snapshot.isOperationalDegraded, snapshot.canRetryOperationalData else { return }",
+  'activate("__retryCommandData")', "if !degraded { refreshDetailsPresented = false }"]);
+required(block(home, "private var attentionBand:", "private var degradedBanner:"), ["degradedBanner"]);
 const intents = block(home, "private var workspaceBand:", "private func reconcileDriverHomeStore()");
 required(intents, ["ForEach(intents, id: \\.routeTag)", "driverWorkspaceRoute",
   "openNextWorkspace(item)", "chevron.forward", "ProHomeFocus_OpenHint", "minHeight: 58"]);

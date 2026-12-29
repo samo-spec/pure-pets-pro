@@ -122,6 +122,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     @Published public private(set) var rootAccessory: PetAccessory?
     @Published public private(set) var rootAccessoryRevision: Int = 0
     public var onRootAccessoryUpdated: ((PetAccessory) -> Void)?
+    var onInventoryReloadRequired: (() -> Void)?
 
     @Published public private(set) var isLoading = false
     @Published public private(set) var isSaving = false
@@ -151,10 +152,16 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     private var pendingVariantCreationIntent: [String: String]?
     private var pendingCreatedVariantProduct: PetAccessory?
 
-    public var canManageVariants: Bool { PPAccessoryVariantService.shared.canManageVariants }
+    private let inventoryGeneration = PPProSessionCoordinator.shared().sessionGeneration
+    public var canManageVariants: Bool {
+        currentInventoryScope
+    }
     public var canViewCosts: Bool { true }
 
-    public var isEditingLocked: Bool { isSaving || isCreatingVariant || isDissolving || pendingSaveDraft != nil }
+    // Keep an uncertain command immutable without trapping the user in the sheet.
+    var isWriting: Bool { isSaving || isSavingMedia || isCreatingVariant || isDissolving }
+    var hasPendingFamilySave: Bool { pendingSaveDraft != nil }
+    public var isEditingLocked: Bool { isWriting || hasPendingFamilySave }
 
     public var hasPendingStudioSave: Bool {
         pendingSaveDraft != nil || (pendingVariantCreationIntent != nil && failure?.allowsSameCommandRetry == true)
@@ -446,15 +453,26 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         revalidate()
     }
 
-    public func convertWithPresetOption(_ option: PPAccessoryOptionDefinition) {
-        guard let draft else { return }
+    @discardableResult
+    public func convertWithPresetOption(_ option: PPAccessoryOptionDefinition) -> Bool {
+        guard !isLoading, !isEditingLocked, let draft, draft.isLegacySingleVariant,
+              !option.values.isEmpty else { return false }
+        guard canManageVariants else {
+            failure = PPAccessoryVariantFailureState(
+                message: Language.get("Options_ReadOnlyBody", alter: nil), recovery: .permissionDenied
+            )
+            return false
+        }
         draft.isLegacySingleVariant = false
+        draft.schemaVersion = PPAccessoryVariantContract.variantSchemaVersionGeneric
         draft.optionDefinitions = [option]
 
         if let firstVariant = draft.variants.first {
-            let initialColor = firstVariant.color.identifier.isEmpty
+            let previousColor = firstVariant.color.identifier.isEmpty
                 ? PPAccessoryVariantColor.standardNeutral
                 : firstVariant.color
+            let initialColor = option.isColorOption
+                ? (option.values.first?.toVariantColor() ?? previousColor) : previousColor
             let defaultValId = option.values.first?.id ?? ""
             let updatedVariant = PPAccessoryVariant(
                 productId: firstVariant.productId,
@@ -481,6 +499,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         draft.autoBindMissingOptionSelections()
         self.draft = draft
         revalidate()
+        return true
     }
 
     public func setDefault(productId: String) {
@@ -557,7 +576,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     // MARK: - Options Mutations
 
     public func addOption(_ option: PPAccessoryOptionDefinition) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         guard draft.optionDefinitions.count < PPAccessoryVariantContract.maxOptionsPerFamily else { return }
         guard !draft.optionDefinitions.contains(where: { $0.id == option.id || $0.key == option.key }) else { return }
         draft.schemaVersion = PPAccessoryVariantContract.variantSchemaVersionGeneric
@@ -573,7 +592,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func removeOption(withId id: String) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         if let message = draft.optionRemovalMessage(id: id) {
             failure = PPAccessoryVariantFailureState(message: message, recovery: .correctInput)
             return
@@ -590,7 +609,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func moveOptionEarlier(id: String) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         guard let index = draft.optionDefinitions.firstIndex(where: { $0.id == id }), index > 0 else { return }
         var updated = draft.optionDefinitions
         updated.swapAt(index, index - 1)
@@ -601,7 +620,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func moveOptionLater(id: String) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         guard let index = draft.optionDefinitions.firstIndex(where: { $0.id == id }), index < draft.optionDefinitions.count - 1 else { return }
         var updated = draft.optionDefinitions
         updated.swapAt(index, index + 1)
@@ -612,7 +631,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func addOptionValue(_ value: PPAccessoryOptionValue, toOptionWithId optionId: String) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         guard let optIndex = draft.optionDefinitions.firstIndex(where: { $0.id == optionId }) else { return }
         let option = draft.optionDefinitions[optIndex]
         guard option.values.count < PPAccessoryVariantContract.maxValuesPerOption else { return }
@@ -629,7 +648,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func removeOptionValue(valueId: String, fromOptionWithId optionId: String) {
-        guard let draft else { return }
+        guard canManageVariants, !isEditingLocked, let draft else { return }
         guard !isOptionValueInUse(valueId: valueId, optionId: optionId) else {
             failure = PPAccessoryVariantFailureState(message: Language.get("Options_Error_ValueInUse", alter: "هذه القيمة مرتبطة بصنف موجود. احتفظ بها، ويمكنك أرشفة الصنف من المصفوفة عند عدم الحاجة إليه."), recovery: .correctInput)
             return
@@ -966,10 +985,82 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
                                              orphanedURLs: change.orphanedURLs)
     }
 
-    private var currentPharmacyScope: Bool {
-        guard let owner = PPProSessionCoordinator.shared().activeUID, !owner.isEmpty,
+    private var currentInventoryScope: Bool {
+        let session = PPProSessionCoordinator.shared()
+        guard !session.isTransitionInProgress, !session.isSuspendedOrLocked,
+              session.sessionGeneration == inventoryGeneration, PPAccessoryVariantService.shared.canManageVariants,
+              let owner = session.activeUID, !owner.isEmpty,
               let branch = PPProviderMarketplaceManager.shared().activeInventoryBranchID, !branch.isEmpty else { return false }
-        return canManageVariants && rootAccessory?.ownerID == owner && rootAccessory?.branchID == branch
+        return rootAccessory?.ownerID == owner && rootAccessory?.branchID == branch
+    }
+
+    // A newly proposed combination has no branch stock until it belongs to the saved family.
+    func lotScope(for productId: String) -> PPInventoryLotScope? {
+        guard currentInventoryScope, !isLoading, !isWriting, !productId.isEmpty,
+              let root = rootAccessory, !root.isDeleted, let branch = root.branchID,
+              let baseline, !baseline.isLegacySingleVariant, !baseline.familyId.isEmpty,
+              baseline.familyId == root.productFamilyId, baseline.familyId == draft?.familyId,
+              baseline.variant(forProductId: root.accessoryID) != nil,
+              baseline.variant(forProductId: productId) != nil,
+              draft?.variant(forProductId: productId) != nil else { return nil }
+        return PPInventoryLotScope(productID: productId, branchID: branch,
+                                   ownerID: root.ownerID, generation: inventoryGeneration)
+    }
+
+    private var hasUncommittedVariantWork: Bool {
+        isDirty || pendingSaveDraft != nil || pendingCommandId != nil ||
+        pendingVariantCreationIntent != nil || pendingCreatedVariantProduct != nil ||
+        pendingVariantCreateCommandId != nil || pendingVariantAttachCommandId != nil ||
+        pendingVariantAttachDraft != nil || !pendingMediaCommandId.isEmpty ||
+        stagedImages.values.contains { !$0.isEmpty } || retainedImageURLs != originalImageURLs
+    }
+
+    var canChangeLots: Bool {
+        guard let root = rootAccessory, lotScope(for: root.accessoryID) != nil else { return false }
+        return !hasUncommittedVariantWork && baseline?.isArchived == false && !root.isArchived
+    }
+
+    func refreshAfterLots() async {
+        guard canChangeLots, let root = rootAccessory, let saved = baseline, let working = draft,
+              let scope = lotScope(for: root.accessoryID) else { return }
+        let service = PPAccessoryVariantService.shared
+        let familyID = saved.familyId
+        // Apply both reads together. A reload must never discard in-flight option or photo edits.
+        func stillCurrent() -> Bool {
+            currentInventoryScope && rootAccessory === root && baseline === saved && draft === working &&
+            root.accessoryID == scope.productID && root.branchID == scope.branchID && root.ownerID == scope.ownerID &&
+            !isWriting && !hasUncommittedVariantWork && !Task.isCancelled
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let product = try await service.loadProduct(productId: scope.productID)
+            guard stillCurrent() else { return }
+            guard product.ownerID == scope.ownerID, product.branchID == scope.branchID,
+                  product.accessoryID == scope.productID, product.productFamilyId == familyID
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            let family = try await service.loadFamily(familyId: familyID, minimumRevision: saved.revision)
+            guard stillCurrent() else { return }
+            guard family.familyId == familyID, let member = family.variant(forProductId: scope.productID),
+                  member.revision == product.revision, member.quantity == product.quantity
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            // A rejected or interrupted attempt also triggers a read. A matching snapshot
+            // must not report a save to the parent editor or cause it to close.
+            let changed = family.variants.contains { variant in
+                guard let previous = saved.variant(forProductId: variant.productId) else { return false }
+                return previous.revision != variant.revision || previous.quantity != variant.quantity
+            }
+            rootAccessory = product
+            rootAccessoryRevision = product.revision
+            apply(loaded: family)
+            failure = nil
+            confirmation = nil
+            if changed { onRootAccessoryUpdated?(product) }
+        } catch {
+            guard stillCurrent() else { return }
+            failure = PPAccessoryVariantFailureState(error: error)
+            onInventoryReloadRequired?()
+        }
     }
 
     public func updateVariant(
@@ -987,7 +1078,10 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         preferredPrimaryStagedImage: UIImage? = nil,
         pharmacy: Bool = false
     ) async -> Bool {
-        guard !isSaving, !isCreatingVariant, !isDissolving, let currentDraft = draft else { return false }
+        guard !isLoading, !isEditingLocked, currentInventoryScope, !productId.isEmpty,
+              let currentDraft = draft, let existing = currentDraft.variant(forProductId: productId),
+              existing.revision >= 0, baseline?.variant(forProductId: productId)?.revision == existing.revision
+        else { return false }
 
         let maximumPrice = 999_999_999.99
         guard retailPrice.isFinite, retailPrice > 0, retailPrice <= maximumPrice,
@@ -1013,24 +1107,23 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
 
             var updateFields: [String: Any] = ["price": retailPrice]
             if pharmacy {
-                guard currentPharmacyScope, let existing = currentDraft.variant(forProductId: productId) else {
-                    throw PPAccessoryVariantServiceError.notAuthenticated
-                }
                 if sku != existing.sku { updateFields["sku"] = sku }
                 if barcode != existing.barcode { updateFields["barcode"] = barcode }
                 if wholesalePrice == nil && existing.wholesalePrice != nil { updateFields["wholesalePrice"] = NSNull() }
-                updateFields["expectedRevision"] = existing.revision
                 if let media = try await pharmacyMedia(productID: productId, colorID: existing.color.identifier,
                                                        keep: retainedURLs, additions: newImages, primary: preferredPrimaryStagedImage) {
                     updateFields["imageURLsArray"] = media.imageURLs
                     updateFields["imageMeta"] = media.imageMeta
                 }
-                guard currentPharmacyScope, generation == PPProSessionCoordinator.shared().sessionGeneration else {
-                    throw PPAccessoryVariantServiceError.notAuthenticated
-                }
-            } else {
-                updateFields["quantity"] = quantity
             }
+            // The separate product-media command can advance the observed catalog revision.
+            // Branch quantities are never part of an existing SKU's catalog update.
+            guard currentInventoryScope, generation == PPProSessionCoordinator.shared().sessionGeneration,
+                  draft === currentDraft, let observed = currentDraft.variant(forProductId: productId),
+                  observed.revision >= existing.revision,
+                  baseline?.variant(forProductId: productId)?.revision == observed.revision
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            updateFields["expectedRevision"] = observed.revision
             if let wholesalePrice { updateFields["wholesalePrice"] = wholesalePrice }
             if let costPrice { updateFields["costPrice"] = costPrice }
 
@@ -1045,14 +1138,14 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
                     }
                 }
             }
-            guard success else { throw PPAccessoryVariantServiceError.invalidResponse }
-            if pharmacy {
-                guard currentPharmacyScope, generation == PPProSessionCoordinator.shared().sessionGeneration else {
-                    throw PPAccessoryVariantServiceError.notAuthenticated
-                }
-                stagedImages[productId] = []
-            }
+            guard success, currentInventoryScope, draft === currentDraft,
+                  generation == PPProSessionCoordinator.shared().sessionGeneration
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            if pharmacy { stagedImages[productId] = [] }
             try await refreshCommittedCatalog(productId: productId)
+            guard currentInventoryScope, draft === currentDraft else {
+                throw PPAccessoryVariantServiceError.notAuthenticated
+            }
 
             if let selectedOptions, let variant = draft?.variant(forProductId: productId) {
                 var normalized: [String: String] = [:]
@@ -1118,6 +1211,24 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     // MARK: - Save
+
+    /// A retry can only submit the original frozen family command. Other
+    /// operations own their own failures and must never create a family here.
+    func submitOptions(retry: Bool) async {
+        guard !isLoading, !isWriting, retry == hasPendingFamilySave else { return }
+        guard canManageVariants else {
+            failure = PPAccessoryVariantFailureState(
+                message: Language.get("Options_ReadOnlyBody", alter: nil), recovery: .permissionDenied
+            )
+            return
+        }
+        if retry {
+            guard pendingCommandId != nil else { return }
+        } else {
+            guard isDirty, validationMessages.isEmpty else { return }
+        }
+        await save()
+    }
 
     public func save() async {
         guard let workingDraft = pendingSaveDraft ?? draft else { return }
@@ -1268,10 +1379,13 @@ struct PPAccessoryVariantSection: View {
     @State private var selectedTab: VariantSectionTab = .options
     @State private var isPresentingRevertConfirmation = false
     @State private var configuringPharmacyOptions = false
+    @State private var firstValuePreset: PPAccessoryOptionDefinition?
+    private let onRequestClose: () -> Void
 
     init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil,
          onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil,
-         pharmacyBranchDisplayName: String? = nil) {
+         pharmacyBranchDisplayName: String? = nil, onRequestClose: @escaping () -> Void) {
+        self.onRequestClose = onRequestClose
         self.pharmacyBranchDisplayName = pharmacyBranchDisplayName
         self.model = model
         self.onOpenVariantProduct = onOpenVariantProduct
@@ -1285,11 +1399,22 @@ struct PPAccessoryVariantSection: View {
                 pharmacyProduct(item)
                 Divider()
             }
+            if !model.isLoading, model.draft != nil, !model.canManageVariants {
+                Label(Language.get("Options_ReadOnlyBody", alter: nil), systemImage: "lock")
+                    .font(AdminType.body)
+                    .foregroundStyle(AdminCommandInk.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !model.hasPendingFamilySave {
+                    closeOptionsButton
+                }
+            }
             if model.isLoading {
                 loadingState
             } else if model.isLegacyUngrouped {
-                conversionInvitation
-                    .disabled(model.isEditingLocked)
+                if model.canManageVariants {
+                    conversionInvitation
+                        .disabled(model.isEditingLocked)
+                }
             } else if let draft = model.draft {
                 if pharmacy {
                     pharmacyOptions
@@ -1303,7 +1428,8 @@ struct PPAccessoryVariantSection: View {
                 } else if !pharmacy {
                     PPAccessoryVariantMatrixView(
                         model: model,
-                        onOpenVariantProduct: onOpenVariantProduct
+                        onOpenVariantProduct: onOpenVariantProduct,
+                        branchName: pharmacyBranchDisplayName ?? model.rootAccessory?.branchCode ?? ""
                     )
                     .disabled(model.isEditingLocked)
                 }
@@ -1318,7 +1444,9 @@ struct PPAccessoryVariantSection: View {
             if let confirmation = model.confirmation {
                 confirmationBanner(confirmation)
             }
-            if model.isDirty {
+            if model.hasPendingFamilySave && !model.isWriting {
+                pendingFamilyRecovery
+            } else if model.isDirty {
                 saveDock
             }
             if !model.isLegacyUngrouped && model.canManageVariants && (!pharmacy || configuringPharmacyOptions) {
@@ -1329,6 +1457,18 @@ struct PPAccessoryVariantSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .sheet(item: $firstValuePreset) { preset in
+            // The picker owns the tentative value. Cancel leaves the original
+            // single product and its selection unchanged.
+            PPAccessoryCustomValueSheet(option: preset) { value in
+                let option = PPAccessoryOptionDefinition(
+                    id: preset.id, key: preset.key, nameAr: preset.nameAr,
+                    nameEn: preset.nameEn, values: [value], sortOrder: preset.sortOrder
+                )
+                beginOptions(option)
+            }
+            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        }
         .confirmationDialog(
             Language.get("Variant_RevertToNormal_Action", alter: "إلغاء المتغيرات والتحويل لمنتج عادي"),
             isPresented: $isPresentingRevertConfirmation,
@@ -1387,12 +1527,13 @@ struct PPAccessoryVariantSection: View {
                 Label(Language.get("Rx_VariantSizes", alter: nil), systemImage: "chevron.backward")
                     .font(AdminType.bodyBold).frame(minHeight: 44)
             }
-            .disabled(model.isEditingLocked)
+            .accessibilityIdentifier("pharmacy.options.back")
             PPAccessoryOptionEditorView(model: model, showHeader: false)
                 .disabled(model.isEditingLocked)
         } else {
             PPAccessoryVariantMatrixView(model: model, onOpenVariantProduct: onOpenVariantProduct,
-                                         onConfigurePharmacyOptions: { configuringPharmacyOptions = true })
+                                         onConfigurePharmacyOptions: { configuringPharmacyOptions = true },
+                                         branchName: pharmacyBranchDisplayName ?? model.rootAccessory?.branchCode ?? "")
                 .disabled(model.isEditingLocked)
         }
     }
@@ -1409,6 +1550,20 @@ struct PPAccessoryVariantSection: View {
         .padding(.vertical, 32)
     }
 
+    private func beginOptions(_ option: PPAccessoryOptionDefinition) {
+        if model.convertWithPresetOption(option), pharmacy {
+            configuringPharmacyOptions = true
+        }
+    }
+
+    private var orderedPresets: [PPAccessoryOptionDefinition] {
+        let presets = PPAccessoryOptionDefinition.standardPresets()
+        let medicineKeys: Set<String> = ["dosage_form", "strength", "pack_size", "volume"]
+        let medicine = presets.filter { medicineKeys.contains($0.key) }
+        let product = presets.filter { !medicineKeys.contains($0.key) }
+        return pharmacy ? medicine + product : product + medicine
+    }
+
     private var conversionInvitation: some View {
         AdminCard {
             VStack(alignment: .leading, spacing: 14) {
@@ -1422,7 +1577,7 @@ struct PPAccessoryVariantSection: View {
                             .font(AdminType.headlineBold)
                             .foregroundStyle(AdminSurface.primaryText)
 
-                        Text(Language.get("Variant_Invitation_Subtitle", alter: "يتوفر هذا المنتج كصنف مفرد. يمكنك تحويله إلى مجموعة متعددة الخيارات (مقاسات، أوزان، ألوان، نكهات)."))
+                        Text(Language.get(pharmacy ? "Rx_VariantHint" : "Variant_Invitation_Subtitle", alter: nil))
                             .font(AdminType.caption)
                             .foregroundStyle(AdminSurface.secondaryText)
                     }
@@ -1434,14 +1589,17 @@ struct PPAccessoryVariantSection: View {
                     .font(AdminType.footnoteBold)
                     .foregroundStyle(AdminSurface.primaryText)
 
-                let presets = PPAccessoryOptionDefinition.standardPresets()
+                let presets = orderedPresets
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
                     ForEach(presets) { preset in
                         Button {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            withAnimation(pharmacy && reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
-                                if pharmacy { configuringPharmacyOptions = true }
-                                model.convertWithPresetOption(preset)
+                            if preset.values.isEmpty {
+                                firstValuePreset = preset
+                            } else {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
+                                    beginOptions(preset)
+                                }
                             }
                         } label: {
                             HStack(spacing: 8) {
@@ -1569,18 +1727,18 @@ struct PPAccessoryVariantSection: View {
 
             Spacer()
 
-            if let action = failure.actionTitle {
+            let retryLoad = model.draft == nil && failure.recovery == .retrySameCommand
+            if let action = failure.actionTitle, !model.hasPendingFamilySave,
+               retryLoad || failure.recovery == .reloadAndCompare || failure.recovery == .treatAsApplied {
                 Button(action) {
                     Task {
-                        if failure.recovery == .retrySameCommand {
-                            await model.save()
-                        } else if failure.recovery == .reloadAndCompare {
-                            await model.reload()
-                        }
+                        guard !model.isLoading, !model.isWriting, !model.hasPendingFamilySave else { return }
+                        await model.reload()
                     }
                 }
                 .font(AdminType.captionBold)
                 .foregroundStyle(failure.tint)
+                .disabled(model.isLoading || model.isWriting)
             }
         }
         .padding(12)
@@ -1609,11 +1767,42 @@ struct PPAccessoryVariantSection: View {
         )
     }
 
+    private var closeOptionsButton: some View {
+        Button(action: onRequestClose) {
+            Text(Language.get("Common_Close", alter: nil))
+                .font(AdminType.bodyBold)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("variant.options.close")
+    }
+
+    private var pendingFamilyRecovery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Language.get("Options_SaveUnconfirmed", alter: nil))
+                .font(AdminType.bodyBold)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.canManageVariants {
+                Button {
+                    Task { await model.submitOptions(retry: true) }
+                } label: {
+                    Text(Language.get("Variant_Recovery_Retry", alter: nil))
+                        .font(AdminType.bodyBold)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("variant.options.retry")
+            }
+            closeOptionsButton
+        }
+    }
+
     private var saveDock: some View {
         HStack(spacing: 12) {
             Button {
                 withAnimation(pharmacy && reduceMotion ? nil : .spring()) {
                     model.discardChanges()
+                    if model.isLegacyUngrouped { configuringPharmacyOptions = false }
                 }
             } label: {
                 Text(Language.get("Common_Discard", alter: "تراجع"))
@@ -1628,10 +1817,11 @@ struct PPAccessoryVariantSection: View {
             }
             .buttonStyle(.plain)
             .disabled(model.isEditingLocked)
+            .accessibilityIdentifier("variant.options.discard")
 
             Button {
                 Task {
-                    await model.save()
+                    await model.submitOptions(retry: false)
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -1651,7 +1841,8 @@ struct PPAccessoryVariantSection: View {
                 )
             }
             .buttonStyle(.plain)
-            .disabled(model.isEditingLocked || !model.validationMessages.isEmpty)
+            .disabled(!model.canManageVariants || model.isEditingLocked || !model.validationMessages.isEmpty)
+            .accessibilityIdentifier("variant.options.save")
         }
         .padding(.top, 8)
     }
@@ -1681,12 +1872,43 @@ struct PPAccessoryVariantSection: View {
 
 // MARK: - UIKit Host Controller for Presentation
 
-@objc public final class PPAccessoryVariantStudioHostController: UIViewController {
+@objc public final class PPAccessoryVariantStudioHostController: UIViewController, UIAdaptivePresentationControllerDelegate {
     private let model = PPAccessoryVariantSectionModel()
     private var hostingController: UIViewController?
     private var onSavedHandler: ((PetAccessory) -> Void)?
     @objc public var pharmacyPresentation = false
     @objc public var pharmacyBranchDisplayName: String?
+
+    // Only the owning editor decides whether to return to inventory. A nested
+    // media picker, an alert or a cancelled interactive dismissal must not exit.
+    @objc public var onStudioClosed: (() -> Void)?
+    @objc public var onInventoryReloadRequired: (() -> Void)? {
+        get { model.onInventoryReloadRequired }
+        set { model.onInventoryReloadRequired = newValue }
+    }
+
+    private var closingStudio = false
+
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        closingStudio = isBeingDismissed || navigationController?.isBeingDismissed == true
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if closingStudio { finishClosingStudio() }
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finishClosingStudio()
+    }
+
+    private func finishClosingStudio() {
+        guard let closed = onStudioClosed else { return }
+        onStudioClosed = nil
+        // Let UIKit finish dismissing the modal before a parent pops its editor.
+        DispatchQueue.main.async { closed() }
+    }
 
     @objc public init(accessory: PetAccessory) {
         super.init(nibName: nil, bundle: nil)
@@ -1716,8 +1938,8 @@ struct PPAccessoryVariantSection: View {
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        isModalInPresentation = true
-        navigationController?.isModalInPresentation = true
+        isModalInPresentation = !pharmacyPresentation
+        navigationController?.isModalInPresentation = !pharmacyPresentation
         view.backgroundColor = pharmacyPresentation ? .ppSurface : .ppBackground
         title = Language.get("Variant_Studio_Title", alter: "خيارات المنتج والمصفوفة")
 
@@ -1743,7 +1965,8 @@ struct PPAccessoryVariantSection: View {
             onRootAccessoryUpdated: { [weak self] acc in
                 self?.onSavedHandler?(acc)
             },
-            pharmacyBranchDisplayName: pharmacyBranchDisplayName
+            pharmacyBranchDisplayName: pharmacyBranchDisplayName,
+            onRequestClose: { [weak self] in self?.handleDone() }
         )
 
         let scrollWrapper = ScrollView {
@@ -1753,7 +1976,8 @@ struct PPAccessoryVariantSection: View {
         }
 
         let host = UIHostingController(rootView: scrollWrapper
-            .environment(\.pharmacyVariantPresentation, pharmacyPresentation))
+            .environment(\.pharmacyVariantPresentation, pharmacyPresentation)
+            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight))
         if pharmacyPresentation {
             host.view.backgroundColor = .ppSurface
             navigationController?.sheetPresentationController?.prefersGrabberVisible = true
@@ -1771,26 +1995,60 @@ struct PPAccessoryVariantSection: View {
         host.didMove(toParent: self)
     }
 
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        closingStudio = false
+        if pharmacyPresentation {
+            let presentation = navigationController?.presentationController ?? presentationController
+            presentation?.delegate = self
+        }
+    }
+
+    private var needsExitConfirmation: Bool {
+        model.isDirty || model.hasPendingStudioSave || model.stagedImages.values.contains { !$0.isEmpty }
+    }
+
+    public func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        !model.isWriting && !needsExitConfirmation
+    }
+
+    public func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+        handleDone()
+    }
+
     @objc private func handleDone() {
-        guard !model.isEditingLocked, !model.isSavingMedia else { return }
-        let hasMediaDraft = model.stagedImages.values.contains { !$0.isEmpty }
-        guard model.isDirty || hasMediaDraft else {
-            dismiss(animated: true, completion: nil)
+        guard presentedViewController == nil, !isBeingDismissed else { return }
+        if model.isWriting {
+            let notice = UIAlertController(title: Language.get("Saving", alter: nil),
+                                           message: Language.get("Options_WaitForSave", alter: nil),
+                                           preferredStyle: .alert)
+            notice.addAction(UIAlertAction(title: Language.get("OK", alter: nil), style: .default))
+            present(notice, animated: true)
             return
         }
-        PPAlertHelper.showConfirmation(
-            in: self,
-            title: Language.get("ProInventory_DiscardTitle", alter: "تجاهل التغييرات غير المحفوظة؟"),
-            subtitle: Language
-                .isRTL() ? "لديك تعديلات غير محفوظة، هل أنت متأكد من الإلغاء؟" : "You have unsaved changes. Are you sure you want to discard them?",
-            confirmButton: Language.get("Discard", alter: "تجاهل"),
-            cancelButton: Language.get("Cancel", alter: "إلغاء"),
-            icon: UIImage(systemName: "exclamationmark.triangle.fill"),
-            confirmBlock: { [weak self] _, _ in
-                self?.dismiss(animated: true, completion: nil)
-            },
-            cancelBlock: nil
+        guard needsExitConfirmation else {
+            dismiss(animated: true)
+            return
+        }
+
+        // A timed-out save may already be committed. Closing this sheet cannot
+        // roll it back and must never trigger a new write or dissolve the family.
+        let pending = model.hasPendingStudioSave
+        let alert = UIAlertController(
+            title: Language.get(pending ? "Options_SaveUnconfirmed" : "Rx_DiscardTitle", alter: nil),
+            message: Language.get(pending ? "Options_UnconfirmedClose" : "Rx_DiscardBody", alter: nil),
+            preferredStyle: .alert
         )
+        let cancel = UIAlertAction(title: Language.get("Cancel", alter: nil), style: .cancel)
+        alert.addAction(cancel)
+        alert.addAction(UIAlertAction(
+            title: Language.get(pending ? "Common_Close" : "Rx_Discard", alter: nil),
+            style: pending ? .default : .destructive
+        ) { [weak self] _ in
+            guard let self, !self.model.isWriting else { return }
+            self.dismiss(animated: true)
+        })
+        present(alert, animated: true)
     }
 }
 
@@ -2141,7 +2399,17 @@ struct PPAccessoryVariantStudioSheet: View {
                                 genericOptionsCard
                             }.modifier(PPVariantStudioPanel()).id("studio.identity")
                             photosAtelierCard.modifier(PPVariantStudioPanel())
-                            stockQuantityDialCard.modifier(PPVariantStudioPanel())
+                            if mode.isEdit {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    sectionHeading(Language.get("Rx_CurrentUnits", alter: nil), symbol: "lock")
+                                    Text(quantity.englishDigits).font(AdminType.title3Bold).monospacedDigit()
+                                    variantStockHint
+                                }
+                                .accessibilityElement(children: .combine)
+                                .modifier(PPVariantStudioPanel())
+                            } else {
+                                stockQuantityDialCard.modifier(PPVariantStudioPanel())
+                            }
                             commercePricingCard.modifier(PPVariantStudioPanel()).id("studio.pricing")
                             identifiersCard.modifier(PPVariantStudioPanel()).id("studio.identifiers")
                         }
@@ -2536,8 +2804,7 @@ struct PPAccessoryVariantStudioSheet: View {
                 }
             }
             if case .edit = mode {
-                Text(Language.get("Rx_BranchStock", alter: nil)).font(AdminType.footnote)
-                    .foregroundStyle(AdminCommandInk.secondary)
+                variantStockHint
             } else if showsPharmacyQuantity { stockQuantityDialCard }
             Toggle(Language.get("Variant_Add_Wholesale", alter: nil), isOn: $wholesaleEnabled.animation(studioMotion))
                 .font(AdminType.body).frame(minHeight: 44)
@@ -2874,6 +3141,13 @@ struct PPAccessoryVariantStudioSheet: View {
     }
 
     // MARK: Quantity
+
+    private var variantStockHint: some View {
+        Text(Language.get("ProInventory_VariantStockHint", alter: nil))
+            .font(AdminType.footnote)
+            .foregroundStyle(AdminCommandInk.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     private var stockQuantityDialCard: some View {
         VStack(alignment: .leading, spacing: 16) {

@@ -186,6 +186,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     let inventoryGeneration: UInt
     let onDismiss: () -> Void
     let onSaved: () -> Void
+    let presentVariants: (PetAccessory, Bool) -> Bool
 
     @State private var activeStage: PPEditorWizardStage = .identity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -217,9 +218,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var sku: String = ""
     @State private var showBarcodeScanner = false
 
-    // Variant family metadata
-    @State private var belongsToVariantFamily: Bool = false
-    @State private var variantFamilyID: String = ""
+    @State private var variantsAfterSave = false
+    @State private var initialVariantInputs: [String] = []
 
     // Step 2: Specifications
     @State private var selectedSpeciesID: Int = 1
@@ -359,27 +359,31 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     public var body: some View {
         ZStack {
-            (customerReview ? Color(uiColor: .systemBackground) : PPEditorPalette.background)
+            (listingEditor ? Color(uiColor: .systemBackground) : PPEditorPalette.background)
                 .ignoresSafeArea()
                 .onTapGesture { dismissKeyboard() }
 
             VStack(spacing: 0) {
-                if customerReview { reviewHeader } else { wizardHeaderBar }
+                if listingEditor { reviewHeader } else { wizardHeaderBar }
 
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 14) {
                             if !customerReview {
-                                stageCompassCard.disabled(selectedVideoItem != nil)
+                                if listingEditor {
+                                    listingSteps.disabled(mediaLoading)
+                                } else {
+                                    stageCompassCard.disabled(selectedVideoItem != nil)
+                                }
                                 if let err = errorMessage, !err.isEmpty {
                                     errorBanner(err).id("market.editor.saveError")
                                 }
                             }
-                            stageContent
+                            EditorSection { stageContent }
                         }
-                        .padding(.horizontal, customerReview ? 22 : 16)
+                        .padding(.horizontal, listingEditor ? 20 : 16)
                         .padding(.top, 6).padding(.bottom, 28)
-                        .frame(maxWidth: customerReview ? 700 : .infinity)
+                        .frame(maxWidth: listingEditor ? 700 : .infinity)
                         .frame(maxWidth: .infinity).id("market.editor.top")
                     }
                     .onChange(of: activeStage) { _, current in
@@ -406,6 +410,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             if !hasLoadedInitialData {
                 hasLoadedInitialData = true
                 seedFormFromItem()
+                initialVariantInputs = variantInputs
                 loadLiveSpeciesCatalog()
             }
         }
@@ -473,22 +478,26 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: 1. Top Navigation Bar
 
+    private func confirmExit() {
+        dismissKeyboard()
+        PPAlertHelper.showConfirmation(
+            in: nil,
+            title: tr("تجاهل التغييرات؟", "Discard Changes?"),
+            subtitle: tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"),
+            confirmButton: tr("تجاهل والعودة", "Discard & Leave"),
+            cancelButton: tr("متابعة التعديل", "Keep Editing"),
+            icon: nil,
+            confirmBlock: { _, didConfirm in
+                if didConfirm { onDismiss() }
+            },
+            cancelBlock: nil
+        )
+    }
+
     private var wizardHeaderBar: some View {
         HStack(spacing: 12) {
             Button {
-                dismissKeyboard()
-                PPAlertHelper.showConfirmation(
-                    in: nil,
-                    title: tr("تجاهل التغييرات؟", "Discard Changes?"),
-                    subtitle: tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"),
-                    confirmButton: tr("تجاهل والعودة", "Discard & Leave"),
-                    cancelButton: tr("متابعة التعديل", "Keep Editing"),
-                    icon: nil,
-                    confirmBlock: { _, didConfirm in
-                        if didConfirm { onDismiss() }
-                    },
-                    cancelBlock: nil
-                )
+                confirmExit()
             } label: {
                 Image(systemName: "chevron.backward")
                     .font(.system(size: 16, weight: .bold))
@@ -573,7 +582,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     let isDone = isStageComplete(stage)
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
                             activeStage = stage
                             errorMessage = nil
                         }
@@ -622,6 +631,13 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: 3. Stage Router
 
+    // Defer heavy builders until SwiftUI renders the child. Eagerly constructing
+    // the card, photos and video on the same stack can exhaust the main thread.
+    private struct EditorSection<Content: View>: View {
+        let content: () -> Content
+        var body: some View { content() }
+    }
+
     @ViewBuilder
     private var stageContent: some View {
         switch activeStage {
@@ -638,343 +654,109 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: - STEP 1: Identity & Media
 
+    private var marketMedicineNames: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField(Language.get("Rx_ArabicName", alter: nil), text: $nameAr)
+                .environment(\.layoutDirection, .rightToLeft).frame(minHeight: 44)
+                .accessibilityLabel(Language.get("Rx_ArabicName", alter: nil))
+            Divider()
+            TextField(Language.get("Rx_NameEnglish", alter: nil), text: $nameEn)
+                .environment(\.layoutDirection, .leftToRight).frame(minHeight: 44)
+                .accessibilityLabel(Language.get("Rx_NameEnglish", alter: nil))
+        }
+        .font(PPFont.medium(18, relativeTo: .headline))
+        .accessibilityIdentifier("pro.market.medicine.names")
+    }
+
+    private var itemNameFields: some View {
+        // Bilingual Name Field
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 3) {
+                    Text(tr("اسم الصنف", "Item Name"))
+                        .font(PPFont.bold(14, relativeTo: .subheadline))
+                        .foregroundStyle(PPEditorPalette.primaryText)
+                    Text("*")
+                        .font(PPFont.bold(14, relativeTo: .subheadline))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                }
+                Spacer()
+                bilingualSwitcher(
+                    isArabic: $activeNameIsArabic,
+                    arFilled: !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    enFilled: !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+
+            TextField(
+                activeNameIsArabic
+                    ? tr("مثال: اسم منتج واضح وسهل البحث", "e.g., Clear searchable Arabic name")
+                    : tr("e.g., Tabletop Bird Play Stand", "e.g., Tabletop Bird Play Stand"),
+                text: activeNameIsArabic ? $nameAr : $nameEn
+            )
+            .font(PPFont.regular(15, relativeTo: .body))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
+
+            HStack {
+                if !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(PPEditorPalette.success)
+                        Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
+                            .font(PPFont.regular(11, relativeTo: .caption2))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                    }
+                }
+                Spacer()
+                let currentLen = activeNameIsArabic ? nameAr.count : nameEn.count
+                Text("\(currentLen)/300")
+                    .font(PPFont.regular(11, relativeTo: .caption2))
+                    .monospacedDigit()
+                    .foregroundStyle(PPEditorPalette.tertiaryText)
+            }
+        }
+    }
+
     private var step1IdentityCard: some View {
-        // Resolve copy on the main actor before PhotosPicker runs its label closure.
-        let addPhotos = tr("إضافة صور", "Add Photos")
-        let firstPhoto = tr("ابدأ بصورة واضحة للصنف", "Start with a clear product photo")
-        let photoLimit = tr("يمكنك اختيار حتى 9 صور، وستصبح الصورة الأولى هي الرئيسية.", "You can pick up to 9 photos; the first becomes the primary image.")
-        return decisionSurfaceCard(
+        decisionSurfaceCard(
             eyebrow: tr("الهوية المرئية", "Visual Identity"),
             title: tr("عرّف الصنف كما سيظهر للفريق والعملاء", "Define the item as your team and customers see it"),
             subtitle: tr("ابدأ بالصور والاسم والوصف. الاسم مطلوب، ويمكن تحسين بقية المحتوى لاحقاً.", "Start with photos, name, and description. Name is required; the rest can be refined anytime."),
             symbol: "photo.on.rectangle.angled"
         ) {
             VStack(alignment: .leading, spacing: 18) {
-                // Catalog Photos Section
+                if customerCatalog { itemNameFields }
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tr("صور الكتالوج", "Catalog Photos"))
-                                .font(PPFont.bold(16, relativeTo: .headline))
-                                .foregroundStyle(PPEditorPalette.primaryText)
-                            Text(ar ? "\(totalImageCount) من 9 صور" : "\(totalImageCount) of 9 photos")
-                                .font(PPFont.regular(12, relativeTo: .caption))
-                                .foregroundStyle(PPEditorPalette.secondaryText)
-                        }
-
-                        Spacer()
-
-                        if totalImageCount < 9 {
-                            PhotosPicker(
-                                selection: $selectedPhotoItems,
-                                maxSelectionCount: max(1, 9 - totalImageCount),
-                                matching: .images
-                            ) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "photo.badge.plus")
-                                        .font(.system(size: 13, weight: .semibold))
-                                    Text(addPhotos)
-                                        .font(PPFont.bold(13, relativeTo: .caption))
-                                }
-                                .foregroundStyle(PPEditorPalette.crimson)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(PPEditorPalette.crimsonSoft, in: Capsule())
-                            }
-                        }
+                    CatalogPhotos(ar: ar, cloudImageURLs: $cloudImageURLs,
+                                  localImages: $localImages, selectedPhotoItems: $selectedPhotoItems)
+                    if accessKindType != 3 {
+                        CatalogVideoSection(selectedVideoItem: $selectedVideoItem, preparedVideo: $preparedVideo,
+                                            videos: $videos, videoChanged: $videoChanged, videoError: $videoError,
+                                            videoPreview: $videoPreview, videoDurationText: videoDurationText)
                     }
-
-                    if totalImageCount == 0 {
-                        PhotosPicker(
-                            selection: $selectedPhotoItems,
-                            maxSelectionCount: 9,
-                            matching: .images
-                        ) {
-                            VStack(spacing: 8) {
-                                ZStack {
-                                    Circle()
-                                        .strokeBorder(PPEditorPalette.crimson, lineWidth: 1.8)
-                                        .frame(width: 44, height: 44)
-                                    Image(systemName: "cube.fill")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(PPEditorPalette.crimson)
-                                }
-                                Text(firstPhoto)
-                                    .font(PPFont.bold(15, relativeTo: .subheadline))
-                                    .foregroundStyle(PPEditorPalette.crimson)
-                                Text(photoLimit)
-                                    .font(PPFont.regular(12, relativeTo: .caption))
-                                    .foregroundStyle(PPEditorPalette.crimson.opacity(0.8))
-                                    .multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 26)
-                            .padding(.horizontal, 14)
-                            .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
-                                    .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
-                            )
-                        }
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 12) {
-                                ForEach(Array(cloudImageURLs.enumerated()), id: \.offset) { idx, urlStr in
-                                    photoThumbnailTile(isPrimary: idx == 0) {
-                                        AsyncImage(url: URL(string: urlStr)) { phase in
-                                            if case .success(let img) = phase {
-                                                img.resizable().scaledToFill()
-                                            } else {
-                                                ProgressView().tint(PPEditorPalette.crimson)
-                                            }
-                                        }
-                                    } onRemove: {
-                                        cloudImageURLs.remove(at: idx)
-                                    }
-                                }
-
-                                ForEach(Array(localImages.enumerated()), id: \.offset) { idx, uiImg in
-                                    let absoluteIdx = cloudImageURLs.count + idx
-                                    photoThumbnailTile(isPrimary: absoluteIdx == 0) {
-                                        Image(uiImage: uiImg)
-                                            .resizable()
-                                            .scaledToFill()
-                                    } onRemove: {
-                                        localImages.remove(at: idx)
-                                    }
-                                }
-
-                                if totalImageCount < 9 {
-                                    PhotosPicker(
-                                        selection: $selectedPhotoItems,
-                                        maxSelectionCount: max(1, 9 - totalImageCount),
-                                        matching: .images
-                                    ) {
-                                        VStack(spacing: 6) {
-                                            Image(systemName: "plus")
-                                                .font(.system(size: 22, weight: .semibold))
-                                                .foregroundStyle(PPEditorPalette.crimson)
-                                            Text(addPhotos)
-                                                .font(PPFont.bold(12, relativeTo: .caption))
-                                                .foregroundStyle(PPEditorPalette.crimson)
-                                        }
-                                        .frame(width: 132, height: 132)
-                                        .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
-                                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if accessKindType != 3 { catalogVideoSlot }
                 }
 
-                // Colors & Media / Options & Combinations Card (Matching Screenshot 6)
-                if isEditing || belongsToVariantFamily {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(PPEditorPalette.crimsonSoft)
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: "paintpalette.fill")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(PPEditorPalette.crimson)
-                            }
-                            Text(tr("الألوان والوسائط", "Colors & Media"))
-                                .font(PPFont.bold(17, relativeTo: .headline))
-                                .foregroundStyle(PPEditorPalette.primaryText)
-                            Spacer()
-                        }
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(tr("خيارات وتوليفات المنتج", "Product Options & Combinations"))
-                                .font(PPFont.bold(15, relativeTo: .subheadline))
-                                .foregroundStyle(PPEditorPalette.primaryText)
-                            Text(tr("اختر نوع المتغيرات التي يتوفر بها هذا المنتج للبدء (المقاسات، الأوزان، الألوان، النكهات...):", "Choose the variant types available for this product (sizes, weights, colors, flavors...):"))
-                                .font(PPFont.regular(12, relativeTo: .caption))
-                                .foregroundStyle(PPEditorPalette.secondaryText)
-
-                            LazyVGrid(
-                                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                                spacing: 10
-                            ) {
-                                variantOptionLauncherButton(title: tr("المقاسات", "Sizes"), icon: "ruler.fill", tint: PPEditorPalette.success)
-                                variantOptionLauncherButton(title: tr("الأوزان والحجم", "Weight & Size"), icon: "scalemass.fill", tint: PPEditorPalette.warning)
-                                variantOptionLauncherButton(title: tr("الألوان", "Colors"), icon: "paintpalette.fill", tint: PPEditorPalette.crimson)
-                                variantOptionLauncherButton(title: tr("خيار مخصص...", "Custom option..."), icon: "slider.horizontal.2.square.on.square", tint: Color.teal)
-                            }
-                        }
-                        .padding(14)
-                        .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-                        )
-                    }
+                if listingEditor && itemToEdit?.isArchived != true && PPAccessoryVariantService.shared.canManageVariants {
+                    EditorSection { identityVariants }
                 }
 
                 Divider().background(PPEditorPalette.hairline)
 
-                // Bilingual Name Field
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        HStack(spacing: 3) {
-                            Text(tr("اسم الصنف", "Item Name"))
-                                .font(PPFont.bold(14, relativeTo: .subheadline))
-                                .foregroundStyle(PPEditorPalette.primaryText)
-                            Text("*")
-                                .font(PPFont.bold(14, relativeTo: .subheadline))
-                                .foregroundStyle(PPEditorPalette.crimson)
-                        }
-                        Spacer()
-                        bilingualSwitcher(
-                            isArabic: $activeNameIsArabic,
-                            arFilled: !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                            enFilled: !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        )
-                    }
-
-                    TextField(
-                        activeNameIsArabic
-                            ? tr("مثال: اسم منتج واضح وسهل البحث", "e.g., Clear searchable Arabic name")
-                            : tr("e.g., Tabletop Bird Play Stand", "e.g., Tabletop Bird Play Stand"),
-                        text: activeNameIsArabic ? $nameAr : $nameEn
-                    )
-                    .font(PPFont.regular(15, relativeTo: .body))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 13)
-                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-                    )
-
-                    HStack {
-                        if !nameAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            && !nameEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(PPEditorPalette.success)
-                                Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
-                                    .font(PPFont.regular(11, relativeTo: .caption2))
-                                    .foregroundStyle(PPEditorPalette.secondaryText)
-                            }
-                        }
-                        Spacer()
-                        let currentLen = activeNameIsArabic ? nameAr.count : nameEn.count
-                        Text("\(currentLen)/300")
-                            .font(PPFont.regular(11, relativeTo: .caption2))
-                            .monospacedDigit()
-                            .foregroundStyle(PPEditorPalette.tertiaryText)
-                    }
-                }
+                if !listingEditor { itemNameFields }
 
                 // Bilingual Description Field
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(tr("الوصف", "Description"))
-                            .font(PPFont.bold(14, relativeTo: .subheadline))
-                            .foregroundStyle(PPEditorPalette.primaryText)
-                        Spacer()
-                        bilingualSwitcher(
-                            isArabic: $activeDescIsArabic,
-                            arFilled: !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                            enFilled: !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        )
-                    }
-
-                    ZStack(alignment: .topLeading) {
-                        if (activeDescIsArabic ? descAr : descEn).isEmpty {
-                            Text(tr("المزايا، الاستخدام، المقاس أو المعلومات المهمة للعميل...", "Features, usage, dimensions, or helpful customer details..."))
-                                .font(PPFont.regular(14, relativeTo: .body))
-                                .foregroundStyle(PPEditorPalette.tertiaryText)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 14)
-                                .allowsHitTesting(false)
-                        }
-                        TextEditor(text: activeDescIsArabic ? $descAr : $descEn)
-                            .font(PPFont.regular(14, relativeTo: .body))
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 130)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                    }
-                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-                    )
-
-                    if !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        && !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(PPEditorPalette.success)
-                            Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
-                                .font(PPFont.regular(11, relativeTo: .caption2))
-                                .foregroundStyle(PPEditorPalette.secondaryText)
-                        }
-                    }
-                }
+                EditorSection { identityDescription }
 
                 // Barcode Field with PP Auto-Gen + Scanner
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tr("الباركود", "Barcode"))
-                        .font(PPFont.bold(14, relativeTo: .subheadline))
-                        .foregroundStyle(PPEditorPalette.primaryText)
-
-                    HStack(spacing: 8) {
-                        TextField(tr("امسح أو اكتب الباركود", "Scan or enter barcode"), text: $barcode)
-                            .font(PPFont.regular(15, relativeTo: .body))
-                            .keyboardType(.asciiCapable)
-
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            let randomDigits = String(format: "%08d", Int.random(in: 10_000_000...99_999_999))
-                            barcode = "PP\(randomDigits)"
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("PP")
-                                    .font(PPFont.bold(12, relativeTo: .caption))
-                            }
-                            .foregroundStyle(PPEditorPalette.crimson)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            showBarcodeScanner = true
-                        } label: {
-                            Image(systemName: "barcode.viewfinder")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(PPEditorPalette.crimson)
-                                .frame(width: 36, height: 34)
-                                .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-                    )
-                }
+                EditorSection { identityBarcode }
 
                 // SKU Field
                 VStack(alignment: .leading, spacing: 6) {
@@ -994,6 +776,136 @@ public struct PPProviderMarketItemStudioScreen: View {
                         )
                 }
             }
+        }
+    }
+
+    // A studio commit changes the catalog revision. Keep unsaved editor input
+    // in the normal validation/save path, then load the confirmed record.
+    private var variantInputs: [String] {
+        [nameAr, nameEn, descAr, descEn, sku, barcode, priceString, costPriceString,
+         discountPercentString, discountAmountString, wholesalePriceString, String(wholesaleEnabled),
+         String(quantity), String(showInAppMarket), String(isNewCondition), String(accessKindType),
+         String(selectedSpeciesID), String(selectedSubCategoryID), selectedPhysicalSpec?.rawValue ?? "",
+         dimensionWidth, dimensionHeight, sizeValue, weightValue, weightUnit] + cloudImageURLs
+    }
+
+    private var identityVariants: some View {
+        let clean = isEditing && variantInputs == initialVariantInputs && !videoChanged && localImages.isEmpty
+        let action: (() -> Void)? = clean && !variantsAfterSave ? { openSavedVariants() } : nil
+        return PPInventoryVariantEntry(medicine: marketMedicine, afterSave: $variantsAfterSave, open: action)
+            .disabled(mediaLoading || isSaving)
+    }
+
+    private func openSavedVariants() {
+        guard !mediaLoading, !isSaving, let item = itemToEdit, !item.itemID.isEmpty else { return }
+        dismissKeyboard()
+        do {
+            try mediaScope.check()
+            guard item.ownerID == inventoryOwner, item.inventoryBranchID == inventoryBranchID,
+                  presentVariants(item.asPetAccessory(), false) else { throw PPMarketVideoError.scopeChanged }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private var identityDescription: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(tr("الوصف", "Description"))
+                    .font(PPFont.bold(14, relativeTo: .subheadline))
+                    .foregroundStyle(PPEditorPalette.primaryText)
+                Spacer()
+                bilingualSwitcher(
+                    isArabic: $activeDescIsArabic,
+                    arFilled: !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    enFilled: !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+
+            ZStack(alignment: .topLeading) {
+                if (activeDescIsArabic ? descAr : descEn).isEmpty {
+                    Text(tr("المزايا، الاستخدام، المقاس أو المعلومات المهمة للعميل...", "Features, usage, dimensions, or helpful customer details..."))
+                        .font(PPFont.regular(14, relativeTo: .body))
+                        .foregroundStyle(PPEditorPalette.tertiaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: activeDescIsArabic ? $descAr : $descEn)
+                    .font(PPFont.regular(14, relativeTo: .body))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 130)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+            .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
+
+            if !descAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !descEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(PPEditorPalette.success)
+                    Text(tr("مكتمل باللغتين (العربية والإنجليزية)", "Complete in both Arabic & English"))
+                        .font(PPFont.regular(11, relativeTo: .caption2))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
+                }
+            }
+        }
+    }
+
+    private var identityBarcode: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(tr("الباركود", "Barcode"))
+                .font(PPFont.bold(14, relativeTo: .subheadline))
+                .foregroundStyle(PPEditorPalette.primaryText)
+
+            HStack(spacing: 8) {
+                TextField(tr("امسح أو اكتب الباركود", "Scan or enter barcode"), text: $barcode)
+                    .font(PPFont.regular(15, relativeTo: .body))
+                    .keyboardType(.asciiCapable)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    let randomDigits = String(format: "%08d", Int.random(in: 10_000_000...99_999_999))
+                    barcode = "PP\(randomDigits)"
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("PP")
+                            .font(PPFont.bold(12, relativeTo: .caption))
+                    }
+                    .foregroundStyle(PPEditorPalette.crimson)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showBarcodeScanner = true
+                } label: {
+                    Image(systemName: "barcode.viewfinder")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(PPEditorPalette.crimson)
+                        .frame(width: 36, height: 34)
+                        .background(PPEditorPalette.crimsonSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
         }
     }
 
@@ -1468,11 +1380,13 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
     }
 
-    // Products and food share the customer-facing review. Other inventory types keep their existing release form.
+    // Use the same draft and visibility control from entry through review for products and food.
 
-    private var customerReview: Bool {
-        activeStage == .release && (accessKindType == 1 || accessKindType == 2)
-    }
+    private var customerCatalog: Bool { accessKindType == 1 || accessKindType == 2 }
+    // A provider with both permissions can also enter a medicine from the combined catalog.
+    private var marketMedicine: Bool { accessKindType == 4 }
+    private var listingEditor: Bool { customerCatalog || marketMedicine }
+    private var customerReview: Bool { activeStage == .release && listingEditor }
 
     private var reviewStacked: Bool { reviewTypeSize >= .xxLarge }
     private var reviewLocale: Locale { Locale(identifier: ar ? "ar_QA" : "en_QA") }
@@ -1490,37 +1404,73 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var reviewTitle: String {
+        if marketMedicine {
+            return Language.get(isEditing ? "Pharmacy_Edit_Title" : "Pharmacy_Add_Title", alter: nil)
+        }
         if accessKindType == 2 || itemToEdit?.accessKindType == 0 {
             return isEditing ? tr("تعديل طعام", "Edit food") : tr("إضافة طعام", "Add food")
         }
         return isEditing ? tr("تعديل منتج", "Edit product") : tr("إضافة منتج", "Add product")
     }
 
+    private var listingSteps: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6),
+                            count: reviewTypeSize.isAccessibilitySize ? 1 : (reviewStacked ? 2 : 4))
+        return LazyVGrid(columns: columns, spacing: 0) {
+            ForEach(PPEditorWizardStage.allCases) { step in
+                let selected = step == activeStage
+                Button {
+                    guard !selected else { return }
+                    dismissKeyboard()
+                    errorMessage = nil
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                        activeStage = step
+                    }
+                } label: {
+                    Text(step == .release ? tr("مراجعة", "Review") : step.shortPillTitle(ar: ar))
+                        .font(selected ? PPFont.bold(16, relativeTo: .callout) : PPFont.medium(16, relativeTo: .callout))
+                        .foregroundStyle(selected ? PPEditorPalette.primaryText : PPEditorPalette.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityLabel(step.stageTitle(ar: ar))
+            }
+        }.accessibilityIdentifier("pro.market.editor.steps")
+    }
+
+    private var listingVisibility: some View {
+        Toggle(isOn: $showInAppMarket) {
+            Label(tr("الظهور في جميع الفروع", "Show in all branches"), systemImage: "eye")
+                .font(PPFont.bold(18, relativeTo: .headline))
+        }
+        .accessibilityHint(customerOutcome).accessibilityIdentifier(customerReview ? "pro.market.review.visibility" : "pro.market.identity.visibility")
+        .tint(PPEditorPalette.crimson).frame(minHeight: 62)
+    }
+
     private var reviewHeader: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Button { editFromReview(.pricing) } label: {
-                    Image(systemName: "chevron.backward").font(.headline).frame(width: 44, height: 44)
-                }.accessibilityLabel(tr("العودة إلى التسعير", "Back to pricing"))
-                Text(reviewTitle).font(PPFont.bold(20, relativeTo: .title3))
-                Spacer(minLength: 0)
-                Button { showStageJumpSheet = true } label: {
-                    HStack(spacing: 6) {
-                        if !reviewTypeSize.isAccessibilitySize {
-                            Text(tr("المراجعة", "Review")).font(PPFont.medium(16, relativeTo: .callout))
-                        }
-                        Image(systemName: "list.bullet")
-                    }.frame(minWidth: 44, minHeight: 44).foregroundStyle(.secondary)
-                }.accessibilityLabel(tr("خطوات الصنف، ٤ من ٤", "Item steps, 4 of 4"))
-            }.buttonStyle(.plain).disabled(mediaLoading)
+        let step = ar ? "الخطوة \(activeStage.rawValue + 1) من 4" : "Step \(activeStage.rawValue + 1) of 4"
+        return PPInventoryHeader {
+            Button {
+                if customerReview { editFromReview(.pricing) } else { confirmExit() }
+            } label: {
+                PPInventoryHeaderIcon(symbol: "chevron.backward")
+            }.accessibilityLabel(customerReview ? tr("العودة إلى التسعير", "Back to pricing") : tr("رجوع", "Back"))
+            PPInventoryHeaderTitle(title: reviewTitle, subtitle: step + " · " + activeStage.stageTitle(ar: ar),
+                                   status: PPEditorPalette.crimson)
+            Button { showStageJumpSheet = true } label: {
+                PPInventoryHeaderIcon(symbol: "list.bullet")
+            }.accessibilityLabel(tr("خطوات الصنف", "Item steps") + ", " + activeStage.stageTitle(ar: ar))
+        }
+        .disabled(mediaLoading)
+        .overlay(alignment: .bottom) {
             HStack(spacing: 6) {
                 ForEach(PPEditorWizardStage.allCases) { step in
-                    Capsule().fill(PPEditorPalette.crimson.opacity(step == .release ? 1 : 0.14))
+                    Capsule().fill(PPEditorPalette.crimson.opacity(step == activeStage ? 1 : 0.14))
                         .frame(height: 3)
                 }
-            }.accessibilityHidden(true)
+            }.padding(.horizontal, 16).accessibilityHidden(true)
         }
-        .padding(.top, 6).padding(.horizontal, 20).frame(maxWidth: 700)
     }
 
     private var customerOutcome: String {
@@ -1547,24 +1497,30 @@ public struct PPProviderMarketItemStudioScreen: View {
                       systemImage: "exclamationmark.circle")
                     .font(PPFont.bold(17)).foregroundStyle(reviewWarning).padding(.bottom, 8)
             }
-            Text(tr("ماذا سيرى العملاء بعد الحفظ؟", "What will customers see after saving?"))
-                .font(PPFont.bold(31, relativeTo: .largeTitle)).accessibilityAddTraits(.isHeader)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(customerOutcome)
-                .font(PPFont.regular(17)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showInAppMarket)
-                .padding(.top, 10).padding(.bottom, 15)
-            Divider()
-            previewProduct.padding(.vertical, 26)
-            Toggle(isOn: $showInAppMarket) {
-                Label(tr("الظهور في جميع الفروع", "Show in all branches"), systemImage: "eye")
-                    .font(PPFont.bold(18, relativeTo: .headline))
+            if marketMedicine {
+                Text(Language.get("Rx_ProductDetails", alter: nil))
+                    .font(PPFont.bold(22, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+                previewProduct.padding(.vertical, 14)
+            } else {
+                Text(tr("ماذا سيرى العملاء بعد الحفظ؟", "What will customers see after saving?"))
+                    .font(PPFont.bold(31, relativeTo: .largeTitle)).accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(customerOutcome)
+                    .font(PPFont.regular(17)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showInAppMarket)
+                    .padding(.top, 10).padding(.bottom, 15)
+                Divider()
+                previewProduct.padding(.vertical, 26)
             }
-            .accessibilityHint(customerOutcome).accessibilityIdentifier("pro.market.review.visibility")
-            .tint(PPEditorPalette.crimson).frame(minHeight: 62)
-            Divider()
+            listingVisibility
+            if marketMedicine {
+                Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                    .foregroundStyle(Color.secondary.opacity(0.4)).frame(height: 1).accessibilityHidden(true)
+            } else {
+                Divider()
+            }
             reviewStock.padding(.vertical, 14)
             if let message = errorMessage, !message.isEmpty {
                 reviewFailure(message).id("market.editor.saveError").padding(.vertical, 12)
@@ -1820,7 +1776,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     Button {
                         guard let prev = PPEditorWizardStage(rawValue: activeStage.rawValue - 1) else { return }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
                             activeStage = prev
                             errorMessage = nil
                         }
@@ -1859,16 +1815,17 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(
-                        LinearGradient(
-                            colors: [PPEditorPalette.crimson, PPEditorPalette.crimsonPressed],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .shadow(color: PPEditorPalette.crimson.opacity(0.26), radius: 8, x: 0, y: 3)
+                    .frame(minHeight: 52)
+                    .background {
+                        if listingEditor {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PPEditorPalette.crimson)
+                        } else {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(
+                                colors: [PPEditorPalette.crimson, PPEditorPalette.crimsonPressed],
+                                startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .shadow(color: PPEditorPalette.crimson.opacity(0.26), radius: 8, x: 0, y: 3)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(isSaving || mediaLoading)
@@ -1914,48 +1871,82 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: - Reusable UI Components
 
+    @ViewBuilder
     private func decisionSurfaceCard<Content: View>(
         eyebrow: String,
         title: String,
         subtitle: String,
         symbol: String,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(PPEditorPalette.crimsonSoft)
-                        .frame(width: 46, height: 46)
-                    Image(systemName: symbol)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(PPEditorPalette.crimson)
+        if listingEditor {
+            VStack(alignment: .leading, spacing: 14) {
+                if marketMedicine && activeStage == .identity {
+                    Text(Language.get("Rx_ProductDetails", alter: nil))
+                        .font(PPFont.bold(22, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+                    marketMedicineNames
+                    listingVisibility
+                    Divider()
+                    if isEditing {
+                        stockSummary
+                    } else {
+                        Button { dismissKeyboard(); activeStage = .pricing } label: { stockSummary }
+                            .buttonStyle(.plain).disabled(mediaLoading)
+                    }
+                } else if activeStage == .identity {
+                    Text(tr("ماذا سيرى العملاء بعد الحفظ؟", "What will customers see after saving?"))
+                        .font(PPFont.bold(26, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+                    Text(customerOutcome)
+                        .font(PPFont.regular(17)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showInAppMarket)
+                    listingVisibility
+                } else {
+                    Text(activeStage.stageTitle(ar: ar))
+                        .font(PPFont.bold(25, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+                    Text(subtitle).font(PPFont.regular(16)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
+                EditorSection(content: content)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(PPEditorPalette.crimsonSoft)
+                            .frame(width: 46, height: 46)
+                        Image(systemName: symbol)
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(PPEditorPalette.crimson)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(eyebrow)
+                            .font(PPFont.bold(12, relativeTo: .caption))
+                            .foregroundStyle(PPEditorPalette.crimson)
+                        Text(title)
+                            .font(PPFont.bold(20, relativeTo: .title3))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(subtitle)
+                            .font(PPFont.regular(13, relativeTo: .footnote))
+                            .foregroundStyle(PPEditorPalette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(eyebrow)
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(PPEditorPalette.crimson)
-                    Text(title)
-                        .font(PPFont.bold(20, relativeTo: .title3))
-                        .foregroundStyle(PPEditorPalette.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(PPFont.regular(13, relativeTo: .footnote))
-                        .foregroundStyle(PPEditorPalette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                EditorSection(content: content)
             }
-
-            content()
+            .padding(18)
+            .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.03), radius: 10, x: 0, y: 4)
         }
-        .padding(18)
-        .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-        )
-        .shadow(color: .black.opacity(0.03), radius: 10, x: 0, y: 4)
     }
 
     private struct VideoPreview: Identifiable {
@@ -1970,109 +1961,307 @@ public struct PPProviderMarketItemStudioScreen: View {
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    private var catalogVideoSlot: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if selectedVideoItem != nil {
-                ProgressView(Language.get("MarketVideo_Preparing", alter: nil))
-                    .font(PPFont.bold(13, relativeTo: .caption))
-                    .tint(PPEditorPalette.crimson)
-                    .frame(minWidth: 132, minHeight: 120)
-                    .background(PPEditorPalette.control, in: RoundedRectangle(cornerRadius: 16))
-            } else if preparedVideo != nil || !videos.isEmpty {
-                videoTile
-            } else {
-                PhotosPicker(selection: $selectedVideoItem, matching: .videos, preferredItemEncoding: .current) {
-                    VStack(spacing: 6) {
-                        Image(systemName: "video.badge.plus")
-                            .font(.system(size: 22, weight: .semibold))
-                        Text(Language.get("MarketVideo_Add", alter: nil))
-                            .font(PPFont.bold(13, relativeTo: .caption))
-                        Text(Language.get("MarketVideo_Limit", alter: nil))
-                            .font(PPFont.regular(11, relativeTo: .caption2))
+    private struct CatalogPhotos: View {
+        let ar: Bool
+        @Binding var cloudImageURLs: [String]
+        @Binding var localImages: [UIImage]
+        @Binding var selectedPhotoItems: [PhotosPickerItem]
+
+        private var totalImageCount: Int { cloudImageURLs.count + localImages.count }
+        private func tr(_ arabic: String, _ english: String) -> String { ar ? arabic : english }
+
+        var body: some View {
+            // Resolve copy on the main actor before PhotosPicker runs its label closure.
+            let addPhotos = tr("إضافة صور", "Add Photos")
+            let firstPhoto = tr("ابدأ بصورة واضحة للصنف", "Start with a clear product photo")
+            let photoLimit = tr("يمكنك اختيار حتى 9 صور، وستصبح الصورة الأولى هي الرئيسية.", "You can pick up to 9 photos; the first becomes the primary image.")
+            return VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("صور الكتالوج", "Catalog Photos"))
+                            .font(PPFont.bold(16, relativeTo: .headline))
+                            .foregroundStyle(PPEditorPalette.primaryText)
+                        Text(ar ? "\(totalImageCount) من 9 صور" : "\(totalImageCount) of 9 photos")
+                            .font(PPFont.regular(12, relativeTo: .caption))
                             .foregroundStyle(PPEditorPalette.secondaryText)
                     }
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(PPEditorPalette.crimson)
-                    .padding(10)
-                    .frame(minWidth: 132, minHeight: 120)
-                    .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    Spacer()
+
+                    if totalImageCount < 9 {
+                        PhotosPicker(
+                            selection: $selectedPhotoItems,
+                            maxSelectionCount: max(1, 9 - totalImageCount),
+                            matching: .images
+                        ) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "photo.badge.plus")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(addPhotos)
+                                    .font(PPFont.bold(13, relativeTo: .caption))
+                            }
+                            .foregroundStyle(PPEditorPalette.crimson)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(PPEditorPalette.crimsonSoft, in: Capsule())
+                        }
+                    }
+                }
+
+                if totalImageCount == 0 {
+                    PhotosPicker(
+                        selection: $selectedPhotoItems,
+                        maxSelectionCount: 9,
+                        matching: .images
+                    ) {
+                        VStack(spacing: 8) {
+                            ZStack {
+                                Circle()
+                                    .strokeBorder(PPEditorPalette.crimson, lineWidth: 1.8)
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "cube.fill")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(PPEditorPalette.crimson)
+                            }
+                            Text(firstPhoto)
+                                .font(PPFont.bold(15, relativeTo: .subheadline))
+                                .foregroundStyle(PPEditorPalette.crimson)
+                            Text(photoLimit)
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.8))
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 26)
+                        .padding(.horizontal, 14)
+                        .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                                .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
+                        )
+                    }
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(cloudImageURLs.enumerated()), id: \.offset) { idx, urlStr in
+                                photoThumbnailTile(isPrimary: idx == 0) {
+                                    AsyncImage(url: URL(string: urlStr)) { phase in
+                                        if case .success(let img) = phase {
+                                            img.resizable().scaledToFill()
+                                        } else {
+                                            ProgressView().tint(PPEditorPalette.crimson)
+                                        }
+                                    }
+                                } onRemove: {
+                                    guard cloudImageURLs.indices.contains(idx), cloudImageURLs[idx] == urlStr else { return }
+                                    cloudImageURLs.remove(at: idx)
+                                }
+                            }
+
+                            ForEach(Array(localImages.enumerated()), id: \.offset) { idx, uiImg in
+                                let absoluteIdx = cloudImageURLs.count + idx
+                                photoThumbnailTile(isPrimary: absoluteIdx == 0) {
+                                    Image(uiImage: uiImg)
+                                        .resizable()
+                                        .scaledToFill()
+                                } onRemove: {
+                                    guard localImages.indices.contains(idx), localImages[idx] === uiImg else { return }
+                                    localImages.remove(at: idx)
+                                }
+                            }
+
+                            if totalImageCount < 9 {
+                                PhotosPicker(
+                                    selection: $selectedPhotoItems,
+                                    maxSelectionCount: max(1, 9 - totalImageCount),
+                                    matching: .images
+                                ) {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 22, weight: .semibold))
+                                            .foregroundStyle(PPEditorPalette.crimson)
+                                        Text(addPhotos)
+                                            .font(PPFont.bold(12, relativeTo: .caption))
+                                            .foregroundStyle(PPEditorPalette.crimson)
+                                    }
+                                    .frame(width: 132, height: 132)
+                                    .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                                            .foregroundStyle(PPEditorPalette.crimson.opacity(0.35))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private func photoThumbnailTile<Img: View>(
+            isPrimary: Bool,
+            @ViewBuilder image: () -> Img,
+            onRemove: @escaping () -> Void
+        ) -> some View {
+            ZStack(alignment: .topTrailing) {
+                image()
+                    .frame(width: 132, height: 132)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(PPEditorPalette.crimson.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                            .strokeBorder(isPrimary ? PPEditorPalette.crimson : PPEditorPalette.hairline, lineWidth: isPrimary ? 2 : 0.75)
                     )
+                    .overlay(alignment: .bottomLeading) {
+                        if isPrimary {
+                            Text(tr("الصورة الرئيسية", "Primary Photo"))
+                                .font(PPFont.bold(10, relativeTo: .caption2))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(PPEditorPalette.crimson, in: Capsule())
+                                .padding(6)
+                        }
+                    }
+
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Color.black.opacity(0.68), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("market.editor.addVideo")
-            }
-            if let videoError {
-                Label(videoError, systemImage: "exclamationmark.circle")
-                    .font(PPFont.bold(13, relativeTo: .footnote))
-                    .foregroundStyle(PPEditorPalette.error)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(6)
             }
         }
     }
 
-    private var videoTile: some View {
-        ZStack(alignment: .topTrailing) {
-            Button {
-                let remote = (videos.first?["url"] as? String).flatMap { URL(string: $0) }
-                guard let url = preparedVideo?.file.url ?? remote else {
-                    videoError = PPMarketVideoError.preparation.message
-                    return
+    private struct CatalogVideoPicker: View {
+        @Binding var selectedVideoItem: PhotosPickerItem?
+
+        var body: some View {
+            let addVideo = Language.get("MarketVideo_Add", alter: nil)
+            let limit = Language.get("MarketVideo_Limit", alter: nil)
+            PhotosPicker(selection: $selectedVideoItem, matching: .videos, preferredItemEncoding: .current) {
+                VStack(spacing: 6) {
+                    Image(systemName: "video.badge.plus")
+                        .font(.system(size: 22, weight: .semibold))
+                    Text(addVideo)
+                        .font(PPFont.bold(13, relativeTo: .caption))
+                    Text(limit)
+                        .font(PPFont.regular(11, relativeTo: .caption2))
+                        .foregroundStyle(PPEditorPalette.secondaryText)
                 }
-                videoPreview = VideoPreview(player: AVPlayer(url: url))
-            } label: {
-                ZStack {
-                    PPEditorPalette.control
-                    if let preparedVideo, let image = UIImage(data: preparedVideo.poster) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else if let poster = videos.first?["thumbnail_url"] as? String,
-                              poster != (videos.first?["url"] as? String),
-                              let url = URL(string: poster), url.scheme == "https" {
-                        AsyncImage(url: url) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            PPEditorPalette.control
+                .multilineTextAlignment(.center)
+                .foregroundStyle(PPEditorPalette.crimson)
+                .padding(10)
+                .frame(minWidth: 132, minHeight: 120)
+                .background(PPEditorPalette.blushFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(PPEditorPalette.crimson.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("market.editor.addVideo")
+        }
+    }
+
+    private struct CatalogVideoSection: View {
+        @Binding var selectedVideoItem: PhotosPickerItem?
+        @Binding var preparedVideo: PPMarketCatalogVideo?
+        @Binding var videos: [[String: Any]]
+        @Binding var videoChanged: Bool
+        @Binding var videoError: String?
+        @Binding var videoPreview: VideoPreview?
+        let videoDurationText: String?
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                if selectedVideoItem != nil {
+                    ProgressView(Language.get("MarketVideo_Preparing", alter: nil))
+                        .font(PPFont.bold(13, relativeTo: .caption))
+                        .tint(PPEditorPalette.crimson)
+                        .frame(minWidth: 132, minHeight: 120)
+                        .background(PPEditorPalette.control, in: RoundedRectangle(cornerRadius: 16))
+                } else if preparedVideo != nil || !videos.isEmpty {
+                    videoTile
+                } else {
+                    CatalogVideoPicker(selectedVideoItem: $selectedVideoItem)
+                }
+                if let videoError {
+                    Label(videoError, systemImage: "exclamationmark.circle")
+                        .font(PPFont.bold(13, relativeTo: .footnote))
+                        .foregroundStyle(PPEditorPalette.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+
+        private var videoTile: some View {
+            ZStack(alignment: .topTrailing) {
+                Button {
+                    let remote = (videos.first?["url"] as? String).flatMap { URL(string: $0) }
+                    guard let url = preparedVideo?.file.url ?? remote else {
+                        videoError = PPMarketVideoError.preparation.message
+                        return
+                    }
+                    videoPreview = VideoPreview(player: AVPlayer(url: url))
+                } label: {
+                    ZStack {
+                        PPEditorPalette.control
+                        if let preparedVideo, let image = UIImage(data: preparedVideo.poster) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else if let poster = videos.first?["thumbnail_url"] as? String,
+                                  poster != (videos.first?["url"] as? String),
+                                  let url = URL(string: poster), url.scheme == "https" {
+                            AsyncImage(url: url) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                PPEditorPalette.control
+                            }
                         }
                     }
+                    .frame(width: 132, height: 120)
+                    .clipped()
+                    .overlay {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: 38, height: 38)
+                            .background(Color.black.opacity(0.65), in: Circle())
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        Text(videoDurationText ?? Language.get("MarketVideo_Label", alter: nil))
+                            .font(PPFont.bold(12, relativeTo: .caption))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.black.opacity(0.72), in: Capsule())
+                            .padding(6)
+                    }
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
-                .frame(width: 132, height: 120)
-                .clipped()
-                .overlay {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .frame(width: 38, height: 38)
-                        .background(Color.black.opacity(0.65), in: Circle())
+                .accessibilityLabel(Language.get("MarketVideo_Preview", alter: nil))
+                .accessibilityValue(videoDurationText ?? "")
+                Button(role: .destructive) {
+                    preparedVideo = nil
+                    if !videos.isEmpty { videos.removeFirst() }
+                    videoChanged = true
+                    videoError = nil
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white, Color.black.opacity(0.75))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .overlay(alignment: .bottomLeading) {
-                    Text(videoDurationText ?? Language.get("MarketVideo_Label", alter: nil))
-                        .font(PPFont.bold(12, relativeTo: .caption))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.black.opacity(0.72), in: Capsule())
-                        .padding(6)
-                }
-                .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityLabel(Language.get("MarketVideo_Remove", alter: nil))
             }
-            .accessibilityLabel(Language.get("MarketVideo_Preview", alter: nil))
-            .accessibilityValue(videoDurationText ?? "")
-            Button(role: .destructive) {
-                preparedVideo = nil
-                if !videos.isEmpty { videos.removeFirst() }
-                videoChanged = true
-                videoError = nil
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white, Color.black.opacity(0.75))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(Language.get("MarketVideo_Remove", alter: nil))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private func prepareVideo(_ selection: PhotosPickerItem) async {
@@ -2095,69 +2284,6 @@ public struct PPProviderMarketItemStudioScreen: View {
             videoError = message
             UIAccessibility.post(notification: .announcement, argument: message)
         }
-    }
-
-    private func photoThumbnailTile<Img: View>(
-        isPrimary: Bool,
-        @ViewBuilder image: () -> Img,
-        onRemove: @escaping () -> Void
-    ) -> some View {
-        ZStack(alignment: .topTrailing) {
-            image()
-                .frame(width: 132, height: 132)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(isPrimary ? PPEditorPalette.crimson : PPEditorPalette.hairline, lineWidth: isPrimary ? 2 : 0.75)
-                )
-                .overlay(alignment: .bottomLeading) {
-                    if isPrimary {
-                        Text(tr("الصورة الرئيسية", "Primary Photo"))
-                            .font(PPFont.bold(10, relativeTo: .caption2))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(PPEditorPalette.crimson, in: Capsule())
-                            .padding(6)
-                    }
-                }
-
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(Color.black.opacity(0.68), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .padding(6)
-        }
-    }
-
-    private func variantOptionLauncherButton(title: String, icon: String, tint: Color) -> some View {
-        Button {
-            openVariantMatrixStudio()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(title)
-                    .font(PPFont.bold(13, relativeTo: .caption))
-                    .foregroundStyle(PPEditorPalette.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
-            .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
-            )
-        }
-        .buttonStyle(.plain)
     }
 
     private func bilingualSwitcher(isArabic: Binding<Bool>, arFilled: Bool, enFilled: Bool) -> some View {
@@ -2620,46 +2746,6 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
         quantity = max(0, Int(item.quantity))
         showInAppMarket = item.showInAppMarket
-        belongsToVariantFamily = item.isVariant || !(item.productFamilyId ?? "").isEmpty
-        variantFamilyID = item.productFamilyId ?? ""
-    }
-
-    private func openVariantMatrixStudio() {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let rootVC = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-        var topVC = rootVC
-        while let presented = topVC.presentedViewController {
-            topVC = presented
-        }
-
-        let targetItem = itemToEdit ?? {
-            let draft = PPProviderMarketItem()
-            draft.name = nameAr
-            draft.nameEn = nameEn
-            draft.condition = isNewCondition ? 1 : 2
-            draft.isNew = isNewCondition
-            draft.price = parsedBasePrice
-            draft.quantity = quantity
-            return draft
-        }()
-
-        let accessoryDraft = targetItem.asPetAccessory()
-        accessoryDraft.branchID = inventoryBranchID
-        accessoryDraft.condition = isNewCondition ? .new : .used
-        accessoryDraft.isNew = isNewCondition
-        let host = PPAccessoryVariantStudioHostController(accessory: accessoryDraft)
-        host.onSaved = { accessory in
-            isNewCondition = accessory.isNew
-            belongsToVariantFamily = true
-            variantFamilyID = accessory.productFamilyId ?? ""
-            if accessory.price.doubleValue > 0 {
-                priceString = String(format: "%.2f", accessory.price.doubleValue)
-            }
-            quantity = Int(accessory.quantity)
-        }
-        let nav = UINavigationController(rootViewController: host)
-        nav.modalPresentationStyle = .pageSheet
-        topVC.present(nav, animated: true)
     }
 
     private func catalogMetadata(for photos: [String]) -> [[String: Any]] {
@@ -2856,6 +2942,22 @@ public struct PPProviderMarketItemStudioScreen: View {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         PPToast.toast(tr("تم حفظ الصنف بنجاح", "Item saved successfully"), style: .success, haptic: true, duration: 2.0)
         onSaved()
+        if variantsAfterSave && listingEditor {
+            do {
+                try mediaScope.check()
+                let saved = try await PPAccessoryVariantService.shared.loadProduct(productId: productID)
+                try mediaScope.check()
+                guard saved.accessoryID == productID, saved.ownerID == inventoryOwner,
+                      saved.branchID == inventoryBranchID, presentVariants(saved, true) else {
+                    throw PPMarketVideoError.scopeChanged
+                }
+                return
+            } catch {
+                // The write already succeeded. Never send it again to recover a read.
+                PPToast.toast(tr("تم الحفظ. افتح خيارات الصنف من المخزون.", "Saved. Open Manage variants from inventory."),
+                              style: .warning, haptic: false, duration: 4)
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onDismiss() }
     }
 
@@ -2942,6 +3044,36 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func presentVariants(for product: PetAccessory, afterSave: Bool) -> Bool {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil,
+              parent?.presentedViewController == nil, !product.accessoryID.isEmpty,
+              !product.isArchived, product.accessKindType.rawValue != 3,
+              PPAccessoryVariantService.shared.canManageVariants else { return false }
+        let studio = PPAccessoryVariantStudioHostController(accessory: product)
+        studio.pharmacyPresentation = product.accessKindType.rawValue == 4
+        studio.pharmacyBranchDisplayName = inventoryBranch?.displayName()
+        var committed = false
+        studio.onSaved = { updated in
+            guard updated.accessoryID == product.accessoryID, updated.ownerID == product.ownerID,
+                  updated.branchID == product.branchID else { return }
+            committed = true
+        }
+        studio.onStudioClosed = { [weak self] in
+            guard let self, afterSave || committed else { return }
+            if let nav = self.navigationController, nav.topViewController !== self.parent && nav.topViewController !== self { return }
+            // A studio commit invalidates the original editor revision.
+            if committed { self.onSavedHandler?() }
+            if let dismiss = self.onDismissHandler { dismiss() }
+            else { self.navigationController?.popViewController(animated: true) }
+        }
+        let nav = UINavigationController(rootViewController: studio)
+        nav.modalPresentationStyle = .pageSheet
+        nav.sheetPresentationController?.detents = [.large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        present(nav, animated: true)
+        return true
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
         self.view.backgroundColor = UIColor.systemGroupedBackground
@@ -2968,6 +3100,9 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
             },
             onSaved: { [weak self] in
                 self?.onSavedHandler?()
+            },
+            presentVariants: { [weak self] product, afterSave in
+                self?.presentVariants(for: product, afterSave: afterSave) ?? false
             }
         )
 

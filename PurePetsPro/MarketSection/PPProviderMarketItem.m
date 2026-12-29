@@ -146,6 +146,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     if (dict[@"discountPercent"]) item.discountPercent = PPSafeNumber(dict[@"discountPercent"]);
     if (dict[@"discountAmount"]) item.discountAmount = PPSafeNumber(dict[@"discountAmount"]);
     item.revision = PPSafeNumber(dict[@"revision"]).integerValue;
+    item.inventoryTrackingPolicy = PPSafeString(dict[@"inventoryTrackingPolicy"]);
     if ([dict[@"branchStockConfirmed"] isEqual:@YES]) item.inventoryBranchID = PPSafeString(dict[@"branchId"]);
 
     return item;
@@ -209,6 +210,15 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
 
 - (BOOL)isLiveAnimal {
     return self.accessKindType == 3;
+}
+
+- (void)setInventoryTrackingPolicy:(NSString *)policy {
+    _inventoryTrackingPolicy = [[policy stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString copy];
+}
+
+- (BOOL)usesTrackedStock {
+    // An ordinary balance may include partially allocated lots. Only the explicit policy locks stock.
+    return [self.inventoryTrackingPolicy isEqualToString:@"lot"] || [self.inventoryTrackingPolicy isEqualToString:@"unit"];
 }
 
 - (NSString *)stockLabel {
@@ -367,6 +377,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     acc.discountAmount = self.discountAmount;
     acc.revision = self.revision;
     acc.branchID = self.inventoryBranchID;
+    acc.inventoryTrackingPolicy = self.inventoryTrackingPolicy;
 
     [acc normalizeInventoryState];
     return acc;
@@ -417,6 +428,7 @@ static void PPApplyMarketItemCondition(PPProviderMarketItem *item, NSInteger con
     item.discountAmount = accessory.discountAmount;
     item.revision = accessory.revision;
     item.inventoryBranchID = accessory.branchID;
+    item.inventoryTrackingPolicy = accessory.inventoryTrackingPolicy;
 
     return item;
 }

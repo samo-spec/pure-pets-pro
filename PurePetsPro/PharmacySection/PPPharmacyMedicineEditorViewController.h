@@ -13,6 +13,9 @@ typedef void(^PPPharmacyMedicineEditorCompletion)(PPVetMedicineModel *medicine, 
 /// The inventory owner supplies an inline receipt only for confirmed editor saves.
 @property (nonatomic, copy, nullable) void (^onConfirmedSave)(PPVetMedicineModel *saved);
 
+/// Present the existing branch lot manager from the editor or its owner after save.
+@property (nonatomic, copy, nullable) void (^onOpenLots)(UIViewController *presenter, PPVetMedicineModel *medicine);
+
 - (instancetype)initWithMedicine:(nullable PPVetMedicineModel *)medicine
                       completion:(PPPharmacyMedicineEditorCompletion)completion;
 

@@ -13,7 +13,6 @@
 @property (nonatomic, copy) PPPharmacyMedicineEditorCompletion completion;
 @property (nonatomic, strong) PPPharmacyEditorState *editorState;
 @property (nonatomic) BOOL saving;
-@property (nonatomic) BOOL reviewingLabel;
 @property (nonatomic) BOOL wasSwipeEnabled;
 @property (nonatomic) BOOL wasNavigationHidden;
 @end
@@ -30,7 +29,7 @@
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    return self.reviewingLabel ? UIStatusBarStyleDefault : UIStatusBarStyleLightContent;
+    return UIStatusBarStyleDefault;
 }
 
 - (void)viewDidLoad {
@@ -42,9 +41,14 @@
     self.editorState.branchDisplayName = self.branchDisplayName ?: @"";
     if (!self.medicine.pharmacyScopeIsCurrent) [self.editorState scopeChanged];
     __weak typeof(self) ws = self;
-    self.editorState.onLabelVisibilityChanged = ^(BOOL visible) {
-        ws.reviewingLabel = visible;
-        [ws setNeedsStatusBarAppearanceUpdate];
+    self.editorState.openLots = ^{
+        __strong typeof(ws) self = ws;
+        if (!self || self.saving || self.presentedViewController || !self.medicine.medicineID.length) return;
+        if (!self.medicine.pharmacyScopeIsCurrent) {
+            [self.editorState scopeChanged];
+            return;
+        }
+        if (self.onOpenLots) self.onOpenLots(self, self.medicine);
     };
     UIViewController *host = [PPPharmacyMedicineStudioHostingBridge makeViewControllerWithMedicine:self.medicine
         state:self.editorState onSave:^(PPVetMedicineModel *draft, UIImage *image) {
@@ -52,7 +56,7 @@
         } onDismiss:^{
             [ws pp_performBackNavigation];
         } onOpenVariantStudio:^(PPVetMedicineModel *item) {
-            [ws pp_openVariantStudioForMedicine:item];
+            [ws pp_openVariantStudioForMedicine:item afterSave:NO];
         }];
     [self addChildViewController:host];
     host.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -118,7 +122,31 @@
             }
             if (self.completion) self.completion(draft, image);
             if (self.navigationController.topViewController == self || !self.navigationController) {
+                if (self.editorState.variantsAfterSave && draft.medicineID.length && !draft.usesOfficialCatalog &&
+                    !draft.isDisabled && PPAccessoryVariantService.shared.canManageVariants && !self.presentedViewController) {
+                    // A new medicine receives its ID and revision only after the manager confirms the write.
+                    self.medicine = draft;
+                    [self pp_openVariantStudioForMedicine:draft afterSave:YES];
+                    return;
+                }
+                // Finish the saved editor first so closing Lots cannot return to a submitted draft.
+                UINavigationController *navigation = self.navigationController;
+                BOOL openLots = self.editorState.lotsAfterSave && draft.medicineID.length &&
+                    self.onOpenLots && navigation.viewControllers.count > 1;
                 [self pp_performBackNavigation];
+                if (openLots) {
+                    void (^present)(UIViewController *, PPVetMedicineModel *) = self.onOpenLots;
+                    __weak UIViewController *owner = navigation.topViewController;
+                    void (^showLots)(void) = ^{
+                        UIViewController *target = owner;
+                        if (target && target.navigationController.topViewController == target &&
+                            target.viewIfLoaded.window && draft.pharmacyScopeIsCurrent) present(target, draft);
+                    };
+                    if (![navigation.transitionCoordinator animateAlongsideTransition:nil
+                        completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                            if (!context.isCancelled) showLots();
+                        }]) dispatch_async(dispatch_get_main_queue(), showLots);
+                }
                 if (self.onConfirmedSave) self.onConfirmedSave(draft);
                 else [PPHUD showSuccess:adding ? kLang(@"Pharmacy_Added_Success") : kLang(@"Pharmacy_Updated_Success") subtitle:nil];
             }
@@ -128,23 +156,42 @@
     else [PPVetManager.sharedManager updateMedicine:draft image:image completion:finish];
 }
 
-- (void)pp_openVariantStudioForMedicine:(PPVetMedicineModel *)med {
+- (void)pp_openVariantStudioForMedicine:(PPVetMedicineModel *)med afterSave:(BOOL)afterSave {
     if (self.saving || med != self.medicine || !med.medicineID.length || !med.pharmacyScopeIsCurrent) {
         [self.editorState scopeChanged];
         return;
     }
+    if (self.presentedViewController || !PPAccessoryVariantService.shared.canManageVariants || med.usesOfficialCatalog || med.isDisabled) return;
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:med.asPetAccessory];
     host.pharmacyPresentation = YES;
     host.pharmacyBranchDisplayName = self.branchDisplayName;
     __weak typeof(self) ws = self;
+    host.onInventoryReloadRequired = ^{
+        if (med.pharmacyScopeIsCurrent && !afterSave) [ws.editorState failWithMessage:kLang(@"Rx_BalanceChanged")];
+    };
     host.onSaved = ^(PetAccessory *saved) {
         __strong typeof(ws) self = ws;
         if (!self || !med.pharmacyScopeIsCurrent || ![med.medicineID isEqualToString:saved.accessoryID] ||
-            ![saved.ownerID isEqualToString:med.userId]) return;
+            ![saved.ownerID isEqualToString:med.userId] || ![saved.branchID isEqualToString:med.inventoryBranch] ||
+            saved.revision < med.revision) return;
         [med applyVariantAccessory:saved];
-        [self.editorState variantChanged];
+        if (med.usesBranchStock && !med.usesTrackedStock && !med.usesOfficialCatalog &&
+            saved.quantity >= 0 && saved.quantity <= 9007199254740991LL) {
+            med.stockQuantity = saved.quantity;
+            med.isAvailable = saved.quantity > 0 && med.isPublished && !med.isDisabled && !med.stockPaused;
+        }
+        if (!afterSave) [self.editorState variantChanged];
         if (self.completion) self.completion([med copy], nil);
     };
+    if (afterSave) {
+        host.onStudioClosed = ^{
+            __strong typeof(ws) self = ws;
+            if (!self || (self.navigationController && self.navigationController.topViewController != self)) return;
+            [self pp_performBackNavigation];
+            if (med.pharmacyScopeIsCurrent && self.onConfirmedSave) self.onConfirmedSave(med);
+            else if (med.pharmacyScopeIsCurrent) [PPHUD showSuccess:kLang(@"Pharmacy_Updated_Success") subtitle:nil];
+        };
+    }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:host];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];

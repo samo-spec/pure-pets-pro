@@ -64,21 +64,96 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     return [trimmed rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound;
 }
 
+// This palette is local to the delivery team. Use system contrast and the existing Pro typefaces.
+static UIColor *PPTeamColor(NSUInteger rgb) {
+    return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0
+                           green:((rgb >> 8) & 255) / 255.0
+                            blue:(rgb & 255) / 255.0 alpha:1.0];
+}
+
+static UIColor *PPTeamAdaptive(NSUInteger light, NSUInteger dark) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return PPTeamColor(traits.userInterfaceStyle == UIUserInterfaceStyleDark ? dark : light);
+    }];
+}
+
+static UIColor *PPTeamAccent(void) { return PPTeamAdaptive(0xAE1741, 0xFF8FAA); }
+static UIColor *PPTeamFill(void)   { return PPTeamAdaptive(0xB41C48, 0xBE1C49); }
+static UIColor *PPTeamCanvas(void) { return PPTeamAdaptive(0xF4F3F6, 0x0E0E11); }
+static UIColor *PPTeamSecondary(void) { return PPTeamAdaptive(0x474751, 0xCECDD4); }
+static UIColor *PPTeamSheet(void) { return PPTeamAdaptive(0xF6F5F7, 0x161619); }
+static UIColor *PPTeamPanel(void)  { return PPTeamAdaptive(0xFFFFFF, 0x242429); }
+
+static NSString *PPTeamInitials(NSString *name) {
+    NSString *first = nil;
+    NSString *last = nil;
+    for (NSString *word in [name componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+        if (!word.length) continue;
+        NSString *letter = [word substringWithRange:[word rangeOfComposedCharacterSequenceAtIndex:0]];
+        if (!first) first = letter;
+        else last = letter;
+    }
+    if (!first) return @"";
+    return (last ? [NSString stringWithFormat:@"%@ %@", first, last] : first).localizedUppercaseString;
+}
+
+static UIColor *PPTeamAvatarColor(NSString *name, BOOL foreground) {
+    switch (name.hash % 4) {
+        case 0: return foreground ? PPTeamAdaptive(0x265D4F, 0xA5E5D7) : PPTeamAdaptive(0xE2F1EB, 0x253533);
+        case 1: return foreground ? PPTeamAdaptive(0x3B4072, 0xCCCAFF) : PPTeamAdaptive(0xE7E8FA, 0x2B2D40);
+        case 2: return foreground ? PPTeamAdaptive(0x6D4D2E, 0xF2D3AB) : PPTeamAdaptive(0xF5EBD9, 0x392F25);
+        default: return foreground ? PPTeamAdaptive(0x882541, 0xFFD7E2) : PPTeamAdaptive(0xF9E6EE, 0x332731);
+    }
+}
+
+// Both header and cells measure the same table width, including on iPad and in split view.
+static const CGFloat PPTeamInset = 17.0;
+static CGFloat PPTeamActionWidth(void) { return Language.isRTL ? 62.0 : 70.0; }
+static CGFloat PPTeamWorkloadWidth(void) { return Language.isRTL ? 76.0 : 90.0; }
+static BOOL PPTeamCompact(CGFloat width, UIContentSizeCategory category) {
+    return width < 370.0 ||
+        UIContentSizeCategoryCompareToCategory(category, UIContentSizeCategoryExtraLarge) != NSOrderedAscending;
+}
+
+static UIStackView *PPTeamStack(NSArray<UIView *> *views, UILayoutConstraintAxis axis, CGFloat gap) {
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
+    stack.axis = axis;
+    stack.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.spacing = gap;
+    return stack;
+}
+
+static UIView *PPTeamRule(void) {
+    UIView *line = [[UIView alloc] init];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    line.backgroundColor = UIColor.separatorColor;
+    [line.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES;
+    return line;
+}
+
 @interface PPDeliveryCompanyMemberCell : UITableViewCell
-@property (nonatomic, strong) UIView *surface;
-@property (nonatomic, strong) UIView *glowView;
+@property (nonatomic, strong) UIStackView *surface;
+@property (nonatomic, strong) UIStackView *identity;
+@property (nonatomic, strong) UIStackView *workload;
+@property (nonatomic, strong) UIStackView *details;
 @property (nonatomic, strong) UIView *avatarView;
 @property (nonatomic, strong) UIImageView *avatarImageView;
-@property (nonatomic, strong) UIImageView *avatarPlaceholderIconView;
+@property (nonatomic, strong) UILabel *monogram;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *roleLabel;
 @property (nonatomic, strong) UILabel *contactLabel;
 @property (nonatomic, strong) UILabel *availabilityLabel;
 @property (nonatomic, strong) UILabel *activeCountLabel;
+@property (nonatomic, strong) UIView *actionSlot;
 @property (nonatomic, strong) UIButton *disableButton;
 @property (nonatomic, strong) UIImageView *chevronView;
+@property (nonatomic, strong) NSLayoutConstraint *workloadWidth;
+@property (nonatomic, strong) NSLayoutConstraint *actionWidth;
+@property (nonatomic, strong) NSLayoutConstraint *buttonWidth;
 @property (nonatomic, copy) dispatch_block_t disableHandler;
-- (void)configure:(PPDeliveryCompanyMember *)member showDisable:(BOOL)showDisable;
+@property (nonatomic) NSUInteger avatarGeneration;
+- (void)configure:(PPDeliveryCompanyMember *)member showDisable:(BOOL)showDisable compact:(BOOL)compact;
 @end
 
 @implementation PPDeliveryCompanyMemberCell
@@ -88,125 +163,102 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         self.backgroundColor = UIColor.clearColor;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         self.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
-
-        self.surface = [[UIView alloc] init];
-        self.surface.translatesAutoresizingMaskIntoConstraints = NO;
-        self.surface.backgroundColor = AppForgroundColr;
-        self.surface.layer.cornerRadius = 28.0;
-        self.surface.layer.cornerCurve = kCACornerCurveContinuous;
-        self.surface.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-        self.surface.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-        self.surface.layer.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.06].CGColor;
-        self.surface.layer.shadowOpacity = 1.0;
-        self.surface.layer.shadowRadius = 22.0;
-        self.surface.layer.shadowOffset = CGSizeMake(0.0, 10.0);
-        [self.contentView addSubview:self.surface];
-
-        self.glowView = [[UIView alloc] init];
-        self.glowView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.glowView.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.05];
-        self.glowView.layer.cornerRadius = 60.0;
-        self.glowView.layer.cornerCurve = kCACornerCurveContinuous;
-        [self.surface addSubview:self.glowView];
+        self.contentView.semanticContentAttribute = self.semanticContentAttribute;
 
         self.avatarView = [[UIView alloc] init];
         self.avatarView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.avatarView.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.11];
-        self.avatarView.layer.cornerRadius = 24.0;
+        self.avatarView.layer.cornerRadius = 19.0;
         self.avatarView.clipsToBounds = YES;
-        [self.surface addSubview:self.avatarView];
-
+        self.avatarView.accessibilityElementsHidden = YES;
+        self.monogram = [self label:PPFontBold(17) color:PrimaryTextClr lines:1];
+        self.monogram.textAlignment = NSTextAlignmentCenter;
+        self.monogram.adjustsFontSizeToFitWidth = YES;
+        self.monogram.minimumScaleFactor = 0.65;
         self.avatarImageView = [[UIImageView alloc] init];
         self.avatarImageView.translatesAutoresizingMaskIntoConstraints = NO;
         self.avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
-        self.avatarImageView.clipsToBounds = YES;
-        self.avatarImageView.hidden = YES;
+        [self.avatarView addSubview:self.monogram];
         [self.avatarView addSubview:self.avatarImageView];
 
-        self.avatarPlaceholderIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.fill"]];
-        self.avatarPlaceholderIconView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.avatarPlaceholderIconView.tintColor = AppPrimaryClr;
-        [self.avatarView addSubview:self.avatarPlaceholderIconView];
-
-        self.nameLabel = [self label:PPFontBold(17) color:PrimaryTextClr lines:1];
-        self.roleLabel = [self label:PPFontBold(11) color:AppPrimaryClr lines:1];
-        self.roleLabel.textAlignment = NSTextAlignmentCenter;
-        self.roleLabel.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.09];
-        self.roleLabel.layer.cornerRadius = 10.0;
-        self.roleLabel.clipsToBounds = YES;
-        self.contactLabel = [self label:PPFontRegular(12) color:SeconderyTextClr lines:1];
-        self.availabilityLabel = [self label:PPFontMedium(12) color:SeconderyTextClr lines:1];
-        self.activeCountLabel = [self label:PPFontMedium(11) color:SeconderyTextClr lines:1];
+        UIColor *secondary = PPTeamSecondary();
+        self.nameLabel = [self label:PPFontBold(19) color:PrimaryTextClr lines:0];
+        self.roleLabel = [self label:PPFontRegular(16) color:secondary lines:0];
+        self.contactLabel = [self label:PPFontRegular(15) color:secondary lines:1];
+        self.contactLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        self.activeCountLabel = [self label:[UIFont monospacedDigitSystemFontOfSize:21 weight:UIFontWeightSemibold]
+                                     color:PrimaryTextClr lines:0];
+        self.availabilityLabel = [self label:PPFontBold(14) color:secondary lines:0];
+        for (UILabel *label in @[self.nameLabel, self.roleLabel, self.contactLabel]) {
+            [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        }
+        UIStackView *words = PPTeamStack(@[self.nameLabel, self.roleLabel, self.contactLabel],
+                                         UILayoutConstraintAxisVertical, 3.0);
+        self.identity = PPTeamStack(@[self.avatarView, words], UILayoutConstraintAxisHorizontal, 10.0);
+        self.identity.alignment = UIStackViewAlignmentCenter;
+        self.workload = PPTeamStack(@[self.activeCountLabel, self.availabilityLabel], UILayoutConstraintAxisVertical, 5.0);
+        self.workloadWidth = [self.workload.widthAnchor constraintEqualToConstant:PPTeamWorkloadWidth()];
+        self.details = PPTeamStack(@[self.identity, self.workload], UILayoutConstraintAxisHorizontal, 5.0);
+        self.actionSlot = [[UIView alloc] init];
+        self.actionSlot.translatesAutoresizingMaskIntoConstraints = NO;
+        self.actionSlot.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+        self.actionWidth = [self.actionSlot.widthAnchor constraintEqualToConstant:PPTeamActionWidth()];
 
         self.disableButton = [UIButton buttonWithType:UIButtonTypeSystem];
         self.disableButton.translatesAutoresizingMaskIntoConstraints = NO;
-        self.disableButton.titleLabel.font = PPFontBold(12);
-        self.disableButton.backgroundColor = [[UIColor ppError] colorWithAlphaComponent:0.09];
-        self.disableButton.layer.cornerRadius = 13.0;
+        self.disableButton.titleLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(16)];
+        self.disableButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+        self.disableButton.titleLabel.numberOfLines = 0;
+        self.disableButton.titleLabel.textAlignment = NSTextAlignmentCenter;
         [self.disableButton setTitle:kLang(@"DeliveryCompany_Members_Disable") forState:UIControlStateNormal];
-        [self.disableButton setTitleColor:[UIColor ppError] forState:UIControlStateNormal];
+        [self.disableButton setTitleColor:PPTeamAdaptive(0xB32620, 0xFF8C84) forState:UIControlStateNormal];
         [self.disableButton addTarget:self action:@selector(disableTapped) forControlEvents:UIControlEventTouchUpInside];
-
+        [self.actionSlot addSubview:self.disableButton];
+        self.buttonWidth = [self.disableButton.widthAnchor constraintEqualToAnchor:self.actionSlot.widthAnchor];
         self.chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:(Language.isRTL ? @"chevron.left" : @"chevron.right")]];
         self.chevronView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.chevronView.tintColor = [PrimaryTextClr colorWithAlphaComponent:0.42];
-        [self.surface addSubview:self.chevronView];
+        self.chevronView.contentMode = UIViewContentModeScaleAspectFit;
+        self.chevronView.tintColor = UIColor.secondaryLabelColor;
+        [self.actionSlot addSubview:self.chevronView];
 
-        for (UIView *view in @[self.nameLabel, self.roleLabel, self.contactLabel, self.availabilityLabel, self.activeCountLabel, self.disableButton]) {
-            [self.surface addSubview:view];
-        }
-
+        self.surface = PPTeamStack(@[self.details, self.actionSlot], UILayoutConstraintAxisHorizontal, 0.0);
+        [self.contentView addSubview:self.surface];
+        UIView *rule = PPTeamRule();
+        [self.contentView addSubview:rule];
+        NSLayoutConstraint *avatarWidth = [self.avatarView.widthAnchor constraintEqualToConstant:38.0];
+        avatarWidth.priority = 999;
+        NSLayoutConstraint *actionHeight = [self.actionSlot.heightAnchor constraintEqualToAnchor:self.disableButton.heightAnchor];
+        actionHeight.priority = UILayoutPriorityDefaultLow;
         [NSLayoutConstraint activateConstraints:@[
-            [self.surface.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:7.0],
-            [self.surface.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:18.0],
-            [self.surface.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-18.0],
-            [self.surface.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-7.0],
-            [self.glowView.widthAnchor constraintEqualToConstant:120.0],
-            [self.glowView.heightAnchor constraintEqualToConstant:120.0],
-            [self.glowView.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:-24.0],
-            [self.glowView.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:22.0],
-            [self.avatarView.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:18.0],
-            [self.avatarView.leadingAnchor constraintEqualToAnchor:self.surface.leadingAnchor constant:16.0],
-            [self.avatarView.widthAnchor constraintEqualToConstant:48.0],
-            [self.avatarView.heightAnchor constraintEqualToConstant:48.0],
+            avatarWidth,
+            [self.avatarView.heightAnchor constraintEqualToAnchor:self.avatarView.widthAnchor],
+            [self.monogram.centerXAnchor constraintEqualToAnchor:self.avatarView.centerXAnchor],
+            [self.monogram.centerYAnchor constraintEqualToAnchor:self.avatarView.centerYAnchor],
+            [self.monogram.widthAnchor constraintLessThanOrEqualToAnchor:self.avatarView.widthAnchor],
             [self.avatarImageView.topAnchor constraintEqualToAnchor:self.avatarView.topAnchor],
             [self.avatarImageView.leadingAnchor constraintEqualToAnchor:self.avatarView.leadingAnchor],
             [self.avatarImageView.trailingAnchor constraintEqualToAnchor:self.avatarView.trailingAnchor],
             [self.avatarImageView.bottomAnchor constraintEqualToAnchor:self.avatarView.bottomAnchor],
-            [self.avatarPlaceholderIconView.centerXAnchor constraintEqualToAnchor:self.avatarView.centerXAnchor],
-            [self.avatarPlaceholderIconView.centerYAnchor constraintEqualToAnchor:self.avatarView.centerYAnchor],
-            [self.avatarPlaceholderIconView.widthAnchor constraintEqualToConstant:20.0],
-            [self.avatarPlaceholderIconView.heightAnchor constraintEqualToConstant:20.0],
-
-            [self.nameLabel.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:17.0],
-            [self.nameLabel.leadingAnchor constraintEqualToAnchor:self.avatarView.trailingAnchor constant:12.0],
-            [self.nameLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.roleLabel.leadingAnchor constant:-8.0],
-            [self.roleLabel.centerYAnchor constraintEqualToAnchor:self.nameLabel.centerYAnchor],
-            [self.roleLabel.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.roleLabel.heightAnchor constraintEqualToConstant:22.0],
-            [self.roleLabel.widthAnchor constraintGreaterThanOrEqualToConstant:68.0],
-
-            [self.contactLabel.topAnchor constraintEqualToAnchor:self.nameLabel.bottomAnchor constant:5.0],
-            [self.contactLabel.leadingAnchor constraintEqualToAnchor:self.nameLabel.leadingAnchor],
-            [self.contactLabel.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.availabilityLabel.topAnchor constraintEqualToAnchor:self.contactLabel.bottomAnchor constant:11.0],
-            [self.availabilityLabel.leadingAnchor constraintEqualToAnchor:self.nameLabel.leadingAnchor],
-            [self.availabilityLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.chevronView.leadingAnchor constant:-8.0],
-            [self.activeCountLabel.topAnchor constraintEqualToAnchor:self.availabilityLabel.bottomAnchor constant:5.0],
-            [self.activeCountLabel.leadingAnchor constraintEqualToAnchor:self.nameLabel.leadingAnchor],
-            [self.activeCountLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.disableButton.leadingAnchor constant:-8.0],
-            [self.activeCountLabel.bottomAnchor constraintEqualToAnchor:self.surface.bottomAnchor constant:-17.0],
-
-            [self.disableButton.trailingAnchor constraintEqualToAnchor:self.chevronView.leadingAnchor constant:-10.0],
-            [self.disableButton.centerYAnchor constraintEqualToAnchor:self.activeCountLabel.centerYAnchor],
-            [self.disableButton.heightAnchor constraintEqualToConstant:34.0],
-            [self.disableButton.widthAnchor constraintGreaterThanOrEqualToConstant:78.0],
-
-            [self.chevronView.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.chevronView.centerYAnchor constraintEqualToAnchor:self.surface.centerYAnchor],
-            [self.chevronView.widthAnchor constraintEqualToConstant:10.0],
-            [self.chevronView.heightAnchor constraintEqualToConstant:16.0],
+            [self.disableButton.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
+            [self.disableButton.widthAnchor constraintGreaterThanOrEqualToConstant:44.0],
+            [self.disableButton.widthAnchor constraintLessThanOrEqualToAnchor:self.actionSlot.widthAnchor],
+            [self.disableButton.trailingAnchor constraintEqualToAnchor:self.actionSlot.trailingAnchor],
+            [self.disableButton.centerYAnchor constraintEqualToAnchor:self.actionSlot.centerYAnchor],
+            [self.actionSlot.heightAnchor constraintGreaterThanOrEqualToAnchor:self.disableButton.heightAnchor],
+            actionHeight,
+            [self.chevronView.centerYAnchor constraintEqualToAnchor:self.actionSlot.centerYAnchor],
+            [self.chevronView.trailingAnchor constraintEqualToAnchor:self.actionSlot.trailingAnchor constant:-10.0],
+            [self.chevronView.widthAnchor constraintEqualToConstant:13.0],
+            [self.chevronView.heightAnchor constraintEqualToConstant:17.0],
+            [self.surface.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14.0],
+            [self.surface.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:PPTeamInset],
+            [self.surface.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-PPTeamInset],
+            [self.surface.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-14.0],
+            [rule.leadingAnchor constraintEqualToAnchor:self.surface.leadingAnchor],
+            [rule.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor],
+            [rule.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor]
         ]];
+        self.isAccessibilityElement = YES;
+        self.accessibilityTraits = UIAccessibilityTraitButton;
     }
     return self;
 }
@@ -214,7 +266,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 - (UILabel *)label:(UIFont *)font color:(UIColor *)color lines:(NSInteger)lines {
     UILabel *label = [[UILabel alloc] init];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.font = font;
+    label.font = [UIFontMetrics.defaultMetrics scaledFontForFont:font];
     label.textColor = color;
     label.textAlignment = Language.alignmentForCurrentLanguage;
     label.numberOfLines = lines;
@@ -222,89 +274,97 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     return label;
 }
 
-- (void)configure:(PPDeliveryCompanyMember *)member showDisable:(BOOL)showDisable {
+- (void)configure:(PPDeliveryCompanyMember *)member showDisable:(BOOL)showDisable compact:(BOOL)compact {
+    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    self.workloadWidth.active = !compact;
+    self.actionWidth.active = !largeText;
+    self.buttonWidth.active = !largeText;
+    self.surface.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.surface.alignment = UIStackViewAlignmentFill;
+    self.details.axis = compact ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.details.alignment = compact ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    self.avatarView.hidden = largeText;
+    self.activeCountLabel.textAlignment = self.availabilityLabel.textAlignment =
+        compact ? Language.alignmentForCurrentLanguage : NSTextAlignmentCenter;
+    self.contactLabel.numberOfLines = compact ? 0 : 1;
+    self.contactLabel.lineBreakMode = compact ? NSLineBreakByCharWrapping : NSLineBreakByTruncatingMiddle;
+
     self.nameLabel.text = member.displayName.length ? member.displayName : member.uid;
     self.roleLabel.text = PPDeliveryCompanyRoleDisplayName(member.role);
-    if (member.phone.length) {
-        self.contactLabel.text = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_Phone_Format"), member.phone];
-    } else if (member.email.length) {
-        self.contactLabel.text = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_Email_Format"), member.email];
-    } else {
-        self.contactLabel.text = kLang(@"DeliveryCompany_Members_PhoneUnavailable");
-    }
-
-    NSString *availability = ![member.status isEqualToString:@"active"]
-        ? kLang(@"DeliveryCompany_Members_Disabled")
-        : (member.available ? kLang(@"DeliveryCompany_Members_Available") : kLang(@"DeliveryCompany_Members_Unavailable"));
-    self.availabilityLabel.text = availability;
-    self.availabilityLabel.textColor = [member.status isEqualToString:@"active"] && member.available ? [UIColor ppSuccess] : [UIColor ppWarning];
-    self.activeCountLabel.text = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_ActiveCount_Format"), (long)member.activeDeliveryCount];
+    NSString *contact = member.phone.length ? member.phone : member.email;
+    self.contactLabel.text = contact.length ? [NSString stringWithFormat:@"\u2066%@\u2069", contact] :
+        kLang(@"DeliveryCompany_NotAvailable");
+    self.monogram.text = PPTeamInitials(self.nameLabel.text);
+    self.monogram.textColor = PPTeamAvatarColor(self.nameLabel.text, YES);
+    self.avatarView.backgroundColor = PPTeamAvatarColor(self.nameLabel.text, NO);
+    BOOL active = [member.status isEqualToString:@"active"];
+    BOOL available = active && member.available;
+    NSString *availability = !active ? kLang(@"DeliveryCompany_Members_Disabled") :
+        (available ? kLang(@"DeliveryCompany_Members_Available") : kLang(@"DeliveryCompany_Members_Unavailable"));
+    self.availabilityLabel.text = [NSString stringWithFormat:@"%@ %@", available ? @"●" : @"○", availability];
+    self.availabilityLabel.textColor = available ? PPTeamAdaptive(0x00744C, 0x65DBAC) : PPTeamAdaptive(0x56535B, 0xB6B5BF);
+    NSString *count = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_ActiveCount_Format"), (long)member.activeDeliveryCount];
+    self.activeCountLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:
+        (compact ? PPFontMedium(16) : [UIFont monospacedDigitSystemFontOfSize:21 weight:UIFontWeightSemibold])];
+    self.activeCountLabel.text = compact ? count : [NSString stringWithFormat:@"%ld", (long)member.activeDeliveryCount];
     self.disableButton.hidden = !showDisable;
     self.chevronView.hidden = showDisable;
     [self pp_applyAvatarURL:member.photoURL];
-    self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", self.nameLabel.text, self.roleLabel.text, availability];
+    self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@, %@, %@", self.nameLabel.text,
+                               self.roleLabel.text, self.contactLabel.text, count, availability];
+    self.accessibilityCustomActions = showDisable ?
+        @[[[UIAccessibilityCustomAction alloc] initWithName:kLang(@"DeliveryCompany_Members_Disable")
+                                                    target:self selector:@selector(pp_confirmDisable:)]] : nil;
+}
+
+- (BOOL)pp_confirmDisable:(UIAccessibilityCustomAction *)action {
+    if (self.disableButton.hidden || !self.disableHandler) return NO;
+    [self disableTapped];
+    return YES;
 }
 
 - (void)pp_applyAvatarURL:(NSString *)photoURL {
+    self.avatarGeneration += 1;
+    NSUInteger generation = self.avatarGeneration;
     [self.avatarImageView sd_cancelCurrentImageLoad];
-    [PPPeekabooOverlay hideFrom:self.avatarView];
+    [self.avatarImageView.layer removeAllAnimations];
     self.avatarImageView.image = nil;
+    self.avatarImageView.alpha = 0;
     self.avatarImageView.hidden = YES;
-    self.avatarImageView.alpha = 0.0;
-    self.avatarPlaceholderIconView.hidden = NO;
-
+    self.monogram.hidden = NO;
     NSString *safeURL = [photoURL isKindOfClass:NSString.class]
-        ? [photoURL stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-        : @"";
-    NSURL *url = safeURL.length > 0 ? [NSURL URLWithString:safeURL] : nil;
-    if (!url) {
-        return;
-    }
-
-    self.avatarPlaceholderIconView.hidden = YES;
-    [PPPeekabooOverlay showAvatarWithName:self.nameLabel.text on:self.avatarView];
-    self.avatarImageView.hidden = NO;
+        ? [photoURL stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+    NSURL *url = safeURL.length ? [NSURL URLWithString:safeURL] : nil;
+    if (!url || self.avatarView.hidden) return;
     __weak typeof(self) weakSelf = self;
-    [self.avatarImageView sd_setImageWithURL:url
-                            placeholderImage:nil
-                                     options:SDWebImageRetryFailed | SDWebImageScaleDownLargeImages
-                                   completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
+    [self.avatarImageView sd_setImageWithURL:url placeholderImage:nil
+                                    options:SDWebImageRetryFailed | SDWebImageScaleDownLargeImages
+                                  completed:^(UIImage *image, NSError *error, SDImageCacheType cacheType, NSURL *imageURL) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        [PPPeekabooOverlay hideFrom:self.avatarView];
-        if (!image || error) {
-            self.avatarImageView.hidden = YES;
-            self.avatarPlaceholderIconView.hidden = NO;
-            return;
-        }
-        self.avatarPlaceholderIconView.hidden = YES;
-        [UIView animateWithDuration:(cacheType == SDImageCacheTypeNone ? 0.22 : 0.0)
-                              delay:0.0
-                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
-                         animations:^{
-            self.avatarImageView.alpha = 1.0;
-        } completion:nil];
+        if (!self || generation != self.avatarGeneration || !image || error) return;
+        self.monogram.hidden = YES;
+        self.avatarImageView.hidden = NO;
+        NSTimeInterval duration = (UIAccessibilityIsReduceMotionEnabled() || cacheType != SDImageCacheTypeNone) ? 0.0 : 0.18;
+        [UIView animateWithDuration:duration animations:^{ self.avatarImageView.alpha = 1.0; }];
     }];
 }
 
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.disableHandler = nil;
-    self.surface.transform = CGAffineTransformIdentity;
-    self.surface.alpha = 1.0;
+    self.accessibilityCustomActions = nil;
+    self.avatarGeneration += 1;
     [self.avatarImageView sd_cancelCurrentImageLoad];
-    [PPPeekabooOverlay hideFrom:self.avatarView];
+    [self.avatarImageView.layer removeAllAnimations];
     self.avatarImageView.image = nil;
     self.avatarImageView.hidden = YES;
-    self.avatarPlaceholderIconView.hidden = NO;
+    self.monogram.hidden = NO;
+    self.surface.alpha = 1.0;
 }
 
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
     [super setHighlighted:highlighted animated:animated];
-    [UIView animateWithDuration:0.14 animations:^{
-        self.surface.transform = highlighted ? CGAffineTransformMakeScale(0.985, 0.985) : CGAffineTransformIdentity;
-        self.surface.alpha = highlighted ? 0.9 : 1.0;
-    }];
+    self.surface.alpha = highlighted ? 0.7 : 1.0;
 }
 
 - (void)disableTapped {
@@ -315,235 +375,160 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 @end
 
 @interface PPDeliveryCompanyInviteInputFieldView : UIControl
-@property (nonatomic, strong) UIView *surface;
-@property (nonatomic, strong) UIImageView *iconView;
-@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIStackView *inputRow;
 @property (nonatomic, strong) UITextField *textField;
 @property (nonatomic, strong) UILabel *helperLabel;
-@property (nonatomic, strong) UIImageView *statusImageView;
-@property (nonatomic, assign) BOOL fieldValid;
-- (instancetype)initWithTitle:(NSString *)title placeholder:(NSString *)placeholder icon:(NSString *)icon;
+@property (nonatomic, strong) NSLayoutConstraint *inlineTitleWidth;
+- (instancetype)initWithTitle:(NSString *)title placeholder:(NSString *)placeholder;
+- (void)setStackedLayout:(BOOL)stacked;
 - (void)applyValidationStateWithMessage:(NSString *)message valid:(BOOL)valid highlighted:(BOOL)highlighted;
 @end
 
 @implementation PPDeliveryCompanyInviteInputFieldView
 
-- (instancetype)initWithTitle:(NSString *)title placeholder:(NSString *)placeholder icon:(NSString *)icon {
+- (instancetype)initWithTitle:(NSString *)title placeholder:(NSString *)placeholder {
     if (self = [super initWithFrame:CGRectZero]) {
         self.translatesAutoresizingMaskIntoConstraints = NO;
-        self.backgroundColor = UIColor.clearColor;
         self.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+        self.isAccessibilityElement = NO;
 
-        self.surface = [[UIView alloc] init];
-        self.surface.translatesAutoresizingMaskIntoConstraints = NO;
-        self.surface.backgroundColor = [AppForgroundColr colorWithAlphaComponent:0.96];
-        self.surface.layer.cornerRadius = 22.0;
-        self.surface.layer.cornerCurve = kCACornerCurveContinuous;
-        self.surface.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-        self.surface.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.08].CGColor;
-        [self addSubview:self.surface];
+        UILabel *label = [[UILabel alloc] init];
+        label.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(16)];
+        label.textColor = PrimaryTextClr;
+        label.text = title;
+        label.numberOfLines = 0;
+        label.adjustsFontForContentSizeCategory = YES;
+        label.textAlignment = Language.alignmentForCurrentLanguage;
+        label.isAccessibilityElement = NO;
+        [label setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIView *iconSurface = [[UIView alloc] init];
-        iconSurface.translatesAutoresizingMaskIntoConstraints = NO;
-        iconSurface.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.10];
-        iconSurface.layer.cornerRadius = 18.0;
-        iconSurface.layer.cornerCurve = kCACornerCurveContinuous;
-        [self.surface addSubview:iconSurface];
-
-        self.iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:icon]];
-        self.iconView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.iconView.tintColor = AppPrimaryClr;
-        [iconSurface addSubview:self.iconView];
-
-        self.titleLabel = [[UILabel alloc] init];
-        self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        self.titleLabel.font = PPFontBold(13);
-        self.titleLabel.textColor = PrimaryTextClr;
-        self.titleLabel.text = title;
-        self.titleLabel.adjustsFontForContentSizeCategory = YES;
-        self.titleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-        [self.surface addSubview:self.titleLabel];
-
-        self.statusImageView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
-        self.statusImageView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.statusImageView.tintColor = [SeconderyTextClr colorWithAlphaComponent:0.42];
-        [self.surface addSubview:self.statusImageView];
-
+        // UID, email and international phone values retain their reading order in Arabic.
         self.textField = [[UITextField alloc] init];
-        self.textField.translatesAutoresizingMaskIntoConstraints = NO;
         self.textField.borderStyle = UITextBorderStyleNone;
-        self.textField.font = PPFontMedium(17);
+        self.textField.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontMedium(17)];
         self.textField.textColor = PrimaryTextClr;
-        self.textField.tintColor = AppPrimaryClr;
+        self.textField.tintColor = PPTeamAccent();
         self.textField.placeholder = placeholder;
         self.textField.clearButtonMode = UITextFieldViewModeWhileEditing;
         self.textField.adjustsFontForContentSizeCategory = YES;
-        self.textField.textAlignment = Language.alignmentForCurrentLanguage;
-        [self.surface addSubview:self.textField];
+        self.textField.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        self.textField.textAlignment = NSTextAlignmentLeft;
+        self.textField.accessibilityLabel = title;
+        [self.textField setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.textField setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.textField.heightAnchor constraintGreaterThanOrEqualToConstant:44.0].active = YES;
+
+        self.inputRow = PPTeamStack(@[label, self.textField], UILayoutConstraintAxisHorizontal, 10.0);
+        self.inputRow.alignment = UIStackViewAlignmentCenter;
+        self.inlineTitleWidth = [label.widthAnchor constraintLessThanOrEqualToAnchor:self.inputRow.widthAnchor multiplier:0.43];
 
         self.helperLabel = [[UILabel alloc] init];
-        self.helperLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        self.helperLabel.font = PPFontRegular(12);
-        self.helperLabel.textColor = SeconderyTextClr;
+        self.helperLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontRegular(14)];
+        self.helperLabel.textColor = [UIColor ppError];
         self.helperLabel.adjustsFontForContentSizeCategory = YES;
         self.helperLabel.numberOfLines = 0;
         self.helperLabel.textAlignment = Language.alignmentForCurrentLanguage;
-        [self.surface addSubview:self.helperLabel];
+        self.helperLabel.hidden = YES;
+        self.helperLabel.isAccessibilityElement = NO;
 
+        UIStackView *body = PPTeamStack(@[self.inputRow, self.helperLabel], UILayoutConstraintAxisVertical, 3.0);
+        [self addSubview:body];
         [NSLayoutConstraint activateConstraints:@[
-            [self.surface.topAnchor constraintEqualToAnchor:self.topAnchor],
-            [self.surface.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [self.surface.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-            [self.surface.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-
-            [iconSurface.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:16.0],
-            [iconSurface.leadingAnchor constraintEqualToAnchor:self.surface.leadingAnchor constant:16.0],
-            [iconSurface.widthAnchor constraintEqualToConstant:36.0],
-            [iconSurface.heightAnchor constraintEqualToConstant:36.0],
-            [self.iconView.centerXAnchor constraintEqualToAnchor:iconSurface.centerXAnchor],
-            [self.iconView.centerYAnchor constraintEqualToAnchor:iconSurface.centerYAnchor],
-            [self.iconView.widthAnchor constraintEqualToConstant:18.0],
-            [self.iconView.heightAnchor constraintEqualToConstant:18.0],
-
-            [self.titleLabel.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:14.0],
-            [self.titleLabel.leadingAnchor constraintEqualToAnchor:iconSurface.trailingAnchor constant:12.0],
-            [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.statusImageView.leadingAnchor constant:-10.0],
-
-            [self.statusImageView.centerYAnchor constraintEqualToAnchor:self.titleLabel.centerYAnchor],
-            [self.statusImageView.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.statusImageView.widthAnchor constraintEqualToConstant:18.0],
-            [self.statusImageView.heightAnchor constraintEqualToConstant:18.0],
-
-            [self.textField.topAnchor constraintEqualToAnchor:self.titleLabel.bottomAnchor constant:10.0],
-            [self.textField.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
-            [self.textField.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-
-            [self.helperLabel.topAnchor constraintEqualToAnchor:self.textField.bottomAnchor constant:8.0],
-            [self.helperLabel.leadingAnchor constraintEqualToAnchor:self.textField.leadingAnchor],
-            [self.helperLabel.trailingAnchor constraintEqualToAnchor:self.textField.trailingAnchor],
-            [self.helperLabel.bottomAnchor constraintEqualToAnchor:self.surface.bottomAnchor constant:-14.0],
+            [body.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [body.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [body.topAnchor constraintEqualToAnchor:self.topAnchor constant:5.0],
+            [body.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-5.0],
+            self.inlineTitleWidth
         ]];
     }
     return self;
 }
 
+- (void)setStackedLayout:(BOOL)stacked {
+    if (stacked == (self.inputRow.axis == UILayoutConstraintAxisVertical)) return;
+    self.inlineTitleWidth.active = NO;
+    self.inputRow.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.inputRow.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    self.inputRow.spacing = stacked ? 2.0 : 10.0;
+    self.inlineTitleWidth.active = !stacked;
+}
+
 - (void)applyValidationStateWithMessage:(NSString *)message valid:(BOOL)valid highlighted:(BOOL)highlighted {
-    self.fieldValid = valid;
     self.helperLabel.text = message;
-    UIColor *accent = valid ? [UIColor ppSuccess] : (highlighted ? [UIColor ppWarning] : SeconderyTextClr);
-    self.helperLabel.textColor = accent;
-    CGFloat borderAlpha = (valid || highlighted) ? 0.28 : 0.08;
-    self.surface.layer.borderColor = [accent colorWithAlphaComponent:borderAlpha].CGColor;
-    self.surface.backgroundColor = valid
-        ? [[UIColor ppSuccess] colorWithAlphaComponent:0.055]
-        : (highlighted ? [[UIColor ppWarning] colorWithAlphaComponent:0.05] : [AppForgroundColr colorWithAlphaComponent:0.96]);
-    NSString *imageName = valid ? @"checkmark.circle.fill" : (highlighted ? @"exclamationmark.circle.fill" : @"circle");
-    self.statusImageView.image = [UIImage systemImageNamed:imageName];
-    self.statusImageView.tintColor = valid ? [UIColor ppSuccess] : (highlighted ? [UIColor ppWarning] : [SeconderyTextClr colorWithAlphaComponent:0.42]);
+    self.helperLabel.hidden = valid || !highlighted;
+    self.textField.accessibilityHint = message;
+    self.textField.textColor = highlighted ? [UIColor ppError] : PrimaryTextClr;
 }
 
 @end
 
 @interface PPDeliveryCompanyInviteRoleButton : UIControl
 @property (nonatomic, copy) NSString *role;
-@property (nonatomic, strong) UIView *surface;
-@property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *subtitleLabel;
 @property (nonatomic, strong) UIImageView *selectionView;
-- (instancetype)initWithRole:(NSString *)role icon:(NSString *)icon subtitle:(NSString *)subtitle;
+- (instancetype)initWithRole:(NSString *)role subtitle:(NSString *)subtitle;
 - (void)applySelected:(BOOL)selected enabled:(BOOL)enabled;
 @end
 
 @implementation PPDeliveryCompanyInviteRoleButton
 
-- (instancetype)initWithRole:(NSString *)role icon:(NSString *)icon subtitle:(NSString *)subtitle {
+- (instancetype)initWithRole:(NSString *)role subtitle:(NSString *)subtitle {
     if (self = [super initWithFrame:CGRectZero]) {
         self.role = role;
         self.translatesAutoresizingMaskIntoConstraints = NO;
         self.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
         self.exclusiveTouch = YES;
-
-        self.surface = [[UIView alloc] init];
-        self.surface.translatesAutoresizingMaskIntoConstraints = NO;
-        self.surface.backgroundColor = [AppForgroundColr colorWithAlphaComponent:0.98];
-        self.surface.layer.cornerRadius = 22.0;
-        self.surface.layer.cornerCurve = kCACornerCurveContinuous;
-        self.surface.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-        self.surface.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.08].CGColor;
-        self.surface.userInteractionEnabled = NO;
-        [self addSubview:self.surface];
-
-        UIView *iconSurface = [[UIView alloc] init];
-        iconSurface.translatesAutoresizingMaskIntoConstraints = NO;
-        iconSurface.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.10];
-        iconSurface.layer.cornerRadius = 18.0;
-        iconSurface.layer.cornerCurve = kCACornerCurveContinuous;
-        iconSurface.userInteractionEnabled = NO;
-        [self.surface addSubview:iconSurface];
-
-        self.iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:icon]];
-        self.iconView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.iconView.tintColor = AppPrimaryClr;
-        [iconSurface addSubview:self.iconView];
+        self.backgroundColor = PPTeamPanel();
+        self.layer.cornerRadius = 15.0;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
 
         self.titleLabel = [[UILabel alloc] init];
         self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        self.titleLabel.font = PPFontBold(15);
-        self.titleLabel.textColor = PrimaryTextClr;
+        self.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(17)];
         self.titleLabel.text = PPDeliveryCompanyRoleDisplayName(role);
+        self.titleLabel.numberOfLines = 0;
         self.titleLabel.adjustsFontForContentSizeCategory = YES;
         self.titleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-        [self.surface addSubview:self.titleLabel];
+        [self addSubview:self.titleLabel];
 
-        self.subtitleLabel = [[UILabel alloc] init];
-        self.subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        self.subtitleLabel.font = PPFontRegular(12);
-        self.subtitleLabel.textColor = SeconderyTextClr;
-        self.subtitleLabel.numberOfLines = 2;
-        self.subtitleLabel.adjustsFontForContentSizeCategory = YES;
-        self.subtitleLabel.textAlignment = Language.alignmentForCurrentLanguage;
-        self.subtitleLabel.text = subtitle;
-        [self.surface addSubview:self.subtitleLabel];
+        UILabel *detail = [[UILabel alloc] init];
+        detail.translatesAutoresizingMaskIntoConstraints = NO;
+        detail.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontRegular(14)];
+        detail.textColor = PPTeamSecondary();
+        detail.numberOfLines = 0;
+        detail.adjustsFontForContentSizeCategory = YES;
+        detail.textAlignment = Language.alignmentForCurrentLanguage;
+        detail.text = subtitle;
+        [self addSubview:detail];
 
-        self.selectionView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+        self.selectionView = [[UIImageView alloc] init];
         self.selectionView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.selectionView.tintColor = AppPrimaryClr;
-        self.selectionView.alpha = 0.0;
-        [self.surface addSubview:self.selectionView];
+        self.selectionView.contentMode = UIViewContentModeScaleAspectFit;
+        [self addSubview:self.selectionView];
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = self.titleLabel.text;
+        self.accessibilityValue = subtitle;
 
+        // Both columns share a row height. Extra space sits below the shorter description.
+        NSLayoutConstraint *bottom = [detail.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12.0];
+        bottom.priority = UILayoutPriorityDefaultLow - 1.0;
         [NSLayoutConstraint activateConstraints:@[
-            [self.surface.topAnchor constraintEqualToAnchor:self.topAnchor],
-            [self.surface.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [self.surface.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-            [self.surface.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-            [self.heightAnchor constraintGreaterThanOrEqualToConstant:92.0],
-
-            [iconSurface.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:16.0],
-            [iconSurface.leadingAnchor constraintEqualToAnchor:self.surface.leadingAnchor constant:16.0],
-            [iconSurface.widthAnchor constraintEqualToConstant:36.0],
-            [iconSurface.heightAnchor constraintEqualToConstant:36.0],
-            [self.iconView.centerXAnchor constraintEqualToAnchor:iconSurface.centerXAnchor],
-            [self.iconView.centerYAnchor constraintEqualToAnchor:iconSurface.centerYAnchor],
-            [self.iconView.widthAnchor constraintEqualToConstant:18.0],
-            [self.iconView.heightAnchor constraintEqualToConstant:18.0],
-
-            [self.selectionView.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:16.0],
-            [self.selectionView.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.selectionView.widthAnchor constraintEqualToConstant:20.0],
-            [self.selectionView.heightAnchor constraintEqualToConstant:20.0],
-
-            [self.titleLabel.topAnchor constraintEqualToAnchor:self.surface.topAnchor constant:16.0],
-            [self.titleLabel.leadingAnchor constraintEqualToAnchor:iconSurface.trailingAnchor constant:12.0],
-            [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.selectionView.leadingAnchor constant:-10.0],
-
-            [self.subtitleLabel.topAnchor constraintEqualToAnchor:self.titleLabel.bottomAnchor constant:6.0],
-            [self.subtitleLabel.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
-            [self.subtitleLabel.trailingAnchor constraintEqualToAnchor:self.surface.trailingAnchor constant:-16.0],
-            [self.subtitleLabel.bottomAnchor constraintEqualToAnchor:self.surface.bottomAnchor constant:-16.0],
+            [self.heightAnchor constraintGreaterThanOrEqualToConstant:72.0],
+            [self.titleLabel.topAnchor constraintEqualToAnchor:self.topAnchor constant:12.0],
+            [self.titleLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13.0],
+            [self.titleLabel.trailingAnchor constraintEqualToAnchor:self.selectionView.leadingAnchor constant:-6.0],
+            [self.selectionView.centerYAnchor constraintEqualToAnchor:self.titleLabel.centerYAnchor],
+            [self.selectionView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10.0],
+            [self.selectionView.widthAnchor constraintEqualToConstant:21.0],
+            [self.selectionView.heightAnchor constraintEqualToConstant:21.0],
+            [detail.topAnchor constraintEqualToAnchor:self.titleLabel.bottomAnchor constant:7.0],
+            [detail.leadingAnchor constraintEqualToAnchor:self.titleLabel.leadingAnchor],
+            [detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-13.0],
+            [detail.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-12.0],
+            bottom
         ]];
-
-        [self applySelected:NO enabled:YES];
+        [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withTarget:self action:@selector(refreshBorderColor)];
+        [self applySelected:NO enabled:NO];
     }
     return self;
 }
@@ -551,14 +536,19 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 - (void)applySelected:(BOOL)selected enabled:(BOOL)enabled {
     self.enabled = enabled;
     self.userInteractionEnabled = enabled;
-    self.alpha = enabled ? 1.0 : 0.45;
-    self.surface.backgroundColor = selected
-        ? [AppPrimaryClr colorWithAlphaComponent:0.11]
-        : [AppForgroundColr colorWithAlphaComponent:0.98];
-    UIColor *borderBaseColor = selected ? AppPrimaryClr : SeconderyTextClr;
-    CGFloat borderAlpha = selected ? 0.28 : 0.08;
-    self.surface.layer.borderColor = [borderBaseColor colorWithAlphaComponent:borderAlpha].CGColor;
-    self.selectionView.alpha = selected ? 1.0 : 0.0;
+    self.selected = selected;
+    self.alpha = enabled ? 1.0 : 0.72;
+    self.titleLabel.textColor = selected ? PPTeamAccent() : PrimaryTextClr;
+    self.layer.borderWidth = selected ? 1.5 : 0.0;
+    [self refreshBorderColor];
+    self.selectionView.image = [UIImage systemImageNamed:selected ? @"checkmark.circle.fill" : @"circle"];
+    self.selectionView.tintColor = selected ? PPTeamAccent() : SeconderyTextClr;
+    self.accessibilityTraits = UIAccessibilityTraitButton |
+        (selected ? UIAccessibilityTraitSelected : 0) | (enabled ? 0 : UIAccessibilityTraitNotEnabled);
+}
+
+- (void)refreshBorderColor {
+    self.layer.borderColor = [PPTeamAccent() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
 }
 
 @end
@@ -567,12 +557,13 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 @property (nonatomic, copy) PPDeliveryCompanyInviteSubmitHandler submitHandler;
 @property (nonatomic, copy) dispatch_block_t successHandler;
 @property (nonatomic, strong) UIScrollView *scrollView;
-@property (nonatomic, strong) UIView *contentView;
+@property (nonatomic, strong) UIStackView *contentView;
 @property (nonatomic, strong) UIButton *closeButton;
-@property (nonatomic, strong) PPHero *heroView;
+@property (nonatomic, strong) UIStackView *pageStack;
+@property (nonatomic, strong) UIStackView *footerStack;
+@property (nonatomic, assign) CGFloat previousScrollHeight;
 @property (nonatomic, strong) UILabel *statusTitleLabel;
 @property (nonatomic, strong) UILabel *statusSubtitleLabel;
-@property (nonatomic, strong) UIImageView *statusIconView;
 @property (nonatomic, strong) PPDeliveryCompanyInviteInputFieldView *uidFieldView;
 @property (nonatomic, strong) PPDeliveryCompanyInviteInputFieldView *emailFieldView;
 @property (nonatomic, strong) PPDeliveryCompanyInviteInputFieldView *mobileFieldView;
@@ -585,7 +576,6 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 @property (nonatomic, copy) NSString *resolvedIdentifier;
 @property (nonatomic, assign) PPDeliveryCompanyInviteFieldType resolvedFieldType;
 @property (nonatomic, assign) PPDeliveryCompanyInviteVerificationState verificationState;
-@property (nonatomic, assign) BOOL didPrepareEntrance;
 @property (nonatomic, assign) BOOL didRunEntrance;
 @end
 
@@ -593,7 +583,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = AppBackgroundClr;
+    self.view.backgroundColor = PPTeamSheet();
     self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     [self buildUI];
     [self prepareEntranceState];
@@ -610,109 +600,102 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     [self runEntranceIfNeeded];
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    CGFloat bottomInset = MAX(self.view.safeAreaInsets.bottom, 16.0) + 40.0;
-    UIEdgeInsets insets = UIEdgeInsetsMake(0.0, 0.0, bottomInset, 0.0);
-    if (!UIEdgeInsetsEqualToEdgeInsets(self.scrollView.contentInset, insets)) {
-        self.scrollView.contentInset = insets;
-        self.scrollView.scrollIndicatorInsets = insets;
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    CGRect safeFrame = self.view.safeAreaLayoutGuide.layoutFrame;
+    UIContentSizeCategory size = self.traitCollection.preferredContentSizeCategory;
+    BOOL stacked = CGRectGetWidth(safeFrame) < 350.0 ||
+        UIContentSizeCategoryCompareToCategory(size, UIContentSizeCategoryExtraLarge) == NSOrderedDescending;
+    [self.uidFieldView setStackedLayout:stacked];
+    [self.emailFieldView setStackedLayout:stacked];
+    [self.mobileFieldView setStackedLayout:stacked];
+    for (UIStackView *row in self.roleStackView.arrangedSubviews) {
+        if (stacked == (row.axis == UILayoutConstraintAxisVertical)) continue;
+        row.distribution = UIStackViewDistributionFill;
+        row.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        if (!stacked) row.distribution = UIStackViewDistributionFillEqually;
+    }
+
+    // Keep the form scrollable when the keyboard or large type leaves too little room for a pinned action.
+    CGFloat keyboardTop = CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame);
+    CGFloat availableHeight = MIN(keyboardTop, CGRectGetMaxY(safeFrame)) - CGRectGetMinY(safeFrame);
+    BOOL inlineAction = availableHeight < 275.0 || UIContentSizeCategoryIsAccessibilityCategory(size);
+    UIStackView *host = inlineAction ? self.contentView : self.pageStack;
+    if (self.footerStack.superview != host) {
+        [self.footerStack removeFromSuperview];
+        [host addArrangedSubview:self.footerStack];
     }
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat height = CGRectGetHeight(self.scrollView.bounds);
+    if (self.previousScrollHeight == height) return;
+    self.previousScrollHeight = height;
+    for (PPDeliveryCompanyInviteInputFieldView *field in @[self.uidFieldView, self.emailFieldView, self.mobileFieldView]) {
+        if (field.textField.isFirstResponder) {
+            [self revealField:field.textField];
+            break;
+        }
+    }
+}
+
+- (void)revealField:(UITextField *)field {
+    CGRect rect = [field convertRect:field.bounds toView:self.scrollView];
+    [self.scrollView scrollRectToVisible:CGRectInset(rect, 0.0, -8.0) animated:NO];
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    [self revealField:textField];
+}
+
 - (void)buildUI {
+    UILabel *titleLabel = [self label:PPFontBold(20) color:PrimaryTextClr lines:0];
+    titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(20) maximumPointSize:25.0];
+    titleLabel.textAlignment = NSTextAlignmentCenter;
+    titleLabel.text = kLang(@"DeliveryCompany_Members_InviteTitle");
+    titleLabel.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [self.view addSubview:titleLabel];
+
     self.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.closeButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.closeButton.backgroundColor = [AppForgroundColr colorWithAlphaComponent:0.92];
-    self.closeButton.layer.cornerRadius = 18.0;
-    self.closeButton.layer.cornerCurve = kCACornerCurveContinuous;
-    [self.closeButton setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    self.closeButton.tintColor = PrimaryTextClr;
-    self.closeButton.accessibilityLabel = kLang(@"Close");
+    self.closeButton.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(17) maximumPointSize:21.0];
+    self.closeButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    [self.closeButton setTitle:kLang(@"Close") forState:UIControlStateNormal];
+    self.closeButton.tintColor = PPTeamAccent();
+    [self.closeButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.closeButton];
 
-    self.heroView = [[PPHero alloc] init];
-    self.heroView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.heroView.accentColor = AppPrimaryClr;
-    [self.view addSubview:self.heroView];
-
-    UIView *heroGlow = [[UIView alloc] init];
-    heroGlow.translatesAutoresizingMaskIntoConstraints = NO;
-    heroGlow.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.08];
-    heroGlow.layer.cornerRadius = 112.0;
-    heroGlow.layer.cornerCurve = kCACornerCurveContinuous;
-    [self.heroView addSubview:heroGlow];
-
-    UILabel *eyebrow = [self label:PPFontBold(11) color:AppPrimaryClr lines:1];
-    eyebrow.text = kLang(@"DeliveryCompany_Members_InviteSheet_Eyebrow");
-    [self.heroView addSubview:eyebrow];
-
-    UILabel *titleLabel = [self label:PPFontBold(30) color:PrimaryTextClr lines:2];
-    titleLabel.text = kLang(@"DeliveryCompany_Members_InviteSheet_Title");
-    [self.heroView addSubview:titleLabel];
-
-    UILabel *subtitleLabel = [self label:PPFontRegular(14) color:SeconderyTextClr lines:0];
-    subtitleLabel.text = kLang(@"DeliveryCompany_Members_InviteSheet_Subtitle");
-    [self.heroView addSubview:subtitleLabel];
-
-    UIView *statusCard = [[UIView alloc] init];
-    statusCard.translatesAutoresizingMaskIntoConstraints = NO;
-    statusCard.backgroundColor = [AppBackgroundClr colorWithAlphaComponent:0.74];
-    statusCard.layer.cornerRadius = 26.0;
-    statusCard.layer.cornerCurve = kCACornerCurveContinuous;
-    statusCard.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    statusCard.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-    [self.heroView addSubview:statusCard];
-
-    UIView *statusIconSurface = [[UIView alloc] init];
-    statusIconSurface.translatesAutoresizingMaskIntoConstraints = NO;
-    statusIconSurface.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.10];
-    statusIconSurface.layer.cornerRadius = 20.0;
-    statusIconSurface.layer.cornerCurve = kCACornerCurveContinuous;
-    [statusCard addSubview:statusIconSurface];
-
-    self.statusIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shield.lefthalf.filled"]];
-    self.statusIconView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusIconView.tintColor = AppPrimaryClr;
-    [statusIconSurface addSubview:self.statusIconView];
-
-    self.statusTitleLabel = [self label:PPFontBold(15) color:PrimaryTextClr lines:1];
-    [statusCard addSubview:self.statusTitleLabel];
-
-    self.statusSubtitleLabel = [self label:PPFontRegular(12) color:SeconderyTextClr lines:0];
-    [statusCard addSubview:self.statusSubtitleLabel];
-
     self.scrollView = [[UIScrollView alloc] init];
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.scrollView.showsVerticalScrollIndicator = NO;
     self.scrollView.alwaysBounceVertical = YES;
     self.scrollView.delaysContentTouches = NO;
     self.scrollView.canCancelContentTouches = YES;
-    [self.view addSubview:self.scrollView];
 
-    self.contentView = [[UIView alloc] init];
-    self.contentView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.pageStack = PPTeamStack(@[self.scrollView], UILayoutConstraintAxisVertical, 0.0);
+    [self.view addSubview:self.pageStack];
+    self.contentView = PPTeamStack(@[], UILayoutConstraintAxisVertical, 14.0);
     [self.scrollView addSubview:self.contentView];
 
-    UIView *fieldsCard = [self sectionCard];
-    [self.contentView addSubview:fieldsCard];
-    UILabel *fieldsTitle = [self label:PPFontBold(16) color:PrimaryTextClr lines:1];
-    fieldsTitle.text = kLang(@"DeliveryCompany_Members_InviteSheet_IdentityTitle");
-    [fieldsCard addSubview:fieldsTitle];
-    UILabel *fieldsSubtitle = [self label:PPFontRegular(12) color:SeconderyTextClr lines:0];
-    fieldsSubtitle.text = kLang(@"DeliveryCompany_Members_InviteSheet_IdentitySubtitle");
-    [fieldsCard addSubview:fieldsSubtitle];
+    UILabel *intro = [self label:PPFontRegular(16) color:PPTeamSecondary() lines:0];
+    intro.text = kLang(@"DeliveryCompany_Members_InviteSheet_IdentifierOrder");
+    [self.contentView addArrangedSubview:intro];
 
-    UIStackView *fieldsStack = [[UIStackView alloc] init];
-    fieldsStack.translatesAutoresizingMaskIntoConstraints = NO;
-    fieldsStack.axis = UILayoutConstraintAxisVertical;
-    fieldsStack.spacing = 12.0;
-    [fieldsCard addSubview:fieldsStack];
+    UIStackView *fieldsStack = PPTeamStack(@[], UILayoutConstraintAxisVertical, 0.0);
+    fieldsStack.backgroundColor = PPTeamPanel();
+    fieldsStack.layer.cornerRadius = 17.0;
+    fieldsStack.layer.cornerCurve = kCACornerCurveContinuous;
+    fieldsStack.layoutMarginsRelativeArrangement = YES;
+    fieldsStack.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0.0, 14.0, 0.0, 14.0);
+    [self.contentView addArrangedSubview:fieldsStack];
+    [self.contentView setCustomSpacing:18.0 afterView:fieldsStack];
 
     self.uidFieldView = [[PPDeliveryCompanyInviteInputFieldView alloc] initWithTitle:kLang(@"DeliveryCompany_Members_InviteSheet_UIDTitle")
-                                                                          placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_UIDPlaceholder")
-                                                                                 icon:@"number"];
+                                                                          placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_UIDPlaceholder")];
     self.uidFieldView.textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.uidFieldView.textField.autocorrectionType = UITextAutocorrectionTypeNo;
     self.uidFieldView.textField.keyboardType = UIKeyboardTypeASCIICapable;
@@ -720,10 +703,10 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     self.uidFieldView.textField.delegate = self;
     [self.uidFieldView.textField addTarget:self action:@selector(textFieldValueChanged:) forControlEvents:UIControlEventEditingChanged];
     [fieldsStack addArrangedSubview:self.uidFieldView];
+    [fieldsStack addArrangedSubview:PPTeamRule()];
 
     self.emailFieldView = [[PPDeliveryCompanyInviteInputFieldView alloc] initWithTitle:kLang(@"DeliveryCompany_Members_InviteSheet_EmailTitle")
-                                                                            placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_EmailPlaceholder")
-                                                                                   icon:@"envelope.fill"];
+                                                                            placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_EmailPlaceholder")];
     self.emailFieldView.textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.emailFieldView.textField.autocorrectionType = UITextAutocorrectionTypeNo;
     self.emailFieldView.textField.keyboardType = UIKeyboardTypeEmailAddress;
@@ -731,10 +714,10 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     self.emailFieldView.textField.delegate = self;
     [self.emailFieldView.textField addTarget:self action:@selector(textFieldValueChanged:) forControlEvents:UIControlEventEditingChanged];
     [fieldsStack addArrangedSubview:self.emailFieldView];
+    [fieldsStack addArrangedSubview:PPTeamRule()];
 
     self.mobileFieldView = [[PPDeliveryCompanyInviteInputFieldView alloc] initWithTitle:kLang(@"DeliveryCompany_Members_InviteSheet_MobileTitle")
-                                                                             placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_MobilePlaceholder")
-                                                                                    icon:@"phone.fill"];
+                                                                             placeholder:kLang(@"DeliveryCompany_Members_InviteSheet_MobilePlaceholder")];
     self.mobileFieldView.textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.mobileFieldView.textField.autocorrectionType = UITextAutocorrectionTypeNo;
     self.mobileFieldView.textField.keyboardType = UIKeyboardTypePhonePad;
@@ -743,174 +726,93 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     [self.mobileFieldView.textField addTarget:self action:@selector(textFieldValueChanged:) forControlEvents:UIControlEventEditingChanged];
     [fieldsStack addArrangedSubview:self.mobileFieldView];
 
-    UIView *rolesCard = [self sectionCard];
-    [self.contentView addSubview:rolesCard];
-    UILabel *rolesTitle = [self label:PPFontBold(16) color:PrimaryTextClr lines:1];
+    UILabel *rolesTitle = [self label:PPFontBold(20) color:PrimaryTextClr lines:0];
     rolesTitle.text = kLang(@"DeliveryCompany_Members_InviteSheet_RoleTitle");
-    [rolesCard addSubview:rolesTitle];
-    self.roleLockLabel = [self label:PPFontRegular(12) color:SeconderyTextClr lines:0];
-    [rolesCard addSubview:self.roleLockLabel];
+    rolesTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [self.contentView addArrangedSubview:rolesTitle];
+    [self.contentView setCustomSpacing:5.0 afterView:rolesTitle];
+    self.roleLockLabel = [self label:PPFontRegular(14) color:PPTeamSecondary() lines:0];
+    [self.contentView addArrangedSubview:self.roleLockLabel];
+    [self.contentView setCustomSpacing:10.0 afterView:self.roleLockLabel];
 
-    self.roleStackView = [[UIStackView alloc] init];
-    self.roleStackView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.roleStackView.axis = UILayoutConstraintAxisVertical;
-    self.roleStackView.spacing = 10.0;
-    [rolesCard addSubview:self.roleStackView];
+    self.roleStackView = PPTeamStack(@[], UILayoutConstraintAxisVertical, 9.0);
+    [self.contentView addArrangedSubview:self.roleStackView];
 
     NSArray<NSDictionary *> *roleConfigs = @[
-        @{@"role": PPDeliveryCompanyRoleDriver, @"icon": @"car.fill", @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Driver")},
-        @{@"role": PPDeliveryCompanyRoleDispatcher, @"icon": @"point.3.filled.connected.trianglepath.dotted", @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Dispatcher")},
-        @{@"role": PPDeliveryCompanyRoleViewer, @"icon": @"eye.fill", @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Viewer")},
-        @{@"role": PPDeliveryCompanyRoleOwner, @"icon": @"crown.fill", @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Owner")}
+        @{@"role": PPDeliveryCompanyRoleDriver, @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Driver")},
+        @{@"role": PPDeliveryCompanyRoleDispatcher, @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Dispatcher")},
+        @{@"role": PPDeliveryCompanyRoleViewer, @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Viewer")},
+        @{@"role": PPDeliveryCompanyRoleOwner, @"subtitle": kLang(@"DeliveryCompany_Members_InviteSheet_RoleSubtitle_Owner")}
     ];
     NSMutableArray *roleButtons = [NSMutableArray array];
+    UIStackView *row = nil;
     for (NSDictionary *config in roleConfigs) {
-        PPDeliveryCompanyInviteRoleButton *button = [[PPDeliveryCompanyInviteRoleButton alloc] initWithRole:config[@"role"]
-                                                                                                        icon:config[@"icon"]
-                                                                                                    subtitle:config[@"subtitle"]];
+        if (roleButtons.count % 2 == 0) {
+            row = PPTeamStack(@[], UILayoutConstraintAxisHorizontal, 9.0);
+            row.distribution = UIStackViewDistributionFillEqually;
+            [self.roleStackView addArrangedSubview:row];
+        }
+        PPDeliveryCompanyInviteRoleButton *button =
+            [[PPDeliveryCompanyInviteRoleButton alloc] initWithRole:config[@"role"] subtitle:config[@"subtitle"]];
         [button addTarget:self action:@selector(roleButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [self.roleStackView addArrangedSubview:button];
+        [row addArrangedSubview:button];
         [roleButtons addObject:button];
     }
     self.roleButtons = roleButtons.copy;
 
+    self.footnoteLabel = [self label:PPFontRegular(14) color:PPTeamSecondary() lines:0];
+    self.footnoteLabel.text = kLang(@"DeliveryCompany_Members_InviteSheet_Footnote");
+    [self.contentView addArrangedSubview:self.footnoteLabel];
+
+    // Verbose server errors belong to the scrollable area, never on top of a role or field.
+    self.statusSubtitleLabel = [self label:PPFontRegular(15) color:[UIColor ppError] lines:0];
+    self.statusSubtitleLabel.hidden = YES;
+    [self.contentView addArrangedSubview:self.statusSubtitleLabel];
+
+    self.statusTitleLabel = [self label:PPFontMedium(16) color:PrimaryTextClr lines:0];
+    self.statusTitleLabel.textAlignment = NSTextAlignmentCenter;
     self.submitButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.submitButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.submitButton.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.98];
-    self.submitButton.layer.cornerRadius = 24.0;
+    self.submitButton.backgroundColor = PPTeamFill();
+    self.submitButton.layer.cornerRadius = 15.0;
     self.submitButton.layer.cornerCurve = kCACornerCurveContinuous;
-    self.submitButton.titleLabel.font = PPFontBold(16);
+    self.submitButton.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(19) maximumPointSize:26.0];
+    self.submitButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    self.submitButton.titleLabel.numberOfLines = 0;
+    self.submitButton.titleLabel.textAlignment = NSTextAlignmentCenter;
     [self.submitButton setTitle:kLang(@"DeliveryCompany_Members_InviteSheet_Submit") forState:UIControlStateNormal];
     [self.submitButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [self.submitButton setImage:[UIImage systemImageNamed:@"person.badge.plus"] forState:UIControlStateNormal];
-    self.submitButton.tintColor = UIColor.whiteColor;
-    self.submitButton.imageEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 8.0);
     [self.submitButton addTarget:self action:@selector(submitTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.contentView addSubview:self.submitButton];
+    [self.submitButton.heightAnchor constraintGreaterThanOrEqualToConstant:50.0].active = YES;
 
-    self.footnoteLabel = [self label:PPFontRegular(12) color:SeconderyTextClr lines:0];
-    self.footnoteLabel.textAlignment = NSTextAlignmentCenter;
-    self.footnoteLabel.text = kLang(@"DeliveryCompany_Members_InviteSheet_Footnote");
-    [self.contentView addSubview:self.footnoteLabel];
+    self.footerStack = PPTeamStack(@[PPTeamRule(), self.statusTitleLabel, self.submitButton], UILayoutConstraintAxisVertical, 9.0);
+    [self.pageStack addArrangedSubview:self.footerStack];
 
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-
-        [self.closeButton.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14.0],
-        [self.closeButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20.0],
-        [self.closeButton.widthAnchor constraintEqualToConstant:36.0],
-        [self.closeButton.heightAnchor constraintEqualToConstant:36.0],
-
-        [self.heroView.topAnchor constraintEqualToAnchor:self.closeButton.bottomAnchor constant:10.0],
-        [self.heroView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:18.0],
-        [self.heroView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-18.0],
-
-        [self.scrollView.topAnchor constraintEqualToAnchor:self.heroView.bottomAnchor constant:14.0],
-
-        [self.contentView.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor],
+        [self.closeButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:13.0],
+        [self.closeButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16.0],
+        [self.closeButton.widthAnchor constraintGreaterThanOrEqualToConstant:44.0],
+        [self.closeButton.heightAnchor constraintGreaterThanOrEqualToConstant:48.0],
+        [titleLabel.centerYAnchor constraintEqualToAnchor:self.closeButton.centerYAnchor],
+        [titleLabel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.closeButton.leadingAnchor constant:-8.0],
+        [titleLabel.topAnchor constraintGreaterThanOrEqualToAnchor:self.closeButton.topAnchor constant:4.0],
+        [self.pageStack.topAnchor constraintEqualToAnchor:self.closeButton.bottomAnchor constant:6.0],
+        [self.pageStack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:19.0],
+        [self.pageStack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-19.0],
+        [self.pageStack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8.0],
+        [self.contentView.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:8.0],
         [self.contentView.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],
         [self.contentView.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],
-        [self.contentView.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor],
-        [self.contentView.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor],
-
-        [heroGlow.widthAnchor constraintEqualToConstant:224.0],
-        [heroGlow.heightAnchor constraintEqualToConstant:224.0],
-        [heroGlow.topAnchor constraintEqualToAnchor:self.heroView.topAnchor constant:-62.0],
-        [heroGlow.trailingAnchor constraintEqualToAnchor:self.heroView.trailingAnchor constant:60.0],
-
-        [eyebrow.topAnchor constraintEqualToAnchor:self.heroView.topAnchor constant:22.0],
-        [eyebrow.leadingAnchor constraintEqualToAnchor:self.heroView.leadingAnchor constant:20.0],
-        [eyebrow.trailingAnchor constraintEqualToAnchor:self.heroView.trailingAnchor constant:-20.0],
-        [titleLabel.topAnchor constraintEqualToAnchor:eyebrow.bottomAnchor constant:6.0],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:eyebrow.leadingAnchor],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:eyebrow.trailingAnchor],
-        [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:8.0],
-        [subtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [subtitleLabel.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-
-        [statusCard.topAnchor constraintEqualToAnchor:subtitleLabel.bottomAnchor constant:18.0],
-        [statusCard.leadingAnchor constraintEqualToAnchor:self.heroView.leadingAnchor constant:18.0],
-        [statusCard.trailingAnchor constraintEqualToAnchor:self.heroView.trailingAnchor constant:-18.0],
-        [statusCard.bottomAnchor constraintEqualToAnchor:self.heroView.bottomAnchor constant:-18.0],
-
-        [statusIconSurface.leadingAnchor constraintEqualToAnchor:statusCard.leadingAnchor constant:14.0],
-        [statusIconSurface.centerYAnchor constraintEqualToAnchor:statusCard.centerYAnchor],
-        [statusIconSurface.widthAnchor constraintEqualToConstant:40.0],
-        [statusIconSurface.heightAnchor constraintEqualToConstant:40.0],
-        [self.statusIconView.centerXAnchor constraintEqualToAnchor:statusIconSurface.centerXAnchor],
-        [self.statusIconView.centerYAnchor constraintEqualToAnchor:statusIconSurface.centerYAnchor],
-        [self.statusIconView.widthAnchor constraintEqualToConstant:18.0],
-        [self.statusIconView.heightAnchor constraintEqualToConstant:18.0],
-        [self.statusTitleLabel.topAnchor constraintEqualToAnchor:statusCard.topAnchor constant:14.0],
-        [self.statusTitleLabel.leadingAnchor constraintEqualToAnchor:statusIconSurface.trailingAnchor constant:12.0],
-        [self.statusTitleLabel.trailingAnchor constraintEqualToAnchor:statusCard.trailingAnchor constant:-14.0],
-        [self.statusSubtitleLabel.topAnchor constraintEqualToAnchor:self.statusTitleLabel.bottomAnchor constant:4.0],
-        [self.statusSubtitleLabel.leadingAnchor constraintEqualToAnchor:self.statusTitleLabel.leadingAnchor],
-        [self.statusSubtitleLabel.trailingAnchor constraintEqualToAnchor:self.statusTitleLabel.trailingAnchor],
-        [self.statusSubtitleLabel.bottomAnchor constraintEqualToAnchor:statusCard.bottomAnchor constant:-14.0],
-
-        [fieldsCard.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
-        [fieldsCard.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:18.0],
-        [fieldsCard.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-18.0],
-
-        [fieldsTitle.topAnchor constraintEqualToAnchor:fieldsCard.topAnchor constant:18.0],
-        [fieldsTitle.leadingAnchor constraintEqualToAnchor:fieldsCard.leadingAnchor constant:18.0],
-        [fieldsTitle.trailingAnchor constraintEqualToAnchor:fieldsCard.trailingAnchor constant:-18.0],
-        [fieldsSubtitle.topAnchor constraintEqualToAnchor:fieldsTitle.bottomAnchor constant:6.0],
-        [fieldsSubtitle.leadingAnchor constraintEqualToAnchor:fieldsTitle.leadingAnchor],
-        [fieldsSubtitle.trailingAnchor constraintEqualToAnchor:fieldsTitle.trailingAnchor],
-        [fieldsStack.topAnchor constraintEqualToAnchor:fieldsSubtitle.bottomAnchor constant:14.0],
-        [fieldsStack.leadingAnchor constraintEqualToAnchor:fieldsTitle.leadingAnchor],
-        [fieldsStack.trailingAnchor constraintEqualToAnchor:fieldsTitle.trailingAnchor],
-        [fieldsStack.bottomAnchor constraintEqualToAnchor:fieldsCard.bottomAnchor constant:-18.0],
-
-        [rolesCard.topAnchor constraintEqualToAnchor:fieldsCard.bottomAnchor constant:14.0],
-        [rolesCard.leadingAnchor constraintEqualToAnchor:fieldsCard.leadingAnchor],
-        [rolesCard.trailingAnchor constraintEqualToAnchor:fieldsCard.trailingAnchor],
-        [rolesTitle.topAnchor constraintEqualToAnchor:rolesCard.topAnchor constant:18.0],
-        [rolesTitle.leadingAnchor constraintEqualToAnchor:rolesCard.leadingAnchor constant:18.0],
-        [rolesTitle.trailingAnchor constraintEqualToAnchor:rolesCard.trailingAnchor constant:-18.0],
-        [self.roleLockLabel.topAnchor constraintEqualToAnchor:rolesTitle.bottomAnchor constant:6.0],
-        [self.roleLockLabel.leadingAnchor constraintEqualToAnchor:rolesTitle.leadingAnchor],
-        [self.roleLockLabel.trailingAnchor constraintEqualToAnchor:rolesTitle.trailingAnchor],
-        [self.roleStackView.topAnchor constraintEqualToAnchor:self.roleLockLabel.bottomAnchor constant:14.0],
-        [self.roleStackView.leadingAnchor constraintEqualToAnchor:rolesTitle.leadingAnchor],
-        [self.roleStackView.trailingAnchor constraintEqualToAnchor:rolesTitle.trailingAnchor],
-        [self.roleStackView.bottomAnchor constraintEqualToAnchor:rolesCard.bottomAnchor constant:-18.0],
-
-        [self.submitButton.topAnchor constraintEqualToAnchor:rolesCard.bottomAnchor constant:16.0],
-        [self.submitButton.leadingAnchor constraintEqualToAnchor:rolesCard.leadingAnchor],
-        [self.submitButton.trailingAnchor constraintEqualToAnchor:rolesCard.trailingAnchor],
-        [self.submitButton.heightAnchor constraintEqualToConstant:56.0],
-
-        [self.footnoteLabel.topAnchor constraintEqualToAnchor:self.submitButton.bottomAnchor constant:10.0],
-        [self.footnoteLabel.leadingAnchor constraintEqualToAnchor:self.submitButton.leadingAnchor constant:4.0],
-        [self.footnoteLabel.trailingAnchor constraintEqualToAnchor:self.submitButton.trailingAnchor constant:-4.0],
-        [self.footnoteLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-26.0],
+        [self.contentView.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-16.0],
+        [self.contentView.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor]
     ]];
-}
-
-- (UIView *)sectionCard {
-    UIView *card = [[UIView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = AppForgroundColr;
-    card.layer.cornerRadius = 30.0;
-    card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    card.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-    card.layer.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.04].CGColor;
-    card.layer.shadowOpacity = 1.0;
-    card.layer.shadowRadius = 18.0;
-    card.layer.shadowOffset = CGSizeMake(0.0, 10.0);
-    return card;
 }
 
 - (UILabel *)label:(UIFont *)font color:(UIColor *)color lines:(NSInteger)lines {
     UILabel *label = [[UILabel alloc] init];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.font = font;
+    label.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
     label.textColor = color;
     label.numberOfLines = lines;
     label.adjustsFontForContentSizeCategory = YES;
@@ -919,73 +821,25 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 }
 
 - (void)prepareEntranceState {
-    if (self.didRunEntrance) return;
-    self.didPrepareEntrance = YES;
-    self.heroView.alpha = 0.0;
-    self.heroView.transform = CGAffineTransformMakeScale(1.03, 1.03);
-    self.uidFieldView.alpha = 0.0;
-    self.uidFieldView.transform = CGAffineTransformMakeTranslation(0.0, 12.0);
-    self.emailFieldView.alpha = 0.0;
-    self.emailFieldView.transform = CGAffineTransformMakeTranslation(0.0, 14.0);
-    self.mobileFieldView.alpha = 0.0;
-    self.mobileFieldView.transform = CGAffineTransformMakeTranslation(0.0, 16.0);
-    self.roleStackView.alpha = 0.0;
-    self.roleStackView.transform = CGAffineTransformMakeTranslation(0.0, 12.0);
-    self.submitButton.alpha = 0.0;
-    self.submitButton.transform = CGAffineTransformMakeTranslation(0.0, 10.0);
+    if (self.didRunEntrance || UIAccessibilityIsReduceMotionEnabled()) return;
+    self.contentView.alpha = 0.0;
+    self.contentView.transform = CGAffineTransformMakeTranslation(0.0, 6.0);
 }
 
 - (void)runEntranceIfNeeded {
     if (self.didRunEntrance) return;
     self.didRunEntrance = YES;
-    [self.view layoutIfNeeded];
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-    if (reduceMotion) {
-        self.heroView.alpha = 1.0;
-        self.heroView.transform = CGAffineTransformIdentity;
-        self.uidFieldView.alpha = 1.0;
-        self.uidFieldView.transform = CGAffineTransformIdentity;
-        self.emailFieldView.alpha = 1.0;
-        self.emailFieldView.transform = CGAffineTransformIdentity;
-        self.mobileFieldView.alpha = 1.0;
-        self.mobileFieldView.transform = CGAffineTransformIdentity;
-        self.roleStackView.alpha = 1.0;
-        self.roleStackView.transform = CGAffineTransformIdentity;
-        self.submitButton.alpha = 1.0;
-        self.submitButton.transform = CGAffineTransformIdentity;
-        return;
+    void (^finish)(void) = ^{
+        self.contentView.alpha = 1.0;
+        self.contentView.transform = CGAffineTransformIdentity;
+    };
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        finish();
+    } else {
+        [UIView animateWithDuration:0.22 delay:0.0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:finish completion:nil];
     }
-
-    [UIView animateWithDuration:0.42 delay:0.0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.heroView.alpha = 1.0;
-        self.heroView.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:0.32 delay:0.08 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.uidFieldView.alpha = 1.0;
-        self.uidFieldView.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:0.32 delay:0.12 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.emailFieldView.alpha = 1.0;
-        self.emailFieldView.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:0.32 delay:0.16 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.mobileFieldView.alpha = 1.0;
-        self.mobileFieldView.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:0.34 delay:0.20 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.roleStackView.alpha = 1.0;
-        self.roleStackView.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:0.44
-                          delay:0.26
-         usingSpringWithDamping:0.88
-          initialSpringVelocity:0.3
-                        options:UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-        self.submitButton.alpha = 1.0;
-        self.submitButton.transform = CGAffineTransformIdentity;
-    } completion:nil];
 }
+
 
 - (void)closeTapped {
     [self dismissViewControllerAnimated:YES completion:nil];
@@ -1075,8 +929,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)updateVerificationStatus:(PPDeliveryCompanyInviteVerificationState)state error:(NSError *)error {
     self.verificationState = state;
-    UIColor *accent = AppPrimaryClr;
-    NSString *iconName = @"shield.lefthalf.filled";
+    UIColor *accent = PrimaryTextClr;
     NSString *title = @"";
     NSString *subtitle = @"";
 
@@ -1087,13 +940,10 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
             break;
         case PPDeliveryCompanyInviteVerificationStateNeedsAttention:
             accent = [UIColor ppWarning];
-            iconName = @"exclamationmark.shield.fill";
             title = kLang(@"DeliveryCompany_Members_InviteSheet_StatusNeedsAttentionTitle");
             subtitle = kLang(@"DeliveryCompany_Members_InviteSheet_StatusNeedsAttentionSubtitle");
             break;
         case PPDeliveryCompanyInviteVerificationStateReady: {
-            accent = [UIColor ppSuccess];
-            iconName = @"checkmark.shield.fill";
             title = kLang(@"DeliveryCompany_Members_InviteSheet_StatusReadyTitle");
             NSString *methodKey = @"DeliveryCompany_Members_InviteSheet_MethodUID";
             if (self.resolvedFieldType == PPDeliveryCompanyInviteFieldTypeEmail) {
@@ -1101,26 +951,24 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
             } else if (self.resolvedFieldType == PPDeliveryCompanyInviteFieldTypeMobile) {
                 methodKey = @"DeliveryCompany_Members_InviteSheet_MethodMobile";
             }
+            title = [NSString stringWithFormat:@"%@ · %@", title, kLang(methodKey)];
             subtitle = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_InviteSheet_StatusReadySubtitle_Format"),
                         self.resolvedIdentifier ?: @"",
                         kLang(methodKey)];
             break;
         }
         case PPDeliveryCompanyInviteVerificationStateSubmitting:
-            accent = AppPrimaryClr;
-            iconName = @"hourglass.circle.fill";
+            accent = PrimaryTextClr;
             title = kLang(@"DeliveryCompany_Members_InviteSheet_StatusSubmittingTitle");
             subtitle = kLang(@"DeliveryCompany_Members_InviteSheet_StatusSubmittingSubtitle");
             break;
         case PPDeliveryCompanyInviteVerificationStateSuccess:
             accent = [UIColor ppSuccess];
-            iconName = @"checkmark.seal.fill";
             title = kLang(@"DeliveryCompany_Members_InviteSheet_StatusSuccessTitle");
             subtitle = kLang(@"DeliveryCompany_Members_InviteSheet_StatusSuccessSubtitle");
             break;
         case PPDeliveryCompanyInviteVerificationStateFailure:
             accent = [UIColor ppError];
-            iconName = @"xmark.shield.fill";
             title = kLang(@"DeliveryCompany_Members_InviteSheet_StatusFailureTitle");
             subtitle = error.localizedDescription.length ? error.localizedDescription : kLang(@"DeliveryCompany_Members_InviteSheet_StatusFailureSubtitle");
             break;
@@ -1129,9 +977,15 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     self.statusTitleLabel.text = title;
     self.statusSubtitleLabel.text = subtitle;
     self.statusTitleLabel.textColor = accent;
-    self.statusSubtitleLabel.textColor = (state == PPDeliveryCompanyInviteVerificationStateFailure) ? [[UIColor ppError] colorWithAlphaComponent:0.9] : SeconderyTextClr;
-    self.statusIconView.image = [UIImage systemImageNamed:iconName];
-    self.statusIconView.tintColor = accent;
+    BOOL failed = state == PPDeliveryCompanyInviteVerificationStateFailure;
+    self.statusTitleLabel.accessibilityHint = failed ? nil : subtitle;
+    self.statusSubtitleLabel.hidden = !failed;
+    if (failed) {
+        [self.view layoutIfNeeded];
+        CGRect errorRect = [self.statusSubtitleLabel convertRect:self.statusSubtitleLabel.bounds toView:self.scrollView];
+        [self.scrollView scrollRectToVisible:errorRect animated:!UIAccessibilityIsReduceMotionEnabled()];
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, subtitle);
+    }
 }
 
 - (void)updateRoleSelection {
@@ -1207,6 +1061,15 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 @property (nonatomic, assign) BOOL acceptancePendingValue;
 @property (nonatomic, assign) BOOL updatingAcceptance;
 
+@property (nonatomic, strong) UIStackView *workloadRow;
+@property (nonatomic, strong) NSArray<UIView *> *metricDividers;
+@property (nonatomic, strong) UIStackView *communicationRow;
+@property (nonatomic, strong) NSLayoutConstraint *chatWidth;
+@property (nonatomic, strong) NSArray<UIStackView *> *contactRows;
+@property (nonatomic, strong) UIButton *closeButton;
+@property (nonatomic, assign) BOOL stackedLayout;
+@property (nonatomic, assign) BOOL hasMemberLayout;
+
 @property (nonatomic, copy) dispatch_block_t contactHandler;
 @property (nonatomic, copy) dispatch_block_t chatHandler;
 - (instancetype)initWithMember:(PPDeliveryCompanyMember *)member;
@@ -1225,224 +1088,247 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = AppBackgroundClr;
+    self.view.backgroundColor = PPTeamSheet();
     self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     [self buildUI];
 }
 
 - (void)buildUI {
+    UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    BOOL driver = [self.member.role isEqualToString:PPDeliveryCompanyRoleDriver];
+    UILabel *heading = [self label:PPFontBold(20) color:PrimaryTextClr lines:0];
+    heading.text = driver ? kLang(@"DeliveryCompany_Members_Sheet_DriverEyebrow")
+                          : kLang(@"DeliveryCompany_Members_Sheet_MemberEyebrow");
+    heading.textAlignment = NSTextAlignmentCenter;
+    heading.accessibilityTraits |= UIAccessibilityTraitHeader;
+    heading.font = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(20) maximumPointSize:28];
+    [self.view addSubview:heading];
+
+    self.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.closeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.closeButton.tintColor = PPTeamAccent();
+    self.closeButton.titleLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(17)];
+    self.closeButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    self.closeButton.accessibilityLabel = kLang(@"Close");
+    [self.closeButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.closeButton];
+
     UIScrollView *scrollView = [[UIScrollView alloc] init];
     scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     scrollView.showsVerticalScrollIndicator = NO;
     scrollView.alwaysBounceVertical = YES;
+    scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:scrollView];
 
-    UIView *contentView = [[UIView alloc] init];
-    contentView.translatesAutoresizingMaskIntoConstraints = NO;
-    [scrollView addSubview:contentView];
+    UIStackView *body = [[UIStackView alloc] init];
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    body.axis = UILayoutConstraintAxisVertical;
+    body.layoutMarginsRelativeArrangement = YES;
+    body.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 18, 18, 18);
+    body.spacing = 0;
+    [scrollView addSubview:body];
 
-    UIView *hero = [[UIView alloc] init];
-    hero.translatesAutoresizingMaskIntoConstraints = NO;
-    hero.backgroundColor = AppForgroundColr;
-    hero.layer.cornerRadius = 34.0;
-    hero.layer.cornerCurve = kCACornerCurveContinuous;
-    hero.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    hero.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-    hero.layer.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.07].CGColor;
-    hero.layer.shadowOpacity = 1.0;
-    hero.layer.shadowRadius = 28.0;
-    hero.layer.shadowOffset = CGSizeMake(0.0, 14.0);
-    [contentView addSubview:hero];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.closeButton.topAnchor constraintEqualToAnchor:safeArea.topAnchor constant:13],
+        [self.closeButton.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-16],
+        [self.closeButton.widthAnchor constraintGreaterThanOrEqualToConstant:44],
+        [self.closeButton.heightAnchor constraintGreaterThanOrEqualToConstant:48],
+        [heading.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
+        [heading.centerYAnchor constraintEqualToAnchor:self.closeButton.centerYAnchor],
+        [heading.trailingAnchor constraintLessThanOrEqualToAnchor:self.closeButton.leadingAnchor constant:-8],
+        [heading.topAnchor constraintGreaterThanOrEqualToAnchor:self.closeButton.topAnchor constant:4],
+        [scrollView.topAnchor constraintEqualToAnchor:self.closeButton.bottomAnchor constant:6],
+        [scrollView.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor],
+        [scrollView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor],
+        [scrollView.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor],
+        [body.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
+        [body.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
+        [body.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor],
+        [body.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor],
+        [body.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor]
+    ]];
 
-    UIView *topGlow = [[UIView alloc] init];
-    topGlow.translatesAutoresizingMaskIntoConstraints = NO;
-    topGlow.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.08];
-    topGlow.layer.cornerRadius = 92.0;
-    [hero addSubview:topGlow];
-
-    UIView *avatar = [[UIView alloc] init];
-    avatar.translatesAutoresizingMaskIntoConstraints = NO;
-    avatar.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.11];
-    avatar.layer.cornerRadius = 28.0;
-    avatar.clipsToBounds = YES;
-    [hero addSubview:avatar];
-
-    UIImageView *avatarImageView = [[UIImageView alloc] init];
-    avatarImageView.translatesAutoresizingMaskIntoConstraints = NO;
-    avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
-    avatarImageView.clipsToBounds = YES;
-    avatarImageView.hidden = YES;
-    [avatar addSubview:avatarImageView];
-
-    UIImageView *avatarIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.fill"]];
-    avatarIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    avatarIcon.tintColor = AppPrimaryClr;
-    [avatar addSubview:avatarIcon];
-    [self pp_loadAvatarIntoImageView:avatarImageView fallbackIconView:avatarIcon];
-
-    UILabel *eyebrow = [self label:PPFontBold(11) color:AppPrimaryClr lines:1];
-    eyebrow.text = [self.member.role isEqualToString:PPDeliveryCompanyRoleDriver]
-        ? kLang(@"DeliveryCompany_Members_Sheet_DriverEyebrow")
-        : kLang(@"DeliveryCompany_Members_Sheet_MemberEyebrow");
-    [hero addSubview:eyebrow];
-
-    UILabel *titleLabel = [self label:PPFontBold(30) color:PrimaryTextClr lines:2];
-    titleLabel.text = self.member.displayName.length ? self.member.displayName : self.member.uid;
-    [hero addSubview:titleLabel];
-
-    UILabel *subtitleLabel = [self label:PPFontRegular(14) color:SeconderyTextClr lines:0];
-    subtitleLabel.text = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_Sheet_Subtitle_Format"), PPDeliveryCompanyRoleDisplayName(self.member.role)];
-    [hero addSubview:subtitleLabel];
-
-    UIView *statusPill = [self pillWithText:[self availabilityText] color:[self availabilityColor]];
-    [hero addSubview:statusPill];
-
-    UIStackView *metricsRow = [[UIStackView alloc] init];
-    metricsRow.translatesAutoresizingMaskIntoConstraints = NO;
-    metricsRow.axis = UILayoutConstraintAxisHorizontal;
-    metricsRow.spacing = 10.0;
-    metricsRow.distribution = UIStackViewDistributionFillEqually;
-    [hero addSubview:metricsRow];
-
-    [metricsRow addArrangedSubview:[self metricCardWithTitle:kLang(@"DeliveryCompany_Members_Sheet_ActiveDeliveries")
-                                                       value:[NSString stringWithFormat:@"%ld", (long)self.member.activeDeliveryCount]]];
-    [metricsRow addArrangedSubview:[self metricCardWithTitle:kLang(@"DeliveryCompany_Members_Sheet_AssignmentState")
-                                                       value:(self.member.canReceiveAssignments ? kLang(@"DeliveryCompany_Members_Sheet_AssignmentsOn") : kLang(@"DeliveryCompany_Members_Sheet_AssignmentsOff"))]];
-
-    UIView *contactCard = [self infoCardWithTitle:kLang(@"DeliveryCompany_Members_Sheet_ContactSection")];
-    [contentView addSubview:contactCard];
-    UIStackView *contactStack = (UIStackView *)[contactCard viewWithTag:1001];
-    [contactStack addArrangedSubview:[self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_UID") value:(self.member.uid.length ? self.member.uid : kLang(@"DeliveryCompany_NotAvailable"))]];
-    [contactStack addArrangedSubview:[self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Phone") value:(self.member.phone.length ? self.member.phone : kLang(@"DeliveryCompany_NotAvailable"))]];
-    [contactStack addArrangedSubview:[self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Email") value:(self.member.email.length ? self.member.email : kLang(@"DeliveryCompany_NotAvailable"))]];
-    NSString *lastSeen = self.member.online
-        ? kLang(@"DeliveryCompany_Members_Sheet_OnlineNow")
-        : (self.member.lastSeenAt ? PPDeliveryCompanyFormattedDate(self.member.lastSeenAt) : kLang(@"DeliveryCompany_NotAvailable"));
-    [contactStack addArrangedSubview:[self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_LastSeen") value:lastSeen]];
-
-    UIView *actionsCard = [self infoCardWithTitle:kLang(@"DeliveryCompany_Members_Sheet_ActionsSection")];
-    [contentView addSubview:actionsCard];
-    UIStackView *actionsStack = (UIStackView *)[actionsCard viewWithTag:1001];
-    UIStackView *buttonRow = [[UIStackView alloc] init];
-    buttonRow.translatesAutoresizingMaskIntoConstraints = NO;
-    buttonRow.axis = UILayoutConstraintAxisHorizontal;
-    buttonRow.spacing = 12.0;
-    buttonRow.distribution = UIStackViewDistributionFillEqually;
-    [actionsStack addArrangedSubview:buttonRow];
+    [body addArrangedSubview:PPTeamRule()];
+    [body addArrangedSubview:[self workloadStrip]];
+    [body addArrangedSubview:PPTeamRule()];
+    [body setCustomSpacing:12 afterView:body.arrangedSubviews.lastObject];
+    [body addArrangedSubview:[self memberIdentity]];
+    [body setCustomSpacing:20 afterView:body.arrangedSubviews.lastObject];
 
     UIButton *callButton = [self actionButtonWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Call")
-                                                  icon:@"phone.fill"
-                                                 color:[UIColor ppSuccess]
-                                                action:@selector(callTapped)];
+                                                 icon:@"phone" action:@selector(callTapped)];
     callButton.enabled = self.member.phone.length > 0;
     callButton.alpha = callButton.enabled ? 1.0 : 0.48;
-    [buttonRow addArrangedSubview:callButton];
-
     UIButton *chatButton = [self actionButtonWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Chat")
-                                                  icon:@"message.fill"
-                                                 color:[UIColor ppInfo]
-                                                action:@selector(chatTapped)];
+                                                 icon:@"message" action:@selector(chatTapped)];
     NSString *currentUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     BOOL canChat = self.member.uid.length > 0 && ![self.member.uid isEqualToString:currentUID];
     chatButton.enabled = canChat;
     chatButton.alpha = canChat ? 1.0 : 0.48;
-    [buttonRow addArrangedSubview:chatButton];
+    self.communicationRow = [[UIStackView alloc] initWithArrangedSubviews:@[callButton, chatButton]];
+    self.communicationRow.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    self.communicationRow.spacing = 10;
+    self.chatWidth = [chatButton.widthAnchor constraintEqualToAnchor:callButton.widthAnchor multiplier:1.6];
+    [body addArrangedSubview:self.communicationRow];
 
-    UILabel *footnote = [self label:PPFontRegular(12) color:SeconderyTextClr lines:0];
-    footnote.text = kLang(@"DeliveryCompany_Members_Sheet_Footnote");
-    [actionsStack addArrangedSubview:footnote];
-
-    if ([self.member.role isEqualToString:PPDeliveryCompanyRoleDriver]) {
-        UILabel *policyTitle = [self label:[[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(18)] color:PrimaryTextClr lines:0];
-        policyTitle.text = kLang(@"Delivery_Driver_Acceptance_Title");
-        policyTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
-        [actionsStack addArrangedSubview:policyTitle];
-        self.acceptanceModeLabel = [self label:[[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(16)] color:PrimaryTextClr lines:0];
-        [actionsStack addArrangedSubview:self.acceptanceModeLabel];
-        self.acceptanceDetailLabel = [self label:[[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontRegular(14)] color:SeconderyTextClr lines:0];
-        [actionsStack addArrangedSubview:self.acceptanceDetailLabel];
-        self.acceptanceButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        self.acceptanceButton.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontBold(16)];
-        self.acceptanceButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-        self.acceptanceButton.titleLabel.numberOfLines = 0;
-        self.acceptanceButton.titleLabel.textAlignment = NSTextAlignmentCenter;
-        self.acceptanceButton.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
-        self.acceptanceButton.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.09];
-        [self.acceptanceButton setTitleColor:AppPrimaryClr forState:UIControlStateNormal];
-        self.acceptanceButton.layer.cornerRadius = 18;
-        self.acceptanceButton.contentEdgeInsets = UIEdgeInsetsMake(14, 16, 14, 16);
-        [self.acceptanceButton.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
-        [self.acceptanceButton addTarget:self action:@selector(confirmAcceptancePolicy) forControlEvents:UIControlEventTouchUpInside];
-        [actionsStack addArrangedSubview:self.acceptanceButton];
-        self.acceptanceFeedbackLabel = [self label:[[UIFontMetrics defaultMetrics] scaledFontForFont:PPFontRegular(13)] color:SeconderyTextClr lines:0];
-        self.acceptanceFeedbackLabel.hidden = YES;
-        [actionsStack addArrangedSubview:self.acceptanceFeedbackLabel];
+    if (driver) {
+        [self addSectionTitle:kLang(@"Delivery_Driver_Acceptance_Title") toStack:body];
+        [body addArrangedSubview:[self policyPanel]];
         [self updateAcceptancePolicyUI];
     }
+    [self addSectionTitle:kLang(@"DeliveryCompany_Members_Sheet_ContactSection") toStack:body];
+    [body addArrangedSubview:[self contactPanel]];
+    [body setCustomSpacing:12 afterView:body.arrangedSubviews.lastObject];
+    UILabel *footnote = [self label:PPFontRegular(14) color:PPTeamSecondary() lines:0];
+    footnote.text = kLang(@"DeliveryCompany_Members_Sheet_Footnote");
+    [body addArrangedSubview:footnote];
+    [self updateMemberLayout];
+}
 
+- (void)closeTapped {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
 
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    [self updateMemberLayout];
+}
+
+- (void)updateMemberLayout {
+    CGFloat width = CGRectGetWidth(self.view.safeAreaLayoutGuide.layoutFrame);
+    UIContentSizeCategory size = self.traitCollection.preferredContentSizeCategory;
+    BOOL stacked = (width > 0 && width < 355) ||
+        UIContentSizeCategoryCompareToCategory(size, UIContentSizeCategoryExtraExtraLarge) != NSOrderedAscending;
+    if (self.hasMemberLayout && self.stackedLayout == stacked) return;
+    self.hasMemberLayout = YES;
+    self.stackedLayout = stacked;
+    [self.closeButton setTitle:stacked ? nil : kLang(@"Close") forState:UIControlStateNormal];
+    [self.closeButton setImage:stacked ? [UIImage systemImageNamed:@"xmark"] : nil forState:UIControlStateNormal];
+    UILayoutConstraintAxis axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.workloadRow.axis = axis;
+    self.workloadRow.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    self.workloadRow.distribution = stacked ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+    self.workloadRow.spacing = stacked ? 12 : 16;
+    for (UIView *divider in self.metricDividers) divider.hidden = stacked;
+    if (stacked) self.chatWidth.active = NO;
+    self.communicationRow.axis = axis;
+    if (!stacked) self.chatWidth.active = YES;
+    BOOL rtl = Language.alignmentForCurrentLanguage == NSTextAlignmentRight;
+    for (UIStackView *row in self.contactRows) {
+        row.axis = axis;
+        row.spacing = stacked ? 4 : 12;
+        row.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+        UILabel *value = (UILabel *)row.arrangedSubviews.lastObject;
+        value.textAlignment = stacked ? Language.alignmentForCurrentLanguage :
+            (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight);
+    }
+}
+
+- (void)addSectionTitle:(NSString *)text toStack:(UIStackView *)body {
+    [body setCustomSpacing:18 afterView:body.arrangedSubviews.lastObject];
+    UILabel *heading = [self label:PPFontBold(19) color:PrimaryTextClr lines:0];
+    heading.text = text;
+    heading.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [body addArrangedSubview:heading];
+    [body setCustomSpacing:8 afterView:heading];
+}
+
+- (UIStackView *)workloadStrip {
+    UIStackView *availability = [self metricWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Availability")
+                                                value:[self availabilityText] color:[self availabilityColor]];
+    UILabel *availabilityValue = (UILabel *)availability.arrangedSubviews.firstObject;
+    availabilityValue.text = [NSString stringWithFormat:@"\u2022\u00A0%@", [self availabilityText]];
+    UIStackView *count = [self metricWithTitle:kLang(@"DeliveryCompany_Members_Sheet_ActiveDeliveries")
+                                         value:[NSString stringWithFormat:@"%ld", (long)self.member.activeDeliveryCount]
+                                         color:PrimaryTextClr];
+    UIStackView *eligibility = [self metricWithTitle:kLang(@"DeliveryCompany_Members_Sheet_AssignmentState")
+                                               value:(self.member.canReceiveAssignments ? kLang(@"DeliveryCompany_Members_Sheet_AssignmentsOn") : kLang(@"DeliveryCompany_Members_Sheet_AssignmentsOff"))
+                                               color:PrimaryTextClr];
+    self.workloadRow = [[UIStackView alloc] initWithArrangedSubviews:@[availability, count, eligibility]];
+    self.workloadRow.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    self.workloadRow.layoutMarginsRelativeArrangement = YES;
+    self.workloadRow.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(13, 0, 13, 0);
+    self.metricDividers = @[[[UIView alloc] init], [[UIView alloc] init]];
+    for (NSUInteger index = 0; index < self.metricDividers.count; index++) {
+        UIView *line = self.metricDividers[index];
+        line.translatesAutoresizingMaskIntoConstraints = NO;
+        line.backgroundColor = UIColor.separatorColor;
+        [self.workloadRow addSubview:line];
+        [NSLayoutConstraint activateConstraints:@[
+            [line.widthAnchor constraintEqualToConstant:1.0 / MAX(1, self.traitCollection.displayScale)],
+            [line.topAnchor constraintEqualToAnchor:self.workloadRow.layoutMarginsGuide.topAnchor],
+            [line.bottomAnchor constraintEqualToAnchor:self.workloadRow.layoutMarginsGuide.bottomAnchor],
+            index == 0 ? [line.leadingAnchor constraintEqualToAnchor:count.leadingAnchor constant:-8]
+                       : [line.trailingAnchor constraintEqualToAnchor:count.trailingAnchor constant:8]
+        ]];
+    }
+    return self.workloadRow;
+}
+
+- (UIStackView *)metricWithTitle:(NSString *)title value:(NSString *)value color:(UIColor *)color {
+    UILabel *number = [self label:PPFontBold(18) color:color lines:0];
+    number.text = value;
+    UILabel *caption = [self label:PPFontRegular(15) color:PPTeamSecondary() lines:0];
+    caption.text = title;
+    number.textAlignment = caption.textAlignment = NSTextAlignmentCenter;
+    UIStackView *metric = [[UIStackView alloc] initWithArrangedSubviews:@[number, caption]];
+    metric.axis = UILayoutConstraintAxisVertical;
+    metric.spacing = 3;
+    metric.isAccessibilityElement = YES;
+    metric.accessibilityLabel = title;
+    metric.accessibilityValue = value;
+    return metric;
+}
+
+- (UIStackView *)memberIdentity {
+    NSString *name = self.member.displayName.length ? self.member.displayName : self.member.uid;
+    UIView *avatar = [[UIView alloc] init];
+    avatar.backgroundColor = PPTeamAvatarColor(name, NO);
+    avatar.layer.cornerRadius = 32;
+    avatar.clipsToBounds = YES;
+    avatar.accessibilityElementsHidden = YES;
+
+    UIImageView *avatarImageView = [[UIImageView alloc] init];
+    avatarImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+    avatarImageView.hidden = YES;
+    [avatar addSubview:avatarImageView];
+    UILabel *initials = [self label:PPFontBold(23) color:PPTeamAvatarColor(name, YES) lines:1];
+    initials.text = PPTeamInitials(name);
+    initials.textAlignment = NSTextAlignmentCenter;
+    initials.adjustsFontSizeToFitWidth = YES;
+    initials.minimumScaleFactor = 0.35;
+    [avatar addSubview:initials];
     [NSLayoutConstraint activateConstraints:@[
-        [scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
-        [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
-        [contentView.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor],
-        [contentView.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor],
-        [contentView.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor],
-
-        [hero.topAnchor constraintEqualToAnchor:contentView.safeAreaLayoutGuide.topAnchor constant:18.0],
-        [hero.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:18.0],
-        [hero.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-18.0],
-
-        [topGlow.widthAnchor constraintEqualToConstant:184.0],
-        [topGlow.heightAnchor constraintEqualToConstant:184.0],
-        [topGlow.topAnchor constraintEqualToAnchor:hero.topAnchor constant:-58.0],
-        [topGlow.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:42.0],
-
-        [avatar.topAnchor constraintEqualToAnchor:hero.topAnchor constant:24.0],
-        [avatar.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:22.0],
-        [avatar.widthAnchor constraintEqualToConstant:56.0],
-        [avatar.heightAnchor constraintEqualToConstant:56.0],
+        [avatar.widthAnchor constraintEqualToConstant:64],
+        [avatar.heightAnchor constraintEqualToConstant:64],
         [avatarImageView.topAnchor constraintEqualToAnchor:avatar.topAnchor],
         [avatarImageView.leadingAnchor constraintEqualToAnchor:avatar.leadingAnchor],
         [avatarImageView.trailingAnchor constraintEqualToAnchor:avatar.trailingAnchor],
         [avatarImageView.bottomAnchor constraintEqualToAnchor:avatar.bottomAnchor],
-        [avatarIcon.centerXAnchor constraintEqualToAnchor:avatar.centerXAnchor],
-        [avatarIcon.centerYAnchor constraintEqualToAnchor:avatar.centerYAnchor],
-        [avatarIcon.widthAnchor constraintEqualToConstant:28.0],
-        [avatarIcon.heightAnchor constraintEqualToConstant:28.0],
-
-        [eyebrow.topAnchor constraintEqualToAnchor:avatar.bottomAnchor constant:18.0],
-        [eyebrow.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:22.0],
-        [eyebrow.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-22.0],
-        [titleLabel.topAnchor constraintEqualToAnchor:eyebrow.bottomAnchor constant:4.0],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:eyebrow.leadingAnchor],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:eyebrow.trailingAnchor],
-        [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:6.0],
-        [subtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [subtitleLabel.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [statusPill.topAnchor constraintEqualToAnchor:subtitleLabel.bottomAnchor constant:16.0],
-        [statusPill.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [metricsRow.topAnchor constraintEqualToAnchor:statusPill.bottomAnchor constant:18.0],
-        [metricsRow.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:18.0],
-        [metricsRow.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-18.0],
-        [metricsRow.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-18.0],
-
-        [contactCard.topAnchor constraintEqualToAnchor:hero.bottomAnchor constant:14.0],
-        [contactCard.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:18.0],
-        [contactCard.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-18.0],
-        [actionsCard.topAnchor constraintEqualToAnchor:contactCard.bottomAnchor constant:14.0],
-        [actionsCard.leadingAnchor constraintEqualToAnchor:contactCard.leadingAnchor],
-        [actionsCard.trailingAnchor constraintEqualToAnchor:contactCard.trailingAnchor],
-        [actionsCard.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-28.0],
+        [initials.centerXAnchor constraintEqualToAnchor:avatar.centerXAnchor],
+        [initials.centerYAnchor constraintEqualToAnchor:avatar.centerYAnchor],
+        [initials.widthAnchor constraintEqualToAnchor:avatar.widthAnchor constant:-10],
+        [initials.heightAnchor constraintEqualToAnchor:avatar.heightAnchor constant:-8]
     ]];
+    [self pp_loadAvatarIntoImageView:avatarImageView fallbackView:initials];
+    UILabel *title = [self label:PPFontBold(25) color:PrimaryTextClr lines:0];
+    title.text = name;
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    UILabel *role = [self label:PPFontRegular(16) color:PPTeamSecondary() lines:0];
+    role.text = PPDeliveryCompanyRoleDisplayName(self.member.role);
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[title, role]];
+    text.axis = UILayoutConstraintAxisVertical;
+    text.spacing = 4;
+    UIStackView *profile = [[UIStackView alloc] initWithArrangedSubviews:@[avatar, text]];
+    profile.alignment = UIStackViewAlignmentCenter;
+    profile.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    profile.spacing = 15;
+    return profile;
 }
 
-- (void)pp_loadAvatarIntoImageView:(UIImageView *)imageView fallbackIconView:(UIImageView *)fallbackIconView {
-    UIView *avatarHost = imageView.superview ?: imageView;
-    [PPPeekabooOverlay hideFrom:avatarHost];
+- (void)pp_loadAvatarIntoImageView:(UIImageView *)imageView fallbackView:(UIView *)fallbackView {
     NSString *safeURL = [self.member.photoURL isKindOfClass:NSString.class]
         ? [self.member.photoURL stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
         : @"";
@@ -1451,28 +1337,24 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         return;
     }
 
-    fallbackIconView.hidden = YES;
-    [PPPeekabooOverlay showAvatarWithName:self.member.displayName on:avatarHost];
     imageView.hidden = NO;
     imageView.alpha = 0.0;
     __weak typeof(imageView) weakImageView = imageView;
-    __weak typeof(fallbackIconView) weakFallbackIconView = fallbackIconView;
+    __weak typeof(fallbackView) weakFallbackView = fallbackView;
     [imageView sd_setImageWithURL:url
                   placeholderImage:nil
                            options:SDWebImageRetryFailed | SDWebImageScaleDownLargeImages
                          completed:^(UIImage * _Nullable image, NSError * _Nullable error, SDImageCacheType cacheType, NSURL * _Nullable imageURL) {
         UIImageView *strongImageView = weakImageView;
-        UIImageView *strongFallbackIconView = weakFallbackIconView;
-        if (!strongImageView || !strongFallbackIconView) return;
-        UIView *strongHost = strongImageView.superview ?: strongImageView;
-        [PPPeekabooOverlay hideFrom:strongHost];
+        UIView *strongFallbackView = weakFallbackView;
+        if (!strongImageView || !strongFallbackView) return;
         if (!image || error) {
             strongImageView.hidden = YES;
-            strongFallbackIconView.hidden = NO;
+            strongFallbackView.hidden = NO;
             return;
         }
-        strongFallbackIconView.hidden = YES;
-        [UIView animateWithDuration:(cacheType == SDImageCacheTypeNone ? 0.24 : 0.0)
+        strongFallbackView.hidden = YES;
+        [UIView animateWithDuration:(cacheType == SDImageCacheTypeNone && !UIAccessibilityIsReduceMotionEnabled() ? 0.24 : 0.0)
                               delay:0.0
                             options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
                          animations:^{
@@ -1481,104 +1363,87 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     }];
 }
 
-- (UIView *)pillWithText:(NSString *)text color:(UIColor *)color {
-    UILabel *label = [self label:PPFontBold(11) color:color lines:1];
-    label.text = [NSString stringWithFormat:@"  %@  ", text];
-    label.backgroundColor = [color colorWithAlphaComponent:0.11];
-    label.textAlignment = NSTextAlignmentCenter;
-    label.layer.cornerRadius = 11.0;
-    label.layer.cornerCurve = kCACornerCurveContinuous;
-    label.clipsToBounds = YES;
-    return label;
+- (UIStackView *)panelWithInsets:(NSDirectionalEdgeInsets)insets {
+    UIStackView *panel = [[UIStackView alloc] init];
+    panel.axis = UILayoutConstraintAxisVertical;
+    panel.layoutMarginsRelativeArrangement = YES;
+    panel.directionalLayoutMargins = insets;
+    panel.backgroundColor = PPTeamPanel();
+    panel.layer.cornerRadius = 17;
+    panel.layer.cornerCurve = kCACornerCurveContinuous;
+    return panel;
 }
 
-- (UIView *)metricCardWithTitle:(NSString *)title value:(NSString *)value {
-    UIView *card = [[UIView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [AppBackgroundClr colorWithAlphaComponent:0.7];
-    card.layer.cornerRadius = 22.0;
-    card.layer.cornerCurve = kCACornerCurveContinuous;
+- (UIStackView *)policyPanel {
+    UIStackView *panel = [self panelWithInsets:NSDirectionalEdgeInsetsMake(13, 15, 11, 15)];
+    panel.spacing = 5;
+    self.acceptanceModeLabel = [self label:PPFontBold(17) color:PrimaryTextClr lines:0];
+    [panel addArrangedSubview:self.acceptanceModeLabel];
+    self.acceptanceDetailLabel = [self label:PPFontRegular(15) color:PPTeamSecondary() lines:0];
+    [panel addArrangedSubview:self.acceptanceDetailLabel];
+    [panel setCustomSpacing:9 afterView:self.acceptanceDetailLabel];
 
-    UILabel *valueLabel = [self label:PPFontBold(21) color:PrimaryTextClr lines:1];
-    valueLabel.textAlignment = NSTextAlignmentCenter;
-    valueLabel.text = value;
-    [card addSubview:valueLabel];
-
-    UILabel *titleLabel = [self label:PPFontMedium(10) color:SeconderyTextClr lines:2];
-    titleLabel.textAlignment = NSTextAlignmentCenter;
-    titleLabel.text = title;
-    [card addSubview:titleLabel];
-
+    self.acceptanceButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.acceptanceButton.titleLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(17)];
+    self.acceptanceButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    self.acceptanceButton.titleLabel.numberOfLines = 0;
+    self.acceptanceButton.titleLabel.textAlignment = NSTextAlignmentCenter;
+    self.acceptanceButton.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    [self.acceptanceButton setTitleColor:PPTeamAccent() forState:UIControlStateNormal];
+    [self.acceptanceButton addTarget:self action:@selector(confirmAcceptancePolicy) forControlEvents:UIControlEventTouchUpInside];
+    [panel addArrangedSubview:self.acceptanceButton];
+    UIView *divider = PPTeamRule();
+    [self.acceptanceButton addSubview:divider];
+    NSLayoutConstraint *minimumHeight = [self.acceptanceButton.heightAnchor constraintGreaterThanOrEqualToConstant:44];
+    minimumHeight.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
-        [card.heightAnchor constraintEqualToConstant:82.0],
-        [valueLabel.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
-        [valueLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:8.0],
-        [valueLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-8.0],
-        [titleLabel.topAnchor constraintEqualToAnchor:valueLabel.bottomAnchor constant:2.0],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:8.0],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-8.0],
-        [titleLabel.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
+        minimumHeight,
+        [divider.topAnchor constraintEqualToAnchor:self.acceptanceButton.topAnchor],
+        [divider.leadingAnchor constraintEqualToAnchor:self.acceptanceButton.leadingAnchor],
+        [divider.trailingAnchor constraintEqualToAnchor:self.acceptanceButton.trailingAnchor]
     ]];
-    return card;
+    self.acceptanceFeedbackLabel = [self label:PPFontRegular(14) color:PPTeamSecondary() lines:0];
+    self.acceptanceFeedbackLabel.hidden = YES;
+    [panel addArrangedSubview:self.acceptanceFeedbackLabel];
+    return panel;
 }
 
-- (UIView *)infoCardWithTitle:(NSString *)title {
-    UIView *card = [[UIView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = AppForgroundColr;
-    card.layer.cornerRadius = 28.0;
-    card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    card.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-    card.layer.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.05].CGColor;
-    card.layer.shadowOpacity = 1.0;
-    card.layer.shadowRadius = 20.0;
-    card.layer.shadowOffset = CGSizeMake(0.0, 10.0);
-
-    UILabel *titleLabel = [self label:PPFontBold(16) color:PrimaryTextClr lines:1];
-    titleLabel.text = title;
-    [card addSubview:titleLabel];
-
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 12.0;
-    stack.tag = 1001;
-    [card addSubview:stack];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
-        [stack.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:14.0],
-        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
-        [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
-        [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
-    ]];
-    return card;
+- (UIStackView *)contactPanel {
+    UIStackView *panel = [self panelWithInsets:NSDirectionalEdgeInsetsMake(0, 14, 0, 14)];
+    NSString *lastSeen = self.member.online
+        ? kLang(@"DeliveryCompany_Members_Sheet_OnlineNow")
+        : (self.member.lastSeenAt ? PPDeliveryCompanyFormattedDate(self.member.lastSeenAt) : kLang(@"DeliveryCompany_NotAvailable"));
+    self.contactRows = @[
+        [self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Phone") value:self.member.phone identifier:YES],
+        [self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_Email") value:self.member.email identifier:YES],
+        [self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_UID") value:self.member.uid identifier:YES],
+        [self infoRowWithTitle:kLang(@"DeliveryCompany_Members_Sheet_LastSeen") value:lastSeen identifier:NO]
+    ];
+    for (UIStackView *row in self.contactRows) {
+        if (panel.arrangedSubviews.count > 0) [panel addArrangedSubview:PPTeamRule()];
+        [panel addArrangedSubview:row];
+    }
+    return panel;
 }
 
-- (UIView *)infoRowWithTitle:(NSString *)title value:(NSString *)value {
-    UIView *row = [[UIView alloc] init];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-
-    UILabel *titleLabel = [self label:PPFontMedium(12) color:SeconderyTextClr lines:1];
+- (UIStackView *)infoRowWithTitle:(NSString *)title value:(NSString *)value identifier:(BOOL)identifier {
+    UILabel *titleLabel = [self label:PPFontMedium(15) color:PPTeamSecondary() lines:0];
     titleLabel.text = title;
-    [row addSubview:titleLabel];
-
-    UILabel *valueLabel = [self label:PPFontBold(14) color:PrimaryTextClr lines:0];
-    valueLabel.text = value;
-    [row addSubview:valueLabel];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.topAnchor constraintEqualToAnchor:row.topAnchor],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-        [valueLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:4.0],
-        [valueLabel.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-        [valueLabel.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-        [valueLabel.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
-    ]];
+    [titleLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+    [titleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh + 1 forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *valueLabel = [self label:PPFontMedium(16) color:PrimaryTextClr lines:0];
+    [valueLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    NSString *display = value.length ? value : kLang(@"DeliveryCompany_NotAvailable");
+    valueLabel.text = identifier && value.length ? [NSString stringWithFormat:@"\u2066%@\u2069", display] : display;
+    if (identifier) valueLabel.lineBreakMode = NSLineBreakByCharWrapping;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[titleLabel, valueLabel]];
+    row.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    row.layoutMarginsRelativeArrangement = YES;
+    row.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(9, 0, 9, 0);
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    row.isAccessibilityElement = YES;
+    row.accessibilityLabel = title;
+    row.accessibilityValue = display;
     return row;
 }
 
@@ -1657,20 +1522,27 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
     }];
 }
 
-- (UIButton *)actionButtonWithTitle:(NSString *)title icon:(NSString *)icon color:(UIColor *)color action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    button.backgroundColor = [color colorWithAlphaComponent:0.12];
-    button.layer.cornerRadius = 20.0;
+- (UIButton *)actionButtonWithTitle:(NSString *)title icon:(NSString *)icon action:(SEL)action {
+    UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
+    configuration.title = title;
+    configuration.titleLineBreakMode = NSLineBreakByWordWrapping;
+    configuration.baseForegroundColor = PPTeamAccent();
+    configuration.image = [UIImage systemImageNamed:icon];
+    configuration.imagePlacement = NSDirectionalRectEdgeLeading;
+    configuration.imagePadding = 8;
+    configuration.contentInsets = NSDirectionalEdgeInsetsMake(10, 8, 10, 8);
+    configuration.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
+        NSMutableDictionary *styled = [attributes mutableCopy];
+        styled[NSFontAttributeName] = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(17)];
+        return styled;
+    };
+    UIButton *button = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
+    button.titleLabel.adjustsFontForContentSizeCategory = YES;
+    button.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    button.backgroundColor = PPTeamPanel();
+    button.layer.cornerRadius = 14;
     button.layer.cornerCurve = kCACornerCurveContinuous;
-    button.titleLabel.font = PPFontBold(15);
-    [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:color forState:UIControlStateNormal];
-    [button setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
-    button.tintColor = color;
-    button.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
-    button.imageEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 8.0);
-    [button.heightAnchor constraintEqualToConstant:56.0].active = YES;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:49].active = YES;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
@@ -1678,7 +1550,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 - (UILabel *)label:(UIFont *)font color:(UIColor *)color lines:(NSInteger)lines {
     UILabel *label = [[UILabel alloc] init];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.font = font;
+    label.font = [UIFontMetrics.defaultMetrics scaledFontForFont:font];
     label.textColor = color;
     label.textAlignment = Language.alignmentForCurrentLanguage;
     label.numberOfLines = lines;
@@ -1692,8 +1564,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 }
 
 - (UIColor *)availabilityColor {
-    if (![self.member.status isEqualToString:@"active"]) return [UIColor ppWarning];
-    return self.member.available ? [UIColor ppSuccess] : [UIColor ppWarning];
+    BOOL available = [self.member.status isEqualToString:@"active"] && self.member.available;
+    return available ? PPTeamAdaptive(0x00744C, 0x65DBAC) : PPTeamAdaptive(0x56535B, 0xB6B5BF);
 }
 
 - (void)callTapped {
@@ -1711,20 +1583,16 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 @interface PPDeliveryCompanyMembersViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) PPDeliveryCompanyProfile *profile;
 @property (nonatomic, copy) NSArray<PPDeliveryCompanyMember *> *members;
-@property (nonatomic, strong) UIView *headerView;
-@property (nonatomic, strong) UIView *headerTopGlowView;
-@property (nonatomic, strong) UIView *headerBottomGlowView;
-@property (nonatomic, strong) UILabel *countLabel;
-@property (nonatomic, strong) UILabel *summaryLabel;
 @property (nonatomic, strong) UIButton *inviteButton;
-@property (nonatomic, strong) NSLayoutConstraint *inviteButtonHeightConstraint;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIRefreshControl *refreshControl;
-@property (nonatomic, strong) UIView *stateView;
+@property (nonatomic, strong) UIScrollView *stateView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *stateTitle;
 @property (nonatomic, strong) UILabel *stateSubtitle;
 @property (nonatomic, strong) UIButton *retryButton;
+@property (nonatomic, copy) UIContentSizeCategory headerCategory;
+@property (nonatomic) CGFloat headerWidth;
 @end
 
 @implementation PPDeliveryCompanyMembersViewController
@@ -1739,7 +1607,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = AppBackgroundClr;
+    self.view.backgroundColor = PPTeamCanvas();
     self.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     [self buildUI];
     [self loadMembers];
@@ -1747,183 +1615,218 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto button:nil title:kLang(@"DeliveryCompany_Members_NavTitle") showBack:YES];
+    self.inviteButton.hidden = !self.profile.canManageMembers;
+    [self pp_navBarApplyBase:PPNavBarBaseLayoutAuto button:self.inviteButton title:@"" showBack:YES];
 }
 
 - (void)buildUI {
-    self.headerView = [[UIView alloc] init];
-    self.headerView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.headerView.backgroundColor = AppForgroundColr;
-    self.headerView.layer.cornerRadius = 34.0;
-    self.headerView.layer.cornerCurve = kCACornerCurveContinuous;
-    self.headerView.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    self.headerView.layer.borderColor = [SeconderyTextClr colorWithAlphaComponent:0.06].CGColor;
-    self.headerView.layer.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.07].CGColor;
-    self.headerView.layer.shadowOpacity = 1.0;
-    self.headerView.layer.shadowRadius = 28.0;
-    self.headerView.layer.shadowOffset = CGSizeMake(0.0, 14.0);
-    [self.view addSubview:self.headerView];
-
-    self.headerTopGlowView = [[UIView alloc] init];
-    self.headerTopGlowView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.headerTopGlowView.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.08];
-    self.headerTopGlowView.layer.cornerRadius = 96.0;
-    self.headerTopGlowView.layer.cornerCurve = kCACornerCurveContinuous;
-    [self.headerView addSubview:self.headerTopGlowView];
-
-    self.headerBottomGlowView = [[UIView alloc] init];
-    self.headerBottomGlowView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.headerBottomGlowView.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.04];
-    self.headerBottomGlowView.layer.cornerRadius = 120.0;
-    self.headerBottomGlowView.layer.cornerCurve = kCACornerCurveContinuous;
-    [self.headerView addSubview:self.headerBottomGlowView];
-
-    UILabel *eyebrow = [self label:PPFontBold(11) color:AppPrimaryClr lines:1];
-    eyebrow.text = kLang(@"DeliveryCompany_Members_Eyebrow");
-    [self.headerView addSubview:eyebrow];
-
-    UILabel *title = [self label:PPFontBold(34) color:PrimaryTextClr lines:2];
-    title.text = kLang(@"DeliveryCompany_Members_Title");
-    [self.headerView addSubview:title];
-
-    UILabel *subtitle = [self label:PPFontRegular(14) color:SeconderyTextClr lines:0];
-    subtitle.text = kLang(@"DeliveryCompany_Members_Subtitle");
-    [self.headerView addSubview:subtitle];
-
-    self.countLabel = [self label:PPFontBold(24) color:PrimaryTextClr lines:1];
-    self.countLabel.textAlignment = NSTextAlignmentCenter;
-    self.countLabel.backgroundColor = [AppBackgroundClr colorWithAlphaComponent:0.65];
-    self.countLabel.layer.cornerRadius = 22.0;
-    self.countLabel.clipsToBounds = YES;
-    [self.headerView addSubview:self.countLabel];
-
-    self.summaryLabel = [self label:PPFontMedium(12) color:SeconderyTextClr lines:2];
-    [self.headerView addSubview:self.summaryLabel];
-
     self.inviteButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.inviteButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.inviteButton.backgroundColor = [AppPrimaryClr colorWithAlphaComponent:0.96];
-    self.inviteButton.layer.cornerRadius = 22.0;
-    self.inviteButton.layer.cornerCurve = kCACornerCurveContinuous;
-    self.inviteButton.titleLabel.font = PPFontBold(15);
-    [self.inviteButton setTitle:kLang(@"DeliveryCompany_Members_InviteHero") forState:UIControlStateNormal];
-    [self.inviteButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [self.inviteButton setImage:[UIImage systemImageNamed:@"person.badge.plus"] forState:UIControlStateNormal];
-    self.inviteButton.tintColor = UIColor.whiteColor;
-    self.inviteButton.imageEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 8.0);
+    self.inviteButton.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
+    UIButtonConfiguration *invite = [UIButtonConfiguration plainButtonConfiguration];
+    invite.image = [UIImage systemImageNamed:@"person.badge.plus"];
+    invite.imagePadding = 6.0;
+    invite.contentInsets = NSDirectionalEdgeInsetsZero;
+    invite.baseForegroundColor = PPTeamAccent();
+    invite.attributedTitle = [[NSAttributedString alloc] initWithString:kLang(@"DeliveryCompany_Members_InviteHero")
+                                                            attributes:@{NSFontAttributeName:PPFontBold(17)}];
+    self.inviteButton.configuration = invite;
+    self.inviteButton.showsLargeContentViewer = YES;
+    self.inviteButton.largeContentTitle = kLang(@"DeliveryCompany_Members_InviteHero");
+    [self.inviteButton addInteraction:[[UILargeContentViewerInteraction alloc] initWithDelegate:nil]];
+    [self.inviteButton.heightAnchor constraintEqualToConstant:44.0].active = YES;
     [self.inviteButton addTarget:self action:@selector(inviteTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerView addSubview:self.inviteButton];
+
+    UILabel *title = [self label:PPFontBold(31) color:PrimaryTextClr lines:0];
+    title.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleLargeTitle]
+                  scaledFontForFont:PPFontBold(31) maximumPointSize:42.0];
+    title.text = kLang(@"DeliveryCompany_Members_NavTitle");
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [self.view addSubview:title];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
     self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.tableView.estimatedRowHeight = 152.0;
+    self.tableView.estimatedRowHeight = 100.0;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.showsVerticalScrollIndicator = NO;
     [self.tableView registerClass:PPDeliveryCompanyMemberCell.class forCellReuseIdentifier:@"PPDeliveryCompanyMemberCell"];
     [self.view addSubview:self.tableView];
 
     self.refreshControl = [[UIRefreshControl alloc] init];
-    self.refreshControl.tintColor = AppPrimaryClr;
+    self.refreshControl.tintColor = PPTeamAccent();
     [self.refreshControl addTarget:self action:@selector(loadMembers) forControlEvents:UIControlEventValueChanged];
     self.tableView.refreshControl = self.refreshControl;
     [self buildStateView];
 
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *fill = [self.tableView.widthAnchor constraintEqualToAnchor:safe.widthAnchor];
+    fill.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
-        [self.headerView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14.0],
-        [self.headerView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:18.0],
-        [self.headerView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-18.0],
-        [self.headerTopGlowView.widthAnchor constraintEqualToConstant:192.0],
-        [self.headerTopGlowView.heightAnchor constraintEqualToConstant:192.0],
-        [self.headerTopGlowView.topAnchor constraintEqualToAnchor:self.headerView.topAnchor constant:-58.0],
-        [self.headerTopGlowView.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor constant:54.0],
-        [self.headerBottomGlowView.widthAnchor constraintEqualToConstant:240.0],
-        [self.headerBottomGlowView.heightAnchor constraintEqualToConstant:240.0],
-        [self.headerBottomGlowView.bottomAnchor constraintEqualToAnchor:self.headerView.bottomAnchor constant:84.0],
-        [self.headerBottomGlowView.leadingAnchor constraintEqualToAnchor:self.headerView.leadingAnchor constant:-72.0],
-        [eyebrow.topAnchor constraintEqualToAnchor:self.headerView.topAnchor constant:22.0],
-        [eyebrow.leadingAnchor constraintEqualToAnchor:self.headerView.leadingAnchor constant:20.0],
-        [eyebrow.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor constant:-20.0],
-        [title.topAnchor constraintEqualToAnchor:eyebrow.bottomAnchor constant:4.0],
-        [title.leadingAnchor constraintEqualToAnchor:eyebrow.leadingAnchor],
-        [title.trailingAnchor constraintLessThanOrEqualToAnchor:self.countLabel.leadingAnchor constant:-14.0],
-        [subtitle.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:7.0],
-        [subtitle.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-        [subtitle.trailingAnchor constraintLessThanOrEqualToAnchor:self.countLabel.leadingAnchor constant:-14.0],
-
-        [self.countLabel.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor constant:-18.0],
-        [self.countLabel.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [self.countLabel.widthAnchor constraintEqualToConstant:74.0],
-        [self.countLabel.heightAnchor constraintEqualToConstant:58.0],
-
-        [self.summaryLabel.topAnchor constraintEqualToAnchor:subtitle.bottomAnchor constant:14.0],
-        [self.summaryLabel.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-        [self.summaryLabel.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor constant:-20.0],
-
-        [self.inviteButton.topAnchor constraintEqualToAnchor:self.summaryLabel.bottomAnchor constant:14.0],
-        [self.inviteButton.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-        [self.inviteButton.widthAnchor constraintGreaterThanOrEqualToConstant:184.0],
-        [self.inviteButton.bottomAnchor constraintEqualToAnchor:self.headerView.bottomAnchor constant:-20.0],
-
-        [self.tableView.topAnchor constraintEqualToAnchor:self.headerView.bottomAnchor constant:10.0],
-        [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [title.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10.0],
+        [title.leadingAnchor constraintEqualToAnchor:self.tableView.leadingAnchor constant:PPTeamInset],
+        [title.trailingAnchor constraintEqualToAnchor:self.tableView.trailingAnchor constant:-PPTeamInset],
+        [self.tableView.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:14.0],
+        [self.tableView.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [self.tableView.widthAnchor constraintLessThanOrEqualToConstant:760.0],
+        fill,
+        [self.tableView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]
     ]];
-    self.inviteButtonHeightConstraint = [self.inviteButton.heightAnchor constraintEqualToConstant:52.0];
-    self.inviteButtonHeightConstraint.active = YES;
 }
 
 - (void)buildStateView {
-    self.stateView = [[UIView alloc] init];
+    self.stateView = [[UIScrollView alloc] init];
     self.stateView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.stateView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:self.stateView];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
-    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    self.spinner.color = AppPrimaryClr;
-    [self.stateView addSubview:self.spinner];
-
-    self.stateTitle = [self label:PPFontBold(18) color:PrimaryTextClr lines:2];
+    self.spinner.color = PPTeamAccent();
+    self.spinner.hidesWhenStopped = YES;
+    self.stateTitle = [self label:PPFontBold(20) color:PrimaryTextClr lines:0];
     self.stateTitle.textAlignment = NSTextAlignmentCenter;
-    [self.stateView addSubview:self.stateTitle];
-
-    self.stateSubtitle = [self label:PPFontRegular(14) color:SeconderyTextClr lines:0];
+    self.stateTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
+    self.stateSubtitle = [self label:PPFontRegular(16) color:SeconderyTextClr lines:0];
     self.stateSubtitle.textAlignment = NSTextAlignmentCenter;
-    [self.stateView addSubview:self.stateSubtitle];
-
     self.retryButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.retryButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.retryButton.backgroundColor = AppPrimaryClr;
+    self.retryButton.backgroundColor = PPTeamFill();
     self.retryButton.layer.cornerRadius = 15.0;
-    self.retryButton.titleLabel.font = PPFontBold(15);
+    self.retryButton.titleLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:PPFontBold(16)];
+    self.retryButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.retryButton setTitle:kLang(@"Retry") forState:UIControlStateNormal];
     [self.retryButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [self.retryButton addTarget:self action:@selector(loadMembers) forControlEvents:UIControlEventTouchUpInside];
-    [self.stateView addSubview:self.retryButton];
 
+    UIStackView *content = PPTeamStack(@[self.spinner, self.stateTitle, self.stateSubtitle, self.retryButton],
+                                       UILayoutConstraintAxisVertical, 12.0);
+    content.alignment = UIStackViewAlignmentCenter;
+    UIView *container = [[UIView alloc] init];
+    container.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.stateView addSubview:container];
+    [container addSubview:content];
+    NSLayoutConstraint *retryHeight = [self.retryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44.0];
+    retryHeight.priority = 999;
+    NSLayoutConstraint *fit = [container.heightAnchor constraintEqualToAnchor:self.stateView.frameLayoutGuide.heightAnchor];
+    fit.priority = UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
-        [self.stateView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.stateView.centerYAnchor constraintEqualToAnchor:self.tableView.centerYAnchor],
-        [self.stateView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:34.0],
-        [self.stateView.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-34.0],
-        [self.spinner.topAnchor constraintEqualToAnchor:self.stateView.topAnchor],
-        [self.spinner.centerXAnchor constraintEqualToAnchor:self.stateView.centerXAnchor],
-        [self.stateTitle.topAnchor constraintEqualToAnchor:self.spinner.bottomAnchor constant:15.0],
-        [self.stateTitle.leadingAnchor constraintEqualToAnchor:self.stateView.leadingAnchor],
-        [self.stateTitle.trailingAnchor constraintEqualToAnchor:self.stateView.trailingAnchor],
-        [self.stateSubtitle.topAnchor constraintEqualToAnchor:self.stateTitle.bottomAnchor constant:6.0],
-        [self.stateSubtitle.leadingAnchor constraintEqualToAnchor:self.stateView.leadingAnchor],
-        [self.stateSubtitle.trailingAnchor constraintEqualToAnchor:self.stateView.trailingAnchor],
-        [self.retryButton.topAnchor constraintEqualToAnchor:self.stateSubtitle.bottomAnchor constant:15.0],
-        [self.retryButton.centerXAnchor constraintEqualToAnchor:self.stateView.centerXAnchor],
+        [self.stateView.topAnchor constraintEqualToAnchor:self.tableView.topAnchor],
+        [self.stateView.bottomAnchor constraintEqualToAnchor:self.tableView.bottomAnchor],
+        [self.stateView.leadingAnchor constraintEqualToAnchor:self.tableView.leadingAnchor],
+        [self.stateView.trailingAnchor constraintEqualToAnchor:self.tableView.trailingAnchor],
+        [container.topAnchor constraintEqualToAnchor:self.stateView.contentLayoutGuide.topAnchor],
+        [container.bottomAnchor constraintEqualToAnchor:self.stateView.contentLayoutGuide.bottomAnchor],
+        [container.leadingAnchor constraintEqualToAnchor:self.stateView.contentLayoutGuide.leadingAnchor],
+        [container.trailingAnchor constraintEqualToAnchor:self.stateView.contentLayoutGuide.trailingAnchor],
+        [container.widthAnchor constraintEqualToAnchor:self.stateView.frameLayoutGuide.widthAnchor],
+        [container.heightAnchor constraintGreaterThanOrEqualToAnchor:self.stateView.frameLayoutGuide.heightAnchor],
+        fit,
+        [content.centerYAnchor constraintEqualToAnchor:container.centerYAnchor],
+        [content.topAnchor constraintGreaterThanOrEqualToAnchor:container.topAnchor constant:20.0],
+        [content.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:26.0],
+        [content.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-26.0],
         [self.retryButton.widthAnchor constraintGreaterThanOrEqualToConstant:120.0],
-        [self.retryButton.heightAnchor constraintEqualToConstant:44.0],
-        [self.retryButton.bottomAnchor constraintEqualToAnchor:self.stateView.bottomAnchor],
+        retryHeight
     ]];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    UIContentSizeCategory category = self.traitCollection.preferredContentSizeCategory;
+    if (width <= 0 || (fabs(width - self.headerWidth) < 0.5 && [self.headerCategory isEqualToString:category])) return;
+    BOOL needsReflow = self.headerWidth > 0 &&
+        (![self.headerCategory isEqualToString:category] ||
+         PPTeamCompact(self.headerWidth, self.headerCategory) != PPTeamCompact(width, category));
+    [self updateWorkloadHeader];
+    if (needsReflow) [self.tableView reloadData];
+}
+
+- (UIStackView *)teamMetric:(NSInteger)value title:(NSString *)title stacked:(BOOL)stacked {
+    UILabel *number = [self label:[UIFont monospacedDigitSystemFontOfSize:26 weight:UIFontWeightSemibold]
+                            color:PrimaryTextClr lines:0];
+    number.text = [NSString stringWithFormat:@"%ld", (long)value];
+    UILabel *caption = [self label:PPFontRegular(16) color:PPTeamSecondary() lines:0];
+    caption.text = title;
+    UIStackView *metric = PPTeamStack(@[number, caption], stacked ? UILayoutConstraintAxisHorizontal :
+                                      UILayoutConstraintAxisVertical, stacked ? 12.0 : 3.0);
+    if (stacked) {
+        metric.alignment = UIStackViewAlignmentCenter;
+        [number setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [caption setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    }
+    metric.isAccessibilityElement = YES;
+    metric.accessibilityLabel = title;
+    metric.accessibilityValue = number.text;
+    return metric;
+}
+
+// Make the summary part of the scrollable table so larger text never pins it over the rows.
+- (void)updateWorkloadHeader {
+    CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    if (width <= 0) return;
+    self.headerWidth = width;
+    self.headerCategory = self.traitCollection.preferredContentSizeCategory;
+    BOOL compact = PPTeamCompact(width, self.headerCategory);
+    NSInteger activeDrivers = 0;
+    NSInteger availableMembers = 0;
+    for (PPDeliveryCompanyMember *member in self.members) {
+        if (member.isActiveDriver) activeDrivers += 1;
+        if ([member.status isEqualToString:@"active"] && member.available) availableMembers += 1;
+    }
+
+    UIStackView *total = [self teamMetric:self.members.count title:kLang(@"DeliveryCompany_Members_TotalMembers") stacked:compact];
+    UIStackView *drivers = [self teamMetric:activeDrivers title:kLang(@"DeliveryCompany_Members_ActiveDrivers") stacked:compact];
+    UIStackView *available = [self teamMetric:availableMembers title:kLang(@"DeliveryCompany_Members_AvailableNow") stacked:compact];
+    UIStackView *metrics = PPTeamStack(@[total, drivers, available],
+                                        compact ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal,
+                                        compact ? 8.0 : 20.0);
+    metrics.layoutMarginsRelativeArrangement = YES;
+    metrics.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12.0, 0.0, 12.0, 0.0);
+    if (!compact) {
+        metrics.distribution = UIStackViewDistributionFillEqually;
+        metrics.alignment = UIStackViewAlignmentTop;
+        for (UIStackView *column in @[drivers, available]) {
+            UIView *divider = [[UIView alloc] init];
+            divider.translatesAutoresizingMaskIntoConstraints = NO;
+            divider.backgroundColor = UIColor.separatorColor;
+            [metrics addSubview:divider];
+            [NSLayoutConstraint activateConstraints:@[
+                [divider.widthAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
+                [divider.leadingAnchor constraintEqualToAnchor:column.leadingAnchor constant:-10.0],
+                [divider.topAnchor constraintEqualToAnchor:metrics.layoutMarginsGuide.topAnchor],
+                [divider.bottomAnchor constraintEqualToAnchor:metrics.layoutMarginsGuide.bottomAnchor]
+            ]];
+        }
+    }
+    UIStackView *summary = PPTeamStack(@[PPTeamRule(), metrics, PPTeamRule()], UILayoutConstraintAxisVertical, 0.0);
+    if (!compact) {
+        UILabel *person = [self label:PPFontRegular(16) color:UIColor.secondaryLabelColor lines:0];
+        person.text = kLang(@"DeliveryCompany_Members_ColumnMember");
+        UILabel *active = [self label:PPFontRegular(16) color:UIColor.secondaryLabelColor lines:0];
+        active.text = kLang(@"DeliveryCompany_Members_Sheet_ActiveDeliveries");
+        active.textAlignment = NSTextAlignmentCenter;
+        UIView *slot = [[UIView alloc] init];
+        UIStackView *columns = PPTeamStack(@[person, active, slot], UILayoutConstraintAxisHorizontal, 0.0);
+        columns.alignment = UIStackViewAlignmentCenter;
+        columns.layoutMarginsRelativeArrangement = YES;
+        columns.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(18.0, 0.0, 6.0, 0.0);
+        [active.widthAnchor constraintEqualToConstant:PPTeamWorkloadWidth()].active = YES;
+        [slot.widthAnchor constraintEqualToConstant:PPTeamActionWidth()].active = YES;
+        [slot.heightAnchor constraintEqualToConstant:1.0].active = YES;
+        [summary addArrangedSubview:columns];
+    }
+    summary.layoutMarginsRelativeArrangement = YES;
+    summary.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0.0, PPTeamInset, 0.0, PPTeamInset);
+    CGSize target = CGSizeMake(width, UILayoutFittingCompressedSize.height);
+    CGSize fitted = [summary systemLayoutSizeFittingSize:target
+                         withHorizontalFittingPriority:UILayoutPriorityRequired
+                               verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    summary.translatesAutoresizingMaskIntoConstraints = YES;
+    summary.frame = CGRectMake(0, 0, width, ceil(fitted.height));
+    self.tableView.tableHeaderView = summary;
 }
 
 - (void)loadMembers {
@@ -1941,7 +1844,6 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
                 self.profile = profile;
                 BOOL canManage = self.profile.canManageMembers;
                 self.inviteButton.hidden = !canManage;
-                self.inviteButtonHeightConstraint.constant = canManage ? 48.0 : 0.0;
                 [self loadMembers];
                 return;
             }
@@ -1976,8 +1878,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
             return;
         }
         self.members = members ?: @[];
-        self.countLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.members.count];
-        [self updateHeroSummary];
+        self.inviteButton.hidden = !self.profile.canManageMembers;
+        [self updateWorkloadHeader];
         [self.tableView reloadData];
         if (!self.members.count) {
             self.stateTitle.hidden = self.stateSubtitle.hidden = NO;
@@ -1989,20 +1891,6 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
         self.stateView.hidden = YES;
         self.tableView.hidden = NO;
     }];
-}
-
-- (void)updateHeroSummary {
-    NSInteger activeDrivers = 0;
-    NSInteger availableMembers = 0;
-    for (PPDeliveryCompanyMember *member in self.members) {
-        if (member.isActiveDriver) activeDrivers += 1;
-        if ([member.status isEqualToString:@"active"] && member.available) availableMembers += 1;
-    }
-    self.summaryLabel.text = [NSString stringWithFormat:kLang(@"DeliveryCompany_Members_Summary_Format"),
-                              (long)activeDrivers,
-                              (long)availableMembers];
-    self.inviteButton.hidden = !self.profile.canManageMembers;
-    self.inviteButtonHeightConstraint.constant = self.profile.canManageMembers ? 52.0 : 0.0;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -2017,7 +1905,8 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
                       [member.status isEqualToString:@"active"] &&
                       ![member.uid isEqualToString:currentUID] &&
                       ![member.role isEqualToString:PPDeliveryCompanyRoleOwner];
-    [cell configure:member showDisable:canDisable];
+    [cell configure:member showDisable:canDisable
+             compact:PPTeamCompact(CGRectGetWidth(tableView.bounds), self.traitCollection.preferredContentSizeCategory)];
     __weak typeof(self) weakSelf = self;
     cell.disableHandler = ^{
         [weakSelf confirmDisableMember:member];
@@ -2217,7 +2106,7 @@ static BOOL PPDCInviteLooksLikeUID(NSString *value) {
 - (UILabel *)label:(UIFont *)font color:(UIColor *)color lines:(NSInteger)lines {
     UILabel *label = [[UILabel alloc] init];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.font = font;
+    label.font = [UIFontMetrics.defaultMetrics scaledFontForFont:font];
     label.textColor = color;
     label.textAlignment = Language.alignmentForCurrentLanguage;
     label.numberOfLines = lines;

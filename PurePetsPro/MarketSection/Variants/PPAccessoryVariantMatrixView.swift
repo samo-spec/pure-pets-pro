@@ -23,7 +23,7 @@ enum PPAccessoryMatrixSheetItem: Identifiable {
     case bulkPricing(group: PPAccessoryMatrixGroup?)
     case createCombination(combination: PPAccessoryMatrixCombination)
     case editVariant(variant: PPAccessoryVariant)
-    case manageLots(variant: PPAccessoryVariant, accessory: PetAccessory)
+    case manageLots(variant: PPAccessoryVariant, title: String)
 
     var id: String {
         switch self {
@@ -45,6 +45,7 @@ struct PPAccessoryVariantMatrixView: View {
     @ObservedObject var model: PPAccessoryVariantSectionModel
     var onOpenVariantProduct: ((String) -> Void)?
     var onConfigurePharmacyOptions: (() -> Void)? = nil
+    var branchName: String = ""
     @State private var showingMatrix = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -55,6 +56,7 @@ struct PPAccessoryVariantMatrixView: View {
     @State private var collapsedGroupIds: Set<String> = []
     @State private var copiedTextBanner: String?
     @State private var variantToDelete: PPAccessoryVariant? = nil
+    @State private var lotsChanged = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -75,7 +77,11 @@ struct PPAccessoryVariantMatrixView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(item: $activeSheet) { item in
+        .sheet(item: $activeSheet, onDismiss: {
+            guard lotsChanged else { return }
+            lotsChanged = false
+            Task { await model.refreshAfterLots() }
+        }) { item in
             Group {
                 switch item {
                 case .bulkPricing(let group):
@@ -149,15 +155,14 @@ struct PPAccessoryVariantMatrixView: View {
                         optionDefinitions: model.draft?.optionDefinitions ?? [],
                         canViewCosts: model.canViewCosts
                     )
-                case .manageLots(let variant, let accessory):
-                    PPProviderVariantStockSheet(
-                        item: accessory,
-                        onStockChanged: {
-                            Task {
-                                await model.reload()
-                            }
-                        }
-                    )
+                case .manageLots(let variant, let title):
+                    if let scope = model.lotScope(for: variant.productId) {
+                        PPInventoryLotsScreen(scope: scope, productName: title, branchName: branchName,
+                                              allowChanges: model.canChangeLots,
+                                              onChange: { lotsChanged = true }, close: { activeSheet = nil })
+                    } else {
+                        ContentUnavailableView(Language.get("Rx_ScopeChanged", alter: nil), systemImage: "lock")
+                    }
                 }
             }
             .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
@@ -223,7 +228,9 @@ struct PPAccessoryVariantMatrixView: View {
                 Spacer(minLength: 0)
                 Text(configured.count.formatted()).font(AdminType.callout).foregroundStyle(AdminCommandInk.secondary)
                 Menu {
-                    Button(Language.get("Rx_ManageOptions", alter: nil), action: configure)
+                    if model.canManageVariants {
+                        Button(Language.get("Rx_ManageOptions", alter: nil), action: configure)
+                    }
                     Button(Language.get("Options_Tab_Variants_Matrix", alter: nil)) {
                         showingMatrix = true
                     }
@@ -235,22 +242,32 @@ struct PPAccessoryVariantMatrixView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(Language.get("Rx_ManageOptions", alter: nil))
+                .accessibilityLabel(Language.get(model.canManageVariants ? "Rx_ManageOptions" : "Options_Tab_Variants_Matrix", alter: nil))
             }
             LazyVStack(spacing: 0) {
                 ForEach(configured, id: \.productId) { item in
                     if let variant = item.existingVariant {
-                        if model.canManageVariants {
+                        HStack(spacing: 8) {
+                            if model.canManageVariants {
+                                Button {
+                                    activeSheet = .editVariant(variant: variant)
+                                } label: {
+                                    pharmacyRow(item)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityHint(Language.get("Rx_VariantEdit", alter: nil))
+                            } else {
+                                pharmacyRow(item).accessibilityElement(children: .combine)
+                            }
                             Button {
-                                activeSheet = .editVariant(variant: variant)
+                                activeSheet = .manageLots(variant: variant, title: item.localizedTitle)
                             } label: {
-                                pharmacyRow(item)
+                                Image(systemName: "shippingbox").frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityHint(Language.get("Rx_VariantEdit", alter: nil))
-                        } else {
-                            pharmacyRow(item).accessibilityElement(children: .combine)
+                            .accessibilityLabel(Language.get("PharmacyAdmin_LotsExpiry", alter: nil) + ", " + item.localizedTitle)
+                            .accessibilityIdentifier("pro.pharmacy.variant.lots." + variant.productId)
                         }
                         Divider()
                     }
@@ -898,45 +915,38 @@ struct PPAccessoryVariantMatrixView: View {
                 }
             }
 
-            // Edit in Studio Button
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeSheet = .editVariant(variant: variant)
-            } label: {
-                Image(systemName: "slider.horizontal.2.square")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AdminSurface.primary)
-                    .frame(width: 32, height: 32)
-                    .background(AdminSurface.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AdminSurface.primary.opacity(0.2), lineWidth: 0.6))
+            if onConfigurePharmacyOptions == nil || model.canManageVariants {
+                // Edit in Studio Button
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeSheet = .editVariant(variant: variant)
+                } label: {
+                    Image(systemName: "slider.horizontal.2.square")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AdminSurface.primary)
+                        .frame(width: 32, height: 32)
+                        .background(AdminSurface.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AdminSurface.primary.opacity(0.2), lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(
+                    format: Language.get("Variant_Edit_A11y", alter: "تعديل متغير %@"),
+                    combination.localizedTitle
+                ))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(
-                format: Language.get("Variant_Edit_A11y", alter: "تعديل متغير %@"),
-                combination.localizedTitle
-            ))
 
             // Lots & Inventory Studio Button
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                Task {
-                    if let accessory = try? await model.loadAccessory(forProductId: variant.productId) {
-                        activeSheet = .manageLots(variant: variant, accessory: accessory)
-                    }
-                }
+                activeSheet = .manageLots(variant: variant, title: combination.localizedTitle)
             } label: {
-                Image(systemName: "shippingbox.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AdminSurface.primary)
-                    .frame(width: 32, height: 32)
-                    .background(AdminSurface.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AdminSurface.primary.opacity(0.2), lineWidth: 0.6))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(
-                format: Language.get("Variant_Lots_A11y", alter: "تشغيلات ومخزون متغير %@"),
-                combination.localizedTitle
-            ))
+            .accessibilityIdentifier("pro.market.variant.lots." + variant.productId)
+            .accessibilityLabel(String(format: Language.get("Variant_Lots_A11y", alter: nil), combination.localizedTitle))
 
             // Delete / Detach Variant from Family
             if model.canManageVariants && (model.draft?.variants.count ?? 0) > 1 && !variant.isDefault {
@@ -2996,88 +3006,415 @@ private extension Color {
     }
 }
 
-// MARK: - PPProviderVariantStockSheet
+// MARK: - Branch lots, shared by products, medicines and saved variants
 
-struct PPProviderVariantStockSheet: View {
-    let item: PetAccessory
-    let onStockChanged: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var quantity: Int = 0
-    @State private var isSaving: Bool = false
-    @State private var errorMessage: String? = nil
-    @State private var pendingCommandID = UUID().uuidString
-    @State private var pendingCommandQuantity: Int? = nil
+@MainActor
+private func lotCopy(_ arabic: String, _ english: String) -> String {
+    Language.isRTL() ? arabic : english
+}
 
-    init(item: PetAccessory, onStockChanged: @escaping () -> Void) {
-        self.item = item
-        self.onStockChanged = onStockChanged
-        _quantity = State(initialValue: item.quantity)
+@objc(PPInventoryLotsController)
+public final class PPInventoryLotsController: UIViewController {
+    private let scope: PPInventoryLotScope
+    private let productName: String
+    private let branchName: String
+    private var onChange: (() -> Void)?
+    private var changed = false
+
+    @objc(initWithProductID:branchID:title:branchName:onChange:)
+    public init(productID: String, branchID: String, title: String, branchName: String,
+                onChange: @escaping () -> Void) {
+        let session = PPProSessionCoordinator.shared()
+        scope = PPInventoryLotScope(productID: productID, branchID: branchID,
+                                    ownerID: session.activeUID ?? "", generation: session.sessionGeneration)
+        productName = title
+        self.branchName = branchName
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
     }
 
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text(Language.get("Market_QuantityReq", alter: "الكمية في المخزون"))) {
-                    Stepper(value: $quantity, in: 0...99999) {
-                        HStack {
-                            Text(Language.get("Stock", alter: "المخزون"))
-                            Spacer()
-                            Text("\(quantity)")
-                                .font(AdminType.headlineBold)
-                                .foregroundColor(AdminSurface.primary)
-                        }
-                    }
-                }
-                if let err = errorMessage {
-                    Section {
-                        Text(err).foregroundColor(.red).font(AdminType.footnote)
-                    }
-                }
-            }
-            .navigationTitle(item.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(Language.get("Cancel", alter: "إلغاء")) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Language.get("Save", alter: "حفظ")) {
-                        guard !isSaving else { return }
-                        if pendingCommandQuantity != quantity {
-                            pendingCommandID = UUID().uuidString
-                            pendingCommandQuantity = quantity
-                        }
-                        isSaving = true
-                        errorMessage = nil
-                        PPProviderMarketplaceManager
-                            .shared()
-                            .updateMarketStock(
-                                item.accessoryID,
-                                branchID: item.branchID,
-                                previousQuantity: item.quantity,
-                                quantity: quantity,
-                                expectedRevision: item.revision,
-                                commandID: pendingCommandID
-                            ) { ok, msg, err in
-                            Task { @MainActor in
-                                isSaving = false
-                                if ok {
-                                    item.quantity = quantity
-                                    item.noStock = (quantity <= 0)
-                                    item.revision += 1
-                                    onStockChanged()
-                                    dismiss()
-                                } else {
-                                    errorMessage = (msg?.isEmpty == false ? msg : err?.localizedDescription) ?? Language.get("Variant_Error_Unknown", alter: "حدث خطأ غير متوقع.")
-                                }
-                            }
-                        }
-                    }
-                    .disabled(isSaving)
-                }
-            }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        let screen = PPInventoryLotsScreen(scope: scope, productName: productName, branchName: branchName,
+            allowChanges: true, onChange: { [weak self] in self?.changed = true },
+            close: { [weak self] in self?.dismiss(animated: true) })
+        let host = UIHostingController(rootView: screen)
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        host.didMove(toParent: self)
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard changed, isBeingDismissed || presentingViewController == nil, let callback = onChange else { return }
+        onChange = nil
+        DispatchQueue.main.async { callback() }
+    }
+}
+
+private enum PPLotAction: String {
+    case receive, assign, remove
+
+    @MainActor var title: String {
+        switch self {
+        case .receive: return lotCopy("استلام دفعة جديدة", "Receive stock")
+        case .assign: return lotCopy("تخصيص المخزون الحالي", "Assign existing stock")
+        case .remove: return lotCopy("خصم من الدفعة", "Remove units")
         }
     }
 }
 
+private struct PPInventoryLotsScreen: View {
+    let scope: PPInventoryLotScope
+    let productName: String
+    let branchName: String
+    let allowChanges: Bool
+    let onChange: () -> Void
+    let close: () -> Void
+    @State private var snapshot: PPInventoryLotSnapshot?
+    @State private var loading = true
+    @State private var loadFailure = false
+    @State private var receipt: String?
+    @State private var action: PPLotAction?
+    @State private var selected: PPInventoryLot?
+    @State private var busy = false
+    @State private var reload = 0
+    @Environment(\.scenePhase) private var scene
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let snapshot, let action {
+                    PPInventoryLotForm(scope: scope, productName: productName, branchName: branchName,
+                                       snapshot: snapshot, action: action, existing: selected,
+                                       busy: $busy, cancel: { self.action = nil }, onChange: onChange) { saved in
+                        self.action = nil
+                        receipt = saved ? lotCopy("تم تحديث الدفعة", "Lot updated") : nil
+                        refresh()
+                    }
+                } else {
+                    listView
+                }
+            }
+            .navigationTitle(action?.title ?? Language.get("PharmacyAdmin_LotsExpiry", alter: nil))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if action == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(Language.get("Done", alter: nil), action: close)
+                    }
+                }
+            }
+        }
+        .tint(Color(uiColor: .ppPrimary))
+        .interactiveDismissDisabled(busy || action != nil)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .task(id: reload) { await load() }
+        .onChange(of: scene) { _, phase in
+            if phase == .active && !busy && action == nil { refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in close() }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionDidSuspendNotification"))) { _ in close() }
+    }
+
+    private var listView: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(productName).font(PPFont.bold(20, relativeTo: .title3))
+                    if !branchName.isEmpty {
+                        Text(branchName).font(PPFont.medium(16)).foregroundStyle(.secondary)
+                    }
+                }.accessibilityElement(children: .combine)
+                if let receipt {
+                    Label(receipt, systemImage: "checkmark.circle").foregroundStyle(Color(uiColor: .ppSuccess))
+                }
+                if loading {
+                    ProgressView(Language.get("Rx_LoadingLots", alter: nil))
+                } else if loadFailure {
+                    Text(lotCopy("تعذّر تحميل الدفعات. تحقق من الفرع والاتصال.", "Couldn’t load lots. Check the branch and connection."))
+                    Button(Language.get("PharmacyAdmin_Retry", alter: nil), action: refresh)
+                } else if let snapshot {
+                    LabeledContent(Language.get("Rx_CurrentUnits", alter: nil), value: snapshot.quantity.formatted())
+                    if !snapshot.official && snapshot.hasLotData {
+                        LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
+                    }
+                }
+            }
+            if let snapshot, !loading && !loadFailure {
+                if snapshot.editable && allowChanges {
+                    Section {
+                        Button { begin(.receive) } label: {
+                            Label(PPLotAction.receive.title, systemImage: "plus.circle").frame(minHeight: 44)
+                        }.accessibilityIdentifier("pro.lots.receive")
+                        if snapshot.unassigned > 0 {
+                            Button { begin(.assign) } label: {
+                                Label(PPLotAction.assign.title, systemImage: "tag").frame(minHeight: 44)
+                            }.accessibilityIdentifier("pro.lots.assign")
+                        }
+                    } footer: {
+                        Text(lotCopy("الاستلام يزيد الرصيد. التخصيص يربط الوحدات الموجودة بدفعة دون زيادة الرصيد.",
+                                     "Receive adds units. Assign labels existing units without increasing stock."))
+                    }
+                } else {
+                    Section {
+                        Label(readOnlyMessage(snapshot), systemImage: "lock").foregroundStyle(.secondary)
+                    }
+                }
+                Section(Language.get("PharmacyAdmin_LotsExpiry", alter: nil)) {
+                    if snapshot.lots.isEmpty {
+                        Text(Language.get("Rx_NoLots", alter: nil)).foregroundStyle(.secondary)
+                    }
+                    ForEach(snapshot.lots) { lot in
+                        lotRow(lot, editable: allowChanges && snapshot.editable)
+                    }
+                }
+                if !snapshot.legacyBatch.isEmpty || snapshot.legacyExpiry != nil {
+                    Section(lotCopy("بيانات العبوة في الكتالوج", "Catalog label")) {
+                        if !snapshot.legacyBatch.isEmpty { Text(snapshot.legacyBatch) }
+                        if let date = snapshot.legacyExpiry {
+                            LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
+                        }
+                    }
+                }
+            }
+        }
+        .refreshable { if !loading { refresh() } }
+    }
+
+    private func readOnlyMessage(_ snapshot: PPInventoryLotSnapshot) -> String {
+        if !allowChanges { return lotCopy("احفظ تغييرات الخيارات أولًا.", "Save option changes before editing stock.") }
+        if !snapshot.official && !snapshot.hasLotData {
+            return lotCopy("إدارة الدفعات غير متاحة لهذا الفرع حاليًا.", "Lot management is currently unavailable for this branch.")
+        }
+        return lotCopy("هذه الدفعات للعرض فقط.", "These lots are read-only.")
+    }
+
+    private func lotRow(_ lot: PPInventoryLot, editable: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lot.number.isEmpty ? Language.get("Rx_Batch", alter: nil) : lot.number).font(PPFont.bold(18))
+                if let date = lot.expiry {
+                    Text(date.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
+                }
+                if lot.isExpired {
+                    Text(lotCopy("منتهية الصلاحية", "Expired")).foregroundStyle(Color(uiColor: .systemRed))
+                } else if lot.status.lowercased() == "quarantined" {
+                    Text(lotCopy("محجوزة للفحص", "Quarantined"))
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Text(lot.quantity.formatted()).font(PPFont.bold(20, relativeTo: .title3)).monospacedDigit()
+            if editable {
+                Menu {
+                    if !lot.isExpired {
+                        Button(PPLotAction.receive.title) { begin(.receive, lot) }
+                        if (snapshot?.unassigned ?? 0) > 0 {
+                            Button(PPLotAction.assign.title) { begin(.assign, lot) }
+                        }
+                    }
+                    if lot.quantity > 0 {
+                        Button(PPLotAction.remove.title, role: .destructive) { begin(.remove, lot) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Language.get("PharmacyAdmin_LotsExpiry", alter: nil) + ", " + lot.number)
+                .disabled(lot.isExpired && lot.quantity == 0)
+            }
+        }
+    }
+
+    private func begin(_ next: PPLotAction, _ lot: PPInventoryLot? = nil) {
+        selected = lot
+        action = next
+    }
+
+    private func refresh() {
+        snapshot = nil
+        loading = true
+        reload += 1
+    }
+
+    private func load() async {
+        do {
+            let result = try await PPAccessoryVariantService.shared.inventoryLots(scope)
+            guard !Task.isCancelled else { return }
+            snapshot = result
+            loadFailure = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            snapshot = nil
+            loadFailure = true
+        }
+        loading = false
+    }
+}
+
+
+private struct PPInventoryLotForm: View {
+    let scope: PPInventoryLotScope
+    let productName: String
+    let branchName: String
+    let snapshot: PPInventoryLotSnapshot
+    let action: PPLotAction
+    let existing: PPInventoryLot?
+    @Binding var busy: Bool
+    let cancel: () -> Void
+    let onChange: () -> Void
+    let finish: (Bool) -> Void
+    @State private var number = ""
+    @State private var units = ""
+    @State private var expiry = Date()
+    @State private var dateSet = false
+    @State private var pending: PPInventoryLotCommand?
+    @State private var confirming = false
+    @State private var failed = false
+
+    private var code: String {
+        existing?.number ?? number.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var quantity: Int? {
+        let digits = units.compactMap(\.wholeNumberValue)
+        guard !units.isEmpty, digits.count == units.count,
+              units.unicodeScalars.allSatisfy(CharacterSet.decimalDigits.contains),
+              let count = Int(digits.map { String($0) }.joined()), count > 0,
+              count <= 9_007_199_254_740_991 - (action == .receive ? snapshot.quantity : 0) else { return nil }
+        return count
+    }
+
+    private var expiryMillis: Int64? {
+        if let existing { return existing.expiryMillis }
+        let calendar = Calendar.current
+        guard dateSet, let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: expiry)),
+              next.timeIntervalSinceNow > 1 else { return nil }
+        return Int64(next.timeIntervalSince1970 - 1) * 1000
+    }
+
+    private var validation: String? {
+        if code.isEmpty || code.utf16.count > 100 || code.rangeOfCharacter(from: .controlCharacters) != nil {
+            return lotCopy("أدخل رقم الدفعة حتى ١٠٠ حرف.", "Enter a lot number of up to 100 characters.")
+        }
+        if existing == nil && snapshot.lots.contains(where: { $0.number == code }) {
+            return lotCopy("اختر الدفعة من القائمة لتعديل رصيدها.", "Choose the existing lot from the list to change its balance.")
+        }
+        guard expiryMillis != nil else { return lotCopy("اختر تاريخ الصلاحية.", "Choose an expiry date.") }
+        guard let count = quantity else { return lotCopy("أدخل عددًا صحيحًا موجبًا.", "Enter a positive whole number.") }
+        if action == .assign && count > snapshot.unassigned {
+            return lotCopy("العدد أكبر من الرصيد غير المخصص.", "This exceeds unassigned stock.")
+        }
+        if action == .remove && count > (existing?.quantity ?? 0) {
+            return lotCopy("العدد أكبر من رصيد الدفعة.", "This exceeds the lot balance.")
+        }
+        return nil
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(productName).font(PPFont.bold(18))
+                    Text(branchName.isEmpty ? scope.branchID : branchName).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Section {
+                if existing != nil {
+                    LabeledContent(Language.get("Rx_Batch", alter: nil), value: code)
+                } else {
+                    TextField(Language.get("Rx_Batch", alter: nil), text: $number)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("pro.lots.number")
+                }
+                if let date = existing?.expiry {
+                    LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
+                } else {
+                    DatePicker(Language.get("Rx_Expiry", alter: nil), selection: $expiry,
+                               in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                        .onChange(of: expiry) { _, _ in dateSet = true }
+                    if !dateSet {
+                        Button(lotCopy("استخدام تاريخ اليوم", "Use today’s date")) { expiry = Date(); dateSet = true }
+                    }
+                }
+                TextField(lotCopy("عدد الوحدات", "Number of units"), text: $units)
+                    .keyboardType(.numberPad).accessibilityIdentifier("pro.lots.units")
+            }.disabled(busy || pending != nil)
+            Section {
+                if action == .assign {
+                    LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
+                }
+                LabeledContent(lotCopy("رصيد الفرع الحالي", "Branch stock now"), value: snapshot.quantity.formatted())
+                if validation == nil, let quantity {
+                    let delta = action == .remove ? -quantity : quantity
+                    LabeledContent(lotCopy("رصيد الدفعة بعد الحفظ", "Lot after saving"), value: ((existing?.quantity ?? 0) + delta).formatted())
+                    LabeledContent(lotCopy("رصيد الفرع بعد الحفظ", "Branch after saving"), value: (snapshot.quantity + (action == .assign ? 0 : delta)).formatted())
+                }
+            } footer: {
+                if let validation, pending == nil { Text(validation) }
+            }
+            Section {
+                if failed {
+                    Text(lotCopy("تعذّر تأكيد العملية. أعد المحاولة بنفس الطلب أو حدّث الرصيد للتحقق.",
+                                 "Couldn’t confirm this change. Retry the same request or reload to check the balance."))
+                    Button(lotCopy("تحديث الرصيد", "Reload balance")) { finish(false) }
+                }
+                if busy {
+                    ProgressView(lotCopy("جارٍ الحفظ", "Saving"))
+                } else {
+                    Button(role: action == .remove ? .destructive : nil) {
+                        if action == .remove && pending == nil { confirming = true } else { save() }
+                    } label: {
+                        Text(failed ? Language.get("PharmacyAdmin_Retry", alter: nil) : action.title).frame(minHeight: 44)
+                    }
+                    .disabled(pending == nil && validation != nil)
+                    .accessibilityIdentifier("pro.lots.save")
+                    .confirmationDialog(action.title, isPresented: $confirming, titleVisibility: .visible) {
+                        Button(action.title, role: .destructive, action: save)
+                    } message: {
+                        Text(lotCopy("سيتم خصم الوحدات من رصيد الدفعة والفرع.", "This reduces the lot and branch balances."))
+                    }
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(lotCopy("إلغاء", "Cancel")) {
+                    if pending != nil { finish(false) } else { cancel() }
+                }.disabled(busy)
+            }
+        }
+    }
+
+    private func save() {
+        guard !busy else { return }
+        if pending == nil {
+            guard validation == nil, let quantity, let expiryMillis else { return }
+            pending = PPInventoryLotCommand(action: action.rawValue, number: code, expiryMillis: expiryMillis,
+                                            quantity: quantity, revision: snapshot.revision, commandID: UUID().uuidString)
+        }
+        guard let command = pending else { return }
+        busy = true
+        failed = false
+        onChange()
+        Task {
+            defer { busy = false }
+            do {
+                try await PPAccessoryVariantService.shared.changeLot(command, scope: scope)
+                finish(true)
+            } catch {
+                failed = true
+            }
+        }
+    }
+}

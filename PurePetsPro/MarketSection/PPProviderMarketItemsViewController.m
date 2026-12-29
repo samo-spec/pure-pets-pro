@@ -509,6 +509,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (void)saveTapped {
+    if (self.item.usesTrackedStock) return;
     [self.saveSpinner startAnimating];
     self.saveButton.titleLabel.alpha = 0.0;
     self.saveButton.enabled = NO;
@@ -1174,6 +1175,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     PPApplyContinuousCorners(stockBtn, 16);
     [stockBtn addTarget:self action:@selector(stockTapped) forControlEvents:UIControlEventTouchUpInside];
     [stockBtn.heightAnchor constraintEqualToConstant:42].active = YES;
+    stockBtn.hidden = self.item.usesTrackedStock;
     [subActionRow addArrangedSubview:stockBtn];
 
     UIButton *offerBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -2447,6 +2449,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     stkBtn.backgroundColor = [[UIColor ppPrimary] colorWithAlphaComponent:0.08];
     PPApplyContinuousCorners(stkBtn, 10);
     [stkBtn addTarget:self action:@selector(stockTapped) forControlEvents:UIControlEventTouchUpInside];
+    stkBtn.hidden = self.member.usesTrackedStock;
     [hStack addArrangedSubview:stkBtn];
     [stkBtn.widthAnchor constraintEqualToConstant:44].active = YES;
     [stkBtn.heightAnchor constraintEqualToConstant:44].active = YES;
@@ -2486,6 +2489,9 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 @interface PPProviderMarketFamilyCardCell ()
 
 @property (nonatomic, strong) UIView *cardView;
+@property (nonatomic, weak) UIStackView *pharmacyPair;
+@property (nonatomic, weak) UIStackView *pharmacyActions;
+@property (nonatomic, weak) UIStackView *pharmacyBalance;
 @property (nonatomic, strong) UIImageView *thumbnailView;
 @property (nonatomic, strong) UIView *stockBadgeContainer;
 @property (nonatomic, strong) UILabel *stockBadgeLabel;
@@ -2515,6 +2521,80 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         [self setupCellUI];
     }
     return self;
+}
+
+- (BOOL)isPharmacyFamily {
+    return [self.reuseIdentifier isEqualToString:@"PharmaFamilyCell"];
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    [self.thumbnailView sd_cancelCurrentImageLoad];
+    self.thumbnailView.image = nil;
+    self.group = nil;
+    self.onExpandTapped = nil;
+    self.onStudioTapped = nil;
+    self.onMemberSelected = nil;
+    self.onMemberStockTapped = nil;
+    self.onMemberOfferTapped = nil;
+    for (UIView *row in self.subVariantsStack.arrangedSubviews) [row removeFromSuperview];
+}
+
+// This reuse identifier belongs to the pharmacy table. Keep the same drawer and member callbacks.
+- (void)layoutPharmacyFamilyWithDivider:(UIView *)divider actions:(UIStackView *)actions {
+    self.cardView.accessibilityIdentifier = @"pro.pharmacy.family";
+    self.thumbnailView.contentMode = UIViewContentModeScaleAspectFit;
+    self.thumbnailView.isAccessibilityElement = NO;
+    self.nameLabel.font = [Styling scaledFontForFont:[Styling fontBold:19] textStyle:UIFontTextStyleTitle3];
+    self.priceRangeLabel.font = [Styling scaledFontForFont:[Styling fontBold:16] textStyle:UIFontTextStyleHeadline];
+    self.priceRangeLabel.textColor = UIColor.ppTextPrimary;
+    self.kindPill.hidden = YES;
+    self.stockBadgeContainer.hidden = YES;
+    self.optionsBadge.backgroundColor = UIColor.clearColor;
+    self.optionsBadge.textColor = UIColor.ppTextSecondary;
+    self.optionsBadge.textAlignment = Language.alignmentForCurrentLanguage;
+    self.optionsBadge.font = [Styling scaledFontForFont:[Styling fontRegular:14] textStyle:UIFontTextStyleFootnote];
+    self.stockBadgeLabel.font = [Styling scaledFontForFont:[Styling fontMedium:15] textStyle:UIFontTextStyleSubheadline];
+    self.stockBadgeLabel.textAlignment = Language.alignmentForCurrentLanguage;
+    for (UILabel *label in @[self.nameLabel, self.priceRangeLabel, self.optionsBadge, self.stockBadgeLabel]) {
+        label.numberOfLines = 0;
+        label.adjustsFontForContentSizeCategory = YES;
+    }
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[self.nameLabel, self.optionsBadge, self.priceRangeLabel]];
+    text.axis = UILayoutConstraintAxisVertical;
+    text.spacing = 4;
+    UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[self.thumbnailView, text]];
+    pair.spacing = 12;
+    UIStackView *balance = [[UIStackView alloc] initWithArrangedSubviews:@[self.stockBadgeLabel, self.swatchesStack]];
+    balance.spacing = 8;
+    balance.alignment = UIStackViewAlignmentCenter;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[pair, divider, balance, actions, self.subVariantsStack]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.cardView addSubview:stack];
+    self.pharmacyPair = pair;
+    self.pharmacyActions = actions;
+    self.pharmacyBalance = balance;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.cardView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+        [self.cardView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+        [self.cardView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
+        [stack.leadingAnchor constraintEqualToAnchor:self.cardView.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:self.cardView.trailingAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:self.cardView.topAnchor constant:16],
+        [stack.bottomAnchor constraintEqualToAnchor:self.cardView.bottomAnchor constant:-12],
+        [self.thumbnailView.widthAnchor constraintEqualToConstant:78],
+        [self.thumbnailView.heightAnchor constraintEqualToConstant:78],
+        [divider.heightAnchor constraintEqualToConstant:1],
+        [self.expandButton.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [self.studioButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    for (UIButton *button in @[self.expandButton, self.studioButton]) {
+        button.titleLabel.font = [Styling scaledFontForFont:[Styling fontMedium:15] textStyle:UIFontTextStyleSubheadline];
+        button.titleLabel.adjustsFontForContentSizeCategory = YES;
+        button.titleLabel.numberOfLines = 0;
+    }
 }
 
 - (void)setupCellUI {
@@ -2640,6 +2720,10 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.cardBottomConstraint = [self.cardView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6];
     self.cardBottomConstraint.priority = UILayoutPriorityDefaultHigh;
     self.cardBottomConstraint.active = YES;
+    if (self.isPharmacyFamily) {
+        [self layoutPharmacyFamilyWithDivider:stripDivider actions:actionsStack];
+        return;
+    }
 
     // Constraints
     [NSLayoutConstraint activateConstraints:@[
@@ -2725,6 +2809,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.group = group;
 
     PPProviderMarketItem *def = group.defaultMember;
+    [self.thumbnailView sd_cancelCurrentImageLoad];
 
     if (def.imageURLsArray.firstObject.length > 0) {
         [self.thumbnailView sd_setImageWithURL:[NSURL URLWithString:def.imageURLsArray.firstObject] placeholderImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
@@ -2759,12 +2844,28 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.nameLabel.text = disp;
 
     self.priceRangeLabel.text = group.priceRangeString;
+    if (self.isPharmacyFamily) {
+        BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+        self.pharmacyPair.axis = self.pharmacyActions.axis = self.pharmacyBalance.axis =
+            large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        self.pharmacyPair.alignment = self.pharmacyBalance.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+        self.pharmacyActions.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+        NSString *second = isRTL ? def.nameEn : def.name;
+        if (second.length && ![second isEqualToString:disp]) {
+            self.nameLabel.text = [NSString stringWithFormat:@"%@\n%@", disp ?: @"", second];
+        }
+        self.optionsBadge.text = group.optionsBadgeString;
+        self.stockBadgeLabel.textColor = UIColor.ppTextPrimary;
+        NSString *scope = Language.isRTL ? @"رصيد الخيارات المعروضة" : @"Stock for shown options";
+        self.stockBadgeLabel.text = [NSString stringWithFormat:@"%@ · %@", scope, @(group.totalStock).stringValue];
+    }
 
     for (UIView *v in self.swatchesStack.arrangedSubviews) {
         [self.swatchesStack removeArrangedSubview:v];
         [v removeFromSuperview];
     }
     NSArray<NSString *> *swatches = group.swatchesHexes;
+    if (self.isPharmacyFamily) self.swatchesStack.hidden = !swatches.count;
     for (NSInteger i = 0; i < MIN((NSInteger)swatches.count, 4); i++) {
         UIView *dot = [[UIView alloc] init];
         dot.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2789,6 +2890,10 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 
 - (void)updateExpandedState {
     BOOL exp = self.group.isExpanded;
+    if (self.isPharmacyFamily && !exp) {
+        // Remove rows with minimum tap heights before UIStackView collapses its drawer.
+        for (UIView *row in self.subVariantsStack.arrangedSubviews) [row removeFromSuperview];
+    }
     self.subVariantsStack.hidden = !exp;
     self.actionsBottomConstraint.active = !exp;
     self.subVariantsBottomConstraint.active = exp;
@@ -3077,6 +3182,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 
 - (void)configureWithItem:(PPProviderMarketItem *)item {
     if (!item) return;
+    self.stockActionButton.hidden = item.usesTrackedStock;
 
     // Thumbnail
     if (item.imageURLsArray.firstObject.length > 0) {
@@ -3269,6 +3375,14 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         __strong typeof(ws) self = ws;
         if (![self inventoryCanAct]) return;
         [self openEditorForItem:[self scopedItemWithID:itemID]];
+    };
+    self.nextgenCockpitVC.onManageVariantsRequested = ^(NSString *itemID) {
+        __strong typeof(ws) self = ws;
+        if (![self inventoryCanAct]) return;
+        [self openVariantStudioForItem:[self scopedItemWithID:itemID]];
+    };
+    self.nextgenCockpitVC.onLotsRequested = ^(NSString *itemID) {
+        [ws presentLotsForItemID:itemID];
     };
     self.nextgenCockpitVC.onOfferRequested = ^(NSString *itemID) {
         __strong typeof(ws) self = ws;
@@ -4132,11 +4246,35 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 // Serial, explicitly partial batch commands. No local stock or visibility writes.
+- (void)presentLotsForItemID:(NSString *)itemID {
+    if (![self inventoryCanAct] || self.presentedViewController || !itemID.length) return;
+    PPProviderMarketItem *item = [self scopedItemWithID:itemID];
+    if (!item || item.isArchived || item.isLiveAnimal || [item.inventoryTrackingPolicy isEqualToString:@"unit"]) return;
+    PPMarketplaceBranch *branch = [self editorBranchForID:item.inventoryBranchID];
+    if (!branch) return;
+
+    NSString *title = ![Language isRTL] && item.nameEn.length ? item.nameEn : item.name;
+    if (!title.length) title = item.nameEn.length ? item.nameEn : item.itemID;
+    NSString *option = item.variantOptionLabel;
+    if (option.length) title = [NSString stringWithFormat:@"%@ · %@", title, option];
+    NSString *displayName = branch.displayName.length ? branch.displayName : item.inventoryBranchID;
+    NSUUID *epoch = self.inventoryEpoch;
+    __weak typeof(self) ws = self;
+    PPInventoryLotsController *controller = [[PPInventoryLotsController alloc]
+        initWithProductID:item.itemID branchID:item.inventoryBranchID title:title branchName:displayName onChange:^{
+            __strong typeof(ws) self = ws;
+            if ([self inventoryEpochMatches:epoch] && [self inventoryCanAct] &&
+                [self.inventoryBranchID isEqualToString:item.inventoryBranchID]) [self startListening];
+        }];
+    controller.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:controller animated:YES completion:nil];
+}
+
 - (void)presentTransferForItemID:(NSString *)itemID revision:(NSInteger)revision {
     if (![self inventoryCanAct] || self.inventoryBranches.count < 2 ||
         [self.inventoryUID isEqualToString:@"PUIDPOFFICILAL20262214"]) return;
     PPProviderMarketItem *item = [self scopedItemWithID:itemID];
-    if (!item || item.quantity <= 0 || item.revision != revision) return;
+    if (!item || item.usesTrackedStock || item.quantity <= 0 || item.revision != revision) return;
     NSUUID *epoch = self.inventoryEpoch;
     NSString *source = self.inventoryBranchID;
     __weak typeof(self) ws = self;
@@ -4145,7 +4283,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
             __strong typeof(ws) self = ws;
             if (![self inventoryEpochMatches:epoch] || ![self inventoryCanAct] ||
                 ![self.inventoryBranchID isEqualToString:source] || [self scopedItemWithID:itemID] != item ||
-                revision != item.revision || quantity <= 0 || quantity > item.quantity) return;
+                item.usesTrackedStock || revision != item.revision || quantity <= 0 || quantity > item.quantity) return;
             self.inventoryMutating = YES;
             [PPProviderMarketplaceManager.sharedManager transferStock:itemID branchID:source destination:destination
                 quantity:quantity expectedRevision:revision commandID:commandID completion:^(BOOL ok, NSString *message, NSError *error) {
@@ -4172,6 +4310,10 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         PPProviderMarketItem *item = [self scopedItemWithID:itemID];
         if (!item || ([action isEqualToString:@"duplicate"] && item.belongsToVariantFamily)) {
             [self.nextgenCockpitVC finishInventoryCommand:NO message:[Language isRTL] ? @"تعذر التحقق من المنتج أو خياراته." : @"Product or variant ownership could not be verified."];
+            return;
+        }
+        if (item.usesTrackedStock && ([action isEqualToString:@"stock"] || [action isEqualToString:@"delta"])) {
+            [self.nextgenCockpitVC finishInventoryCommand:NO message:kLang(@"Rx_Tracked")];
             return;
         }
         [records addObject:item];
@@ -4206,6 +4348,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         [self executeInventoryCommand:action records:records index:index + 1 value:value epoch:epoch];
     };
     if ([action isEqualToString:@"stock"] || [action isEqualToString:@"delta"]) {
+        if (item.usesTrackedStock) { completion(NO, nil, nil); return; }
         NSInteger quantity = value;
         if ([action isEqualToString:@"delta"]) {
             if ((value > 0 && item.quantity > NSIntegerMax - value) ||
@@ -4461,6 +4604,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 // MARK: - Studio Quick Sheets Presentation
 
 - (void)presentQuickStockSheetForItem:(PPProviderMarketItem *)item {
+    if (!item || item.usesTrackedStock) return;
     PPProviderQuickStockSheet *sheet = [[PPProviderQuickStockSheet alloc] initWithItem:item];
     __weak typeof(self) ws = self;
     sheet.onUpdated = ^{ [ws updateUI]; };
@@ -4672,11 +4816,35 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (void)openVariantStudioForItem:(PPProviderMarketItem *)item {
-    if (!item) return;
+    if (!item || self.presentedViewController || ![self inventoryCanAct] || item.isArchived ||
+        item.accessKindType == 3 || !PPAccessoryVariantService.shared.canManageVariants ||
+        [self scopedItemWithID:item.itemID] != item) return;
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithMarketItem:item];
+    host.pharmacyPresentation = item.accessKindType == 4;
+    NSString *branchName = [self editorBranchForID:item.inventoryBranchID].displayName;
+    host.pharmacyBranchDisplayName = branchName.length ? branchName : item.inventoryBranchID;
     __weak typeof(self) ws = self;
+    NSUUID *epoch = self.inventoryEpoch;
+    void (^reloadBranch)(void) = ^{
+        if ([ws inventoryEpochMatches:epoch] && [ws inventoryCanAct] &&
+            [ws.inventoryBranchID isEqualToString:item.inventoryBranchID] &&
+            [ws.inventoryUID isEqualToString:item.ownerID]) [ws startListening];
+    };
+    __block BOOL needsReload = NO;
+    __block BOOL closed = NO;
+    void (^requestReload)(void) = ^{
+        needsReload = YES;
+        if (closed) reloadBranch();
+    };
+    host.onInventoryReloadRequired = requestReload;
     host.onSaved = ^(PetAccessory *acc) {
-        [ws updateUI];
+        if (![acc.accessoryID isEqualToString:item.itemID] || ![acc.ownerID isEqualToString:item.ownerID] ||
+            ![acc.branchID isEqualToString:item.inventoryBranchID]) return;
+        requestReload();
+    };
+    host.onStudioClosed = ^{
+        closed = YES;
+        if (needsReload) reloadBranch();
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:host];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;

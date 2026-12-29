@@ -41,6 +41,7 @@ struct PPAccessoryOptionEditorView: View {
     @ObservedObject var model: PPAccessoryVariantSectionModel
     var showHeader: Bool = true
 
+    @Environment(\.pharmacyVariantPresentation) private var pharmacy
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -667,22 +668,37 @@ struct PPAccessoryOptionEditorView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Add Custom Value Button
+                if !(pharmacy && option.values.isEmpty) {
+                    Button {
+                        activeSheet = .addCustomValue(option: option)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(Language.get("Options_Value_Add_Custom", alter: "قيمة مخصصة..."))
+                                .font(AdminType.caption2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(AdminSurface.primary.opacity(0.08), in: Capsule())
+                        .foregroundStyle(AdminSurface.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if pharmacy && option.values.isEmpty {
                 Button {
                     activeSheet = .addCustomValue(option: option)
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(Language.get("Options_Value_Add_Custom", alter: "قيمة مخصصة..."))
-                            .font(AdminType.caption2)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(AdminSurface.primary.opacity(0.08), in: Capsule())
-                    .foregroundStyle(AdminSurface.primary)
+                    Label(String(format: Language.get("Options_Studio_AddValueTo", alter: nil), option.localizedName),
+                          systemImage: "plus.circle")
+                        .font(AdminType.bodyBold)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("pharmacy.options.firstValue")
             }
         }
         .padding(.top, 2)

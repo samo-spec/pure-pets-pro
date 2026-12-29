@@ -2540,6 +2540,12 @@
 "DeliveryCompany_Status_Reassigned" = "تمت إعادة تعيين السائق";
 
 "DeliveryCompany_Members_NavTitle" = "السائقون والأعضاء";
+"DeliveryCompany_Members_TotalMembers" = "كل الأعضاء";
+"DeliveryCompany_Members_ActiveDrivers" = "سائقون نشطون";
+"DeliveryCompany_Members_AvailableNow" = "متاحون الآن";
+"DeliveryCompany_Members_ColumnMember" = "العضو";
+"DeliveryCompany_Members_Sheet_Availability" = "التوفر";
+"DeliveryCompany_Members_InviteSheet_IdentifierOrder" = "أدخل معرّفًا واحدًا أو أكثر. نستخدم UID أولًا، ثم البريد الإلكتروني، ثم رقم الجوال.";
 "DeliveryCompany_Members_Eyebrow" = "صلاحيات الشركة";
 "DeliveryCompany_Members_Title" = "السائقون والأعضاء";
 "DeliveryCompany_Members_Subtitle" = "راجع الأدوار والتوفر وحجم التوصيلات النشطة.";
@@ -3580,6 +3586,7 @@
 "InventoryCell_Low" = "رصيد منخفض";
 "InventoryCell_CatalogQuantity" = "رصيد الصنف";
 "InventoryCell_LotTracking" = "تتبع الشحنات والصلاحية";
+"ProInventory_VariantStockHint" = "من المخزون، استخدم «التشغيلات والصلاحية» لإدارة الدفعات أو «تعديل الرصيد» لتغيير رصيد الفرع.";
 "InventoryCell_Lots" = "الشحنات والصلاحية";
 "InventoryCell_AnimalRecords" = "سجل الحيوانات";
 "InventoryCell_OpenHint" = "يفتح التفاصيل وإجراءات الصنف";
@@ -3679,6 +3686,10 @@
 "Options_Canonical_Value" = "القيمة (مثال: M أو 500g)";
 "Options_Error_TooMany" = "الحد الأقصى %@ خيارات.";
 "Options_Error_Duplicate_Option" = "هذا الخيار مكرر.";
+"Options_ReadOnlyBody" = "خيارات المنتج متاحة للعرض فقط في الحساب والفرع الحاليين.";
+"Options_SaveUnconfirmed" = "لم يتم تأكيد الحفظ";
+"Options_UnconfirmedClose" = "قد تكون التغييرات قد حُفظت بالفعل. الإغلاق لن يلغي الحفظ. حدّث بيانات المنتج قبل تعديله مرة أخرى.";
+"Options_WaitForSave" = "انتظر اكتمال الحفظ قبل إغلاق خيارات المنتج.";
 "Options_Error_NoValues" = "الخيار %@ يحتاج إلى قيمة واحدة على الأقل.";
 "Options_Error_TooManyValues" = "الخيار %@ يتجاوز الحد الأقصى (%@ قيمة).";
 "Options_Error_Duplicate_Value" = "القيمة %@ مكررة في الخيار %@.";
@@ -5660,6 +5671,10 @@
 "Rx_Wholesale" = "سعر الجملة (ر.ق)، اختياري";
 "Validation_MedicineCare_Category_Required" = "اختر تصنيف الصنف للمتابعة.";
 "Variant_Studio_Title" = "خيارات المنتج";
+"Rx_LotsAfterSave" = "فتح التشغيلات والصلاحية بعد الحفظ";
+"Rx_StockToolHint" = "اختر ما تود فتحه أولًا. إذا كان للدواء أكثر من تركيز أو حجم، أضف الخيارات أولًا ثم سجّل التشغيلات لكل خيار.";
+"Rx_LotsViewOnly" = "التشغيلات متاحة للعرض فقط لهذا الحساب أو الكتالوج.";
+"Rx_OptionsNext" = "إدارة الخيارات بعد الحفظ";
 "PharmacyAdmin_LotsExpiry" = "التشغيلات والصلاحية";
 "Rx_BalanceChanged" = "تغيّر الرصيد. حدّث المخزون قبل تعديل الكمية.";
 "Rx_NoLots" = "لا توجد دفعات مسجّلة لهذا المنتج في الفرع المحدد.";

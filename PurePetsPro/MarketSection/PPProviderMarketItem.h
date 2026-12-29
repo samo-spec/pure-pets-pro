@@ -51,6 +51,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSNumber *discountAmount;
 @property (nonatomic, assign) NSInteger revision;
 @property (nonatomic, copy, nullable) NSString *inventoryBranchID;
+@property (nonatomic, copy, nullable) NSString *inventoryTrackingPolicy;
+@property (nonatomic, readonly) BOOL usesTrackedStock;
 
 + (instancetype)fromDictionary:(NSDictionary<NSString *, id> *)dict itemID:(nullable NSString *)itemID;
 - (NSDictionary<NSString *, id> *)toFirestoreDictionary;

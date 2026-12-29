@@ -88,12 +88,11 @@ struct PPAccessoryVariantMatrixView: View {
                     PPAccessoryBulkPricingSheet(
                         group: group,
                         allVariants: model.draft?.variants ?? [],
-                        onApply: { retail, cost, wholesale, productIds in
+                        onApply: { retail, wholesale, productIds in
                             Task {
                                 _ = await model.applyBulkPricing(
                                     retailPrice: retail,
                                     wholesalePrice: wholesale,
-                                    costPrice: cost,
                                     forProductIds: productIds
                                 )
                                 activeSheet = nil
@@ -131,21 +130,17 @@ struct PPAccessoryVariantMatrixView: View {
                         existingStagedImages: (model.stagedImages[variant.productId] ?? []).map(\.image),
                         existingVariants: model.draft?.variants ?? [],
                         onCreate: { _, _, _, _, _, _, _, _, _ in false },
-                        onUpdate: { productId, color, options, sku, barcode, retail, cost, wholesale, quantity, newImages, retainedURLs, primaryImage in
+                        onUpdate: { productId, _, _, sku, barcode, retail, _, wholesale, _, newImages, retainedURLs, primaryImage in
                             await model.updateVariant(
                                 productId: productId,
-                                color: color,
-                                selectedOptions: options,
+                                expectedRevision: variant.revision,
                                 sku: sku,
                                 barcode: barcode,
                                 retailPrice: retail,
                                 wholesalePrice: wholesale,
-                                costPrice: cost,
-                                quantity: quantity,
                                 newImages: newImages,
                                 retainedURLs: retainedURLs,
-                                preferredPrimaryStagedImage: primaryImage,
-                                pharmacy: onConfigurePharmacyOptions != nil
+                                preferredPrimaryStagedImage: primaryImage
                             )
                         },
                         onOpenFullRecord: openFullRecord,
@@ -193,10 +188,10 @@ struct PPAccessoryVariantMatrixView: View {
     }
 
     private var openFullRecord: ((String) -> Void)? {
-        if onConfigurePharmacyOptions != nil && onOpenVariantProduct == nil { return nil }
+        guard let onOpenVariantProduct else { return nil }
         return { productId in
             activeSheet = nil
-            onOpenVariantProduct?(productId)
+            onOpenVariantProduct(productId)
         }
     }
 
@@ -929,6 +924,7 @@ struct PPAccessoryVariantMatrixView: View {
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AdminSurface.primary.opacity(0.2), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
+                .disabled(!model.canManageVariants || model.isEditingLocked)
                 .accessibilityLabel(String(
                     format: Language.get("Variant_Edit_A11y", alter: "تعديل متغير %@"),
                     combination.localizedTitle
@@ -1066,18 +1062,25 @@ struct PPAccessoryVariantMatrixView: View {
     }
 }
 
-// MARK: - Category-Defining Bulk Pricing Command Studio
+// Match the same Arabic and Latin decimal input in create and bulk pricing.
+private func variantAmount(_ input: String) -> Double? {
+    let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard text.range(of: #"^(?:[0-9٠-٩۰-۹]+(?:[.,٫،][0-9٠-٩۰-۹]{0,2})?|[.,٫،][0-9٠-٩۰-۹]{1,2})$"#, options: .regularExpression) != nil,
+          let price = Double(text.normalizedEnglishDigits), price > 0, price <= 999_999_999.99 else { return nil }
+    return price
+}
+
+// MARK: - Bulk pricing
 
 struct PPAccessoryBulkPricingSheet: View {
     let group: PPAccessoryMatrixGroup?
     let allVariants: [PPAccessoryVariant]
-    let onApply: (Double, Double?, Double?, [String]) -> Void
+    let onApply: (Double, Double?, [String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.layoutDirection) private var layoutDirection
 
     @State private var retailPriceText: String = ""
-    @State private var costPriceText: String = ""
     @State private var wholesalePriceText: String = ""
     @State private var isSubmitting: Bool = false
 
@@ -1091,24 +1094,11 @@ struct PPAccessoryBulkPricingSheet: View {
         return allVariants
     }
 
-    private var retailPrice: Double {
-        Double(retailPriceText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    }
-
-    private var costPrice: Double? {
-        let trimmed = costPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return Double(trimmed)
-    }
-
-    private var wholesalePrice: Double? {
-        let trimmed = wholesalePriceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return Double(trimmed)
-    }
+    private var retailPrice: Double { variantAmount(retailPriceText) ?? 0 }
+    private var wholesalePrice: Double? { variantAmount(wholesalePriceText) }
 
     private var isPriceValid: Bool {
-        retailPrice > 0
+        retailPrice > 0 && (wholesalePriceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || wholesalePrice != nil)
     }
 
     private var totalStockImpacted: Int {
@@ -1121,49 +1111,10 @@ struct PPAccessoryBulkPricingSheet: View {
         return priced.reduce(0, +) / Double(priced.count)
     }
 
-    private var currentAvgCostPrice: Double {
-        let costed = targetVariants.compactMap { $0.costPrice?.doubleValue }.filter { $0 > 0 }
-        guard !costed.isEmpty else { return 0 }
-        return costed.reduce(0, +) / Double(costed.count)
-    }
-
     private var currentAvgWholesalePrice: Double {
         let costed = targetVariants.compactMap { $0.wholesalePrice?.doubleValue }.filter { $0 > 0 }
         guard !costed.isEmpty else { return 0 }
         return costed.reduce(0, +) / Double(costed.count)
-    }
-
-    private var isCostExceedingRetail: Bool {
-        guard let cost = costPrice, cost > retailPrice && retailPrice > 0 else {
-            return false
-        }
-        return true
-    }
-
-    private var isWholesaleExceedingRetail: Bool {
-        guard let wholesale = wholesalePrice, wholesale > retailPrice && retailPrice > 0 else {
-            return false
-        }
-        return true
-    }
-
-    private var effectiveCostBasis: Double? {
-        costPrice ?? wholesalePrice
-    }
-
-    private var unitProfit: Double {
-        guard let basis = effectiveCostBasis else { return 0 }
-        return retailPrice - basis
-    }
-
-    private var grossMarginPct: Double {
-        guard retailPrice > 0, let basis = effectiveCostBasis else { return 0 }
-        return ((retailPrice - basis) / retailPrice) * 100.0
-    }
-
-    private var costMarkup: Double {
-        guard let basis = effectiveCostBasis, basis > 0 else { return 0 }
-        return retailPrice / basis
     }
 
     private var avgPriceShift: Double {
@@ -1593,53 +1544,6 @@ struct PPAccessoryBulkPricingSheet: View {
                 .padding(.top, 4)
             }
 
-            // Cost Price Section (Primary Cost Basis)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(Language.get("Price_Cost", alter: "سعر التكلفة (اختياري)"))
-                        .font(AdminType.footnote)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    Spacer()
-
-                    if currentAvgCostPrice > 0 && costPriceText.isEmpty {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            costPriceText = String(format: "%.2f", currentAvgCostPrice)
-                        } label: {
-                            Text(Language.get("Variant_Studio_Match_Base_Price", alter: "مطابقة التكلفة"))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(AdminSurface.primary)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text(Language.get("QAR", alter: "ر.ق"))
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    TextField("0.00", text: $costPriceText)
-                        .keyboardType(.decimalPad)
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .multilineTextAlignment(.leading)
-
-                    if !costPriceText.isEmpty {
-                        Button {
-                            costPriceText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(AdminSurface.secondaryText)
-                        }
-                    }
-                }
-                .padding(12)
-                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-            }
-
             // Wholesale Price Section (Optional Wholesale Pricing)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -1687,107 +1591,15 @@ struct PPAccessoryBulkPricingSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
             }
 
-            // Live Profit & Margin Telemetry Deck
-            liveProfitTelemetryDeck
+            if let wholesalePrice, retailPrice > 0, wholesalePrice > retailPrice {
+                Label(Language.get("Variant_Bulk_Wholesale_Warning_Title", alter: nil), systemImage: "exclamationmark.triangle")
+                    .font(AdminType.captionRegular)
+                    .foregroundStyle(AdminSurface.amber)
+            }
         }
         .padding(16)
         .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-    }
-
-    // MARK: - Live Profit Telemetry Deck
-
-    @ViewBuilder
-    private var liveProfitTelemetryDeck: some View {
-        if let basis = effectiveCostBasis, basis > 0 && retailPrice > 0 {
-            if basis > retailPrice {
-                // Hazard Warning Pill
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(AdminSurface.amber)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(costPrice != nil
-                            ? Language.get("Variant_Studio_Cost_Exceeds_Retail", alter: "تنبيه: سعر التكلفة أعلى من سعر البيع!")
-                            : Language.get("Variant_Bulk_Wholesale_Warning_Title", alter: "تنبيه: سعر الجملة يتجاوز سعر البيع!"))
-                            .font(AdminType.captionRegular)
-                            .foregroundStyle(AdminSurface.amber)
-                        Text(String(format: Language.get("Variant_Bulk_Wholesale_Loss_Format", alter: "خسارة لكل وحدة: -%.2f %@"), basis - retailPrice, Language.get("QAR", alter: "ر.ق")))
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(AdminSurface.amber)
-                    }
-                    Spacer()
-                }
-                .padding(10)
-                .background(AdminSurface.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AdminSurface.amber.opacity(0.3), lineWidth: 1))
-            } else {
-                HStack(spacing: 12) {
-                    // Margin Pct
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chart.line.uptrend.xyaxis")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(Language.get("Variant_Bulk_Margin_Percent", alter: "نسبة الهامش"))
-                                .font(AdminType.captionRegular)
-                        }
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                        Text(String(format: "%.1f%%", grossMarginPct))
-                            .font(AdminType.calloutBold)
-                            .foregroundStyle(AdminSurface.emerald)
-                    }
-
-                    Spacer()
-
-                    // Unit Profit
-                    VStack(alignment: .center, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "banknote.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(Language.get("Variant_Bulk_Unit_Profit", alter: "الربح الصافي"))
-                                .font(AdminType.captionRegular)
-                        }
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                        Text(String(format: "+%.2f %@", unitProfit, Language.get("QAR", alter: "ر.ق")))
-                            .font(AdminType.calloutBold)
-                            .foregroundStyle(AdminSurface.emerald)
-                    }
-
-                    Spacer()
-
-                    // Markup Multiplier
-                    VStack(alignment: .trailing, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "multiply.circle.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(Language.get("Variant_Bulk_Cost_Multiplier", alter: "مضاعف التكلفة"))
-                                .font(AdminType.captionRegular)
-                        }
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                        Text(String(format: "%.2fx", costMarkup))
-                            .font(AdminType.calloutBold)
-                            .foregroundStyle(AdminSurface.primary)
-                    }
-                }
-                .padding(12)
-                .background(AdminSurface.emerald.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.emerald.opacity(0.2), lineWidth: 1))
-            }
-        } else if retailPrice > 0 {
-            HStack(spacing: 6) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AdminSurface.secondaryText)
-                Text(Language.get("Variant_Bulk_Cost_Tip", alter: "أدخل سعر التكلفة لعرض هامش الربح والتحليلات المالية فورياً."))
-                    .font(AdminType.captionRegular)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-        }
     }
 
     // MARK: - 4. Valuation Shift Projection Card
@@ -1869,7 +1681,7 @@ struct PPAccessoryBulkPricingSheet: View {
                     guard isPriceValid && !isSubmitting else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isSubmitting = true
-                    onApply(retailPrice, costPrice, wholesalePrice, targetVariants.map(\.productId))
+                    onApply(retailPrice, wholesalePrice, targetVariants.map(\.productId))
                 } label: {
                     HStack(spacing: 8) {
                         if isSubmitting {
@@ -1918,12 +1730,7 @@ struct PPAccessoryBulkPricingSheet: View {
         if currentAvgRetailPrice > 0 && retailPriceText.isEmpty {
             retailPriceText = String(format: "%.2f", currentAvgRetailPrice)
         }
-        if currentAvgCostPrice > 0 && costPriceText.isEmpty {
-            costPriceText = String(format: "%.2f", currentAvgCostPrice)
-        }
-        if currentAvgWholesalePrice > 0 && wholesalePriceText.isEmpty {
-            wholesalePriceText = String(format: "%.2f", currentAvgWholesalePrice)
-        }
+        // Leave optional wholesale blank until the operator chooses a price.
     }
 
     private func applyPriceStep(_ step: Double) {
@@ -1965,7 +1772,6 @@ struct PPAccessoryCreateCombinationSheet: View {
     @State private var skuText = ""
     @State private var barcodeText = ""
     @State private var retailPriceText = ""
-    @State private var costPriceText = ""
     @State private var wholesalePriceText = ""
     @State private var quantity = 0
     @State private var stagedImages: [UIImage] = []
@@ -1990,42 +1796,11 @@ struct PPAccessoryCreateCombinationSheet: View {
     @State private var showSkuCopiedToast = false
     @State private var showBarcodeCopiedToast = false
 
-    private var retailPrice: Double {
-        Double(retailPriceText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    }
-
-    private var costPrice: Double? {
-        let trimmed = costPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return Double(trimmed)
-    }
-
-    private var wholesalePrice: Double? {
-        let trimmed = wholesalePriceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return Double(trimmed)
-    }
+    private var retailPrice: Double { variantAmount(retailPriceText) ?? 0 }
+    private var wholesalePrice: Double? { variantAmount(wholesalePriceText) }
 
     private var isPriceValid: Bool {
-        retailPrice > 0
-    }
-
-    private var isCostExceedingRetail: Bool {
-        if let cost = costPrice, cost > retailPrice && retailPrice > 0 {
-            return true
-        }
-        return false
-    }
-
-    private var isWholesaleExceedingRetail: Bool {
-        if let wholesale = wholesalePrice, wholesale > retailPrice && retailPrice > 0 {
-            return true
-        }
-        return false
-    }
-
-    private var effectiveCostBasis: Double? {
-        costPrice ?? wholesalePrice
+        retailPrice > 0 && (wholesalePriceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || wholesalePrice != nil)
     }
 
     var body: some View {
@@ -2062,7 +1837,7 @@ struct PPAccessoryCreateCombinationSheet: View {
                         // 1. Luminous Combination Identity Card (Hero DNA)
                         combinationHeroDNASurface
 
-                        // 2. Commercial Pricing & Live Profit Engine
+                        // 2. Commercial pricing
                         commercialPricingSurface
 
                         // 3. Tactile Stock & Inventory Vault
@@ -2266,7 +2041,7 @@ struct PPAccessoryCreateCombinationSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
     }
 
-    // MARK: - 2. Commercial Pricing & Live Profit Engine
+    // MARK: - 2. Commercial pricing
 
     private var commercialPricingSurface: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -2287,9 +2062,6 @@ struct PPAccessoryCreateCombinationSheet: View {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         retailPriceText = String(format: "%.2f", baseRetail)
-                        if let baseCost = family?.variants.first?.costPrice?.doubleValue, baseCost > 0 {
-                            costPriceText = String(format: "%.2f", baseCost)
-                        }
                         if let baseWholesale = family?.variants.first?.wholesalePrice?.doubleValue, baseWholesale > 0 {
                             wholesalePriceText = String(format: "%.2f", baseWholesale)
                         }
@@ -2341,39 +2113,6 @@ struct PPAccessoryCreateCombinationSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
             }
 
-            // Cost Price Field (Primary Profit Basis)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.get("Price_Cost", alter: "سعر التكلفة (اختياري)"))
-                    .font(AdminType.footnote)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 8) {
-                    Text(Language.get("QAR", alter: "ر.ق"))
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    TextField("0.00", text: $costPriceText)
-                        .keyboardType(.decimalPad)
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .multilineTextAlignment(.leading)
-
-                    if !costPriceText.isEmpty {
-                        Button {
-                            costPriceText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(AdminSurface.secondaryText)
-                        }
-                    }
-                }
-                .padding(12)
-                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-            }
-
             // Wholesale Price Field (Optional)
             VStack(alignment: .leading, spacing: 6) {
                 Text(Language.get("Price_Wholesale", alter: "سعر الجملة (اختياري)"))
@@ -2407,65 +2146,10 @@ struct PPAccessoryCreateCombinationSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
             }
 
-            // Live Profit Engine Card
-            if let basis = effectiveCostBasis, basis > 0 && retailPrice > 0 {
-                if basis > retailPrice {
-                    // Warning Pill
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(AdminSurface.amber)
-                        Text(costPrice != nil
-                            ? Language.get("Variant_Studio_Cost_Exceeds_Retail", alter: "تنبيه: سعر التكلفة أعلى من سعر البيع!")
-                            : Language.get("Variant_Studio_Margin_Warning", alter: "تنبيه: سعر الجملة أعلى من سعر البيع!"))
-                            .font(AdminType.captionRegular)
-                            .foregroundStyle(AdminSurface.amber)
-                        Spacer()
-                    }
-                    .padding(10)
-                    .background(AdminSurface.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AdminSurface.amber.opacity(0.3), lineWidth: 1))
-                } else {
-                    let profit = retailPrice - basis
-                    let marginPct = (profit / retailPrice) * 100
-                    let markup = retailPrice / basis
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Language.get("Variant_Studio_Margin_Profit", alter: "هامش الربح"))
-                                .font(AdminType.captionRegular)
-                                .foregroundStyle(AdminSurface.secondaryText)
-                            Text(String(format: "+%.2f %@", profit, Language.get("QAR", alter: "ر.ق")))
-                                .font(AdminType.calloutBold)
-                                .foregroundStyle(AdminSurface.emerald)
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .center, spacing: 2) {
-                            Text("%")
-                                .font(AdminType.captionRegular)
-                                .foregroundStyle(AdminSurface.secondaryText)
-                            Text(String(format: "%.1f%%", marginPct))
-                                .font(AdminType.calloutBold)
-                                .foregroundStyle(AdminSurface.emerald)
-                        }
-
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(Language.get("Variant_Studio_Margin_Markup", alter: "مضاعف التكلفة"))
-                                .font(AdminType.captionRegular)
-                                .foregroundStyle(AdminSurface.secondaryText)
-                            Text(String(format: "%.2fx", markup))
-                                .font(AdminType.calloutBold)
-                                .foregroundStyle(AdminSurface.primary)
-                        }
-                    }
-                    .padding(12)
-                    .background(AdminSurface.emerald.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.emerald.opacity(0.2), lineWidth: 1))
-                }
+            if let wholesalePrice, retailPrice > 0, wholesalePrice > retailPrice {
+                Label(Language.get("Variant_Bulk_Wholesale_Warning_Title", alter: nil), systemImage: "exclamationmark.triangle")
+                    .font(AdminType.captionRegular)
+                    .foregroundStyle(AdminSurface.amber)
             }
         }
         .padding(16)
@@ -2859,7 +2543,7 @@ struct PPAccessoryCreateCombinationSheet: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isSubmitting = true
                     Task {
-                        _ = await onCreate(skuText, barcodeText, retailPrice, costPrice, wholesalePrice, quantity, stagedImages)
+                        _ = await onCreate(skuText, barcodeText, retailPrice, nil, wholesalePrice, quantity, stagedImages)
                         isSubmitting = false
                     }
                 } label: {
@@ -2904,9 +2588,6 @@ struct PPAccessoryCreateCombinationSheet: View {
         if let first = family?.variants.first {
             if let retail = first.retailPrice?.doubleValue, retailPriceText.isEmpty {
                 retailPriceText = String(format: "%.2f", retail)
-            }
-            if let cost = first.costPrice?.doubleValue, costPriceText.isEmpty {
-                costPriceText = String(format: "%.2f", cost)
             }
             if let wholesale = first.wholesalePrice?.doubleValue, wholesalePriceText.isEmpty {
                 wholesalePriceText = String(format: "%.2f", wholesale)
@@ -3019,6 +2700,7 @@ public final class PPInventoryLotsController: UIViewController {
     private let productName: String
     private let branchName: String
     private var onChange: (() -> Void)?
+    var onClose: (() -> Void)?
     private var changed = false
 
     @objc(initWithProductID:branchID:title:branchName:onChange:)
@@ -3056,20 +2738,77 @@ public final class PPInventoryLotsController: UIViewController {
 
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        guard changed, isBeingDismissed || presentingViewController == nil, let callback = onChange else { return }
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        let callback = changed ? onChange : nil
+        let closed = onClose
         onChange = nil
-        DispatchQueue.main.async { callback() }
+        onClose = nil
+        DispatchQueue.main.async {
+            callback?()
+            closed?()
+        }
     }
 }
 
 private enum PPLotAction: String {
-    case receive, assign, remove
+    case receive, assign, remove, update, delete
+
+    var destructive: Bool { self == .remove || self == .delete }
 
     @MainActor var title: String {
         switch self {
         case .receive: return lotCopy("استلام دفعة جديدة", "Receive stock")
         case .assign: return lotCopy("تخصيص المخزون الحالي", "Assign existing stock")
         case .remove: return lotCopy("خصم من الدفعة", "Remove units")
+        case .update: return lotCopy("تعديل الدفعة", "Edit lot")
+        case .delete: return lotCopy("حذف الدفعة", "Delete lot")
+        }
+    }
+}
+
+private enum PPInventoryLotFilter: CaseIterable {
+    case all, active, nearExpiry, expired, depleted
+
+    @MainActor var title: String {
+        switch self {
+        case .all: return lotCopy("الكل", "All lots")
+        case .active: return lotCopy("النشطة", "Active")
+        case .nearExpiry: return lotCopy("تنتهي خلال ٣٠ يومًا", "Expiring in 30 days")
+        case .expired: return lotCopy("منتهية الصلاحية", "Expired")
+        case .depleted: return lotCopy("النافدة", "Depleted")
+        }
+    }
+
+    func matches(_ lot: PPInventoryLot) -> Bool {
+        switch self {
+        case .all: return true
+        case .active: return lot.isAvailable
+        case .nearExpiry: return lot.isAvailable && lot.isNearExpiry
+        case .expired: return lot.isExpired
+        case .depleted: return lot.quantity == 0 || lot.status.lowercased() == "depleted"
+        }
+    }
+}
+
+private enum PPInventoryLotSort: CaseIterable {
+    case fefo, quantity, newest
+
+    @MainActor var title: String {
+        switch self {
+        case .fefo: return lotCopy("الأقرب انتهاءً", "Earliest expiry")
+        case .quantity: return lotCopy("الأعلى رصيدًا", "Highest quantity")
+        case .newest: return lotCopy("الأحدث إضافةً", "Newest first")
+        }
+    }
+
+    func precedes(_ a: PPInventoryLot, _ b: PPInventoryLot) -> Bool {
+        switch self {
+        case .newest where a.createdAt != b.createdAt:
+            return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
+        case .quantity where a.quantity != b.quantity: return a.quantity > b.quantity
+        case .fefo, .quantity, .newest:
+            if a.expiry != b.expiry { return (a.expiry ?? .distantFuture) < (b.expiry ?? .distantFuture) }
+            return a.id < b.id
         }
     }
 }
@@ -3087,6 +2826,9 @@ private struct PPInventoryLotsScreen: View {
     @State private var receipt: String?
     @State private var action: PPLotAction?
     @State private var selected: PPInventoryLot?
+    @State private var query = ""
+    @State private var filter = PPInventoryLotFilter.all
+    @State private var sort = PPInventoryLotSort.fefo
     @State private var busy = false
     @State private var reload = 0
     @Environment(\.scenePhase) private var scene
@@ -3099,7 +2841,11 @@ private struct PPInventoryLotsScreen: View {
                                        snapshot: snapshot, action: action, existing: selected,
                                        busy: $busy, cancel: { self.action = nil }, onChange: onChange) { saved in
                         self.action = nil
-                        receipt = saved ? lotCopy("تم تحديث الدفعة", "Lot updated") : nil
+                        if saved {
+                            query = ""
+                            filter = .all
+                            receipt = action == .delete ? lotCopy("تم حذف الدفعة", "Lot deleted") : lotCopy("تم تحديث الدفعة", "Lot updated")
+                        } else { receipt = nil }
                         refresh()
                     }
                 } else {
@@ -3149,6 +2895,7 @@ private struct PPInventoryLotsScreen: View {
                     if !snapshot.official && snapshot.hasLotData {
                         LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
                     }
+                    if !snapshot.lots.isEmpty { summary(snapshot.lots) }
                 }
             }
             if let snapshot, !loading && !loadFailure {
@@ -3171,14 +2918,7 @@ private struct PPInventoryLotsScreen: View {
                         Label(readOnlyMessage(snapshot), systemImage: "lock").foregroundStyle(.secondary)
                     }
                 }
-                Section(Language.get("PharmacyAdmin_LotsExpiry", alter: nil)) {
-                    if snapshot.lots.isEmpty {
-                        Text(Language.get("Rx_NoLots", alter: nil)).foregroundStyle(.secondary)
-                    }
-                    ForEach(snapshot.lots) { lot in
-                        lotRow(lot, editable: allowChanges && snapshot.editable)
-                    }
-                }
+                lotDirectory(snapshot)
                 if !snapshot.legacyBatch.isEmpty || snapshot.legacyExpiry != nil {
                     Section(lotCopy("بيانات العبوة في الكتالوج", "Catalog label")) {
                         if !snapshot.legacyBatch.isEmpty { Text(snapshot.legacyBatch) }
@@ -3192,6 +2932,69 @@ private struct PPInventoryLotsScreen: View {
         .refreshable { if !loading { refresh() } }
     }
 
+    @ViewBuilder
+    private func summary(_ rows: [PPInventoryLot]) -> some View {
+        let usable = rows.filter(\.isAvailable)
+        let soon = usable.filter(\.isNearExpiry).count
+        let expired = rows.filter(\.isExpired).count
+        if let next = usable.min(by: PPInventoryLotSort.fefo.precedes) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lotCopy("الدفعة التالية للصرف", "Next to use")).font(.subheadline).foregroundStyle(.secondary)
+                Text(next.number).font(.headline)
+                if let date = next.expiry { Text(date, style: .date).font(.subheadline) }
+            }.accessibilityElement(children: .combine)
+        }
+        if soon > 0 {
+            LabeledContent(PPInventoryLotFilter.nearExpiry.title, value: soon.formatted())
+        }
+        if expired > 0 {
+            LabeledContent(PPInventoryLotFilter.expired.title, value: expired.formatted())
+        }
+    }
+
+    private func lotDirectory(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = snapshot.lots.filter { row in
+            filter.matches(row) && (key.isEmpty || row.number.localizedStandardContains(key)
+                || row.supplier.localizedStandardContains(key) || row.notes.localizedStandardContains(key))
+        }.sorted(by: sort.precedes)
+        return Section(Language.get("PharmacyAdmin_LotsExpiry", alter: nil)) {
+            if snapshot.lots.isEmpty {
+                Text(Language.get("Rx_NoLots", alter: nil)).foregroundStyle(.secondary)
+            } else {
+                directoryControls
+                if rows.isEmpty {
+                    Text(lotCopy("لا توجد دفعات مطابقة.", "No matching lots.")).foregroundStyle(.secondary)
+                    Button(lotCopy("مسح عوامل التصفية", "Clear filters")) { query = ""; filter = .all }
+                }
+                ForEach(rows) { lot in
+                    lotRow(lot, editable: allowChanges && snapshot.editable)
+                }
+            }
+        }
+    }
+
+    private var directoryControls: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(lotCopy("رقم الدفعة أو المورد أو الملاحظات", "Lot, supplier or notes"), text: $query)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("pro.lots.search")
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
+                        .buttonStyle(.borderless).accessibilityLabel(lotCopy("مسح البحث", "Clear search"))
+                }
+            }.frame(minHeight: 44)
+            Picker(lotCopy("الحالة", "Status"), selection: $filter) {
+                ForEach(PPInventoryLotFilter.allCases, id: \.self) { value in Text(value.title).tag(value) }
+            }.pickerStyle(.menu).frame(minHeight: 44)
+            Picker(lotCopy("الترتيب", "Sort by"), selection: $sort) {
+                ForEach(PPInventoryLotSort.allCases, id: \.self) { value in Text(value.title).tag(value) }
+            }.pickerStyle(.menu).frame(minHeight: 44)
+        }
+    }
+
     private func readOnlyMessage(_ snapshot: PPInventoryLotSnapshot) -> String {
         if !allowChanges { return lotCopy("احفظ تغييرات الخيارات أولًا.", "Save option changes before editing stock.") }
         if !snapshot.official && !snapshot.hasLotData {
@@ -3201,37 +3004,58 @@ private struct PPInventoryLotsScreen: View {
     }
 
     private func lotRow(_ lot: PPInventoryLot, editable: Bool) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(lot.number.isEmpty ? Language.get("Rx_Batch", alter: nil) : lot.number).font(PPFont.bold(18))
-                if let date = lot.expiry {
-                    Text(date.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(lot.number).font(PPFont.bold(18)).frame(maxWidth: .infinity, alignment: .leading)
+                Text(lot.quantity.formatted()).font(PPFont.bold(20, relativeTo: .title3)).monospacedDigit()
+                    .accessibilityLabel(lotCopy("المتاح", "Available") + " " + lot.quantity.formatted())
+                if editable && (!lot.isExpired || lot.quantity > 0 || lot.initialQuantity != nil) {
+                    actions(for: lot)
                 }
-                if lot.isExpired {
-                    Text(lotCopy("منتهية الصلاحية", "Expired")).foregroundStyle(Color(uiColor: .systemRed))
-                } else if lot.status.lowercased() == "quarantined" {
-                    Text(lotCopy("محجوزة للفحص", "Quarantined"))
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(lot.quantity.formatted()).font(PPFont.bold(20, relativeTo: .title3)).monospacedDigit()
-            if editable {
-                Menu {
-                    if !lot.isExpired {
-                        Button(PPLotAction.receive.title) { begin(.receive, lot) }
-                        if (snapshot?.unassigned ?? 0) > 0 {
-                            Button(PPLotAction.assign.title) { begin(.assign, lot) }
-                        }
-                    }
-                    if lot.quantity > 0 {
-                        Button(PPLotAction.remove.title, role: .destructive) { begin(.remove, lot) }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Language.get("PharmacyAdmin_LotsExpiry", alter: nil) + ", " + lot.number)
-                .disabled(lot.isExpired && lot.quantity == 0)
             }
+            if let date = lot.expiry {
+                LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
+            }
+            if lot.isExpired {
+                Text(PPInventoryLotFilter.expired.title).foregroundStyle(Color(uiColor: .systemRed))
+            } else if lot.status.lowercased() == "quarantined" {
+                Text(lotCopy("محجوزة للفحص", "Quarantined"))
+            } else if lot.quantity == 0 {
+                Text(PPInventoryLotFilter.depleted.title).foregroundStyle(.secondary)
+            } else if lot.isNearExpiry {
+                Text(PPInventoryLotFilter.nearExpiry.title).foregroundStyle(.secondary)
+            }
+            if let initial = lot.initialQuantity, initial != lot.quantity {
+                LabeledContent(lotCopy("الكمية الأصلية", "Initial quantity"), value: initial.formatted())
+            }
+            if !lot.supplier.isEmpty { Text(lot.supplier).foregroundStyle(.secondary) }
+            if !lot.notes.isEmpty { Text(lot.notes).font(.footnote).foregroundStyle(.secondary) }
         }
+        .font(.subheadline).padding(.vertical, 3)
+    }
+
+    private func actions(for lot: PPInventoryLot) -> some View {
+        Menu {
+            if lot.initialQuantity != nil {
+                Button(PPLotAction.update.title) { begin(.update, lot) }
+            }
+            if !lot.isExpired {
+                Button(PPLotAction.receive.title) { begin(.receive, lot) }
+                if (snapshot?.unassigned ?? 0) > 0 {
+                    Button(PPLotAction.assign.title) { begin(.assign, lot) }
+                }
+            }
+            if lot.quantity > 0 {
+                Button(PPLotAction.remove.title, role: .destructive) { begin(.remove, lot) }
+            }
+            if lot.canDelete {
+                Button(PPLotAction.delete.title, role: .destructive) { begin(.delete, lot) }
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Language.get("PharmacyAdmin_LotsExpiry", alter: nil) + ", " + lot.number)
+        .accessibilityIdentifier("pro.lots.actions")
     }
 
     private func begin(_ next: PPLotAction, _ lot: PPInventoryLot? = nil) {
@@ -3275,16 +3099,22 @@ private struct PPInventoryLotForm: View {
     @State private var number = ""
     @State private var units = ""
     @State private var expiry = Date()
+    @State private var validFrom = Calendar.current.startOfDay(for: Date())
     @State private var dateSet = false
+    @State private var supplier = ""
+    @State private var notes = ""
+    @State private var initialized = false
     @State private var pending: PPInventoryLotCommand?
     @State private var confirming = false
     @State private var failed = false
+    @State private var rejection: String?
 
     private var code: String {
         existing?.number ?? number.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var quantity: Int? {
+        if action == .delete { return existing?.quantity }
         let digits = units.compactMap(\.wholeNumberValue)
         guard !units.isEmpty, digits.count == units.count,
               units.unicodeScalars.allSatisfy(CharacterSet.decimalDigits.contains),
@@ -3293,12 +3123,49 @@ private struct PPInventoryLotForm: View {
         return count
     }
 
-    private var expiryMillis: Int64? {
-        if let existing { return existing.expiryMillis }
+    private var tomorrow: Date {
         let calendar = Calendar.current
-        guard dateSet, let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: expiry)),
-              next.timeIntervalSinceNow > 1 else { return nil }
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())) ?? Date().addingTimeInterval(86400)
+    }
+
+    private var canSetExpiry: Bool { existing == nil || (action == .update && existing?.canEditExpiry == true) }
+    private var editsDetails: Bool { snapshot.supportsLotManagement && (existing == nil || action == .update) }
+    private var cleanSupplier: String { supplier.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var cleanNotes: String { notes.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var expiryMillis: Int64? {
+        if let existing, !canSetExpiry || !dateSet { return existing.expiryMillis }
+        let calendar = Calendar.current
+        guard dateSet, expiry >= tomorrow,
+              let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: expiry))
+        else { return nil }
         return Int64(next.timeIntervalSince1970 - 1) * 1000
+    }
+
+    private func lotDelta(_ count: Int) -> Int {
+        switch action {
+        case .delete, .remove: return -count
+        case .update: return count - (existing?.initialQuantity ?? count)
+        case .receive, .assign: return count
+        }
+    }
+
+    private func prepareForm() {
+        guard !initialized else { return }
+        initialized = true
+        expiry = max(tomorrow, existing?.expiry ?? tomorrow)
+        if action == .update, let existing, let initial = existing.initialQuantity {
+            units = String(initial)
+            supplier = existing.supplier
+            notes = existing.notes
+        }
+    }
+
+    private func generateNumber() {
+        let year = Calendar(identifier: .gregorian).component(.year, from: Date())
+        let alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        let suffix = String((0..<3).compactMap { _ in alphabet.randomElement() })
+        number = "LOT-\(year)-\(suffix)"
     }
 
     private var validation: String? {
@@ -3308,8 +3175,32 @@ private struct PPInventoryLotForm: View {
         if existing == nil && snapshot.lots.contains(where: { $0.number == code }) {
             return lotCopy("اختر الدفعة من القائمة لتعديل رصيدها.", "Choose the existing lot from the list to change its balance.")
         }
-        guard expiryMillis != nil else { return lotCopy("اختر تاريخ الصلاحية.", "Choose an expiry date.") }
+        guard let expiryMillis else {
+            return lotCopy("اختر تاريخ صلاحية بدءًا من الغد.", "Choose an expiry date from tomorrow onward.")
+        }
         guard let count = quantity else { return lotCopy("أدخل عددًا صحيحًا موجبًا.", "Enter a positive whole number.") }
+        if editsDetails && (cleanSupplier.utf16.count > 100 || cleanNotes.utf16.count > 500) {
+            return lotCopy("اسم المورد حتى ١٠٠ حرف والملاحظات حتى ٥٠٠ حرف.", "Use up to 100 characters for the supplier and 500 for notes.")
+        }
+        if editsDetails && (cleanSupplier.rangeOfCharacter(from: .controlCharacters) != nil ||
+            cleanNotes.unicodeScalars.contains(where: { ($0.value < 32 && ![9, 10, 13].contains($0.value)) || $0.value == 127 })) {
+            return lotCopy("راجع الرموز في اسم المورد والملاحظات.", "Check for invalid characters in supplier or notes.")
+        }
+        if action == .update, let existing {
+            if count < existing.usedUnits {
+                return lotCopy("الحد الأدنى بعد الصرف هو ", "Minimum after usage is ") + existing.usedUnits.formatted()
+            }
+            if count == existing.initialQuantity && expiryMillis == existing.expiryMillis &&
+                existing.supplier == cleanSupplier && existing.notes == cleanNotes {
+                return lotCopy("عدّل بيانات الدفعة قبل الحفظ.", "Make a change before saving.")
+            }
+            if expiryMillis <= Int64(Date().timeIntervalSince1970 * 1000) && lotDelta(count) > 0 {
+                return lotCopy("لا يمكن إضافة وحدات منتهية الصلاحية.", "Expired stock cannot be increased.")
+            }
+            if lotDelta(count) > 9_007_199_254_740_991 - snapshot.quantity {
+                return lotCopy("الكمية أكبر من المسموح.", "Quantity is too large.")
+            }
+        }
         if action == .assign && count > snapshot.unassigned {
             return lotCopy("العدد أكبر من الرصيد غير المخصص.", "This exceeds unassigned stock.")
         }
@@ -3328,34 +3219,17 @@ private struct PPInventoryLotForm: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            Section {
-                if existing != nil {
-                    LabeledContent(Language.get("Rx_Batch", alter: nil), value: code)
-                } else {
-                    TextField(Language.get("Rx_Batch", alter: nil), text: $number)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("pro.lots.number")
-                }
-                if let date = existing?.expiry {
-                    LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
-                } else {
-                    DatePicker(Language.get("Rx_Expiry", alter: nil), selection: $expiry,
-                               in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
-                        .onChange(of: expiry) { _, _ in dateSet = true }
-                    if !dateSet {
-                        Button(lotCopy("استخدام تاريخ اليوم", "Use today’s date")) { expiry = Date(); dateSet = true }
-                    }
-                }
-                TextField(lotCopy("عدد الوحدات", "Number of units"), text: $units)
-                    .keyboardType(.numberPad).accessibilityIdentifier("pro.lots.units")
-            }.disabled(busy || pending != nil)
+            identityFields.disabled(busy || pending != nil)
+            if editsDetails {
+                detailsFields.disabled(busy || pending != nil)
+            }
             Section {
                 if action == .assign {
                     LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
                 }
                 LabeledContent(lotCopy("رصيد الفرع الحالي", "Branch stock now"), value: snapshot.quantity.formatted())
                 if validation == nil, let quantity {
-                    let delta = action == .remove ? -quantity : quantity
+                    let delta = lotDelta(quantity)
                     LabeledContent(lotCopy("رصيد الدفعة بعد الحفظ", "Lot after saving"), value: ((existing?.quantity ?? 0) + delta).formatted())
                     LabeledContent(lotCopy("رصيد الفرع بعد الحفظ", "Branch after saving"), value: (snapshot.quantity + (action == .assign ? 0 : delta)).formatted())
                 }
@@ -3364,15 +3238,17 @@ private struct PPInventoryLotForm: View {
             }
             Section {
                 if failed {
-                    Text(lotCopy("تعذّر تأكيد العملية. أعد المحاولة بنفس الطلب أو حدّث الرصيد للتحقق.",
-                                 "Couldn’t confirm this change. Retry the same request or reload to check the balance."))
+                    Text(rejection ?? lotCopy("تعذّر تأكيد العملية. أعد المحاولة بنفس الطلب أو حدّث الرصيد للتحقق.",
+                                              "Couldn’t confirm this change. Retry the same request or reload to check the balance."))
                     Button(lotCopy("تحديث الرصيد", "Reload balance")) { finish(false) }
                 }
                 if busy {
                     ProgressView(lotCopy("جارٍ الحفظ", "Saving"))
-                } else {
-                    Button(role: action == .remove ? .destructive : nil) {
-                        if action == .remove && pending == nil { confirming = true } else { save() }
+                } else if rejection == nil {
+                    Button(role: action.destructive ? .destructive : nil) {
+                        if pending == nil && (action.destructive || (action == .update && lotDelta(quantity ?? 0) < 0)) {
+                            confirming = true
+                        } else { save() }
                     } label: {
                         Text(failed ? Language.get("PharmacyAdmin_Retry", alter: nil) : action.title).frame(minHeight: 44)
                     }
@@ -3381,12 +3257,17 @@ private struct PPInventoryLotForm: View {
                     .confirmationDialog(action.title, isPresented: $confirming, titleVisibility: .visible) {
                         Button(action.title, role: .destructive, action: save)
                     } message: {
-                        Text(lotCopy("سيتم خصم الوحدات من رصيد الدفعة والفرع.", "This reduces the lot and branch balances."))
+                        if action == .delete {
+                            Text(lotCopy("سيتم حذف الدفعة وخصم كامل رصيدها من الفرع.", "This deletes the lot and deducts its remaining units from the branch."))
+                        } else {
+                            Text(lotCopy("سيتم خصم الوحدات من رصيد الدفعة والفرع.", "This reduces the lot and branch balances."))
+                        }
                     }
                 }
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .onAppear(perform: prepareForm)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(lotCopy("إلغاء", "Cancel")) {
@@ -3396,12 +3277,110 @@ private struct PPInventoryLotForm: View {
         }
     }
 
+    private var identityFields: some View {
+        Section {
+            if existing != nil {
+                LabeledContent(Language.get("Rx_Batch", alter: nil), value: code)
+            } else {
+                TextField(Language.get("Rx_Batch", alter: nil), text: $number)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("pro.lots.number")
+                Button(lotCopy("توليد رقم الدفعة", "Generate lot number"), action: generateNumber)
+                    .accessibilityIdentifier("pro.lots.generate")
+            }
+            if action == .delete, let existing {
+                LabeledContent(lotCopy("الكمية المراد حذفها", "Units to delete"), value: existing.quantity.formatted())
+            } else {
+                TextField(action == .update ? lotCopy("الكمية الأصلية", "Initial quantity") : lotCopy("عدد الوحدات", "Number of units"), text: $units)
+                    .keyboardType(.numberPad).accessibilityIdentifier("pro.lots.units")
+                if action == .update, let existing, existing.usedUnits > 0 {
+                    LabeledContent(lotCopy("تم صرفه أو حجزه", "Used or reserved"), value: existing.usedUnits.formatted())
+                }
+            }
+            if editsDetails && existing == nil {
+                DatePicker(lotCopy("بداية الصلاحية", "Valid from"), selection: $validFrom, in: ...Date(), displayedComponents: .date)
+                    .onChange(of: validFrom) { _, _ in dateSet = false }
+            } else if let start = existing?.validFrom {
+                LabeledContent(lotCopy("بداية الصلاحية", "Valid from"), value: start.formatted(date: .abbreviated, time: .omitted))
+            }
+            expiryFields
+        }
+    }
+
+    @ViewBuilder
+    private var expiryFields: some View {
+        if let current = existing?.expiry, !canSetExpiry || !dateSet {
+            LabeledContent(Language.get("Rx_Expiry", alter: nil), value: current.formatted(date: .abbreviated, time: .omitted))
+        }
+        if canSetExpiry {
+            if !dateSet {
+                Button(existing == nil ? lotCopy("اختيار تاريخ الصلاحية", "Select expiry date") : lotCopy("تغيير تاريخ الصلاحية", "Change expiry date")) {
+                    expiry = max(tomorrow, expiry)
+                    dateSet = true
+                }
+            } else {
+                DatePicker(Language.get("Rx_Expiry", alter: nil), selection: $expiry, in: tomorrow..., displayedComponents: .date)
+                    .accessibilityIdentifier("pro.lots.expiry")
+            }
+            Menu(lotCopy("مدة الصلاحية", "Shelf life")) {
+                ForEach([3, 6, 12, 24], id: \.self) { months in
+                    let date = Calendar.current.date(byAdding: .month, value: months, to: existing?.validFrom ?? validFrom)
+                    Button(months.formatted() + lotCopy(" شهر", " months")) {
+                        if let date, date >= tomorrow { expiry = date; dateSet = true }
+                    }.disabled((date ?? .distantPast) < tomorrow)
+                }
+            }.accessibilityIdentifier("pro.lots.shelfLife")
+        } else if action == .update {
+            Text(lotCopy("تاريخ الصلاحية مرتبط بحركات المخزون السابقة.", "The expiry date is locked to preserve stock history."))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var detailsFields: some View {
+        Section {
+            TextField(lotCopy("المورد", "Supplier"), text: $supplier)
+                .accessibilityIdentifier("pro.lots.supplier")
+            TextField(lotCopy("ملاحظات", "Notes"), text: $notes, axis: .vertical)
+                .lineLimit(2...6).accessibilityIdentifier("pro.lots.notes")
+        }
+    }
+
+    private func rejectedChange(_ error: Error) -> String? {
+        let details = (error as NSError).userInfo["details"] as? [String: Any]
+        switch details?["domainCode"] as? String {
+        case "PROVIDER_STOCK_REVISION_CONFLICT", "PROVIDER_LOT_NOT_FOUND", "PROVIDER_LOT_INSUFFICIENT",
+             "PROVIDER_LOT_UNASSIGNED_INSUFFICIENT", "PROVIDER_LOT_EXPIRY_CONFLICT":
+            return lotCopy("تغيّر الرصيد أو تاريخ الصلاحية. حدّث بيانات الدفعة قبل المتابعة.",
+                           "The balance or expiry changed. Reload before editing this lot.")
+        case "PROVIDER_LOT_EXPIRED":
+            return lotCopy("لا يمكن زيادة رصيد دفعة منتهية الصلاحية.", "You can’t add units to an expired lot.")
+        case "PROVIDER_LOT_ALREADY_USED", "PROVIDER_LOT_LEGACY":
+            return lotCopy("لا يمكن تغيير هذه الدفعة بسبب سجل حركاتها.", "This change would affect the lot’s stock history.")
+        case "PROVIDER_LOT_LIMIT":
+            return lotCopy("بلغ الصنف الحد الأقصى لبيانات الدفعات.", "This item has reached the limit for lot records.")
+        default:
+            return nil
+        }
+    }
+
     private func save() {
-        guard !busy else { return }
+        guard !busy, rejection == nil else { return }
         if pending == nil {
             guard validation == nil, let quantity, let expiryMillis else { return }
-            pending = PPInventoryLotCommand(action: action.rawValue, number: code, expiryMillis: expiryMillis,
-                                            quantity: quantity, revision: snapshot.revision, commandID: UUID().uuidString)
+            var request = PPInventoryLotCommand(action: action.rawValue, number: code, expiryMillis: expiryMillis,
+                                                quantity: quantity, revision: snapshot.revision, commandID: UUID().uuidString)
+            if action == .update {
+                request.previousExpiryMillis = existing?.expiryMillis
+                request.previousInitialQuantity = existing?.initialQuantity
+            }
+            if editsDetails {
+                if existing == nil {
+                    request.validFromMillis = Int64(Calendar.current.startOfDay(for: validFrom).timeIntervalSince1970 * 1000)
+                }
+                request.supplier = cleanSupplier
+                request.notes = cleanNotes
+            }
+            pending = request
         }
         guard let command = pending else { return }
         busy = true
@@ -3413,6 +3392,7 @@ private struct PPInventoryLotForm: View {
                 try await PPAccessoryVariantService.shared.changeLot(command, scope: scope)
                 finish(true)
             } catch {
+                rejection = rejectedChange(error)
                 failed = true
             }
         }

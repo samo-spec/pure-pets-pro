@@ -3395,8 +3395,10 @@
 
 "Variant_Error_DuplicateColorServer" = "هذا اللون مستخدم بالفعل في هذا المنتج.";
 "Variant_Error_DuplicateProductServer" = "نفس المنتج مضاف أكثر من مرة.";
-"Variant_Error_DuplicateSkuServer" = "رمز SKU مستخدم بلون آخر. لكل لون رمز خاص.";
-"Variant_Error_DuplicateBarcodeServer" = "الباركود مستخدم بلون آخر. لكل لون باركود خاص.";
+"Variant_Error_ScanConflict" = "رمز الصنف أو الباركود مستخدم بالفعل. أدخل رمزًا مختلفًا.";
+"Variant_Error_ScanInvalid" = "راجع رمز الصنف والباركود. استخدم ١٢٨ حرفًا على الأكثر بدون شرطة مائلة أو محارف تحكم.";
+"Variant_Error_DuplicateSkuServer" = "رمز الصنف مستخدم لمتغير آخر.";
+"Variant_Error_DuplicateBarcodeServer" = "الباركود مستخدم لمتغير آخر.";
 "Variant_Error_DefaultRequiredServer" = "يجب تحديد لون افتراضي نشط.";
 "Variant_Error_DefaultArchivedServer" = "اللون الافتراضي مؤرشف. اختر لونًا نشطًا أولًا.";
 "Variant_Error_ArchivedWithStockServer" = "لا يمكن أرشفة لون لا يزال يحتوي على مخزون.";
@@ -3424,6 +3426,8 @@
 
 /* ── Accessory colour variants — editor section ── */
 "Variant_Section_Title" = "الألوان والوسائط";
+"MedicineOptions_Title" = "متغيرات الصنف";
+"MedicineOptions_Subtitle" = "ميّز عبوات الصنف حسب التركيز أو الشكل الدوائي أو الحجم أو محتوى العبوة. أدخل القيم كما على الملصق.";
 "Variant_Section_Summary_A11y" = "%@ لون، %@ متوفر إجمالاً";
 "Variant_Loading" = "جاري تحميل الألوان...";
 "Variant_Availability" = "المتوفر";
@@ -3587,7 +3591,7 @@
 "InventoryCell_CatalogQuantity" = "رصيد الصنف";
 "InventoryCell_LotTracking" = "تتبع الشحنات والصلاحية";
 "ProInventory_VariantStockHint" = "من المخزون، استخدم «التشغيلات والصلاحية» لإدارة الدفعات أو «تعديل الرصيد» لتغيير رصيد الفرع.";
-"InventoryCell_Lots" = "الشحنات والصلاحية";
+"InventoryCell_Lots" = "التشغيلات والصلاحية";
 "InventoryCell_AnimalRecords" = "سجل الحيوانات";
 "InventoryCell_OpenHint" = "يفتح التفاصيل وإجراءات الصنف";
 "InventoryCell_QuantityHint" = "يفتح لوحة إدخال الكمية";
@@ -5671,6 +5675,8 @@
 "Rx_Wholesale" = "سعر الجملة (ر.ق)، اختياري";
 "Validation_MedicineCare_Category_Required" = "اختر تصنيف الصنف للمتابعة.";
 "Variant_Studio_Title" = "خيارات المنتج";
+"ProInventory_LotsSavedFallback" = "تم حفظ الصنف. افتح التشغيلات والصلاحية من المخزون.";
+"ProInventory_LotsAfterSaveHint" = "إذا كان للصنف أكثر من خيار، أضف الخيارات أولًا ثم سجّل التشغيلات لكل خيار.";
 "Rx_LotsAfterSave" = "فتح التشغيلات والصلاحية بعد الحفظ";
 "Rx_StockToolHint" = "اختر ما تود فتحه أولًا. إذا كان للدواء أكثر من تركيز أو حجم، أضف الخيارات أولًا ثم سجّل التشغيلات لكل خيار.";
 "Rx_LotsViewOnly" = "التشغيلات متاحة للعرض فقط لهذا الحساب أو الكتالوج.";
@@ -6576,6 +6582,21 @@
 "Rx_VisibilityAll" = "الظهور في جميع الفروع";
 "Rx_BranchBalance" = "الرصيد لهذا الفرع فقط";
 "Rx_SingleUnit" = "وحدة";
+"PPFirst_InventoryQuestion" = "ماذا يرى العملاء؟";
+"PPFirst_InventoryScope" = "الظهور يشمل جميع الفروع. الكمية تخص الفرع المحدد.";
+"PPFirst_ReviewQuestion" = "ماذا سيرى العملاء بعد الحفظ؟";
+"PPFirst_MedicineUnsaved" = "لم يُحفظ الدواء بعد";
+"PPFirst_ManagedVariant" = "يتبع ظهور هذا الخيار للعملاء إعدادات الصنف الأساسي.";
+"PPFirst_Hidden" = "سيبقى الصنف في المخزون دون عرضه للعملاء.";
+"PPFirst_NeedsPrice" = "أضف سعر البيع لإكمال المعاينة.";
+"PPFirst_Paused" = "البيع متوقف مؤقتًا. لا يمكن للعملاء طلب هذا الصنف حاليًا.";
+"PPFirst_NoStock" = "العرض مفعّل، لكن الصنف غير متوفر في هذا الفرع.";
+"PPFirst_Unavailable" = "العرض مفعّل، لكن الصنف غير متاح للطلب حاليًا.";
+"PPFirst_MedicineListed" = "سيظهر هذا السعر للعملاء في الفروع التي يتوفر بها الصنف.";
+"PPFirst_PharmacyListed" = "سيرى العملاء هذا الصنف بالسعر المعروض.";
+"PPFirst_BranchOnly" = "الكمية تخص هذا الفرع فقط";
+"PPFirst_RetryHidden" = "إعادة الحفظ دون عرض";
+"PPFirst_SaveHidden" = "الحفظ دون عرض";
 "Rx_ReviewTab" = "المراجعة";
 "Rx_Sale" = "سعر البيع";
 "Rx_SaveDraft" = "حفظ كمسودة";

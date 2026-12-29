@@ -7,8 +7,10 @@
 //
 
 import SwiftUI
+import Combine
 import UIKit
 import PhotosUI
+import FirebaseFunctions
 
 // MARK: - SwiftUI Colour Bridge
 
@@ -149,22 +151,53 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     private var pendingVariantCreateCommandId: String?
     private var pendingVariantAttachCommandId: String?
     private var pendingVariantAttachDraft: PPAccessoryVariantFamily?
-    private var pendingVariantCreationIntent: [String: String]?
-    private var pendingCreatedVariantProduct: PetAccessory?
+    private struct VariantCreationIntent {
+        let ownerID: String
+        let branchID: String
+        let rootID: String
+        let familyID: String
+        let options: [String: String]
+        let color: PPAccessoryVariantColor
+        let sku: String
+        let barcode: String
+        let retailPrice: Double
+        let wholesalePrice: Double?
+        let costPrice: Double?
+        let quantity: Int
+        let images: [UIImage]
+
+        func matches(_ other: Self) -> Bool {
+            ownerID == other.ownerID && branchID == other.branchID && rootID == other.rootID &&
+            familyID == other.familyID && options == other.options && color.isEqual(other.color) &&
+            sku == other.sku && barcode == other.barcode && retailPrice == other.retailPrice &&
+            wholesalePrice == other.wholesalePrice && costPrice == other.costPrice &&
+            quantity == other.quantity && images.elementsEqual(other.images, by: { $0 === $1 })
+        }
+    }
+
+    private var pendingVariantCreationIntent: VariantCreationIntent?
+    private var pendingVariantTemplate: PetAccessory?
+    private var pendingCreatedVariantProductID: String?
+    private var pendingAttachedFamilyRevision: Int?
+    private var pendingVariantMediaRevision: Int?
+    private var pendingVariantMediaAcknowledged = false
+    var hasPendingVariantCreation: Bool { pendingVariantCreationIntent != nil }
 
     private let inventoryGeneration = PPProSessionCoordinator.shared().sessionGeneration
     public var canManageVariants: Bool {
         currentInventoryScope
     }
-    public var canViewCosts: Bool { true }
+    // Provider inventory has no authorized unit-cost read or write contract.
+    public var canViewCosts: Bool { false }
 
     // Keep an uncertain command immutable without trapping the user in the sheet.
     var isWriting: Bool { isSaving || isSavingMedia || isCreatingVariant || isDissolving }
+    var blocksIdentityChanges: Bool { isWriting || hasUncommittedVariantWork }
     var hasPendingFamilySave: Bool { pendingSaveDraft != nil }
-    public var isEditingLocked: Bool { isWriting || hasPendingFamilySave }
+    public var isEditingLocked: Bool { isWriting || hasPendingFamilySave || hasPendingVariantCreation }
 
     public var hasPendingStudioSave: Bool {
-        pendingSaveDraft != nil || (pendingVariantCreationIntent != nil && failure?.allowsSameCommandRetry == true)
+        hasPendingFamilySave || hasPendingVariantCreation
     }
 
     public var isDirty: Bool {
@@ -183,7 +216,15 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         Set((draft?.variants ?? []).map(\.color.identifier).filter { !$0.isEmpty })
     }
 
-    public init() {}
+    // The standalone host supplies its own callbacks. Inline editors subscribe
+    // without retaining their SwiftUI parent or replaying an old commit.
+    let identityUpdates = PassthroughSubject<PetAccessory, Never>()
+    let inventoryInvalidations = PassthroughSubject<Void, Never>()
+
+    public init() {
+        onRootAccessoryUpdated = { [identityUpdates] in identityUpdates.send($0) }
+        onInventoryReloadRequired = { [inventoryInvalidations] in inventoryInvalidations.send(()) }
+    }
 
     // MARK: - Load
 
@@ -195,6 +236,9 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         defer { isLoading = false }
         do {
             let family = try await PPAccessoryVariantService.shared.resolveFamily(for: accessory)
+            guard currentInventoryScope, rootAccessory === accessory, !Task.isCancelled else {
+                throw PPAccessoryVariantServiceError.notAuthenticated
+            }
             apply(loaded: family)
         } catch {
             let nsError = error as NSError
@@ -257,8 +301,8 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
             if matched.revision > root.revision {
                 root.revision = matched.revision
             }
-            if !matched.barcode.isEmpty { root.barcode = matched.barcode }
-            if !matched.sku.isEmpty { root.sku = matched.sku }
+            root.barcode = matched.barcode
+            root.sku = matched.sku
             root.quantity = matched.quantity
             root.isDefaultVariant = matched.isDefault
             root.variantSortOrder = matched.sortOrder
@@ -286,6 +330,9 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     private func publishCommittedRoot() async throws {
         guard let id = rootAccessory?.accessoryID, !id.isEmpty else { return }
         let product = try await PPAccessoryVariantService.shared.loadProduct(productId: id)
+        guard currentInventoryScope, product.ownerID == rootAccessory?.ownerID,
+              product.branchID == rootAccessory?.branchID, product.accessoryID == id
+        else { throw PPAccessoryVariantServiceError.notAuthenticated }
         rootAccessory = product
         rootAccessoryRevision = max(rootAccessoryRevision, product.revision)
         onRootAccessoryUpdated?(product)
@@ -293,6 +340,9 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
 
     private func refreshCommittedCatalog(productId: String) async throws {
         let product = try await PPAccessoryVariantService.shared.loadProduct(productId: productId)
+        guard currentInventoryScope, product.ownerID == rootAccessory?.ownerID,
+              product.branchID == rootAccessory?.branchID, product.accessoryID == productId
+        else { throw PPAccessoryVariantServiceError.notAuthenticated }
         if let index = draft?.variants.firstIndex(where: { $0.productId == productId }), let variant = draft?.variants[index] {
             draft?.variants[index] = variant.refreshingCatalog(from: product)
         }
@@ -352,62 +402,54 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         retainedImageURLs[productId] = urls
     }
 
-    public func saveMedia(forProductId productId: String, expectedRevision: Int? = nil, color: PPAccessoryVariantColor? = nil) async {
-        let variant = draft?.variant(forProductId: productId)
-        guard let mediaColor = variant?.color ?? color,
-              let revision = expectedRevision ?? variant?.revision else { return }
+    // This product has a confirmed catalog ID, but it is not a family member
+    // yet. Retain the uploaded URLs until readback confirms the photo command.
+    private func saveMedia(for product: PetAccessory, intent: VariantCreationIntent,
+                           current: PPAccessoryVariantFamily) async throws -> PetAccessory {
+        let productId = product.accessoryID
+        guard !intent.images.isEmpty else { return product }
+        guard productId == pendingCreatedVariantProductID, !productId.isEmpty,
+              (product.productFamilyId ?? "").isEmpty else { throw PPAccessoryVariantServiceError.invalidResponse }
         isSavingMedia = true
-        failure = nil
-        confirmation = nil
         defer { isSavingMedia = false }
 
-        let commandId = pendingMediaCommandId[productId] ?? "variant-media-\(productId)-\(UUID().uuidString)"
-        pendingMediaCommandId[productId] = commandId
-
-        var staged = stagedImages[productId] ?? []
-        do {
-            try await PPAccessoryVariantMediaService.shared.uploadStagedImages(
-                &staged,
-                productId: productId,
-                colorId: mediaColor.identifier
-            )
-            stagedImages[productId] = staged
-
-            let commit = PPAccessoryVariantMediaService.shared.commit(
-                productId: productId,
-                retainedURLs: retainedImageURLs[productId] ?? [],
-                staged: staged,
-                previousURLs: originalImageURLs[productId] ?? [],
-                metadataByURL: imageMetadataByURL
-            )
-            try await PPAccessoryVariantMediaService.shared.persist(
-                commit,
-                commandId: commandId,
-                expectedRevision: revision
-            )
-
-            await PPAccessoryVariantMediaService.shared.deleteOrphans(commit.orphanedURLs)
-
-            pendingMediaCommandId[productId] = nil
-            stagedImages[productId] = []
-            retainedImageURLs[productId] = commit.imageURLs
-            originalImageURLs[productId] = commit.imageURLs
-            for entry in commit.imageMeta {
-                if let url = entry["url"] as? String { imageMetadataByURL[url] = entry }
-            }
-            try await refreshCommittedCatalog(productId: productId)
-            confirmation = Language.get("Variant_Media_Saved", alter: "تم حفظ صور اللون.")
-        } catch let mediaError as PPAccessoryVariantMediaError {
-            stagedImages[productId] = staged
-            failure = PPAccessoryVariantFailureState(
-                message: mediaError.errorDescription ?? "",
-                recovery: .retrySameCommand
-            )
-        } catch {
-            stagedImages[productId] = staged
-            failure = PPAccessoryVariantFailureState(error: error)
-            if !(failure?.allowsSameCommandRetry ?? false) { pendingMediaCommandId[productId] = nil }
+        var staged = stagedImages[productId] ?? intent.images.map { PPAccessoryVariantStagedImage(image: $0) }
+        guard staged.map(\.image).elementsEqual(intent.images, by: { $0 === $1 }) else {
+            throw PPAccessoryVariantServiceError.invalidResponse
         }
+        // A lost write response or readback must not issue a second media write.
+        if !product.imageURLsArray.isEmpty {
+            guard staged.count == product.imageURLsArray.count,
+                  staged.compactMap(\.uploadedURL) == product.imageURLsArray else {
+                throw PPAccessoryVariantServiceError.invalidResponse
+            }
+            return product
+        }
+        guard pendingVariantAttachCommandId == nil, !pendingVariantMediaAcknowledged,
+              pendingVariantMediaRevision == nil || pendingVariantMediaRevision == product.revision,
+              (product.imageMeta ?? []).isEmpty else {
+            throw PPAccessoryVariantServiceError.invalidResponse
+        }
+        let media = PPAccessoryVariantMediaService.shared
+        defer { stagedImages[productId] = staged }
+        try await media.uploadStagedImages(&staged, productId: productId, colorId: intent.color.identifier)
+        try requireCurrentCreation(intent, current: current)
+        let commit = media.commit(productId: productId, retainedURLs: [], staged: staged,
+                                  previousURLs: [], metadataByURL: [:])
+        guard commit.imageURLs.count == intent.images.count else { throw PPAccessoryVariantServiceError.invalidResponse }
+        let commandId = pendingMediaCommandId[productId] ?? "variant-media-\(UUID().uuidString)"
+        pendingMediaCommandId[productId] = commandId
+        pendingVariantMediaRevision = product.revision
+        try await media.persist(commit, commandId: commandId, expectedRevision: product.revision)
+        pendingVariantMediaAcknowledged = true
+        try requireCurrentCreation(intent, current: current)
+        let refreshed = try await PPAccessoryVariantService.shared.loadProduct(productId: productId)
+        try requireCurrentCreation(intent, current: current)
+        guard refreshed.accessoryID == productId, refreshed.ownerID == intent.ownerID,
+              refreshed.branchID == intent.branchID, refreshed.revision > product.revision,
+              refreshed.imageURLsArray == commit.imageURLs, (refreshed.productFamilyId ?? "").isEmpty
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        return refreshed
     }
 
     // MARK: - Mutations
@@ -702,6 +744,44 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
 
     // MARK: - Creation and Save
 
+    private func requireCurrentCreation(_ intent: VariantCreationIntent,
+                                        current: PPAccessoryVariantFamily) throws {
+        guard currentInventoryScope, !isLoading, !Task.isCancelled, draft === current,
+              current.familyId == intent.familyID, baseline?.familyId == intent.familyID,
+              rootAccessory?.accessoryID == intent.rootID, rootAccessory?.ownerID == intent.ownerID,
+              rootAccessory?.branchID == intent.branchID, !isDirty else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
+    }
+
+    // Only a definitive rejection of the initial create can release its key.
+    // Timeouts, unknown replies and read failures may follow a committed write.
+    private func creationRejected(_ error: Error) -> Bool {
+        if let serviceError = error as? PPAccessoryVariantServiceError {
+            if case .validationFailed = serviceError { return true }
+            return false
+        }
+        let ns = error as NSError
+        guard ns.domain == FunctionsErrorDomain, let code = FunctionsErrorCode(rawValue: ns.code) else { return false }
+        switch code {
+        case .alreadyExists:
+            let details = ns.userInfo[FunctionsErrorDetailsKey] as? [String: Any]
+            return details?["domainCode"] as? String == "CATALOG_IDENTIFIER_DUPLICATE"
+        case .invalidArgument, .failedPrecondition, .permissionDenied, .unauthenticated, .notFound, .outOfRange:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func retryPendingVariantCreation() async {
+        guard let intent = pendingVariantCreationIntent else { return }
+        _ = await createAndAttachVariant(color: intent.color, selectedOptions: intent.options,
+            sku: intent.sku, barcode: intent.barcode, retailPrice: intent.retailPrice,
+            wholesalePrice: intent.wholesalePrice, costPrice: intent.costPrice,
+            quantity: intent.quantity, images: intent.images)
+    }
+
     public func createAndAttachVariant(
         color: PPAccessoryVariantColor,
         selectedOptions: [String: String] = [:],
@@ -713,18 +793,29 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         quantity: Int = 0,
         images: [UIImage] = []
     ) async -> Bool {
-        guard canManageVariants, !isSaving, !isCreatingVariant else { return false }
+        guard currentInventoryScope, !isLoading, !isWriting, !Task.isCancelled,
+              let root = rootAccessory, let branchID = root.branchID, !root.accessoryID.isEmpty else { return false }
+        let rootID = root.accessoryID
+        let ownerID = root.ownerID
         if draft?.familyId.isEmpty == true || isDirty || pendingSaveDraft != nil {
+            guard !hasPendingVariantCreation else {
+                failure = PPAccessoryVariantFailureState(message: Language.get("Options_Create_Pending", alter: nil), recovery: .retrySameCommand)
+                return false
+            }
             await save()
-            guard failure == nil, !isDirty, pendingSaveDraft == nil,
-                  let saved = draft, !saved.familyId.isEmpty else {
+            guard currentInventoryScope, !isLoading, !Task.isCancelled, rootAccessory?.accessoryID == rootID,
+                  rootAccessory?.ownerID == ownerID, rootAccessory?.branchID == branchID,
+                  failure == nil, !isDirty, pendingSaveDraft == nil, let saved = draft,
+                  !saved.familyId.isEmpty, saved.familyId == rootAccessory?.productFamilyId else {
                 if failure == nil, let message = validationMessages.first {
                     failure = PPAccessoryVariantFailureState(message: message, recovery: .correctInput)
                 }
                 return false
             }
         }
-        guard let current = draft, !current.isLegacySingleVariant, !current.familyId.isEmpty else {
+        guard let current = draft, !current.isLegacySingleVariant, !current.familyId.isEmpty,
+              current.familyId == rootAccessory?.productFamilyId, current.familyId == baseline?.familyId,
+              current.variant(forProductId: rootID) != nil, !current.isArchived else {
             failure = PPAccessoryVariantFailureState(
                 message: Language.get("Variant_Add_SaveFamilyFirst", alter: "احفظ خيارات المنتج الحالي أولاً، ثم أضف متغيراً جديداً."),
                 recovery: .correctInput
@@ -741,7 +832,8 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
             for option in current.optionDefinitions {
                 let valueId = selectedOptions[option.id] ?? selectedOptions[option.key]
                     ?? (option.isColorOption ? color.identifier : "")
-                guard option.values.contains(where: { $0.id == valueId }) else {
+                guard option.values.contains(where: { $0.id == valueId }),
+                      !option.isColorOption || valueId == color.identifier else {
                     failure = PPAccessoryVariantFailureState(
                         message: Language.get("Options_Error_Incomplete", alter: "اختر قيمة لكل خيار قبل إنشاء المتغير."),
                         recovery: .correctInput
@@ -750,21 +842,52 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
                 }
                 requestedOptions[option.id] = valueId
             }
-            let requestedKey = PPAccessoryVariantFamily.combinationKey(from: requestedOptions)
-            if current.variants.contains(where: { PPAccessoryVariantFamily.combinationKey(from: $0.selectedOptions) == requestedKey }) {
-                failure = PPAccessoryVariantFailureState(
-                    message: Language.get("Variant_Error_CombinationTaken", alter: "هذه التوليفة مستخدمة بالفعل في هذا المنتج."),
-                    recovery: .correctInput
-                )
-                return false
-            }
         } else {
             requestedOptions[PPAccessoryVariantContract.axisColor] = color.identifier
         }
 
+        let sku = sku.trimmingCharacters(in: .whitespacesAndNewlines)
+        let barcode = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let creationIntent = VariantCreationIntent(
+            ownerID: ownerID, branchID: branchID, rootID: rootID, familyID: current.familyId,
+            options: requestedOptions, color: color, sku: sku, barcode: barcode,
+            retailPrice: retailPrice, wholesalePrice: wholesalePrice, costPrice: costPrice,
+            quantity: quantity, images: images
+        )
+        if let pendingVariantCreationIntent, !pendingVariantCreationIntent.matches(creationIntent) {
+            failure = PPAccessoryVariantFailureState(message: Language.get("Options_Create_Pending", alter: nil), recovery: .retrySameCommand)
+            return false
+        }
+        guard sku.utf16.count <= 128, barcode.utf16.count <= 128 else {
+            failure = PPAccessoryVariantFailureState(
+                message: String(format: Language.get("OrgAdopt_shorterNote", alter: nil), 128), recovery: .correctInput)
+            return false
+        }
+        guard images.count <= PPAccessoryVariantMediaService.maxImagesPerVariant else {
+            let error = PPAccessoryVariantMediaError.tooManyImages(limit: PPAccessoryVariantMediaService.maxImagesPerVariant)
+            failure = PPAccessoryVariantFailureState(message: error.localizedDescription, recovery: .correctInput)
+            return false
+        }
+        if !hasPendingVariantCreation {
+            if current.variants.contains(where: { $0.selectedOptions == requestedOptions }) {
+                failure = PPAccessoryVariantFailureState(message: Language.get("Variant_Error_CombinationTaken", alter: nil), recovery: .correctInput)
+                return false
+            }
+            for (code, key, values) in [(sku, "Variant_Error_DuplicateSkuServer", current.variants.map(\.sku)),
+                                        (barcode, "Variant_Error_DuplicateBarcodeServer", current.variants.map(\.barcode))] {
+                if !code.isEmpty && values.contains(where: { $0.caseInsensitiveCompare(code) == .orderedSame }) {
+                    failure = PPAccessoryVariantFailureState(message: Language.get(key, alter: nil), recovery: .correctInput)
+                    return false
+                }
+            }
+        }
+        guard (0...9_007_199_254_740_991).contains(quantity) else {
+            failure = PPAccessoryVariantFailureState(message: Language.get("Rx_QuantityInvalid", alter: nil), recovery: .correctInput)
+            return false
+        }
         guard retailPrice.isFinite, retailPrice > 0, retailPrice <= 999_999_999.99,
               wholesalePrice == nil || (wholesalePrice!.isFinite && wholesalePrice! > 0 && wholesalePrice! <= 999_999_999.99),
-              costPrice == nil || (costPrice!.isFinite && costPrice! >= 0 && costPrice! <= 999_999_999.99), quantity >= 0 else {
+              costPrice == nil || (costPrice!.isFinite && costPrice! >= 0 && costPrice! <= 999_999_999.99) else {
             failure = PPAccessoryVariantFailureState(
                 message: Language.get("Variant_Add_InvalidPrice", alter: "أدخل سعر بيع صالحاً للمتغير الجديد."),
                 recovery: .correctInput
@@ -778,102 +901,157 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         defer { isCreatingVariant = false }
 
         do {
+            let service = PPAccessoryVariantService.shared
             let product: PetAccessory
-            if let pendingCreatedVariantProduct {
-                product = pendingCreatedVariantProduct
+            if let confirmedID = pendingCreatedVariantProductID {
+                // We know creation committed. Only read the same record again.
+                product = try await service.loadProduct(productId: confirmedID)
             } else {
-                guard let templateProductId = current.defaultVariantProductId.isEmpty
-                    ? current.variants.first?.productId
-                    : current.defaultVariantProductId else {
+                let template: PetAccessory
+                if let pendingVariantTemplate {
+                    template = pendingVariantTemplate
+                } else {
+                    let templateID = current.defaultVariantProductId.isEmpty
+                        ? current.variants.first?.productId ?? "" : current.defaultVariantProductId
+                    guard let member = current.variant(forProductId: templateID), !templateID.isEmpty else {
+                        throw PPAccessoryVariantServiceError.invalidResponse
+                    }
+                    template = try await service.loadProduct(productId: templateID)
+                    try requireCurrentCreation(creationIntent, current: current)
+                    guard template.ownerID == ownerID, template.branchID == branchID,
+                          template.accessoryID == templateID, template.productFamilyId == current.familyId,
+                          !template.isArchived, template.revision == member.revision else {
+                        throw PPAccessoryVariantService.staleRevision(expected: member.revision, current: template.revision)
+                    }
+                }
+                try requireCurrentCreation(creationIntent, current: current)
+                let firstAttempt = pendingVariantCreateCommandId == nil
+                let createCommandId = pendingVariantCreateCommandId ?? "variant-product-create-\(UUID().uuidString)"
+                pendingVariantCreationIntent = creationIntent
+                pendingVariantTemplate = template
+                pendingVariantCreateCommandId = createCommandId
+                do {
+                    product = try await service.createStandaloneVariantProduct(
+                        template: template, sku: sku, barcode: barcode, retailPrice: retailPrice,
+                        wholesalePrice: wholesalePrice, costPrice: costPrice, quantity: quantity,
+                        commandId: createCommandId,
+                        onCreated: { [weak self] confirmedID in
+                            guard let self, self.pendingVariantCreateCommandId == createCommandId else { return }
+                            self.pendingCreatedVariantProductID = confirmedID
+                        }
+                    )
+                } catch {
+                    if firstAttempt, pendingCreatedVariantProductID == nil, creationRejected(error) {
+                        clearPendingVariantCreation()
+                    }
+                    throw error
+                }
+            }
+            try requireCurrentCreation(creationIntent, current: current)
+            let productID = product.accessoryID
+            guard !productID.isEmpty, productID == pendingCreatedVariantProductID, productID != rootID,
+                  product.ownerID == ownerID, product.branchID == branchID,
+                  product.accessKindType == pendingVariantTemplate?.accessKindType,
+                  !product.isDeleted, !product.isArchived else { throw PPAccessoryVariantServiceError.invalidResponse }
+
+            let latest = try await service.loadFamily(familyId: current.familyId,
+                                                      minimumRevision: pendingAttachedFamilyRevision ?? current.revision)
+            try requireCurrentCreation(creationIntent, current: current)
+            guard latest.familyId == current.familyId, !latest.isArchived,
+                  latest.variant(forProductId: rootID) != nil else {
+                throw PPAccessoryVariantServiceError.invalidResponse
+            }
+            let confirmed: PPAccessoryVariantFamily
+            if let member = latest.variant(forProductId: productID) {
+                guard member.selectedOptions == requestedOptions else {
+                    throw PPAccessoryVariantServiceError.validationFailed([Language.get("Options_Error_IdentityImmutable", alter: nil)])
+                }
+                confirmed = latest
+            } else {
+                // A confirmed attach followed by failed readback can only be
+                // reconciled by reading again. Never recreate or reattach it.
+                guard pendingAttachedFamilyRevision == nil, (product.productFamilyId ?? "").isEmpty,
+                      latest.hasGenericOptions == current.hasGenericOptions else {
                     throw PPAccessoryVariantServiceError.invalidResponse
                 }
-                let template = try await PPAccessoryVariantService.shared.loadProduct(productId: templateProductId)
-                let createCommandId = pendingVariantCreateCommandId ?? "variant-product-create-\(current.familyId)-\(UUID().uuidString)"
-                pendingVariantCreateCommandId = createCommandId
-                product = try await PPAccessoryVariantService.shared.createStandaloneVariantProduct(
-                    template: template,
-                    sku: sku,
-                    barcode: barcode,
-                    retailPrice: retailPrice,
-                    wholesalePrice: wholesalePrice,
-                    costPrice: costPrice,
-                    quantity: max(0, quantity),
-                    commandId: createCommandId
-                )
-                pendingCreatedVariantProduct = product
-            }
-
-            if !images.isEmpty, originalImageURLs[product.accessoryID] == nil {
-                if staged(forProductId: product.accessoryID).isEmpty {
-                    addImages(images, forProductId: product.accessoryID)
+                if latest.hasGenericOptions {
+                    guard latest.optionDefinitions.count == requestedOptions.count,
+                          latest.optionDefinitions.allSatisfy({ option in
+                              option.values.contains { $0.id == requestedOptions[option.id] }
+                          }) else { throw PPAccessoryVariantServiceError.invalidResponse }
                 }
-                await saveMedia(forProductId: product.accessoryID, expectedRevision: product.revision, color: color)
-                guard failure == nil else { return false }
+                guard !latest.variants.contains(where: { $0.selectedOptions == requestedOptions }) else {
+                    throw PPAccessoryVariantServiceError.validationFailed([Language.get("Variant_Error_CombinationTaken", alter: nil)])
+                }
+                let refreshed = try await saveMedia(for: product, intent: creationIntent, current: current)
+                try requireCurrentCreation(creationIntent, current: current)
+                if pendingVariantAttachDraft == nil {
+                    let member = PPAccessoryVariant(
+                        productId: productID, color: color,
+                        sortOrder: (latest.variants.map(\.sortOrder).max() ?? -1) + 1,
+                        isArchived: false, isDefault: false, selectedOptions: requestedOptions,
+                        combinationKey: PPAccessoryVariantFamily.combinationKey(from: requestedOptions)
+                    ).refreshingCatalog(from: refreshed)
+                    latest.variants.append(member)
+                    latest.autoBindMissingOptionSelections()
+                    guard member.selectedOptions == requestedOptions else { throw PPAccessoryVariantServiceError.invalidResponse }
+                    pendingVariantAttachDraft = latest.copyForEditing()
+                    pendingVariantAttachCommandId = "variant-family-attach-\(UUID().uuidString)"
+                }
+                guard let attachCommandId = pendingVariantAttachCommandId,
+                      let attachDraft = pendingVariantAttachDraft, attachDraft.familyId == current.familyId,
+                      attachDraft.variant(forProductId: productID)?.selectedOptions == requestedOptions else {
+                    throw PPAccessoryVariantServiceError.invalidResponse
+                }
+                let attached: PPAccessoryVariantSaveResult
+                do {
+                    attached = try await service.saveFamily(attachDraft, commandId: attachCommandId)
+                } catch let error as PPAccessoryVariantServiceError {
+                    // Rebuild a rejected family draft on a subsequent retry.
+                    // Keep the confirmed standalone ID and its uploaded media.
+                    if case .validationFailed = error {
+                        pendingVariantAttachDraft = nil
+                        pendingVariantAttachCommandId = nil
+                    } else if case .server(let result) = error,
+                              result.recovery == .correctInput || result.recovery == .reloadAndCompare {
+                        pendingVariantAttachDraft = nil
+                        pendingVariantAttachCommandId = nil
+                    }
+                    throw error
+                }
+                guard attached.familyId == current.familyId, attached.revision > 0 else {
+                    throw PPAccessoryVariantServiceError.invalidResponse
+                }
+                pendingAttachedFamilyRevision = attached.revision
+                try requireCurrentCreation(creationIntent, current: current)
+                confirmed = try await service.loadFamily(familyId: current.familyId, minimumRevision: attached.revision)
+                try requireCurrentCreation(creationIntent, current: current)
             }
-
-            let latest = try await PPAccessoryVariantService.shared.loadFamily(familyId: current.familyId)
-            if latest.variant(forProductId: product.accessoryID) != nil {
-                apply(loaded: latest)
-                try await publishCommittedRoot()
-                clearPendingVariantCreation()
-                confirmation = Language.get("Variant_Add_Confirmed", alter: "تمت إضافة المتغير وحفظه.")
-                return true
+            guard confirmed.familyId == creationIntent.familyID,
+                  let member = confirmed.variant(forProductId: productID), member.selectedOptions == requestedOptions,
+                  let confirmedRoot = confirmed.variant(forProductId: rootID) else {
+                throw PPAccessoryVariantServiceError.invalidResponse
             }
-
-            var finalOptions = requestedOptions
-            if let colorDef = latest.optionDefinitions.first(where: { $0.isColorOption }) {
-                finalOptions[colorDef.id] = color.identifier
+            let refreshedRoot = try await service.loadProduct(productId: rootID)
+            try requireCurrentCreation(creationIntent, current: current)
+            guard refreshedRoot.ownerID == ownerID, refreshedRoot.branchID == branchID,
+                  refreshedRoot.accessoryID == rootID, refreshedRoot.productFamilyId == current.familyId,
+                  refreshedRoot.revision == confirmedRoot.revision else {
+                throw PPAccessoryVariantServiceError.invalidResponse
             }
-            if !latest.hasGenericOptions { finalOptions[PPAccessoryVariantContract.axisColor] = color.identifier }
-            let combinationKey = PPAccessoryVariantFamily.combinationKey(from: finalOptions)
-
-            let refreshedProduct = try await PPAccessoryVariantService.shared.loadProduct(productId: product.accessoryID)
-            let nextSort = (latest.variants.map(\.sortOrder).max() ?? -1) + 1
-            latest.variants.append(PPAccessoryVariant(
-                productId: refreshedProduct.accessoryID,
-                color: color,
-                sortOrder: nextSort,
-                isArchived: false,
-                isDefault: latest.variants.isEmpty,
-                sku: refreshedProduct.sku ?? "",
-                barcode: refreshedProduct.barcode ?? "",
-                primaryImageURL: PetAccessory.firstImageURL(for: refreshedProduct)?.absoluteString ?? "",
-                quantity: refreshedProduct.quantity,
-                retailPrice: refreshedProduct.hasResolvedSellingPrice ? refreshedProduct.finalPrice : nil,
-                wholesalePrice: refreshedProduct.wholesalePrice,
-                costPrice: refreshedProduct.costPrice,
-                hasResolvedRetailPrice: refreshedProduct.hasResolvedSellingPrice,
-                showInAppMarket: false,
-                revision: refreshedProduct.revision,
-                media: (refreshedProduct.imageURLsArray ?? []).map { PPAccessoryVariantMedia(remoteURL: $0) },
-                selectedOptions: finalOptions,
-                combinationKey: combinationKey
-            ))
-            latest.autoBindMissingOptionSelections()
-
-            let attachCommandId = pendingVariantAttachCommandId ?? "variant-family-attach-\(current.familyId)-\(UUID().uuidString)"
-            pendingVariantAttachCommandId = attachCommandId
-            let attachDraft = pendingVariantAttachDraft ?? latest.copyForEditing()
-            pendingVariantAttachDraft = attachDraft
-            let attached = try await PPAccessoryVariantService.shared.saveFamily(attachDraft, commandId: attachCommandId)
-            let reloaded = try await PPAccessoryVariantService.shared.loadFamily(familyId: current.familyId, minimumRevision: attached.revision)
-            apply(loaded: reloaded)
-            selectedProductId = refreshedProduct.accessoryID
-            try await publishCommittedRoot()
+            rootAccessory = refreshedRoot
+            rootAccessoryRevision = refreshedRoot.revision
+            apply(loaded: confirmed)
+            selectedProductId = productID
             clearPendingVariantCreation()
             confirmation = Language.get("Variant_Add_Confirmed", alter: "تمت إضافة المتغير وحفظه.")
+            onRootAccessoryUpdated?(refreshedRoot)
             return true
+        } catch let error as PPAccessoryVariantMediaError {
+            failure = PPAccessoryVariantFailureState(message: error.localizedDescription, recovery: .retrySameCommand)
+            return false
         } catch {
-            let state = PPAccessoryVariantFailureState(error: error)
-            failure = state
-            if !state.allowsSameCommandRetry {
-                pendingVariantAttachCommandId = nil
-                pendingVariantAttachDraft = nil
-                if pendingCreatedVariantProduct == nil {
-                    pendingVariantCreateCommandId = nil
-                    pendingVariantCreationIntent = nil
-                }
-            }
+            failure = PPAccessoryVariantFailureState(error: error)
             return false
         }
     }
@@ -906,10 +1084,20 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     public func applyBulkPricing(
         retailPrice: Double,
         wholesalePrice: Double?,
-        costPrice: Double? = nil,
         forProductIds productIds: [String]
     ) async -> Bool {
-        guard !productIds.isEmpty else { return false }
+        guard !isLoading, !isEditingLocked, currentInventoryScope, !productIds.isEmpty,
+              Set(productIds).count == productIds.count,
+              let saved = baseline, let working = draft,
+              saved.familyId == working.familyId,
+              productIds.allSatisfy({ id in
+                  guard let variant = saved.variant(forProductId: id) else { return false }
+                  return !id.isEmpty && working.variant(forProductId: id)?.revision == variant.revision
+              }) else { return false }
+        guard !hasUncommittedVariantWork, !saved.familyId.isEmpty else {
+            failure = PPAccessoryVariantFailureState(message: Language.get("Options_Save_Changes", alter: nil), recovery: .correctInput)
+            return false
+        }
         isSaving = true
         failure = nil
         confirmation = nil
@@ -917,11 +1105,12 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
 
         var successCount = 0
         for productId in productIds {
+            guard currentInventoryScope, draft === working, baseline === saved,
+                  let variant = saved.variant(forProductId: productId) else { break }
             var fields: [String: Any] = [
-                "price": retailPrice
+                "price": retailPrice, "expectedRevision": variant.revision
             ]
             if let wholesale = wholesalePrice { fields["wholesalePrice"] = wholesale }
-            if let cost = costPrice { fields["costPrice"] = cost }
 
             let ok: Bool = await withCheckedContinuation { continuation in
                 PPProviderMarketplaceManager.shared().updateMarketItem(productId, fields: fields) { success, _, _ in
@@ -931,15 +1120,21 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
             if ok { successCount += 1 }
         }
 
-        if let familyId = draft?.familyId, !familyId.isEmpty {
-            if let reloaded = try? await PPAccessoryVariantService.shared.loadFamily(familyId: familyId) {
-                apply(loaded: reloaded)
-            }
-        }
         do {
+            guard currentInventoryScope, draft === working, baseline === saved else {
+                throw PPAccessoryVariantServiceError.notAuthenticated
+            }
+            let reloaded = try await PPAccessoryVariantService.shared.loadFamily(
+                familyId: saved.familyId, minimumRevision: saved.revision
+            )
+            guard currentInventoryScope, draft === working, baseline === saved else {
+                throw PPAccessoryVariantServiceError.notAuthenticated
+            }
+            apply(loaded: reloaded)
             if successCount > 0 { try await publishCommittedRoot() }
         } catch {
             failure = PPAccessoryVariantFailureState(error: error)
+            if successCount > 0 { onInventoryReloadRequired?() }
             return false
         }
         guard successCount == productIds.count else {
@@ -950,16 +1145,30 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         return true
     }
 
-    // Pharmacy edits use the catalog command for both identifiers and the ordered
-    // media list. Only the inventory route can change an existing branch balance.
-    private func pharmacyMedia(productID: String, colorID: String, keep: [String]?,
-                               additions: [UIImage], primary: UIImage?) async throws -> PPAccessoryVariantMediaCommit? {
+    // The family projection only has photo URLs. Load this SKU at the same
+    // revision before replacing photos, so its metadata and videos survive.
+    private func variantMedia(variant: PPAccessoryVariant, keep: [String]?,
+                              additions: [UIImage], primary: UIImage?) async throws -> PPAccessoryVariantMediaCommit? {
+        let productID = variant.productId
         let previous = originalImageURLs[productID] ?? []
         let retained = keep ?? previous
         guard retained != previous || !additions.isEmpty else { return nil }
-        guard Set(retained).isSubset(of: Set(previous)),
-              retained.count + additions.count <= PPAccessoryVariantMediaService.maxImagesPerVariant else {
-            throw PPAccessoryVariantServiceError.invalidResponse
+        let product = try await PPAccessoryVariantService.shared.loadProduct(productId: productID)
+        guard currentInventoryScope, product.ownerID == rootAccessory?.ownerID,
+              product.branchID == rootAccessory?.branchID, product.accessoryID == productID,
+              product.revision == variant.revision, product.imageURLsArray == previous,
+              Set(retained).isSubset(of: Set(previous)) else {
+            throw PPAccessoryVariantService.staleRevision(expected: variant.revision, current: product.revision)
+        }
+        let originals = product.imageMeta?.compactMap { $0 as? [String: Any] } ?? []
+        let videos = originals.filter { $0["media_type"] as? String == "video" }
+        let limit = PPAccessoryVariantMediaService.maxImagesPerVariant - videos.count
+        guard retained.count + additions.count <= limit else {
+            throw PPAccessoryVariantMediaError.tooManyImages(limit: max(0, limit))
+        }
+        var metadataByURL: [String: [String: Any]] = [:]
+        for record in originals where record["media_type"] as? String != "video" {
+            if let url = record["url"] as? String { metadataByURL[url] = record }
         }
         let prior = stagedImages[productID] ?? []
         var staged = additions.map { image in
@@ -969,18 +1178,24 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         if !staged.isEmpty {
             // The upload service skips staged images with a confirmed URL on retry.
             defer { stagedImages[productID] = staged }
-            try await media.uploadStagedImages(&staged, productId: productID, colorId: colorID)
+            try await media.uploadStagedImages(&staged, productId: productID, colorId: variant.color.identifier)
         }
         let change = media.commit(productId: productID, retainedURLs: retained, staged: staged,
-                                  previousURLs: previous, metadataByURL: imageMetadataByURL)
-        guard let primary, let url = staged.first(where: { $0.image === primary })?.uploadedURL,
-              let index = change.imageURLs.firstIndex(of: url), index > 0 else { return change }
+                                  previousURLs: previous, metadataByURL: metadataByURL)
         var urls = change.imageURLs
         var metadata = change.imageMeta
-        let first = urls.remove(at: index)
-        let firstMeta = metadata.remove(at: index)
-        urls.insert(first, at: 0)
-        metadata.insert(firstMeta, at: 0)
+        if let primary, let url = staged.first(where: { $0.image === primary })?.uploadedURL,
+           let index = urls.firstIndex(of: url), index > 0 {
+            let first = urls.remove(at: index)
+            let firstMeta = metadata.remove(at: index)
+            urls.insert(first, at: 0)
+            metadata.insert(firstMeta, at: 0)
+        }
+        metadata.append(contentsOf: videos)
+        for index in metadata.indices {
+            metadata[index]["order"] = index
+            metadata[index]["is_primary"] = index == 0
+        }
         return PPAccessoryVariantMediaCommit(productId: productID, imageURLs: urls, imageMeta: metadata,
                                              orphanedURLs: change.orphanedURLs)
     }
@@ -1009,7 +1224,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
 
     private var hasUncommittedVariantWork: Bool {
         isDirty || pendingSaveDraft != nil || pendingCommandId != nil ||
-        pendingVariantCreationIntent != nil || pendingCreatedVariantProduct != nil ||
+        hasPendingVariantCreation || pendingCreatedVariantProductID != nil ||
         pendingVariantCreateCommandId != nil || pendingVariantAttachCommandId != nil ||
         pendingVariantAttachDraft != nil || !pendingMediaCommandId.isEmpty ||
         stagedImages.values.contains { !$0.isEmpty } || retainedImageURLs != originalImageURLs
@@ -1063,31 +1278,27 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         }
     }
 
+    // Existing SKU edits never submit a stock change or pending family changes.
     public func updateVariant(
         productId: String,
-        color: PPAccessoryVariantColor,
-        selectedOptions: [String: String]? = nil,
+        expectedRevision: Int,
         sku: String,
         barcode: String,
         retailPrice: Double,
         wholesalePrice: Double?,
-        costPrice: Double? = nil,
-        quantity: Int,
         newImages: [UIImage] = [],
         retainedURLs: [String]? = nil,
-        preferredPrimaryStagedImage: UIImage? = nil,
-        pharmacy: Bool = false
+        preferredPrimaryStagedImage: UIImage? = nil
     ) async -> Bool {
         guard !isLoading, !isEditingLocked, currentInventoryScope, !productId.isEmpty,
               let currentDraft = draft, let existing = currentDraft.variant(forProductId: productId),
-              existing.revision >= 0, baseline?.variant(forProductId: productId)?.revision == existing.revision
+              existing.revision >= 0, expectedRevision == existing.revision,
+              baseline?.variant(forProductId: productId)?.revision == existing.revision
         else { return false }
 
         let maximumPrice = 999_999_999.99
         guard retailPrice.isFinite, retailPrice > 0, retailPrice <= maximumPrice,
-              wholesalePrice == nil || (wholesalePrice!.isFinite && wholesalePrice! > 0 && wholesalePrice! <= maximumPrice),
-              costPrice == nil || (costPrice!.isFinite && costPrice! >= 0 && costPrice! <= maximumPrice),
-              quantity >= 0 else {
+              wholesalePrice == nil || (wholesalePrice!.isFinite && wholesalePrice! > 0 && wholesalePrice! <= maximumPrice) else {
             failure = PPAccessoryVariantFailureState(message: Language.get("Variant_Add_InvalidPrice", alter: "أدخل سعر بيع صالحاً للمتغير."), recovery: .correctInput)
             return false
         }
@@ -1098,35 +1309,38 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         defer { isSaving = false }
 
         do {
-            let generation = PPProSessionCoordinator.shared().sessionGeneration
-            if !pharmacy && !newImages.isEmpty {
-                addImages(newImages, forProductId: productId)
-                await saveMedia(forProductId: productId, color: color)
-                guard failure == nil else { return false }
+            var updateFields: [String: Any] = [:]
+            let sku = sku.trimmingCharacters(in: .whitespacesAndNewlines)
+            let barcode = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
+            if sku != existing.sku { updateFields["sku"] = sku }
+            if barcode != existing.barcode { updateFields["barcode"] = barcode }
+            // The projection shows the discounted price. Never turn an untouched
+            // displayed price into a new base price on an unrelated edit.
+            if existing.retailPrice.map({ ($0.doubleValue * 100).rounded() }) != (retailPrice * 100).rounded() {
+                updateFields["price"] = retailPrice
             }
-
-            var updateFields: [String: Any] = ["price": retailPrice]
-            if pharmacy {
-                if sku != existing.sku { updateFields["sku"] = sku }
-                if barcode != existing.barcode { updateFields["barcode"] = barcode }
-                if wholesalePrice == nil && existing.wholesalePrice != nil { updateFields["wholesalePrice"] = NSNull() }
-                if let media = try await pharmacyMedia(productID: productId, colorID: existing.color.identifier,
-                                                       keep: retainedURLs, additions: newImages, primary: preferredPrimaryStagedImage) {
-                    updateFields["imageURLsArray"] = media.imageURLs
-                    updateFields["imageMeta"] = media.imageMeta
+            if let wholesalePrice {
+                if existing.wholesalePrice.map({ ($0.doubleValue * 100).rounded() }) != (wholesalePrice * 100).rounded() {
+                    updateFields["wholesalePrice"] = wholesalePrice
                 }
+            } else if existing.wholesalePrice != nil {
+                updateFields["wholesalePrice"] = NSNull()
             }
-            // The separate product-media command can advance the observed catalog revision.
-            // Branch quantities are never part of an existing SKU's catalog update.
-            guard currentInventoryScope, generation == PPProSessionCoordinator.shared().sessionGeneration,
-                  draft === currentDraft, let observed = currentDraft.variant(forProductId: productId),
-                  observed.revision >= existing.revision,
-                  baseline?.variant(forProductId: productId)?.revision == observed.revision
+            let media = try await variantMedia(variant: existing, keep: retainedURLs, additions: newImages,
+                                               primary: preferredPrimaryStagedImage)
+            if let media {
+                updateFields["imageURLsArray"] = media.imageURLs
+                updateFields["imageMeta"] = media.imageMeta
+            }
+            guard currentInventoryScope, draft === currentDraft,
+                  currentDraft.variant(forProductId: productId)?.revision == expectedRevision,
+                  baseline?.variant(forProductId: productId)?.revision == expectedRevision
             else { throw PPAccessoryVariantServiceError.invalidResponse }
-            updateFields["expectedRevision"] = observed.revision
-            if let wholesalePrice { updateFields["wholesalePrice"] = wholesalePrice }
-            if let costPrice { updateFields["costPrice"] = costPrice }
-
+            guard !updateFields.isEmpty else {
+                stagedImages[productId] = []
+                return true
+            }
+            updateFields["expectedRevision"] = expectedRevision
             let success: Bool = try await withCheckedThrowingContinuation { continuation in
                 PPProviderMarketplaceManager.shared().updateMarketItem(productId, fields: updateFields) { ok, msg, err in
                     if ok {
@@ -1138,41 +1352,30 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
                     }
                 }
             }
-            guard success, currentInventoryScope, draft === currentDraft,
-                  generation == PPProSessionCoordinator.shared().sessionGeneration
+            guard success, currentInventoryScope, draft === currentDraft
             else { throw PPAccessoryVariantServiceError.invalidResponse }
-            if pharmacy { stagedImages[productId] = [] }
-            try await refreshCommittedCatalog(productId: productId)
-            guard currentInventoryScope, draft === currentDraft else {
-                throw PPAccessoryVariantServiceError.notAuthenticated
+            stagedImages[productId] = []
+            if let media {
+                retainedImageURLs[productId] = media.imageURLs
+                originalImageURLs[productId] = media.imageURLs
             }
-
-            if let selectedOptions, let variant = draft?.variant(forProductId: productId) {
-                var normalized: [String: String] = [:]
-                for definition in currentDraft.optionDefinitions {
-                    if definition.isColorOption {
-                        normalized[definition.id] = color.identifier
-                    } else if let value = selectedOptions[definition.id] ?? selectedOptions[definition.key] {
-                        normalized[definition.id] = value
-                    }
+            do {
+                try await refreshCommittedCatalog(productId: productId)
+                guard currentInventoryScope, draft === currentDraft,
+                      let refreshed = currentDraft.variant(forProductId: productId),
+                      refreshed.revision > expectedRevision else {
+                    throw PPAccessoryVariantServiceError.invalidResponse
                 }
-                if !currentDraft.optionDefinitions.isEmpty {
-                    variant.selectedOptions = normalized
-                    variant.combinationKey = PPAccessoryVariantFamily.combinationKey(from: normalized)
-                }
+                if rootAccessory?.accessoryID != productId { try await publishCommittedRoot() }
+            } catch {
+                onInventoryReloadRequired?()
+                throw error
             }
-
-            if isDirty {
-                await save()
-                guard failure == nil else { return false }
-            } else if let familyId = currentDraft.familyId.isEmpty ? nil : currentDraft.familyId,
-                      let reloaded = try? await PPAccessoryVariantService.shared.loadFamily(familyId: familyId) {
-                apply(loaded: reloaded)
-                try await publishCommittedRoot()
-            }
-
             confirmation = Language.get("Variant_Studio_UpdateSuccess", alter: "تم حفظ وتحديث المتغير بنجاح.")
             return true
+        } catch let error as PPAccessoryVariantMediaError {
+            failure = PPAccessoryVariantFailureState(message: error.localizedDescription, recovery: .correctInput)
+            return false
         } catch {
             failure = PPAccessoryVariantFailureState(error: error)
             return false
@@ -1183,8 +1386,16 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         pendingVariantCreateCommandId = nil
         pendingVariantAttachCommandId = nil
         pendingVariantAttachDraft = nil
+        if let id = pendingCreatedVariantProductID {
+            pendingMediaCommandId[id] = nil
+            stagedImages[id] = nil
+        }
         pendingVariantCreationIntent = nil
-        pendingCreatedVariantProduct = nil
+        pendingVariantTemplate = nil
+        pendingCreatedVariantProductID = nil
+        pendingAttachedFamilyRevision = nil
+        pendingVariantMediaRevision = nil
+        pendingVariantMediaAcknowledged = false
     }
 
     public func revalidate() {
@@ -1215,7 +1426,7 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     /// A retry can only submit the original frozen family command. Other
     /// operations own their own failures and must never create a family here.
     func submitOptions(retry: Bool) async {
-        guard !isLoading, !isWriting, retry == hasPendingFamilySave else { return }
+        guard !isLoading, !isWriting, !hasPendingVariantCreation, retry == hasPendingFamilySave else { return }
         guard canManageVariants else {
             failure = PPAccessoryVariantFailureState(
                 message: Language.get("Options_ReadOnlyBody", alter: nil), recovery: .permissionDenied
@@ -1231,7 +1442,8 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     }
 
     public func save() async {
-        guard let workingDraft = pendingSaveDraft ?? draft else { return }
+        guard currentInventoryScope, !isWriting, !hasPendingVariantCreation,
+              let workingDraft = pendingSaveDraft ?? draft else { return }
         if pendingSaveDraft == nil {
             workingDraft.autoBindMissingOptionSelections()
             revalidate()
@@ -1251,6 +1463,10 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         do {
             let result = try await PPAccessoryVariantService.shared.saveFamily(draft, commandId: commandId)
             let reloaded = try await PPAccessoryVariantService.shared.loadFamily(familyId: result.familyId, minimumRevision: result.revision)
+            guard currentInventoryScope, pendingCommandId == commandId, let root = rootAccessory,
+                  reloaded.variant(forProductId: root.accessoryID) != nil else {
+                throw PPAccessoryVariantServiceError.invalidResponse
+            }
             apply(loaded: reloaded)
             try await publishCommittedRoot()
             pendingCommandId = nil
@@ -1350,13 +1566,34 @@ extension EnvironmentValues {
 
 // MARK: - Section View (SwiftUI)
 
+struct PPIdentityVariantSection: View {
+    @ObservedObject var model: PPAccessoryVariantSectionModel
+    let medicine: Bool
+    let branchName: String
+    let product: () -> PetAccessory
+    let close: () -> Void
+
+    var body: some View {
+        PPAccessoryVariantSection(model: model, pharmacyBranchDisplayName: branchName,
+                                  inline: true, onRequestClose: close)
+            .environment(\.pharmacyVariantPresentation, medicine)
+            .accessibilityIdentifier(medicine ? "pro.pharmacy.variants" : "pro.market.variants")
+            .task {
+                guard model.draft == nil, !model.isLoading else { return }
+                await model.load(for: product())
+            }
+    }
+}
+
 struct PPAccessoryVariantSection: View {
     @ObservedObject var model: PPAccessoryVariantSectionModel
     var onOpenVariantProduct: ((String) -> Void)?
     var onDidRevertToNormal: (() -> Void)? = nil
     var onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil
     private let pharmacyBranchDisplayName: String?
+    private let inline: Bool
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.pharmacyVariantPresentation) private var pharmacy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1384,7 +1621,8 @@ struct PPAccessoryVariantSection: View {
 
     init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil,
          onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil,
-         pharmacyBranchDisplayName: String? = nil, onRequestClose: @escaping () -> Void) {
+         pharmacyBranchDisplayName: String? = nil, inline: Bool = false, onRequestClose: @escaping () -> Void) {
+        self.inline = inline
         self.onRequestClose = onRequestClose
         self.pharmacyBranchDisplayName = pharmacyBranchDisplayName
         self.model = model
@@ -1395,7 +1633,18 @@ struct PPAccessoryVariantSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if pharmacy, let item = model.rootAccessory {
+            if inline {
+                let options = model.draft != nil && !model.isLegacyUngrouped && selectedTab == .options
+                let title = pharmacy ? "MedicineOptions_Title" : (options ? "Options_Section_Title" : "Variant_Section_Title")
+                Label(Language.get(title, alter: nil), systemImage: pharmacy ? "pills" : (options ? "slider.horizontal.3" : "paintpalette"))
+                    .font(AdminType.title3)
+                    .accessibilityAddTraits(.isHeader)
+                if pharmacy {
+                    Text(Language.get("MedicineOptions_Subtitle", alter: nil))
+                        .font(AdminType.body).foregroundStyle(AdminCommandInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if pharmacy, let item = model.rootAccessory {
                 pharmacyProduct(item)
                 Divider()
             }
@@ -1404,7 +1653,7 @@ struct PPAccessoryVariantSection: View {
                     .font(AdminType.body)
                     .foregroundStyle(AdminCommandInk.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if !model.hasPendingFamilySave {
+                if !inline && !model.hasPendingFamilySave {
                     closeOptionsButton
                 }
             }
@@ -1416,16 +1665,16 @@ struct PPAccessoryVariantSection: View {
                         .disabled(model.isEditingLocked)
                 }
             } else if let draft = model.draft {
-                if pharmacy {
+                if pharmacy && !inline {
                     pharmacyOptions
                 } else {
                     studioHeaderDeck(for: draft)
                 }
 
-                if !pharmacy, selectedTab == .options {
+                if (inline || !pharmacy), selectedTab == .options {
                     PPAccessoryOptionEditorView(model: model, showHeader: false)
                         .disabled(model.isEditingLocked)
-                } else if !pharmacy {
+                } else if inline || !pharmacy {
                     PPAccessoryVariantMatrixView(
                         model: model,
                         onOpenVariantProduct: onOpenVariantProduct,
@@ -1449,10 +1698,10 @@ struct PPAccessoryVariantSection: View {
             } else if model.isDirty {
                 saveDock
             }
-            if !model.isLegacyUngrouped && model.canManageVariants && (!pharmacy || configuringPharmacyOptions) {
+            if model.draft != nil && !model.isLegacyUngrouped && model.canManageVariants && (inline || !pharmacy || configuringPharmacyOptions) {
                 revertToNormalButton
                     .padding(.top, 4)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, inline ? 0 : 24)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1637,14 +1886,15 @@ struct PPAccessoryVariantSection: View {
     }
 
     private func studioHeaderDeck(for draft: PPAccessoryVariantFamily) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 0) {
+        let tabs = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
+        return VStack(spacing: 12) {
+            tabs {
                 ForEach(VariantSectionTab.allCases) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
                         guard selectedTab != tab else { return }
                         UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
                             selectedTab = tab
                         }
                     } label: {
@@ -1653,8 +1903,9 @@ struct PPAccessoryVariantSection: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(isSelected ? AdminSurface.primary : AdminSurface.secondaryText)
 
-                            Text(tab.localizedTitle)
+                            Text(inline && tab == .variants ? Language.get("Options_Tab_Variants", alter: nil) : tab.localizedTitle)
                                 .font(isSelected ? AdminType.headlineBold : AdminType.headline)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(isSelected ? AdminSurface.primaryText : AdminSurface.secondaryText)
 
                             let count = (tab == .options ? draft.optionDefinitions.count : draft.variants.count)
@@ -1668,7 +1919,7 @@ struct PPAccessoryVariantSection: View {
                                 )
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 40)
+                        .frame(minHeight: 44)
                         .background(
                             RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
                                 .fill(isSelected ? AdminSurface.surface : Color.clear)
@@ -1728,7 +1979,15 @@ struct PPAccessoryVariantSection: View {
             Spacer()
 
             let retryLoad = model.draft == nil && failure.recovery == .retrySameCommand
-            if let action = failure.actionTitle, !model.hasPendingFamilySave,
+            if model.hasPendingVariantCreation && model.canManageVariants {
+                Button(Language.get("Variant_Recovery_Retry", alter: nil)) {
+                    Task { await model.retryPendingVariantCreation() }
+                }
+                .font(AdminType.captionBold)
+                .frame(minHeight: 44)
+                .disabled(model.isLoading || model.isWriting)
+                .accessibilityIdentifier("variant.create.retry")
+            } else if let action = failure.actionTitle, !model.hasPendingVariantCreation, !model.hasPendingFamilySave,
                retryLoad || failure.recovery == .reloadAndCompare || failure.recovery == .treatAsApplied {
                 Button(action) {
                     Task {
@@ -1829,7 +2088,7 @@ struct PPAccessoryVariantSection: View {
                         ProgressView()
                             .tint(.white)
                     }
-                    Text(Language.get("Common_Save", alter: "حفظ التغييرات"))
+                    Text(Language.get(inline ? "Options_Save_Changes" : "Common_Save", alter: nil))
                         .font(AdminType.subheadlineBold)
                         .foregroundStyle(Color.white)
                 }
@@ -2306,7 +2565,7 @@ struct PPAccessoryVariantStudioSheet: View {
 
     /// The same issue both disables Save and tells the operator how to unblock it.
     private var submitIssue: SubmitIssue? {
-        if hasGenericOptions, combinationConflictMessage != nil {
+        if !mode.isEdit, hasGenericOptions, combinationConflictMessage != nil {
             return SubmitIssue(
                 message: Language.get(pharmacy ? "Variant_Error_CombinationTaken" : "Variant_Studio_CombinationGuidance", alter: "هذه التوليفة مستخدمة بالفعل. غيّر أحد الخيارات، أو أغلق هذا المحرر وافتح المتغير الموجود لتعديله."),
                 sectionID: "studio.identity"
@@ -2317,6 +2576,11 @@ struct PPAccessoryVariantStudioSheet: View {
                 message: Language.get(pharmacy ? "Variant_Error_ColorTaken" : "Variant_Studio_ColorGuidance", alter: "هذا اللون مستخدم بالفعل. اختر لونًا آخر من تغيير اللون، أو أغلق هذا المحرر وافتح اللون الموجود لتعديله."),
                 sectionID: "studio.identity"
             )
+        }
+        if sku.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 128 ||
+            barcode.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 128 {
+            return SubmitIssue(message: String(format: Language.get("OrgAdopt_shorterNote", alter: nil), 128),
+                               sectionID: "studio.identifiers", field: sku.utf16.count > 128 ? .sku : .barcode)
         }
         if barcodeConflictMessage != nil {
             return SubmitIssue(
@@ -2505,7 +2769,7 @@ struct PPAccessoryVariantStudioSheet: View {
         .fullScreenCover(isPresented: $showStudioCameraPicker) {
             PPLivePetCameraPicker { image in
                 withAnimation(studioMotion) {
-                    if (pharmacy ? remainingImageSlots > 0 : stagedImages.count < remainingImageSlots) {
+                    if remainingImageSlots > 0 {
                         stagedImages.append(image)
                     }
                 }
@@ -2590,7 +2854,7 @@ struct PPAccessoryVariantStudioSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if pharmacyCombination == nil { genericOptionsCard }
-            if meaningfulColor && pharmacyCombination == nil {
+            if !mode.isEdit && meaningfulColor && pharmacyCombination == nil {
                 Button {
                     focusedField = nil
                     isChoosingColorFullStudio = true
@@ -2903,7 +3167,7 @@ struct PPAccessoryVariantStudioSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !meaningfulColor {
+            if !mode.isEdit && !meaningfulColor {
                 Button {
                     withAnimation(studioMotion) { showsColorTools.toggle() }
                 } label: {
@@ -2916,7 +3180,7 @@ struct PPAccessoryVariantStudioSheet: View {
                     }.foregroundStyle(AdminCommandInk.secondary).frame(minHeight: 44)
                 }.buttonStyle(PPVariantStudioPressStyle())
             }
-            if meaningfulColor || showsColorTools {
+            if !mode.isEdit && (meaningfulColor || showsColorTools) {
             adaptiveRow {
                 Button {
                     UIPasteboard.general.string = color.hex
@@ -2979,7 +3243,17 @@ struct PPAccessoryVariantStudioSheet: View {
 
     @ViewBuilder private var genericOptionsCard: some View {
         let definitions = optionDefinitions.filter { !$0.isColorOption && !$0.values.isEmpty }
-        if !definitions.isEmpty {
+        if mode.isEdit {
+            // A saved combination carries its stock and history. Add a different
+            // combination in the matrix instead of changing this SKU's identity.
+            ForEach(optionDefinitions, id: \.id) { definition in
+                let valueID = selectedOptions[definition.id] ?? selectedOptions[definition.key]
+                if let value = definition.values.first(where: { $0.id == valueID }) {
+                    LabeledContent(definition.localizedName, value: value.localizedName)
+                        .font(AdminType.body)
+                }
+            }
+        } else if !definitions.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(definitions, id: \.id) { definition in
                     VStack(alignment: .leading, spacing: 8) {

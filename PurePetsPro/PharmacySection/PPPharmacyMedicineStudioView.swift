@@ -118,15 +118,6 @@ private struct PharmacyPhotoSnapshot {
     let failed: Bool
 }
 
-private struct PharmacyScopeLine: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        return path
-    }
-}
-
 @MainActor
 @objc(PPPharmacyEditorState) public final class PPPharmacyEditorState: NSObject, ObservableObject {
     @Published fileprivate var saving = false
@@ -160,7 +151,8 @@ public struct PPPharmacyMedicineStudioView: View {
     private let item: PPVetMedicineModel
     private let onSave: @MainActor (PPVetMedicineModel, UIImage?) -> Void
     private let onDismiss: @MainActor () -> Void
-    private let onOpenVariantStudio: @MainActor (PPVetMedicineModel) -> Void
+    private let onVariantCommit: @MainActor (PetAccessory) -> Void
+    @StateObject private var variantModel = PPAccessoryVariantSectionModel()
     @ObservedObject private var state: PPPharmacyEditorState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -227,12 +219,12 @@ public struct PPPharmacyMedicineStudioView: View {
     init(medicine: PPVetMedicineModel, state: PPPharmacyEditorState,
          onSave: @escaping @MainActor (PPVetMedicineModel, UIImage?) -> Void,
          onDismiss: @escaping @MainActor () -> Void,
-         onOpenVariantStudio: @escaping @MainActor (PPVetMedicineModel) -> Void) {
+         onVariantCommit: @escaping @MainActor (PetAccessory) -> Void) {
         item = medicine
         self.state = state
         self.onSave = onSave
         self.onDismiss = onDismiss
-        self.onOpenVariantStudio = onOpenVariantStudio
+        self.onVariantCommit = onVariantCommit
         _title = State(initialValue: medicine.title)
         _titleEn = State(initialValue: medicine.titleEn ?? "")
         _details = State(initialValue: medicine.medicineDescription)
@@ -270,8 +262,8 @@ public struct PPPharmacyMedicineStudioView: View {
     private var muted: Color { Color(uiColor: .ppTextSecondary) }
     private var surface: Color { Color(uiColor: .ppCard) }
     private var dark: Bool { scheme == .dark }
-    private var fieldColor: Color { Color(uiColor: dark ? .ppBackground : .ppWarmPorcelain) }
-    private var inset: Color { Color(uiColor: dark ? .ppWarmPorcelain : .ppBackground) }
+    private var fieldColor: Color { Color(uiColor: .systemBackground) }
+    private var inset: Color { Color(uiColor: .secondarySystemBackground) }
     private var plum: Color { dark ? Color(red: 0.125, green: 0.086, blue: 0.102) : Color(red: 0.188, green: 0.125, blue: 0.157) }
     private var lightRose: Color { Color(red: 1, green: 0.56, blue: 0.69) }
     private var accent: Color { dark ? lightRose : Color(uiColor: .ppPrimaryDarker) }
@@ -364,7 +356,7 @@ public struct PPPharmacyMedicineStudioView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if stage == .release && !state.scopeLost { reviewHeader } else { header }
+            header
             if state.scopeLost {
                 ScrollView {
                     card {
@@ -375,14 +367,16 @@ public struct PPPharmacyMedicineStudioView: View {
                 primaryButton(rx("Rx_ToInventory"), symbol: "storefront", action: onDismiss).padding(16)
             } else {
                 content.safeAreaInset(edge: .bottom, spacing: 0) {
-                    if stage == .release { labelAction } else { dock }
+                    if stage == .release { labelAction } else { dock.disabled(variantModel.blocksIdentityChanges) }
                 }
             }
         }
         .font(PPFont.regular(17))
         .background(fieldColor.ignoresSafeArea())
         .disabled(state.saving)
-        .interactiveDismissDisabled(state.saving || (hasUnsavedChanges && !state.scopeLost))
+        .interactiveDismissDisabled(state.saving || ((hasUnsavedChanges || variantModel.blocksIdentityChanges) && !state.scopeLost))
+        .onReceive(variantModel.identityUpdates) { saved in onVariantCommit(saved) }
+        .onReceive(variantModel.inventoryInvalidations) { _ in state.fail(rx("Rx_BalanceChanged")) }
         .tint(accent)
         .onChange(of: stageMessage == nil ? nil : issue(stage)) { _, current in
             if let stageMessage, stageMessage != current { self.stageMessage = nil }
@@ -455,7 +449,7 @@ public struct PPPharmacyMedicineStudioView: View {
                         .asymmetric(insertion: .move(edge: movingForward ? .trailing : .leading).combined(with: .opacity),
                                     removal: .opacity))
                 }
-                .padding(.horizontal, 18).padding(.bottom, 10)
+                .padding(.horizontal, 20).padding(.bottom, 10)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -491,6 +485,7 @@ public struct PPPharmacyMedicineStudioView: View {
     }
 
     private func move(to next: PharmacyStage, message: String? = nil) {
+        guard !variantModel.blocksIdentityChanges else { return }
         if stage != .release && stage != next && next != .release { correction = nil }
         endEditing()
         state.error = nil
@@ -504,73 +499,53 @@ public struct PPPharmacyMedicineStudioView: View {
         String(format: rx("Rx_StepCount"), (stage.rawValue + 1).formatted(.number.locale(currencyLocale)))
     }
 
-    private var reviewHeader: some View {
-        PPInventoryHeader {
-            Button { move(to: .pricing) } label: {
-                PPInventoryHeaderIcon(symbol: "chevron.backward")
-            }.accessibilityLabel(rx("CatalogIntake_Previous"))
-            PPInventoryHeaderTitle(title: rx("Rx_NextReview"), subtitle: stepNumber, status: accent)
-            Button { showSteps = true } label: {
-                PPInventoryHeaderIcon(symbol: "list.bullet")
-            }.accessibilityLabel(rx("Rx_Steps") + ", " + stepNumber)
-        }
-    }
-
     private var header: some View {
         VStack(spacing: 0) {
-            PPInventoryHeader {
-                Button {
-                    endEditing()
-                    if hasUnsavedChanges && !state.scopeLost { showDiscardAlert = true } else { onDismiss() }
-                } label: {
-                    PPInventoryHeaderIcon(symbol: "chevron.backward")
-                }.accessibilityLabel(rx("Rx_Back"))
-                if state.scopeLost {
+            if state.scopeLost {
+                PPInventoryHeader {
+                    Button(action: onDismiss) {
+                        PPInventoryHeaderIcon(symbol: "chevron.backward")
+                    }.accessibilityLabel(rx("Rx_Back"))
                     PPInventoryHeaderTitle(title: rx("Rx_ShelfTitle"), subtitle: rx("Rx_NotSaved"), status: warning)
-                } else {
-                    let middle = stage == .specifications || stage == .pricing
-                    let action = rx(editing ? "Pharmacy_Edit_Title" : "Pharmacy_Add_Title")
-                    let usesName = middle && !name.isEmpty && !stacked
-                    let detail = stacked ? stage.title : (usesName ? action : headerSubtitle)
-                    if middle && hasPhoto && !stacked { thumbnail(38).accessibilityHidden(true) }
-                    PPInventoryHeaderTitle(
-                        title: usesName ? name : action,
-                        subtitle: stepNumber + " · " + detail,
-                        status: state.photoFailed || state.error != nil ? warning : accent
-                    )
-                    Button { endEditing(); showSteps = true } label: {
-                        PPInventoryHeaderIcon(symbol: "list.bullet")
-                    }.accessibilityLabel(rx("Rx_Steps") + ", " + stepNumber)
                 }
-            }
-            if !state.scopeLost && !stacked {
-                HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(PharmacyStage.allCases) { step in
-                        let active = stage == step
-                        Button { move(to: step) } label: {
-                            HStack(spacing: 3) {
-                                if step.rawValue < stage.rawValue && issue(step) == nil {
-                                    Image(systemName: "checkmark").font(.caption2.bold()).foregroundStyle(accent)
-                                }
-                                Text(step.title).font(active ? PPFont.bold(15, relativeTo: .caption) : PPFont.medium(15, relativeTo: .caption))
-                                    .multilineTextAlignment(.center)
-                            }
-                            .foregroundStyle(active ? Color.primary : muted)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                Capsule().fill(active ? accent : muted.opacity(0.15)).frame(height: 3)
-                            }.contentShape(Rectangle())
-                        }.accessibilityAddTraits(active ? .isSelected : [])
+            } else {
+                PPCustomerFirstHeader(
+                    title: rx(editing ? "Pharmacy_Edit_Title" : "Pharmacy_Add_Title"),
+                    step: stage.title, position: stage.rawValue, count: PharmacyStage.allCases.count,
+                    backLabel: rx(stage == .release ? "CatalogIntake_Previous" : "Rx_Back"),
+                    stepsLabel: rx("Rx_Steps") + ", " + stepNumber,
+                    back: {
+                        guard !variantModel.isWriting else { return }
+                        endEditing()
+                        if stage == .release { move(to: .pricing) }
+                        else if hasUnsavedChanges || variantModel.blocksIdentityChanges { showDiscardAlert = true }
+                        else { onDismiss() }
+                    },
+                    showSteps: {
+                        guard !variantModel.blocksIdentityChanges else { return }
+                        endEditing()
+                        showSteps = true
                     }
-                }.padding(.horizontal, 12).frame(maxWidth: 700)
+                )
+                if stage != .release && !stacked {
+                    HStack(alignment: .center, spacing: 4) {
+                        ForEach(PharmacyStage.allCases) { step in
+                            let active = stage == step
+                            Button { if !active { move(to: step) } } label: {
+                                Text(step.title)
+                                    .font(active ? PPFont.bold(16, relativeTo: .callout) : PPFont.medium(16, relativeTo: .callout))
+                                    .foregroundStyle(active ? Color.primary : muted)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }.accessibilityAddTraits(active ? .isSelected : [])
+                        }
+                    }.padding(.horizontal, 16).frame(maxWidth: 700)
+                        .disabled(variantModel.blocksIdentityChanges)
+                }
             }
         }
         .buttonStyle(.plain).foregroundStyle(Color.primary)
-    }
-
-    private var headerSubtitle: String {
-        if state.photoFailed || state.error != nil { return rx("Rx_NotSaved") }
-        return rx(isPublished && canList ? "Rx_ListedState" : "Pharmacy_Status_Draft")
     }
 
     private func stepSummary(_ step: PharmacyStage) -> String {
@@ -613,8 +588,8 @@ public struct PPPharmacyMedicineStudioView: View {
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) { content() }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
     }
 
     private func notice(_ message: String) -> some View {
@@ -701,8 +676,10 @@ public struct PPPharmacyMedicineStudioView: View {
                 } else { thumbnail(size) }
             }
             .overlay(alignment: .bottomLeading) {
-                Image(systemName: "camera").font(.body)
-                    .frame(width: 34, height: 34).background(surface, in: Circle()).padding(5)
+                if stage != .release {
+                    Image(systemName: "camera").font(.body)
+                        .frame(width: 34, height: 34).background(surface, in: Circle()).padding(5)
+                }
             }
         }
         .accessibilityLabel(rx(hasPhoto ? "Rx_ChangePhoto" : "Rx_AddPhoto"))
@@ -717,9 +694,9 @@ public struct PPPharmacyMedicineStudioView: View {
         if state.photoFailed {
             layout {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(rx("Rx_PhotoFailed"), systemImage: "exclamationmark.circle")
+                    Label(rx("Rx_PhotoFailed"), systemImage: "exclamationmark.icloud")
                         .font(PPFont.bold(17)).foregroundStyle(warning)
-                    if stage != .release { Text(rx("Rx_KeepDraft")).font(PPFont.regular(16)) }
+                    Text(rx("Rx_KeepDraft")).font(PPFont.regular(16)).fixedSize(horizontal: false, vertical: true)
                 }.accessibilityElement(children: .combine).accessibilityFocused($photoMessageFocused)
                 Spacer(minLength: 0)
                 Button { open(.photo) } label: {
@@ -803,10 +780,10 @@ public struct PPPharmacyMedicineStudioView: View {
     private var identity: some View {
         VStack(spacing: 12) {
             card {
-                Text(rx("Rx_ProductDetails")).font(PPFont.bold(20, relativeTo: .title3))
-                    .accessibilityAddTraits(.isHeader)
+                PPCustomerFirstOutcome(description: customerOutcome)
+                Divider()
                 layout {
-                    photoButton(stacked ? 96 : 104)
+                    photoButton(stacked ? 110 : 100)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(rx("Rx_ArabicName") + " *").font(PPFont.regular(15, relativeTo: .subheadline)).foregroundStyle(muted)
                         TextField(rx("Pharmacy_Field_Title"), text: $title)
@@ -818,18 +795,28 @@ public struct PPPharmacyMedicineStudioView: View {
                             .accessibilityLabel(rx("Rx_RequiredArabic"))
                         Divider()
                         field("Rx_NameEnglish", $titleEn, direction: .leftToRight)
-                    }.autocorrectionDisabled()
+                        Button { move(to: .pricing) } label: {
+                            Text(validMoney(price) ? money(parsedPrice) : rx("Rx_Sale"))
+                                .font(PPFont.bold(23, relativeTo: .title2)).monospacedDigit()
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityHint(rx("CatalogIntake_ShortPricing"))
+                    }
+                    .autocorrectionDisabled()
+                    .padding(.leading, stacked ? 0 : 12)
+                    .overlay(alignment: .leading) { photoDivider }
                 }
                 photoRecovery
-                VStack(alignment: .leading, spacing: 0) {
-                    labelDetails
-                    Divider()
-                    visibility
-                }
-                scopeLine
+                visibility
+                Divider()
                 labelStock
+                Divider()
+                labelDetails
             }
             .accessibilityIdentifier("pro.pharmacy.identity.shelfLabel")
+            .disabled(variantModel.blocksIdentityChanges)
             stockTools
             card {
                 descriptionEditor
@@ -843,6 +830,7 @@ public struct PPPharmacyMedicineStudioView: View {
                     Label(rx("Rx_Codes"), systemImage: "barcode").font(PPFont.bold(17)).frame(minHeight: 44)
                 }
             }
+            .disabled(variantModel.blocksIdentityChanges)
         }.buttonStyle(.plain)
     }
 
@@ -851,14 +839,14 @@ public struct PPPharmacyMedicineStudioView: View {
         let canManage = !item.usesOfficialCatalog && !item.isDisabled && PPAccessoryVariantService.shared.canManageVariants
         let openNow = editing && !hasUnsavedChanges && !variantsAfterSave && !lotsAfterSave
         return card {
-            if canManage {
-                PPInventoryVariantEntry(medicine: true, afterSave: $variantsAfterSave, open: openNow ? {
-                    endEditing()
-                    onOpenVariantStudio(item)
-                } : nil)
-                .onChange(of: variantsAfterSave) { _, selected in
-                    if selected { lotsAfterSave = false }
-                }
+            if canManage && openNow && item.pharmacyScopeIsCurrent {
+                PPIdentityVariantSection(model: variantModel, medicine: true, branchName: state.branchDisplayName,
+                                         product: { item.asPetAccessory() }, close: { showDiscardAlert = true })
+            } else if canManage && !openNow {
+                PPInventoryVariantEntry(medicine: true, afterSave: $variantsAfterSave)
+                    .onChange(of: variantsAfterSave) { _, selected in
+                        if selected { lotsAfterSave = false }
+                    }
             } else {
                 Label(rx("Options_ReadOnlyBody"), systemImage: "lock")
                     .font(PPFont.regular(16, relativeTo: .callout)).foregroundStyle(muted)
@@ -876,6 +864,7 @@ public struct PPPharmacyMedicineStudioView: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("pro.pharmacy.lots")
+                .disabled(variantModel.blocksIdentityChanges || !item.pharmacyScopeIsCurrent)
             } else if canManage && !item.usesTrackedStock {
                 Toggle(isOn: $lotsAfterSave) {
                     Text(rx("Rx_LotsAfterSave")).font(PPFont.bold(17, relativeTo: .headline))
@@ -1314,15 +1303,6 @@ public struct PPPharmacyMedicineStudioView: View {
         }.padding(.horizontal, 12).background(selected ? inset : .clear, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var scopeLine: some View {
-        PharmacyScopeLine()
-            .stroke(muted.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
-            .frame(height: 14)
-            .overlay(alignment: .leading) { Circle().fill(fieldColor).frame(width: 16).offset(x: rtl ? 8 : -8) }
-            .overlay(alignment: .trailing) { Circle().fill(fieldColor).frame(width: 16).offset(x: rtl ? -8 : 8) }
-            .padding(.horizontal, -16).accessibilityHidden(true)
-    }
-
     private var pricing: some View {
         card {
             VStack(alignment: .leading, spacing: 0) {
@@ -1352,7 +1332,7 @@ public struct PPPharmacyMedicineStudioView: View {
                     .accessibilityLabel(rx("Rx_Wholesale")).accessibilityIdentifier("pro.pharmacy.Rx_Wholesale")
             }
             profit
-            scopeLine
+            Divider().padding(.vertical, 4)
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(rx(item.usesBranchStock && editing ? "Rx_BranchBalance" : balanceKey))
@@ -1475,34 +1455,57 @@ public struct PPPharmacyMedicineStudioView: View {
         }.accessibilityElement(children: .combine)
     }
 
-    // The label shows the shared listing above the perforation and local stock below it.
+    // Describe the current draft without changing listing or branch stock policy.
+    private var customerOutcome: String {
+        if item.isDisabled { return rx("Rx_Archived") }
+        if !canList { return rx("PPFirst_ManagedVariant") }
+        if !isPublished { return rx("PPFirst_Hidden") }
+        if pastExpiry { return rx("Rx_PastDate") }
+        if !validMoney(price) { return rx("PPFirst_NeedsPrice") }
+        if item.stockPaused { return rx("PPFirst_Paused") }
+        if stockQuantity <= 0 || (!item.usesBranchStock && !isAvailable) {
+            return rx(item.usesBranchStock ? "PPFirst_NoStock" : "PPFirst_Unavailable")
+        }
+        return rx(item.usesBranchStock ? "PPFirst_MedicineListed" : "PPFirst_PharmacyListed")
+    }
+
+    @ViewBuilder private var photoDivider: some View {
+        if !stacked {
+            Rectangle().fill(primary.opacity(0.16)).frame(width: 2).accessibilityHidden(true)
+        }
+    }
+
     private var review: some View {
-        VStack(spacing: 18) {
-            VStack(alignment: .leading, spacing: 0) {
-                labelHeading
-                labelProduct.padding(.top, 8)
-                if state.photoFailed || imageUnavailable || previousPhoto != nil {
-                    VStack(alignment: .leading, spacing: 4) { photoRecovery }.padding(.top, 16)
-                }
-                labelDetails.padding(.top, 14)
-                Divider()
-                visibility
-                scopeLine
-                labelStock.padding(.top, 10)
+        VStack(alignment: .leading, spacing: 0) {
+            if !state.saving && (state.photoFailed || state.error != nil) {
+                Label(rx("PPFirst_MedicineUnsaved"), systemImage: "exclamationmark.circle")
+                    .font(PPFont.bold(17)).foregroundStyle(warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
             }
-            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
-            .background(surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .buttonStyle(.plain)
+            PPCustomerFirstOutcome(description: customerOutcome)
+                .accessibilityIdentifier("pro.pharmacy.customerFirst")
+                .padding(.bottom, 15)
+            Divider()
+            labelProduct.padding(.vertical, 22)
+            visibility
+            Divider()
+            labelStock.padding(.vertical, 14)
+            if state.photoFailed || imageUnavailable || previousPhoto != nil {
+                VStack(alignment: .leading, spacing: 5) { photoRecovery }.padding(.vertical, 10)
+            }
             if variantsAfterSave || lotsAfterSave {
                 Label(rx(variantsAfterSave ? "Rx_OptionsNext" : "Rx_LotsAfterSave"), systemImage: "arrow.forward")
                     .font(PPFont.medium(16)).foregroundStyle(accent)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
             }
-            if state.photoFailed {
-                Text(rx("Rx_KeepDraft")).font(PPFont.regular(16, relativeTo: .callout))
-                    .foregroundStyle(muted).multilineTextAlignment(.center)
-            }
+            Divider()
+            labelHeading.padding(.top, 6)
+            labelDetails
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, stacked ? 0 : 12)
+        .buttonStyle(.plain)
         .accessibilityIdentifier("pro.pharmacy.shelfLabel")
     }
 
@@ -1527,19 +1530,19 @@ public struct PPPharmacyMedicineStudioView: View {
 
     private var labelProduct: some View {
         let columns = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) :
-            AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         return columns {
-            photoButton(150)
+            photoButton(118)
             VStack(alignment: .leading, spacing: 3) {
                 Button { correctLabel(.identity, at: .product) } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name.isEmpty ? rx("Pharmacy_Field_Title") : name)
-                            .font(PPFont.bold(27, relativeTo: .title2))
+                            .font(PPFont.bold(24, relativeTo: .title2))
                         if !title.isEmpty && !titleEn.isEmpty && title != titleEn {
                             Text(rtl ? titleEn : title).font(PPFont.medium(18)).foregroundStyle(muted)
                                 .environment(\.layoutDirection, rtl ? .leftToRight : .rightToLeft)
                         }
-                        let details = [groupLabel, dosageForm, volume.isEmpty ? packSize : volume]
+                        let details = [targetSummary.isEmpty ? groupLabel : targetSummary, dosageForm, volume.isEmpty ? packSize : volume]
                             .filter { !$0.isEmpty }.joined(separator: " · ")
                         if !details.isEmpty { Text(details).font(PPFont.regular(16)).foregroundStyle(muted) }
                     }
@@ -1553,6 +1556,8 @@ public struct PPPharmacyMedicineStudioView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.accessibilityHint(rx("CatalogIntake_ShortPricing"))
             }
+            .padding(.leading, stacked ? 0 : 14)
+            .overlay(alignment: .leading) { photoDivider }
         }.id(LabelRegion.product)
     }
 
@@ -1593,15 +1598,16 @@ public struct PPPharmacyMedicineStudioView: View {
             } label: {
                 row {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(rx(item.usesBranchStock ? "Rx_BranchBalance" : balanceKey))
+                        Text(item.usesBranchStock && !state.branchDisplayName.isEmpty ? state.branchDisplayName : branchLabel)
+                            .font(PPFont.bold(18, relativeTo: .headline))
+                        Text(rx(item.usesBranchStock ? "PPFirst_BranchOnly" : balanceKey))
                             .font(PPFont.regular(15, relativeTo: .footnote)).foregroundStyle(muted)
-                        Label(item.usesBranchStock && !state.branchDisplayName.isEmpty ? state.branchDisplayName : branchLabel,
-                              systemImage: "storefront").font(PPFont.bold(18))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if !stackCount { Spacer(minLength: 0) }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(stockQuantity.formatted(.number.locale(currencyLocale)))
-                            .font(PPFont.bold(34, relativeTo: .largeTitle)).monospacedDigit().minimumScaleFactor(0.7)
+                            .font(PPFont.bold(18, relativeTo: .headline)).monospacedDigit().minimumScaleFactor(0.7)
                         Text(rx(singleUnit ? "Rx_SingleUnit" : "Rx_ItemsUnits")).font(PPFont.bold(17))
                         Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
                     }.layoutPriority(1)
@@ -1620,7 +1626,8 @@ public struct PPPharmacyMedicineStudioView: View {
                     .font(PPFont.bold(17))
             }
             .tint(primary).frame(minHeight: 60)
-            .accessibilityHint(rx(isPublished ? (item.usesBranchStock ? "Rx_AllBranches" : "Rx_ListedState") : "Rx_Hidden"))
+            .accessibilityHint(customerOutcome)
+            .accessibilityIdentifier("pro.pharmacy.visibility")
         } else {
             Label(rx(item.isDisabled ? "Rx_Archived" : "ProInventory_FamilyLifecycleGuidance"), systemImage: "lock")
                 .font(PPFont.regular(16)).foregroundStyle(muted).padding(.vertical, 12)
@@ -1634,14 +1641,14 @@ public struct PPPharmacyMedicineStudioView: View {
     private var labelAction: some View {
         Button(action: advance) {
             HStack(spacing: 8) {
-                if state.saving { ProgressView().tint(dark ? .black : .white) }
+                if state.saving { ProgressView().tint(.white) }
                 else if retrySave { Image(systemName: "arrow.clockwise").accessibilityHidden(true) }
                 Text(primaryTitle).font(PPFont.bold(19, relativeTo: .headline)).multilineTextAlignment(.center)
             }
-            .foregroundStyle(dark ? Color.black : Color.white)
+            .foregroundStyle(Color.white)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(dark ? Color(uiColor: .label) : Color(red: 0.165, green: 0.114, blue: 0.129), in: Capsule())
+            .background(primary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain).accessibilityIdentifier("pro.pharmacy.continue")
         .padding(.horizontal, 22).padding(.vertical, 10)
@@ -1656,8 +1663,8 @@ public struct PPPharmacyMedicineStudioView: View {
         case .specifications: return rx("Rx_NextPrice")
         case .pricing: return rx("Rx_NextReview")
         case .release:
-            if editing { return rx(retrySave ? "Rx_RetryChanges" : "CatalogIntake_SaveChanges") }
-            if !isPublished || !canList { return rx(retrySave ? "Rx_RetryDraft" : "Rx_SaveDraft") }
+            if !canList { return rx(retrySave ? "Rx_RetryChanges" : "CatalogIntake_SaveChanges") }
+            if !isPublished { return rx(retrySave ? "PPFirst_RetryHidden" : "PPFirst_SaveHidden") }
             return rx(retrySave ? "Rx_RetryShow" : "Rx_SaveShow")
         }
     }
@@ -1677,7 +1684,7 @@ public struct PPPharmacyMedicineStudioView: View {
     }
 
     private func advance() {
-        guard !state.saving && !state.scopeLost else { return }
+        guard !state.saving && !state.scopeLost && !variantModel.blocksIdentityChanges else { return }
         endEditing()
         let stages = stage == .release ? PharmacyStage.allCases : [stage]
         for step in stages {
@@ -1844,16 +1851,16 @@ private struct PPUIPHPhotoPicker: UIViewControllerRepresentable {
 @objc(PPPharmacyMedicineStudioHostingBridge)
 @MainActor
 public final class PPPharmacyMedicineStudioHostingBridge: NSObject {
-    @objc(makeViewControllerWithMedicine:state:onSave:onDismiss:onOpenVariantStudio:)
+    @objc(makeViewControllerWithMedicine:state:onSave:onDismiss:onVariantCommit:)
     public static func makeViewController(
         medicine: PPVetMedicineModel,
         state: PPPharmacyEditorState,
         onSave: @escaping @MainActor (PPVetMedicineModel, UIImage?) -> Void,
         onDismiss: @escaping @MainActor () -> Void,
-        onOpenVariantStudio: @escaping @MainActor (PPVetMedicineModel) -> Void
+        onVariantCommit: @escaping @MainActor (PetAccessory) -> Void
     ) -> UIViewController {
         UIHostingController(rootView: PPPharmacyMedicineStudioView(
-            medicine: medicine, state: state, onSave: onSave, onDismiss: onDismiss, onOpenVariantStudio: onOpenVariantStudio
+            medicine: medicine, state: state, onSave: onSave, onDismiss: onDismiss, onVariantCommit: onVariantCommit
         ))
     }
 }

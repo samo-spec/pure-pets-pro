@@ -176,6 +176,70 @@ class PharmacyOptions(unittest.TestCase):
             for key in ("Rx_LotsAfterSave", "Rx_StockToolHint", "Rx_LotsViewOnly", "Rx_OptionsNext"):
                 self.assertEqual(strings.count('"' + key + '" = '), 1)
 
+    def test_both_inventory_rows_reach_the_saved_sku_tools(self):
+        product = (r / "MarketSection/PPProviderMarketInventoryReinventionView.swift").read_text()
+        editor = (r / "MarketSection/PPItemEditorHeroView.swift").read_text()
+        for anchor in ("inventoryTools(item)", "viewModel.manageVariants?(current.id)",
+                       "openLots(item.id)", "current.revision == item.revision"):
+            self.assertIn(anchor, product)
+        for action, handler in (("openBalance", "openBalanceForMedicine"),
+                                ("openLots", "openLotsForMedicine"), ("openVariants", "manageVariantsForMedicine")):
+            self.assertIn("cell." + action + " = ^{ [ws " + handler + ":medicine]; };", v)
+            self.assertIn("self." + action + " = nil;", v)
+        for anchor in ("isEditing && !variantsAfterSave && !lotsAfterSave",
+                       "presentLots(saved, true)", "presentLots(product, false)",
+                       "controller.onClose", "studio.onInventoryReloadRequired",
+                       "branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID"):
+            self.assertIn(anchor, editor)
+        for key in ("ProInventory_LotsSavedFallback", "ProInventory_LotsAfterSaveHint"):
+            for language in ("ar", "en"):
+                strings = (r / (language + ".lproj/Localizable.strings")).read_text()
+                self.assertEqual(strings.count('"' + key + '" = '), 1)
+
+    def test_variant_create_uses_json_and_recovers_confirmed_identity(self):
+        service = (r / "MarketSection/Variants/PPAccessoryVariantService.swift").read_text()
+        create = service.split("func createStandaloneVariantProduct(", 1)[1].split("// MARK: - Write", 1)[0]
+        self.assertLess(create.index("JSONSerialization.isValidJSONObject(payload)"), create.index("createMarketItem(payload)"))
+        self.assertLess(create.index("onCreated?(confirmedId)"), create.index("loadProduct(productId: confirmedId)"))
+        self.assertNotIn("var payload = created.toFirestoreDictionary()", create)
+        for field in ("expiryDate", "batchNumber", "productFamilyId", "updatedAt", "createdAt"):
+            self.assertNotIn('"' + field + '"', create)
+        create_flow = self.section.split("func createAndAttachVariant(", 1)[1].split("func createAndAttachCombinationVariant(", 1)[0]
+        for anchor in ("pendingVariantCreationIntent.matches(creationIntent)", "pendingCreatedVariantProductID",
+                       "service.loadProduct(productId: confirmedID)", "member.selectedOptions == requestedOptions",
+                       "pendingVariantAttachDraft", "try requireCurrentCreation"):
+            self.assertIn(anchor, create_flow)
+        self.assertEqual(create_flow.count(".createStandaloneVariantProduct("), 1)
+
+    def test_saved_variant_edits_separate_catalog_from_branch_quantity(self):
+        edit = self.section.split("func updateVariant(", 1)[1].split("private func clearPendingVariantCreation", 1)[0]
+        for key in ("sku", "barcode", "price", "wholesalePrice", "expectedRevision", "imageMeta"):
+            self.assertIn('updateFields["' + key + '"]', edit)
+        self.assertNotIn('updateFields["quantity"]', edit)
+        self.assertNotIn("if pharmacy", edit)
+        self.assertIn("variantMedia(variant: existing", edit)
+        self.assertIn("guard let onOpenVariantProduct else { return nil }", self.matrix)
+
+    def test_lot_capability_and_replay_are_scoped(self):
+        service = (r / "MarketSection/Variants/PPAccessoryVariantService.swift").read_text()
+        lots = service.split("// MARK: - Branch lots", 1)[1]
+        for anchor in ('item["lotManagementVersion"]', 'item["lotVersion"]',
+                       'entry["branchId"] as? String == scope.branchID', "initial >= count",
+                       'entry["canDelete"] as? Bool == true', 'entry["canEditExpiry"] as? Bool == true',
+                       'Self.lotCount(item["unassignedQuantity"]) == remaining', 'editable: false',
+                       'try checkLotScope(scope, official: false)', 'command.revision + 1',
+                       'Self.lotCount(data["previousQuantity"]) + delta == quantity'):
+            self.assertIn(anchor, lots)
+        for field in ("previousExpiryMillis", "validFromMillis", "supplier", "notes"):
+            self.assertIn('fields["' + field + '"]', lots)
+        screen = self.matrix.split("private struct PPInventoryLotsScreen: View", 1)[1]
+        for anchor in ("snapshot.editable && allowChanges", "if lot.canDelete", "existing?.canEditExpiry",
+                       "count < existing.usedUnits", "snapshot.supportsLotManagement",
+                       "PPInventoryLotSort.fefo", "PPInventoryLotFilter.nearExpiry", "3, 6, 12, 24",
+                       "case .update: return count -", "guard let command = pending"):
+            self.assertIn(anchor, screen)
+        self.assertLess(screen.index("if pending == nil {"), screen.index("commandID: UUID().uuidString"))
+
     def test_recovery_copy_is_localized(self):
         for language in ("ar", "en"):
             strings = (r / (language + ".lproj/Localizable.strings")).read_text()

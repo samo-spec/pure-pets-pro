@@ -3365,8 +3365,10 @@
 
 "Variant_Error_DuplicateColorServer" = "This colour is already used by this product.";
 "Variant_Error_DuplicateProductServer" = "The same product is added more than once.";
-"Variant_Error_DuplicateSkuServer" = "That SKU belongs to another colour. Each colour needs its own.";
-"Variant_Error_DuplicateBarcodeServer" = "That barcode belongs to another colour. Each colour needs its own.";
+"Variant_Error_ScanConflict" = "This SKU or barcode is already in use. Enter a different code.";
+"Variant_Error_ScanInvalid" = "Check the SKU and barcode. Use up to 128 characters without slashes or control characters.";
+"Variant_Error_DuplicateSkuServer" = "Another variant already uses this SKU.";
+"Variant_Error_DuplicateBarcodeServer" = "Another variant already uses this barcode.";
 "Variant_Error_DefaultRequiredServer" = "An active default colour is required.";
 "Variant_Error_DefaultArchivedServer" = "The default colour is archived. Choose an active colour first.";
 "Variant_Error_ArchivedWithStockServer" = "A colour that still holds stock cannot be archived.";
@@ -3394,6 +3396,8 @@
 
 /* ── Accessory colour variants — editor section ── */
 "Variant_Section_Title" = "Colours & media";
+"MedicineOptions_Title" = "Product variants";
+"MedicineOptions_Subtitle" = "Distinguish variants by strength, dosage form, volume or pack contents. Enter values exactly as labelled.";
 "Variant_Section_Summary_A11y" = "%@ colours, %@ available in total";
 "Variant_Loading" = "Loading colours…";
 "Variant_Availability" = "Available";
@@ -5642,6 +5646,8 @@
 "Rx_Wholesale" = "Wholesale price (QAR), optional";
 "Validation_MedicineCare_Category_Required" = "Select item category to proceed.";
 "Variant_Studio_Title" = "Product options";
+"ProInventory_LotsSavedFallback" = "Item saved. Open Lots & expiry from inventory.";
+"ProInventory_LotsAfterSaveHint" = "For items with multiple options, set up variants first, then add lots to each variant.";
 "Rx_LotsAfterSave" = "Open lots & expiry after saving";
 "Rx_StockToolHint" = "Choose what opens first. For multiple strengths or sizes, set up variants first, then add lots to each variant.";
 "Rx_LotsViewOnly" = "Lots are view-only for this account or catalog.";
@@ -6547,6 +6553,21 @@
 "Rx_VisibilityAll" = "Show in all branches";
 "Rx_BranchBalance" = "Stock at this branch only";
 "Rx_SingleUnit" = "unit";
+"PPFirst_InventoryQuestion" = "What can customers see?";
+"PPFirst_InventoryScope" = "Visibility applies across branches. Stock is shown for the selected branch.";
+"PPFirst_ReviewQuestion" = "What will customers see after saving?";
+"PPFirst_MedicineUnsaved" = "Medicine not saved yet";
+"PPFirst_ManagedVariant" = "The parent listing controls whether customers see this option.";
+"PPFirst_Hidden" = "This item will stay in inventory, hidden from customers.";
+"PPFirst_NeedsPrice" = "Add a selling price to complete the preview.";
+"PPFirst_Paused" = "Sales are paused. Customers can’t order this item right now.";
+"PPFirst_NoStock" = "Visibility is on. This branch is out of stock.";
+"PPFirst_Unavailable" = "Visibility is on. This item is currently unavailable to order.";
+"PPFirst_MedicineListed" = "Customers will see this price at branches where the item is available.";
+"PPFirst_PharmacyListed" = "Customers will see this item at the displayed price.";
+"PPFirst_BranchOnly" = "Stock for this branch only";
+"PPFirst_RetryHidden" = "Retry save as hidden";
+"PPFirst_SaveHidden" = "Save as hidden";
 "Rx_ReviewTab" = "Review";
 "Rx_Sale" = "Sale price";
 "Rx_SaveDraft" = "Save draft";

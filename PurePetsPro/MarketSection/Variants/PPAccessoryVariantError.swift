@@ -177,6 +177,10 @@ import Foundation
                 Language.get("Variant_Error_DuplicateProductServer", alter: "نفس المنتج مضاف أكثر من مرة."),
                 .correctInput
             )
+        case "CATALOG_IDENTIFIER_DUPLICATE":
+            return (Language.get("Variant_Error_ScanConflict", alter: nil), .correctInput)
+        case "CATALOG_IDENTIFIER_INVALID":
+            return (Language.get("Variant_Error_ScanInvalid", alter: nil), .correctInput)
         case Code.duplicateSku:
             return (
                 Language.get("Variant_Error_DuplicateSkuServer", alter: "رمز SKU مستخدم بلون آخر. لكل لون رمز خاص."),

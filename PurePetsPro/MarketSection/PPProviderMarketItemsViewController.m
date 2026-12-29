@@ -2492,6 +2492,13 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 @property (nonatomic, weak) UIStackView *pharmacyPair;
 @property (nonatomic, weak) UIStackView *pharmacyActions;
 @property (nonatomic, weak) UIStackView *pharmacyBalance;
+@property (nonatomic, strong) UILabel *pharmacyOtherName;
+@property (nonatomic, weak) UIView *pharmacyPhotoRule;
+@property (nonatomic, weak) UIButton *pharmacyRecord;
+@property (nonatomic, weak) UIStackView *pharmacyListing;
+@property (nonatomic, strong) UIImageView *pharmacyEye;
+@property (nonatomic, strong) UILabel *pharmacyStatus;
+@property (nonatomic, strong) NSNumberFormatter *pharmacyMoney;
 @property (nonatomic, strong) UIImageView *thumbnailView;
 @property (nonatomic, strong) UIView *stockBadgeContainer;
 @property (nonatomic, strong) UILabel *stockBadgeLabel;
@@ -2532,6 +2539,10 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     [self.thumbnailView sd_cancelCurrentImageLoad];
     self.thumbnailView.image = nil;
     self.group = nil;
+    self.pharmacyOtherName.text = nil;
+    self.pharmacyRecord.accessibilityLabel = nil;
+    self.pharmacyStatus.text = nil;
+    self.pharmacyEye.image = nil;
     self.onExpandTapped = nil;
     self.onStudioTapped = nil;
     self.onMemberSelected = nil;
@@ -2542,59 +2553,139 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 
 // This reuse identifier belongs to the pharmacy table. Keep the same drawer and member callbacks.
 - (void)layoutPharmacyFamilyWithDivider:(UIView *)divider actions:(UIStackView *)actions {
+    self.isAccessibilityElement = NO;
     self.cardView.accessibilityIdentifier = @"pro.pharmacy.family";
+    self.cardBottomConstraint.constant = 0;
     self.thumbnailView.contentMode = UIViewContentModeScaleAspectFit;
+    self.thumbnailView.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.thumbnailView.tintColor = UIColor.ppTextSecondary;
     self.thumbnailView.isAccessibilityElement = NO;
-    self.nameLabel.font = [Styling scaledFontForFont:[Styling fontBold:19] textStyle:UIFontTextStyleTitle3];
-    self.priceRangeLabel.font = [Styling scaledFontForFont:[Styling fontBold:16] textStyle:UIFontTextStyleHeadline];
-    self.priceRangeLabel.textColor = UIColor.ppTextPrimary;
     self.kindPill.hidden = YES;
     self.stockBadgeContainer.hidden = YES;
+    self.nameLabel.font = [Styling scaledFontForFont:[Styling fontBold:22] textStyle:UIFontTextStyleTitle2];
+    self.pharmacyOtherName = [UILabel new];
+    self.pharmacyOtherName.font = [Styling scaledFontForFont:[Styling fontMedium:15] textStyle:UIFontTextStyleSubheadline];
+    self.pharmacyOtherName.textColor = UIColor.ppTextSecondary;
     self.optionsBadge.backgroundColor = UIColor.clearColor;
     self.optionsBadge.textColor = UIColor.ppTextSecondary;
-    self.optionsBadge.textAlignment = Language.alignmentForCurrentLanguage;
-    self.optionsBadge.font = [Styling scaledFontForFont:[Styling fontRegular:14] textStyle:UIFontTextStyleFootnote];
-    self.stockBadgeLabel.font = [Styling scaledFontForFont:[Styling fontMedium:15] textStyle:UIFontTextStyleSubheadline];
-    self.stockBadgeLabel.textAlignment = Language.alignmentForCurrentLanguage;
-    for (UILabel *label in @[self.nameLabel, self.priceRangeLabel, self.optionsBadge, self.stockBadgeLabel]) {
+    self.optionsBadge.font = self.pharmacyOtherName.font;
+    self.priceRangeLabel.font = [Styling scaledFontForFont:[Styling fontBold:26] textStyle:UIFontTextStyleTitle1];
+    self.priceRangeLabel.textColor = UIColor.ppTextPrimary;
+    self.stockBadgeLabel.font = [Styling scaledFontForFont:[Styling fontBold:16.5] textStyle:UIFontTextStyleHeadline];
+    self.pharmacyStatus = [UILabel new];
+    self.pharmacyStatus.font = self.stockBadgeLabel.font;
+    self.pharmacyStatus.textColor = UIColor.ppTextPrimary;
+    UILabel *scope = [UILabel new];
+    scope.font = [Styling scaledFontForFont:[Styling fontRegular:13.5] textStyle:UIFontTextStyleFootnote];
+    scope.textColor = UIColor.ppTextSecondary;
+    scope.text = kLang(@"Rx_BranchBalance");
+    for (UILabel *label in @[self.nameLabel, self.pharmacyOtherName, self.priceRangeLabel, self.optionsBadge,
+                             self.pharmacyStatus, self.stockBadgeLabel, scope]) {
+        label.textAlignment = Language.alignmentForCurrentLanguage;
         label.numberOfLines = 0;
         label.adjustsFontForContentSizeCategory = YES;
     }
-    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[self.nameLabel, self.optionsBadge, self.priceRangeLabel]];
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[self.nameLabel, self.pharmacyOtherName, self.optionsBadge, self.priceRangeLabel]];
     text.axis = UILayoutConstraintAxisVertical;
-    text.spacing = 4;
+    text.spacing = 3;
+    [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [text setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[self.thumbnailView, text]];
-    pair.spacing = 12;
-    UIStackView *balance = [[UIStackView alloc] initWithArrangedSubviews:@[self.stockBadgeLabel, self.swatchesStack]];
+    UIView *photoRule = [UIView new];
+    photoRule.backgroundColor = UIColor.ppSeparator;
+    photoRule.userInteractionEnabled = NO;
+    photoRule.translatesAutoresizingMaskIntoConstraints = NO;
+    [pair addSubview:photoRule];
+    self.pharmacyPhotoRule = photoRule;
+    UIButton *record = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.pharmacyRecord = record;
+    record.translatesAutoresizingMaskIntoConstraints = NO;
+    record.accessibilityHint = kLang(@"PharmacyAdmin_OpenHint");
+    [record addTarget:self action:@selector(openPharmacyRecord) forControlEvents:UIControlEventTouchUpInside];
+    text.accessibilityElementsHidden = YES;
+    [pair addSubview:record];
+    self.pharmacyEye = [UIImageView new];
+    self.pharmacyEye.contentMode = UIViewContentModeScaleAspectFit;
+    self.pharmacyEye.tintColor = UIColor.ppTextPrimary;
+    self.pharmacyEye.isAccessibilityElement = NO;
+    UIStackView *listing = [[UIStackView alloc] initWithArrangedSubviews:@[self.pharmacyEye, self.pharmacyStatus]];
+    listing.spacing = 7;
+    listing.alignment = UIStackViewAlignmentCenter;
+    self.pharmacyListing = listing;
+    UIStackView *stock = [[UIStackView alloc] initWithArrangedSubviews:@[self.stockBadgeLabel, scope]];
+    stock.axis = UILayoutConstraintAxisVertical;
+    stock.spacing = 2;
+    UIStackView *balance = [[UIStackView alloc] initWithArrangedSubviews:@[stock, self.swatchesStack]];
     balance.spacing = 8;
-    balance.alignment = UIStackViewAlignmentCenter;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[pair, divider, balance, actions, self.subVariantsStack]];
+    UIView *bottom = [UIView new];
+    divider.backgroundColor = bottom.backgroundColor = UIColor.ppSeparator;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[pair, listing, divider, balance, actions, self.subVariantsStack, bottom]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
+    stack.spacing = 11;
+    [stack setCustomSpacing:14 afterView:pair];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.cardView addSubview:stack];
     self.pharmacyPair = pair;
     self.pharmacyActions = actions;
     self.pharmacyBalance = balance;
     [NSLayoutConstraint activateConstraints:@[
-        [self.cardView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-        [self.cardView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-        [self.cardView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
-        [stack.leadingAnchor constraintEqualToAnchor:self.cardView.leadingAnchor constant:16],
-        [stack.trailingAnchor constraintEqualToAnchor:self.cardView.trailingAnchor constant:-16],
-        [stack.topAnchor constraintEqualToAnchor:self.cardView.topAnchor constant:16],
-        [stack.bottomAnchor constraintEqualToAnchor:self.cardView.bottomAnchor constant:-12],
-        [self.thumbnailView.widthAnchor constraintEqualToConstant:78],
-        [self.thumbnailView.heightAnchor constraintEqualToConstant:78],
+        [self.cardView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+        [self.cardView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+        [self.cardView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:self.cardView.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:self.cardView.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:self.cardView.topAnchor constant:22],
+        [stack.bottomAnchor constraintEqualToAnchor:self.cardView.bottomAnchor],
+        [self.thumbnailView.widthAnchor constraintEqualToConstant:104],
+        [self.thumbnailView.heightAnchor constraintEqualToConstant:104],
+        [photoRule.leadingAnchor constraintEqualToAnchor:self.thumbnailView.trailingAnchor constant:13],
+        [photoRule.topAnchor constraintEqualToAnchor:self.thumbnailView.topAnchor],
+        [photoRule.bottomAnchor constraintEqualToAnchor:self.thumbnailView.bottomAnchor],
+        [photoRule.widthAnchor constraintEqualToConstant:1],
+        [record.leadingAnchor constraintEqualToAnchor:pair.leadingAnchor],
+        [record.trailingAnchor constraintEqualToAnchor:pair.trailingAnchor],
+        [record.topAnchor constraintEqualToAnchor:pair.topAnchor],
+        [record.bottomAnchor constraintEqualToAnchor:pair.bottomAnchor],
+        [self.pharmacyEye.widthAnchor constraintEqualToConstant:22],
         [divider.heightAnchor constraintEqualToConstant:1],
+        [bottom.heightAnchor constraintEqualToConstant:1],
         [self.expandButton.heightAnchor constraintGreaterThanOrEqualToConstant:44],
         [self.studioButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
+    self.expandButton.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.studioButton.backgroundColor = UIColor.ppPrimaryShiner;
+    self.studioButton.tintColor = UIColor.ppAccentText;
+    [self.studioButton setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
+    [self.studioButton setTitle:[@" " stringByAppendingString:kLang(@"Rx_ManageOptions")] forState:UIControlStateNormal];
     for (UIButton *button in @[self.expandButton, self.studioButton]) {
         button.titleLabel.font = [Styling scaledFontForFont:[Styling fontMedium:15] textStyle:UIFontTextStyleSubheadline];
         button.titleLabel.adjustsFontForContentSizeCategory = YES;
         button.titleLabel.numberOfLines = 0;
     }
+    // The shared market model uses QAR for family prices. Keep the fractional amounts in the pharmacy.
+    self.pharmacyMoney = [NSNumberFormatter new];
+    self.pharmacyMoney.locale = [NSLocale localeWithLocaleIdentifier:Language.isRTL ? @"ar_QA" : @"en_QA"];
+    self.pharmacyMoney.numberStyle = NSNumberFormatterCurrencyStyle;
+    self.pharmacyMoney.currencyCode = @"QAR";
+}
+
+- (void)openPharmacyRecord {
+    PPProviderMarketItem *item = self.group.defaultMember;
+    if (item && self.onMemberSelected) self.onMemberSelected(item);
+}
+
+- (NSString *)pharmacyPriceRange:(NSArray<PPProviderMarketItem *> *)members {
+    double low = DBL_MAX, high = 0;
+    for (PPProviderMarketItem *item in members) {
+        double price = item.finalPrice > 0 ? item.finalPrice : item.price;
+        if (!isfinite(price) || price < 0) continue;
+        low = MIN(low, price);
+        high = MAX(high, price);
+    }
+    if (low == DBL_MAX) return @"—";
+    NSString *first = [self.pharmacyMoney stringFromNumber:@(low)];
+    NSString *last = [self.pharmacyMoney stringFromNumber:@(high)];
+    return [first isEqualToString:last] ? first : [NSString stringWithFormat:@"%@ – %@", first, last];
 }
 
 - (void)setupCellUI {
@@ -2602,7 +2693,8 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     self.cardView = [[UIView alloc] init];
     self.cardView.translatesAutoresizingMaskIntoConstraints = NO;
     self.cardView.semanticContentAttribute = [Language semanticAttributeForCurrentLanguage];
-    PPStyleCardSurface(self.cardView, PPCornerCard);
+    if (self.isPharmacyFamily) self.cardView.backgroundColor = UIColor.systemBackgroundColor;
+    else PPStyleCardSurface(self.cardView, PPCornerCard);
     [self.contentView addSubview:self.cardView];
 
     // 1. Thumbnail (84x84)
@@ -2811,7 +2903,11 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     PPProviderMarketItem *def = group.defaultMember;
     [self.thumbnailView sd_cancelCurrentImageLoad];
 
-    if (def.imageURLsArray.firstObject.length > 0) {
+    if (self.isPharmacyFamily) {
+        NSString *url = def.imageURLsArray.firstObject;
+        [self.thumbnailView sd_setImageWithURL:url.length ? [NSURL URLWithString:url] : nil
+                             placeholderImage:[UIImage systemImageNamed:@"pills"]];
+    } else if (def.imageURLsArray.firstObject.length > 0) {
         [self.thumbnailView sd_setImageWithURL:[NSURL URLWithString:def.imageURLsArray.firstObject] placeholderImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
     } else {
         self.thumbnailView.image = [UIImage systemImageNamed:@"shippingbox.fill"];
@@ -2843,17 +2939,29 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     NSString *disp = isRTL ? (def.name.length ? def.name : def.nameEn) : (def.nameEn.length ? def.nameEn : def.name);
     self.nameLabel.text = disp;
 
-    self.priceRangeLabel.text = group.priceRangeString;
+    self.priceRangeLabel.text = self.isPharmacyFamily ? [self pharmacyPriceRange:group.activeMembers] : group.priceRangeString;
     if (self.isPharmacyFamily) {
-        BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+        BOOL large = UIContentSizeCategoryCompareToCategory(self.traitCollection.preferredContentSizeCategory,
+                                                            UIContentSizeCategoryExtraExtraLarge) != NSOrderedAscending;
         self.pharmacyPair.axis = self.pharmacyActions.axis = self.pharmacyBalance.axis =
             large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
         self.pharmacyPair.alignment = self.pharmacyBalance.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+        self.pharmacyPair.spacing = large ? 10 : 28;
+        self.pharmacyPhotoRule.hidden = large;
         self.pharmacyActions.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+        if (!disp.length) self.nameLabel.text = kLang(@"PharmacyAdmin_Untitled");
         NSString *second = isRTL ? def.nameEn : def.name;
-        if (second.length && ![second isEqualToString:disp]) {
-            self.nameLabel.text = [NSString stringWithFormat:@"%@\n%@", disp ?: @"", second];
-        }
+        self.pharmacyOtherName.text = second;
+        self.pharmacyOtherName.hidden = !second.length || [second isEqualToString:disp];
+        NSMutableArray<NSString *> *record = [NSMutableArray arrayWithObject:self.nameLabel.text];
+        if (!self.pharmacyOtherName.hidden) [record addObject:second];
+        if (group.optionsBadgeString.length) [record addObject:group.optionsBadgeString];
+        if (self.priceRangeLabel.text.length) [record addObject:self.priceRangeLabel.text];
+        self.pharmacyRecord.accessibilityLabel = [record componentsJoinedByString:@", "];
+        // Search can omit the default SKU. A sibling's flag does not describe the public listing.
+        self.pharmacyListing.hidden = !def.isDefaultVariant || def.isArchived;
+        self.pharmacyEye.image = [UIImage systemImageNamed:def.showInAppMarket ? @"eye" : @"eye.slash"];
+        self.pharmacyStatus.text = def.showInAppMarket ? kLang(@"PharmacyAdmin_Listed") : kLang(@"PharmacyAdmin_NotListed");
         self.optionsBadge.text = group.optionsBadgeString;
         self.stockBadgeLabel.textColor = UIColor.ppTextPrimary;
         NSString *scope = Language.isRTL ? @"رصيد الخيارات المعروضة" : @"Stock for shown options";
@@ -2904,11 +3012,67 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     NSString *expTitle = [NSString stringWithFormat:Language.isRTL ? @" %@ خيارات (%ld)" : @" %@ Variants (%ld)",
                           exp ? (Language.isRTL ? @"إخفاء" : @"عرض") : (Language.isRTL ? @"عرض" : @"View"),
                           (long)self.group.activeMembers.count];
+    if (self.isPharmacyFamily) {
+        NSString *action = exp ? kLang(@"Inventory_Family_CollapseOption_Hint") : kLang(@"Options_Tab_Options");
+        expTitle = [@" " stringByAppendingString:action];
+        self.expandButton.accessibilityValue = exp ? kLang(@"Expanded") : kLang(@"Collapsed");
+        self.expandButton.accessibilityHint = exp ? nil : kLang(@"Inventory_Family_ExpandOption_Hint");
+    }
     [self.expandButton setTitle:expTitle forState:UIControlStateNormal];
 
     if (exp) {
         [self rebuildSubVariantsDrawer];
     }
+}
+
+// Separate controls keep an option's stock action from also opening its record.
+- (UIView *)pharmacyOptionRow:(PPProviderMarketItem *)member {
+    NSString *name = member.pos_variantOptionLabel;
+    if (!name.length) name = member.pos_smartVariantDescription;
+    if (!name.length) name = member.sku.length ? member.sku : self.nameLabel.text;
+    UIButtonConfiguration *record = UIButtonConfiguration.plainButtonConfiguration;
+    record.title = name;
+    record.subtitle = [self pharmacyPriceRange:@[member]];
+    record.titleAlignment = UIButtonConfigurationTitleAlignmentLeading;
+    record.titleLineBreakMode = NSLineBreakByWordWrapping;
+    record.baseForegroundColor = UIColor.ppTextPrimary;
+    record.contentInsets = NSDirectionalEdgeInsetsMake(8, 0, 8, 0);
+    __weak typeof(self) ws = self;
+    UIButton *open = [UIButton buttonWithConfiguration:record primaryAction:nil];
+    [open addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        if (ws.onMemberSelected) ws.onMemberSelected(member);
+    }] forControlEvents:UIControlEventTouchUpInside];
+    open.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    open.accessibilityHint = kLang(@"PharmacyAdmin_OpenHint");
+    open.accessibilityIdentifier = [@"pro.pharmacy.option." stringByAppendingString:member.itemID];
+    [open setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIButtonConfiguration *balance = UIButtonConfiguration.plainButtonConfiguration;
+    balance.title = [NSString stringWithFormat:@"%ld %@", (long)member.quantity,
+                     member.quantity == 1 ? kLang(@"Rx_SingleUnit") : kLang(@"Rx_ItemsUnits")];
+    balance.image = [UIImage systemImageNamed:member.usesTrackedStock ? @"square.stack" : @"chevron.forward"];
+    balance.imagePadding = 6;
+    balance.imagePlacement = NSDirectionalRectEdgeTrailing;
+    balance.baseForegroundColor = UIColor.ppAccentText;
+    balance.titleLineBreakMode = NSLineBreakByWordWrapping;
+    UIButton *stock = [UIButton buttonWithConfiguration:balance primaryAction:nil];
+    [stock addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        if (ws.onMemberStockTapped) ws.onMemberStockTapped(member);
+    }] forControlEvents:UIControlEventTouchUpInside];
+    NSString *kind = member.usesTrackedStock ? kLang(@"PharmacyAdmin_LotsExpiry") : kLang(@"Rx_BranchBalance");
+    stock.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", kind, name];
+    stock.accessibilityValue = balance.title;
+    stock.accessibilityIdentifier = [@"pro.pharmacy.option.stock." stringByAppendingString:member.itemID];
+    [stock setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[open, stock]];
+    row.axis = self.pharmacyActions.axis;
+    row.spacing = row.axis == UILayoutConstraintAxisVertical ? 0 : 8;
+    [NSLayoutConstraint activateConstraints:@[
+        [open.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [stock.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [open.widthAnchor constraintGreaterThanOrEqualToConstant:44],
+        [stock.widthAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    return row;
 }
 
 - (void)rebuildSubVariantsDrawer {
@@ -2918,6 +3082,10 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     }
 
     for (PPProviderMarketItem *member in self.group.activeMembers) {
+        if (self.isPharmacyFamily) {
+            [self.subVariantsStack addArrangedSubview:[self pharmacyOptionRow:member]];
+            continue;
+        }
         PPProviderVariantSubRowView *row = [[PPProviderVariantSubRowView alloc] initWithMember:member];
         __weak typeof(self) ws = self;
         row.onStockTapped = ^(PPProviderMarketItem *it) {

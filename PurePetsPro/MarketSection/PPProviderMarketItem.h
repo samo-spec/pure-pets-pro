@@ -71,7 +71,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Conversion between PPProviderMarketItem and PetAccessory
 - (PetAccessory *)asPetAccessory;
-+ (nullable instancetype)fromPetAccessory:(nullable PetAccessory *)accessory;
++ (nullable instancetype)fromPetAccessory:(nullable PetAccessory *)accessory NS_SWIFT_NAME(fromAccessory(_:));
 
 @end
 

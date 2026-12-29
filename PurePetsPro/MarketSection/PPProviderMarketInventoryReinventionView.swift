@@ -734,26 +734,102 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
 
 // MARK: - Inventory navigation, aligned with Users Order Details
 
-struct PPInventoryHeader<Content: View>: View {
-    @Environment(\.horizontalSizeClass) private var width
+// The same four-step navigation and customer-facing decision belong to both catalog editors.
+struct PPCustomerFirstHeader: View {
+    let title: String
+    let step: String
+    let position: Int
+    let count: Int
+    let backLabel: String
+    let stepsLabel: String
+    let back: () -> Void
+    let showSteps: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var scheme
-    @ViewBuilder let content: () -> Content
-
-    private var background: Color {
-        if width == .regular && !typeSize.isAccessibilitySize { return Color(uiColor: .ppForeground) }
-        return scheme == .dark
-            ? Color(red: 41/255, green: 34/255, blue: 42/255)
-            : Color(red: 1, green: 243/255, blue: 231/255)
-    }
 
     var body: some View {
-        HStack(spacing: 8, content: content)
+        VStack(spacing: 5) {
+            HStack(spacing: 5) {
+                Button(action: back) {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(backLabel)
+                Text(verbatim: title)
+                    .font(PPFont.bold(20, relativeTo: .headline))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Button(action: showSteps) {
+                    HStack(spacing: 7) {
+                        if typeSize < .xxLarge {
+                            Text(verbatim: step).font(PPFont.medium(16, relativeTo: .callout))
+                                .lineLimit(2).multilineTextAlignment(.trailing)
+                        }
+                        Image(systemName: "list.bullet").font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(stepsLabel)
+                .accessibilityValue(step)
+            }
+            .padding(.leading, 7).padding(.trailing, 18)
+            HStack(spacing: 5) {
+                ForEach(0..<count, id: \.self) { index in
+                    Capsule()
+                        .fill(Color(uiColor: .ppPrimary).opacity(index == position ? 1 : 0.14))
+                        .frame(height: 3)
+                }
+            }
+            .padding(.horizontal, 20)
+            .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: 700).frame(maxWidth: .infinity)
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .top))
+        .foregroundStyle(Color(uiColor: .ppTextPrimary))
+        .buttonStyle(.plain)
+    }
+}
+
+struct PPCustomerFirstOutcome: View {
+    let description: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(Language.get("PPFirst_ReviewQuestion", alter: nil))
+                .font(PPFont.bold(31, relativeTo: .largeTitle))
+                .foregroundStyle(Color(uiColor: .ppTextPrimary))
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: description)
+                .font(PPFont.regular(17, relativeTo: .body))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: description)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+    }
+}
+
+
+struct PPInventoryHeader<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var width
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 6, content: content)
             .buttonStyle(.plain)
-            .padding(.horizontal, width == .regular ? 24 : 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background { background.ignoresSafeArea(edges: .top) }
+            .padding(.leading, width == .regular ? 20 : 7)
+            .padding(.trailing, width == .regular ? 24 : 18)
+            .padding(.vertical, 7)
+            .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .top))
     }
 }
 
@@ -762,14 +838,13 @@ struct PPInventoryHeaderIcon: View {
     var primary = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         Image(systemName: symbol)
-            .font(.system(size: 17, weight: symbol == "chevron.backward" ? .bold : .semibold))
+            .font(.system(size: primary ? 20 : 18, weight: .semibold))
             .foregroundStyle(primary ? Color.white : Color(uiColor: .ppTextPrimary))
             .frame(width: 44, height: 44)
-            .background(primary ? PPAdminPalette.crimson : Color(uiColor: .ppSurfaceElevated), in: shape)
-            .overlay { if !primary { shape.strokeBorder(Color(uiColor: .ppSurfaceBorder), lineWidth: 1) } }
-            .contentShape(shape)
+            .background(primary ? Color(uiColor: .ppPrimary) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
     }
 }
 
@@ -783,7 +858,7 @@ struct PPInventoryHeaderTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
-                .font(PPFont.bold(18, relativeTo: .headline))
+                .font(PPFont.bold(20, relativeTo: .headline))
                 .foregroundStyle(Color(uiColor: .ppTextPrimary))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -791,7 +866,7 @@ struct PPInventoryHeaderTitle: View {
                 HStack(spacing: 4) {
                     if let status { Circle().fill(status).frame(width: 6, height: 6).accessibilityHidden(true) }
                     Text(subtitle)
-                        .font(PPFont.medium(12, relativeTo: .caption))
+                        .font(PPFont.medium(15, relativeTo: .subheadline))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                     if branchPicker {
@@ -813,43 +888,22 @@ struct PPInventoryHeaderTitle: View {
 struct PPInventoryVariantEntry: View {
     let medicine: Bool
     @Binding var afterSave: Bool
-    let open: (() -> Void)?
-
-    private var title: String {
-        if open == nil {
-            return Language.isRTL() ? "فتح خيارات الصنف بعد الحفظ" : "Manage variants after saving"
-        }
-        return Language.isRTL() ? "إدارة خيارات الصنف" : "Manage variants"
-    }
-
-    private var label: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(PPFont.bold(17, relativeTo: .headline))
-                .foregroundStyle(Color(uiColor: .ppTextPrimary))
-            Text(Language.get(medicine ? "Rx_VariantHint" : "Options_Section_Subtitle", alter: nil))
-                .font(PPFont.medium(15, relativeTo: .footnote))
-                .foregroundStyle(Color(uiColor: .ppTextSecondary))
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .multilineTextAlignment(.leading)
-    }
 
     var body: some View {
-        Group {
-            if let open {
-                Button(action: open) {
-                    HStack(spacing: 10) {
-                        label
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.forward").foregroundStyle(.secondary)
-                    }.frame(minHeight: 54).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            } else {
-                Toggle(isOn: $afterSave) { label }
-                    .toggleStyle(.switch).tint(PPAdminPalette.crimson).frame(minHeight: 54)
+        VStack(alignment: .leading, spacing: 6) {
+            Label(Language.get(medicine ? "MedicineOptions_Title" : "Variant_Section_Title", alter: nil),
+                  systemImage: medicine ? "pills" : "paintpalette")
+                .font(AdminType.title3).accessibilityAddTraits(.isHeader)
+            Text(Language.get(medicine ? "MedicineOptions_Subtitle" : "Options_Section_Subtitle", alter: nil))
+                .font(PPFont.medium(15, relativeTo: .footnote))
+                .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: $afterSave) {
+                Text(Language.get("Rx_OptionsNext", alter: nil)).font(PPFont.bold(17, relativeTo: .headline))
             }
+            .toggleStyle(.switch).tint(PPAdminPalette.crimson).frame(minHeight: 44)
+            .accessibilityIdentifier(medicine ? "pro.pharmacy.variants" : "pro.market.variants")
         }
-        .accessibilityIdentifier(medicine ? "pro.pharmacy.variants" : "pro.market.variants")
     }
 }
 
@@ -894,7 +948,7 @@ public struct PPProviderMarketInventoryView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { viewModel.refresh?() }
         }
-        .background(PPAdminPalette.background.ignoresSafeArea())
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 if isSearchFocused {
@@ -1027,9 +1081,23 @@ public struct PPProviderMarketInventoryView: View {
         let hidden = items.count - listed
         return VStack(alignment: .leading, spacing: 8) {
             if !items.isEmpty {
+                if !isSearchFocused && viewModel.searchText.isEmpty && viewModel.activeFilter == .all {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(Language.get("PPFirst_InventoryQuestion", alter: nil))
+                            .font(PPFont.bold(29, relativeTo: .title))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(Language.get("PPFirst_InventoryScope", alter: nil))
+                            .font(PPFont.regular(16, relativeTo: .callout))
+                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("pro.market.customerFirst")
+                }
                 Text(ar ? "\(listed) معروض على المتجر · \(hidden) مخفي" :
                         "\(listed) listed on the storefront · \(hidden) hidden")
-                    .font(PPFont.medium(17)).foregroundStyle(.secondary)
+                    .font(PPFont.medium(16, relativeTo: .callout)).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pro.market.listingSummary")
             }
@@ -1105,7 +1173,7 @@ public struct PPProviderMarketInventoryView: View {
             }.accessibilityLabel(tr("مسح الباركود", "Scan barcode"))
         }
         .buttonStyle(.plain).padding(.leading, 12).padding(.trailing, 4)
-        .background(PPAdminPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: 3. Status Banner & Content Section
@@ -1194,54 +1262,79 @@ public struct PPProviderMarketInventoryView: View {
     }
 
     private func catalogIdentity(_ item: PPInventoryItemModel, variants: [PPInventoryItemModel] = []) -> some View {
-        let portraitLayout = stackRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
-            AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        let portraitLayout = stackRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) :
+            AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        let name = item.displayName(isRTL: ar)
+        let alternate = (ar ? item.nameEn : item.nameAr).trimmingCharacters(in: .whitespacesAndNewlines)
+        let mixed = variants.contains { $0.isListedInApp != item.isListedInApp }
         let details = [item.displayCategory(isRTL: ar),
                        item.hasCondition ? (item.isNew ? tr("جديد", "New") : tr("مستعمل", "Used")) : "",
                        item.sizeText, item.sku].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 10) {
-            if item.kind != .medicine {
-                Text(listingState(item, variants: variants))
-                    .font(PPFont.medium(15, relativeTo: .subheadline)).foregroundStyle(.secondary)
-            }
             portraitLayout {
-                productPortrait(item, size: 82).accessibilityHidden(true)
+                productPortrait(item, size: stackRows ? 118 : 104)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.displayName(isRTL: ar))
-                        .font(PPFont.bold(21, relativeTo: .title3)).fixedSize(horizontal: false, vertical: true)
-                    if item.kind == .medicine {
-                        let alternate = (ar ? item.nameEn : item.nameAr).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !alternate.isEmpty, alternate != item.displayName(isRTL: ar) {
-                            Text(alternate).font(PPFont.medium(16)).foregroundStyle(.secondary)
-                        }
+                    Text(verbatim: name)
+                        .font(PPFont.bold(23, relativeTo: .title2)).fixedSize(horizontal: false, vertical: true)
+                    if !alternate.isEmpty && alternate != name {
+                        Text(verbatim: alternate)
+                            .font(PPFont.medium(16, relativeTo: .callout))
+                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                            .environment(\.layoutDirection, ar ? .leftToRight : .rightToLeft)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(details).font(PPFont.regular(15, relativeTo: .footnote)).foregroundStyle(.secondary)
+                    if !details.isEmpty {
+                        Text(verbatim: details)
+                            .font(PPFont.regular(15, relativeTo: .footnote))
+                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if variants.isEmpty && item.hasVariantOptions {
                         Text(item.variantLabel(isRTL: ar)).font(PPFont.medium(15, relativeTo: .footnote))
                     }
                     if let lowest = variants.min(by: { $0.effectivePrice < $1.effectivePrice }),
                        let highest = variants.max(by: { $0.effectivePrice < $1.effectivePrice }),
-                       highest.effectivePrice - lowest.effectivePrice >= 0.01 {
+                       lowest.formattedPrice(isRTL: ar) != highest.formattedPrice(isRTL: ar) {
                         Text(verbatim: lowest.formattedPrice(isRTL: ar) + " – " + highest.formattedPrice(isRTL: ar))
-                            .font(PPFont.bold(19, relativeTo: .headline)).monospacedDigit()
+                            .font(PPFont.bold(24, relativeTo: .title2)).monospacedDigit()
                     } else {
                         summaryLayout {
-                            Text(verbatim: item.formattedPrice(isRTL: ar)).font(PPFont.bold(19, relativeTo: .headline))
+                            Text(verbatim: item.formattedPrice(isRTL: ar)).font(PPFont.bold(24, relativeTo: .title2))
                             if variants.isEmpty && item.hasActiveDiscount {
                                 Text(verbatim: item.formattedOriginalPrice(isRTL: ar))
                                     .font(PPFont.regular(15, relativeTo: .footnote)).strikethrough().foregroundStyle(.secondary)
                             }
                         }.monospacedDigit()
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, stackRows ? 0 : 14)
+                .overlay(alignment: .leading) {
+                    if !stackRows {
+                        Rectangle().fill(Color(uiColor: .ppPrimary).opacity(0.16))
+                            .frame(width: 2).accessibilityHidden(true)
+                    }
+                }
             }
-            if item.kind == .medicine {
+            HStack(spacing: 8) {
+                Image(systemName: mixed ? "square.stack" : (item.isListedInApp ? "eye" : "eye.slash"))
+                    .accessibilityHidden(true)
                 Text(listingState(item, variants: variants))
-                    .font(PPFont.medium(15, relativeTo: .subheadline)).foregroundStyle(.secondary)
+                    .font(PPFont.medium(17, relativeTo: .body))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if variants.isEmpty {
+                    Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
+            .foregroundStyle(Color(uiColor: .ppTextPrimary))
+            .frame(minHeight: 44)
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16).contentShape(Rectangle())
+        .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 4)
+        .contentShape(Rectangle())
     }
 
     private func flagshipInventoryCard(_ item: PPInventoryItemModel) -> some View {
@@ -1249,10 +1342,10 @@ public struct PPProviderMarketInventoryView: View {
             Button { viewModel.edit?(item.id) } label: { catalogIdentity(item) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("pro.market.item." + item.id)
-            Divider().padding(.horizontal, 16)
-            if item.kind == .medicine && !viewModel.branchTitle.isEmpty {
+            Divider().padding(.horizontal, 4)
+            if !viewModel.branchTitle.isEmpty {
                 Text(viewModel.branchTitle).font(PPFont.medium(15, relativeTo: .footnote))
-                    .foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10)
+                    .foregroundStyle(.secondary).padding(.horizontal, 4).padding(.top, 10)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
@@ -1265,9 +1358,38 @@ public struct PPProviderMarketInventoryView: View {
                     stockActions(item)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 4).padding(.vertical, 10)
+            if supportsLots(item) || canManageVariants(item) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { inventoryTools(item) }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 0) { inventoryTools(item) }
+                }
+                .font(PPFont.medium(16, relativeTo: .callout))
+                .foregroundStyle(PPAdminPalette.crimson)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 4).padding(.bottom, 6)
+                .disabled(viewModel.isSubmitting)
+            }
         }
-        .background(PPAdminPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
+    }
+
+    @ViewBuilder
+    private func inventoryTools(_ item: PPInventoryItemModel) -> some View {
+        if canManageVariants(item) {
+            Button {
+                guard let current = viewModel.items.first(where: { $0.id == item.id }),
+                      current.revision == item.revision, canManageVariants(current) else { return }
+                viewModel.manageVariants?(current.id)
+            } label: {
+                Text(Language.get("Variant_Studio_Title", alter: nil)).frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityIdentifier("pro.market.row.variants." + item.id)
+        }
+        if supportsLots(item) {
+            Button { openLots(item.id) } label: {
+                Text(lotsTitle).frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityIdentifier("pro.market.row.lots." + item.id)
+        }
     }
 
     private var lotsTitle: String { Language.get("PharmacyAdmin_LotsExpiry", alter: nil) }
@@ -1331,6 +1453,7 @@ public struct PPProviderMarketInventoryView: View {
     ) -> some View {
         let isExpanded = viewModel.expandedFamilies.contains(familyId)
         let totalStock = variants.reduce(0) { $0 + $1.stock }
+        let filtering = viewModel.activeFilter != .all || !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
@@ -1338,11 +1461,23 @@ public struct PPProviderMarketInventoryView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
+                    if filtering {
+                        Text(ar ? "الخيارات المطابقة فقط (\(variants.count))" : "Matching options only (\(variants.count))")
+                            .font(PPFont.medium(15, relativeTo: .callout)).foregroundStyle(.secondary)
+                            .padding(.top, 10).padding(.horizontal, 4)
+                    }
                     catalogIdentity(primary, variants: variants)
-                    Divider().padding(.horizontal, 16)
+                    Divider().padding(.horizontal, 4)
                     summaryLayout {
-                        Text(ar ? "إجمالي الرصيد \(totalStock)" : "Total stock \(totalStock)")
-                            .font(PPFont.medium(16, relativeTo: .callout))
+                        VStack(alignment: .leading, spacing: 3) {
+                            if !viewModel.branchTitle.isEmpty {
+                                Text(viewModel.branchTitle).font(PPFont.medium(15, relativeTo: .footnote))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(filtering ? tr("رصيد الخيارات المطابقة \(totalStock)", "Matching stock \(totalStock)") :
+                                    tr("إجمالي الرصيد \(totalStock)", "Total stock \(totalStock)"))
+                                .font(PPFont.bold(17, relativeTo: .body)).monospacedDigit()
+                        }.padding(.vertical, 7)
                         if !stackRows { Spacer(minLength: 0) }
                         HStack(spacing: 5) {
                             Text(isExpanded ? tr("إخفاء الخيارات", "Hide options") : tr("عرض الخيارات", "Show options"))
@@ -1350,7 +1485,7 @@ public struct PPProviderMarketInventoryView: View {
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down").font(.caption)
                         }.font(PPFont.bold(16, relativeTo: .callout)).foregroundStyle(Color.accentColor)
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 50)
+                    .padding(.horizontal, 4).frame(minHeight: 50)
                 }.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1358,19 +1493,19 @@ public struct PPProviderMarketInventoryView: View {
             .accessibilityValue(isExpanded ? tr("مفتوح", "Expanded") : tr("مطوي", "Collapsed"))
             if isExpanded {
                 if canManageVariants(primary) {
-                    Divider().padding(.horizontal, 16)
+                    Divider().padding(.horizontal, 4)
                     Button { viewModel.manageVariants?(primary.id) } label: {
                         Label(tr("إدارة خيارات الصنف", "Manage variants"), systemImage: "square.stack.3d.up")
                             .font(PPFont.bold(16, relativeTo: .callout)).frame(minHeight: 44)
-                    }.padding(.horizontal, 16).accessibilityIdentifier("pro.market.family.variants." + familyId)
+                    }.padding(.horizontal, 4).accessibilityIdentifier("pro.market.family.variants." + familyId)
                 }
                 ForEach(variants) { variant in
-                    Divider().padding(.horizontal, 16)
+                    Divider().padding(.horizontal, 4)
                     variantChildRow(variant)
                 }
             }
         }
-        .background(PPAdminPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
     }
 
     private func variantChildRow(_ variant: PPInventoryItemModel) -> some View {

@@ -55,8 +55,9 @@
             [ws saveDraft:draft image:image];
         } onDismiss:^{
             [ws pp_performBackNavigation];
-        } onOpenVariantStudio:^(PPVetMedicineModel *item) {
-            [ws pp_openVariantStudioForMedicine:item afterSave:NO];
+        } onVariantCommit:^(PetAccessory *saved) {
+            __strong typeof(ws) self = ws;
+            [self pp_acceptVariant:saved forMedicine:self.medicine afterSave:NO];
         }];
     [self addChildViewController:host];
     host.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -156,6 +157,19 @@
     else [PPVetManager.sharedManager updateMedicine:draft image:image completion:finish];
 }
 
+- (void)pp_acceptVariant:(PetAccessory *)saved forMedicine:(PPVetMedicineModel *)med afterSave:(BOOL)afterSave {
+    if (med != self.medicine || !med.pharmacyScopeIsCurrent || ![med.medicineID isEqualToString:saved.accessoryID] ||
+        ![saved.ownerID isEqualToString:med.userId] || ![saved.branchID isEqualToString:med.inventoryBranch] ||
+        saved.revision < med.revision || med.usesOfficialCatalog || med.isDisabled) return;
+    [med applyVariantAccessory:saved];
+    if (med.usesBranchStock && !med.usesTrackedStock && saved.quantity >= 0 && saved.quantity <= 9007199254740991LL) {
+        med.stockQuantity = saved.quantity;
+        med.isAvailable = saved.quantity > 0 && med.isPublished && !med.isDisabled && !med.stockPaused;
+    }
+    if (!afterSave) [self.editorState variantChanged];
+    if (self.completion) self.completion([med copy], nil);
+}
+
 - (void)pp_openVariantStudioForMedicine:(PPVetMedicineModel *)med afterSave:(BOOL)afterSave {
     if (self.saving || med != self.medicine || !med.medicineID.length || !med.pharmacyScopeIsCurrent) {
         [self.editorState scopeChanged];
@@ -170,18 +184,7 @@
         if (med.pharmacyScopeIsCurrent && !afterSave) [ws.editorState failWithMessage:kLang(@"Rx_BalanceChanged")];
     };
     host.onSaved = ^(PetAccessory *saved) {
-        __strong typeof(ws) self = ws;
-        if (!self || !med.pharmacyScopeIsCurrent || ![med.medicineID isEqualToString:saved.accessoryID] ||
-            ![saved.ownerID isEqualToString:med.userId] || ![saved.branchID isEqualToString:med.inventoryBranch] ||
-            saved.revision < med.revision) return;
-        [med applyVariantAccessory:saved];
-        if (med.usesBranchStock && !med.usesTrackedStock && !med.usesOfficialCatalog &&
-            saved.quantity >= 0 && saved.quantity <= 9007199254740991LL) {
-            med.stockQuantity = saved.quantity;
-            med.isAvailable = saved.quantity > 0 && med.isPublished && !med.isDisabled && !med.stockPaused;
-        }
-        if (!afterSave) [self.editorState variantChanged];
-        if (self.completion) self.completion([med copy], nil);
+        [ws pp_acceptVariant:saved forMedicine:med afterSave:afterSave];
     };
     if (afterSave) {
         host.onStudioClosed = ^{

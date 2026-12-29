@@ -90,9 +90,12 @@ import FirebaseFunctions
 
     public func loadFamily(familyId: String, minimumRevision: Int = 0) async throws -> PPAccessoryVariantFamily {
         let trimmed = familyId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw PPAccessoryVariantServiceError.invalidFamilyIdentifier }
+        guard !trimmed.isEmpty, !trimmed.contains("/") else { throw PPAccessoryVariantServiceError.invalidFamilyIdentifier }
         let activeUID = try requireActiveUID()
-
+        let generation = PPProSessionCoordinator.shared().sessionGeneration
+        guard let branchID = PPProviderMarketplaceManager.shared().activeInventoryBranchID, !branchID.isEmpty else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
         let db = try activeDB()
         let snapshot = try await db.collection("ProductFamilies").document(trimmed).getDocument(source: .server)
         guard snapshot.exists, let data = snapshot.data() else {
@@ -107,7 +110,15 @@ import FirebaseFunctions
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty } ?? []
 
+        guard !productIds.isEmpty, Set(productIds).count == productIds.count,
+              productIds.allSatisfy({ !$0.contains("/") }) else {
+            throw PPAccessoryVariantServiceError.invalidResponse
+        }
         let products = try await loadProducts(ids: productIds)
+        guard try requireActiveUID() == activeUID, generation == PPProSessionCoordinator.shared().sessionGeneration,
+              branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
         let missing = productIds.filter {
             guard let item = products[$0] else { return true }
             return item.isDeleted || item.ownerID != activeUID
@@ -134,14 +145,13 @@ import FirebaseFunctions
         guard !familyId.isEmpty else {
             return PPAccessoryVariantFamily.legacySingleVariant(from: accessory)
         }
-        do {
-            return try await loadFamily(familyId: familyId)
-        } catch PPAccessoryVariantServiceError.familyNotFound,
-                PPAccessoryVariantServiceError.invalidFamilyIdentifier {
-            print("[PPAccessoryVariantService] Family \(familyId) missing for accessory \(accessory.accessoryID). Self-healing to legacy single-variant.")
-            accessory.productFamilyId = nil
-            return PPAccessoryVariantFamily.legacySingleVariant(from: accessory)
+        // A missing or unreadable family is not evidence of an ungrouped SKU.
+        // Preserve its link so a failed load cannot start a second family.
+        let family = try await loadFamily(familyId: familyId)
+        guard family.variant(forProductId: accessory.accessoryID) != nil else {
+            throw PPAccessoryVariantServiceError.invalidResponse
         }
+        return family
     }
 
     public func resolveFamily(for item: PPProviderMarketItem) async throws -> PPAccessoryVariantFamily {
@@ -239,7 +249,8 @@ import FirebaseFunctions
         wholesalePrice: Double?,
         costPrice: Double? = nil,
         quantity: Int = 0,
-        commandId: String
+        commandId: String,
+        onCreated: (@MainActor @Sendable (String) -> Void)? = nil
     ) async throws -> PetAccessory {
         guard retailPrice.isFinite, retailPrice > 0, retailPrice <= 999_999_999.99,
               wholesalePrice == nil || (wholesalePrice!.isFinite && wholesalePrice! > 0 && wholesalePrice! <= 999_999_999.99),
@@ -247,37 +258,41 @@ import FirebaseFunctions
             throw PPAccessoryVariantServiceError.validationFailed([Language.get("Variant_Add_InvalidPrice", alter: "أدخل سعر بيع صالحاً للون الجديد.")])
         }
 
-        let created = PetAccessory.deepCopy(from: template)
-        created.accessoryID = ""
-        created.productFamilyId = nil
-        created.variantSchemaVersion = 0
-        created.isVariant = true
-        created.isDefaultVariant = false
-        created.variantSortOrder = 0
-        created.variantColorDictionary = nil
-        created.revision = 0
-        created.createdAt = Date()
-        created.quantity = max(0, quantity)
-        created.noStock = (quantity <= 0)
-        created.showInAppMarket = false
-        created.sku = sku.trimmingCharacters(in: .whitespacesAndNewlines)
-        created.barcode = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
-        created.price = NSNumber(value: retailPrice)
-        created.wholesalePrice = wholesalePrice.map { NSNumber(value: $0) }
-        created.costPrice = costPrice.map { NSNumber(value: $0) }
-        created.discountPercent = nil
-        created.discountAmount = nil
-        created.hasOffer = false
-        created.imageURLsArray = []
-        created.imageMeta = []
-        created.normalizeInventoryState()
-
-        guard let branchID = template.branchID, !branchID.isEmpty,
+        let generation = PPProSessionCoordinator.shared().sessionGeneration
+        guard canManageVariants, let branchID = template.branchID, !branchID.isEmpty,
               branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID,
-              template.ownerID == (try requireActiveUID()) else { throw PPAccessoryVariantServiceError.notAuthenticated }
-        var payload = created.toFirestoreDictionary()
+              template.ownerID == (try requireActiveUID()), !template.isDeleted, !template.isArchived,
+              [1, 2, 4].contains(template.accessKindType.rawValue) else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
+        // A callable accepts JSON. Copy only shared catalog fields. Timestamps,
+        // expiry/batch labels, photos, offers and family membership belong to the original SKU.
+        let sharedFields: Set<String> = [
+            "name", "nameEn", "desc", "descEn", "accessKindType", "condition", "isNew",
+            "petMainCategoryID", "petSubCategoryID", "petMainCategoryIDs", "petSubCategoryIDs",
+            "isAllCategories", "isAllSubCategories", "AccessoryCategoryID",
+            "shelfLifeDays", "guaranteedShelfLifeDays", "expiryCutoffDays"
+        ]
+        let record = PetAccessory.deepCopy(from: template).toFirestoreDictionary()
+        var payload: [String: Any] = [:]
+        for key in sharedFields {
+            if let value = record[key], !(value is NSNull) { payload[key] = value }
+        }
         payload["branchId"] = branchID
         payload["commandId"] = commandId
+        payload["sku"] = sku.trimmingCharacters(in: .whitespacesAndNewlines)
+        payload["barcode"] = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
+        payload["price"] = retailPrice
+        if let wholesalePrice { payload["wholesalePrice"] = wholesalePrice }
+        payload["quantity"] = quantity
+        payload["showInAppMarket"] = false
+        payload["isVariant"] = true
+        payload["isDefaultVariant"] = false
+        guard JSONSerialization.isValidJSONObject(payload), quantity <= Self.largestLotInteger,
+              !commandId.isEmpty, commandId.utf16.count <= 128, !commandId.contains("/"),
+              sku.utf16.count <= 128, barcode.utf16.count <= 128 else {
+            throw PPAccessoryVariantServiceError.invalidResponse
+        }
 
         let confirmedId: String = try await withCheckedThrowingContinuation { continuation in
             PPProviderMarketplaceManager.shared().createMarketItem(payload) { success, itemID, message, error in
@@ -292,8 +307,17 @@ import FirebaseFunctions
             }
         }
 
-        created.accessoryID = confirmedId
-        return try await loadProduct(productId: confirmedId)
+        guard try requireActiveUID() == template.ownerID, generation == PPProSessionCoordinator.shared().sessionGeneration,
+              branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID else {
+            throw PPAccessoryVariantServiceError.notAuthenticated
+        }
+        await onCreated?(confirmedId)
+        let product = try await loadProduct(productId: confirmedId)
+        guard product.ownerID == template.ownerID, product.branchID == branchID,
+              generation == PPProSessionCoordinator.shared().sessionGeneration,
+              product.accessoryID == confirmedId, product.accessKindType == template.accessKindType
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
+        return product
     }
 
     // MARK: - Write
@@ -333,27 +357,43 @@ import FirebaseFunctions
     }
 
     private func invokeFamilyCommand(_ envelope: [String: Any]) async throws -> PPAccessoryVariantSaveResult {
-        guard let currentUser = PPProSessionCoordinator.shared().currentUser() else {
+        let uid = try requireActiveUID()
+        let generation = PPProSessionCoordinator.shared().sessionGeneration
+        guard let currentUser = PPProSessionCoordinator.shared().currentUser(), currentUser.uid == uid,
+              let branchID = PPProviderMarketplaceManager.shared().activeInventoryBranchID, !branchID.isEmpty else {
             throw PPAccessoryVariantServiceError.notAuthenticated
         }
+        func verifyScope() throws {
+            guard canManageVariants, try requireActiveUID() == uid,
+                  generation == PPProSessionCoordinator.shared().sessionGeneration,
+                  branchID == PPProviderMarketplaceManager.shared().activeInventoryBranchID else {
+                throw PPAccessoryVariantServiceError.notAuthenticated
+            }
+        }
         _ = try? await currentUser.getIDToken(forcingRefresh: false)
-
+        try verifyScope()
         let functions = try activeFunctions()
         let boxed = PPVariantSendableDictionary(dict: envelope)
         let callable = functions.httpsCallable(PPAccessoryVariantContract.callableName)
         callable.timeoutInterval = PPAccessoryVariantService.callableTimeout
 
         do {
-            return try parseResult(from: try await callable.call(boxed.dict))
+            let reply = try await callable.call(boxed.dict)
+            try verifyScope()
+            return try parseResult(from: reply)
         } catch let error as PPAccessoryVariantServiceError {
             throw error
         } catch {
             let nsError = error as NSError
             let isUnauthenticated = nsError.code == FunctionsErrorCode.unauthenticated.rawValue
-            if isUnauthenticated, let currentUser = PPProSessionCoordinator.shared().currentUser() {
+            if isUnauthenticated {
+                try verifyScope()
                 _ = try? await currentUser.getIDToken(forcingRefresh: true)
+                try verifyScope()
                 do {
-                    return try parseResult(from: try await callable.call(boxed.dict))
+                    let reply = try await callable.call(boxed.dict)
+                    try verifyScope()
+                    return try parseResult(from: reply)
                 } catch let retryError as PPAccessoryVariantServiceError {
                     throw retryError
                 } catch {
@@ -397,6 +437,24 @@ struct PPInventoryLot: Identifiable, Sendable {
     let quantity: Int
     var status: String = "active"
     var officialID: String? = nil
+    var initialQuantity: Int?
+    var validFrom: Date?
+    var createdAt: Date?
+    var supplier = ""
+    var notes = ""
+    var canEditExpiry = false
+    var canDelete = false
+    var usedUnits: Int { max(0, (initialQuantity ?? quantity) - quantity) }
+
+    var isNearExpiry: Bool {
+        guard let expiry, !isExpired,
+              let days = Calendar.current.dateComponents([.day], from: Date(), to: expiry).day else { return false }
+        return (0...30).contains(days)
+    }
+
+    var isAvailable: Bool {
+        quantity > 0 && !isExpired && status.lowercased() == "active" && (validFrom ?? .distantPast) <= Date()
+    }
     var id: String { officialID ?? number }
     var expiryMillis: Int64 { expiry.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0 }
     var isExpired: Bool { status == "expired" || (expiry.map { $0 <= Date() } ?? false) }
@@ -412,6 +470,7 @@ struct PPInventoryLotSnapshot: Sendable {
     let legacyExpiry: Date?
     var official: Bool = false
     var hasLotData: Bool = true
+    var supportsLotManagement = false
 }
 
 struct PPInventoryLotScope: Sendable {
@@ -428,6 +487,12 @@ struct PPInventoryLotCommand: Sendable {
     let quantity: Int
     let revision: Int
     let commandID: String
+    // Preserve the exact command for an uncertain retry, including editable dates.
+    var previousExpiryMillis: Int64?
+    var previousInitialQuantity: Int?
+    var validFromMillis: Int64?
+    var supplier: String?
+    var notes: String?
 }
 
 extension PPAccessoryVariantService {
@@ -438,6 +503,13 @@ extension PPAccessoryVariantService {
               let number = Int(exactly: value.doubleValue), (0...largestLotInteger).contains(number)
         else { throw PPAccessoryVariantServiceError.invalidResponse }
         return number
+    }
+
+    private static func lotDate(_ value: Any?) throws -> Date? {
+        guard let value, !(value is NSNull) else { return nil }
+        let millis = try lotCount(value)
+        guard (1...253_402_300_799_999).contains(millis) else { throw PPAccessoryVariantServiceError.invalidResponse }
+        return Date(timeIntervalSince1970: Double(millis) / 1000)
     }
 
     private static func validLotNumber(_ value: String) -> Bool {
@@ -521,6 +593,7 @@ extension PPAccessoryVariantService {
 
         var seen = Set<String>()
         var remaining = quantity
+        let managed = try Self.lotCount(item["lotManagementVersion"] ?? 0) == 2
         let lots = try entries.map { entry -> PPInventoryLot in
             let count = try Self.lotCount(entry["quantity"])
             let millis = try Self.lotCount(entry["expiryMillis"])
@@ -529,8 +602,22 @@ extension PPAccessoryVariantService {
                   seen.insert(number).inserted, count <= remaining, (1...253_402_300_799_999).contains(millis)
             else { throw PPAccessoryVariantServiceError.invalidResponse }
             remaining -= count
-            return PPInventoryLot(number: number, expiry: Date(timeIntervalSince1970: Double(millis) / 1000),
-                                  quantity: count, status: count == 0 ? "depleted" : "active")
+            var row = PPInventoryLot(number: number, expiry: Date(timeIntervalSince1970: Double(millis) / 1000),
+                                     quantity: count, status: count == 0 ? "depleted" : "active")
+            if managed {
+                row.validFrom = try Self.lotDate(entry["validFromMillis"])
+                row.createdAt = try Self.lotDate(entry["createdAtMillis"])
+                row.supplier = entry["supplier"] as? String ?? ""
+                row.notes = entry["notes"] as? String ?? ""
+                if let raw = entry["initialQuantity"], !(raw is NSNull) {
+                    let initial = try Self.lotCount(raw)
+                    guard initial >= count, initial > 0 else { throw PPAccessoryVariantServiceError.invalidResponse }
+                    row.initialQuantity = initial
+                    row.canEditExpiry = initial == count && entry["canEditExpiry"] as? Bool == true
+                    row.canDelete = initial == count && entry["canDelete"] as? Bool == true
+                }
+            }
+            return row
         }
         guard try Self.lotCount(item["unassignedQuantity"]) == remaining
         else { throw PPAccessoryVariantServiceError.invalidResponse }
@@ -538,7 +625,8 @@ extension PPAccessoryVariantService {
         let editable = canManageVariants && item["revision"] != nil && item["isArchived"] as? Bool != true &&
             item["inventoryMode"] as? String != "INDIVIDUAL_TRACKED" && policy != "unit" && policy != "lot"
         return PPInventoryLotSnapshot(quantity: quantity, unassigned: remaining, revision: revision, lots: lots,
-                                      editable: editable, legacyBatch: batch, legacyExpiry: legacy)
+                                      editable: editable, legacyBatch: batch, legacyExpiry: legacy,
+                                      supportsLotManagement: managed)
     }
 
     private static func officialLots(_ data: [String: Any], scope: PPInventoryLotScope) throws -> [PPInventoryLot] {
@@ -560,16 +648,24 @@ extension PPAccessoryVariantService {
                 else { throw PPAccessoryVariantServiceError.invalidResponse }
                 expiry = date
             }
-            return PPInventoryLot(number: number.isEmpty ? id : number, expiry: expiry,
-                                  quantity: try lotCount(row["availableQuantity"]),
-                                  status: expired ? "expired" : status, officialID: id)
+            var lot = PPInventoryLot(number: number.isEmpty ? id : number, expiry: expiry,
+                                     quantity: try lotCount(row["availableQuantity"]),
+                                     status: expired ? "expired" : status, officialID: id)
+            lot.supplier = row["supplier"] as? String ?? ""
+            lot.notes = row["notes"] as? String ?? ""
+            if let initial = row["initialQuantity"], !(initial is NSNull) {
+                lot.initialQuantity = try lotCount(initial)
+            }
+            if let text = row["validFrom"] as? String { lot.validFrom = iso.date(from: text) ?? plain.date(from: text) }
+            if let text = row["createdAt"] as? String { lot.createdAt = iso.date(from: text) ?? plain.date(from: text) }
+            return lot
         }
     }
 
     func changeLot(_ command: PPInventoryLotCommand, scope: PPInventoryLotScope) async throws {
         try checkLotScope(scope, official: false)
         guard canManageVariants else { throw PPAccessoryVariantServiceError.notAuthenticated }
-        guard ["receive", "assign", "remove"].contains(command.action), Self.validLotNumber(command.number),
+        guard ["receive", "assign", "remove", "update", "delete"].contains(command.action), Self.validLotNumber(command.number),
               (1...253_402_300_799_999).contains(command.expiryMillis),
               (1...Self.largestLotInteger).contains(command.quantity),
               (0..<Self.largestLotInteger).contains(command.revision),
@@ -579,22 +675,35 @@ extension PPAccessoryVariantService {
 
         // Preserve the original revision and command ID on retry. The server checks its durable
         // receipt before the current revision, so a second read must not suppress a true replay.
-        let data = try await lotCall("providerUpdateMarketStock", scope: scope, official: false, fields: [
+        var fields: [String: Any] = [
             "itemID": scope.productID, "branchId": scope.branchID, "lotAction": command.action,
             "lotNumber": command.number, "expiryMillis": command.expiryMillis, "lotQuantity": command.quantity,
             "expectedRevision": command.revision, "commandId": command.commandID
-        ])
+        ]
+        let delta: Int
+        switch command.action {
+        case "update":
+            guard let oldExpiry = command.previousExpiryMillis, (1...253_402_300_799_999).contains(oldExpiry),
+                  let initial = command.previousInitialQuantity, (1...Self.largestLotInteger).contains(initial)
+            else { throw PPAccessoryVariantServiceError.invalidResponse }
+            fields["previousExpiryMillis"] = oldExpiry
+            delta = command.quantity - initial
+        case "assign": delta = 0
+        case "remove", "delete": delta = -command.quantity
+        default: delta = command.quantity
+        }
+        if let validFrom = command.validFromMillis { fields["validFromMillis"] = validFrom }
+        if let supplier = command.supplier { fields["supplier"] = supplier }
+        if let notes = command.notes { fields["notes"] = notes }
+        let data = try await lotCall("providerUpdateMarketStock", scope: scope, official: false, fields: fields)
         try checkLotScope(scope, official: false)
         guard data["status"] as? String == "lot_updated", data["itemID"] as? String == scope.productID,
               data["branchId"] as? String == scope.branchID,
               try Self.lotCount(data["revision"]) == command.revision + 1
         else { throw PPAccessoryVariantServiceError.invalidResponse }
         let quantity = try Self.lotCount(data["quantity"])
-        if let previous = data["previousQuantity"] {
-            let delta = command.action == "assign" ? 0 : (command.action == "remove" ? -command.quantity : command.quantity)
-            guard try Self.lotCount(previous) + delta == quantity
-            else { throw PPAccessoryVariantServiceError.invalidResponse }
-        }
+        guard try Self.lotCount(data["previousQuantity"]) + delta == quantity
+        else { throw PPAccessoryVariantServiceError.invalidResponse }
     }
 }
 

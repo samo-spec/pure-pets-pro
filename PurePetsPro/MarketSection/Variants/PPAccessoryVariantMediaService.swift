@@ -288,12 +288,18 @@ final class PPAccessoryVariantMediaService {
     func persist(
         _ commit: PPAccessoryVariantMediaCommit,
         commandId: String,
-        expectedRevision: Int?
+        expectedRevision: Int
     ) async throws {
+        guard !commit.productId.isEmpty, !commandId.isEmpty, expectedRevision >= 0,
+              PPAccessoryVariantService.shared.canManageVariants else {
+            throw PPAccessoryVariantServiceError.invalidResponse
+        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let fields: [String: Any] = [
                 "imageURLsArray": commit.imageURLs,
-                "imageMeta": commit.imageMeta
+                "imageMeta": commit.imageMeta,
+                "commandId": commandId,
+                "expectedRevision": expectedRevision
             ]
             PPProviderMarketplaceManager
                 .shared()

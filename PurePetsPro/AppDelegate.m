@@ -1589,6 +1589,20 @@ extern BOOL PP_TouchDotsEnabled;
     });
 }
 
+static void PPRefreshPartnerFinance(NSDictionary *payload) {
+    NSString *route = PPAdminRouteTrimmedString(payload[@"route"]);
+    NSString *scope = PPAdminRouteTrimmedString(payload[@"scope"]);
+    BOOL settlement = [route isEqualToString:@"provider/accounting"] && [scope isEqualToString:@"provider.settlements"];
+    BOOL subscription = [scope isEqualToString:@"provider.account"] && PPAdminRouteTrimmedString(payload[@"subscriptionEvent"]).length;
+    if (!settlement && !subscription) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (PPProPushIsForSignedInAccount(payload) && !PPProSessionCoordinator.shared.isSuspendedOrLocked &&
+            !PPProSessionCoordinator.shared.isTransitionInProgress) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"PPProviderFinanceChanged" object:nil];
+        }
+    });
+}
+
 #pragma mark - UNUserNotificationCenterDelegate
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
@@ -1616,6 +1630,7 @@ extern BOOL PP_TouchDotsEnabled;
         return;
     }
     
+    PPRefreshPartnerFinance(payload);
     NSString *title = PPAdminRouteTrimmedString(content.title);
     NSString *body = PPAdminRouteTrimmedString(content.body);
     PPProForegroundNotificationResult result = [self pp_showProInAppNotificationWithPayload:payload title:title body:body];
@@ -1732,6 +1747,7 @@ fetchCompletionHandler:(void (^)(UIBackgroundFetchResult))completionHandler {
         }
         return;
     }
+    PPRefreshPartnerFinance(userInfo);
     // Visible APNs deliveries can also trigger this background-fetch callback.
     // Their sole presentation owner is willPresentNotification: (or iOS).
     NSDictionary *aps = [userInfo[@"aps"] isKindOfClass:NSDictionary.class] ? userInfo[@"aps"] : nil;

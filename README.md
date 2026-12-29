@@ -162,7 +162,6 @@ Pure Pets Pro/
 │   │   ├── PPVetsListViewController.h/m
 │   │   ├── PPAddEditVetViewController.h/m
 │   │   ├── PPVetDetailViewController.h/m
-│   │   └── PPVetSubscriptionViewController.h/m
 │   ├── PharmacySection/
 │   │   ├── PPPharmacyMedicinesViewController.h/m
 │   │   └── PPPharmacyMedicineEditorViewController.h/m
@@ -173,7 +172,6 @@ Pure Pets Pro/
 │   │   ├── PPServicesListViewController.h/m
 │   │   ├── PPAddEditServiceViewController.h/m
 │   │   ├── PPServiceDetailViewController.h/m
-│   │   └── PPServiceSubscriptionViewController.h/m
 │   ├── FulfillmentSection/
 │   │   ├── PPFulfillmentManager.h/m
 │   │   ├── PPFulfillmentModel.h/m
@@ -416,7 +414,7 @@ Global macros and includes:
 | `PPVetsListViewController` | Searchable list of veterinarians |
 | `PPAddEditVetViewController` | Create or edit vet profile |
 | `PPVetDetailViewController` | Vet detail view |
-| `PPVetSubscriptionViewController` | Subscription plan selector |
+| `PPProviderSubscriptionManagmetVC` | Subscription plan selector |
 
 ### ServiceSection
 
@@ -427,7 +425,7 @@ Global macros and includes:
 | `PPServicesListViewController` | Manage service offers |
 | `PPAddEditServiceViewController` | Create or edit service |
 | `PPServiceDetailViewController` | Service detail view |
-| `PPServiceSubscriptionViewController` | Subscription management |
+| `PPProviderSubscriptionManagmetVC` | Subscription management |
 
 ### FulfillmentSection
 

@@ -3,6 +3,8 @@
 #import "PPMarketplaceBranchesViewController.h"
 #import "PPFulfillmentModel.h"
 #import "PPFulfillmentManager.h"
+#import "PPProviderApplicationManager.h"
+#import "PPProviderSubscriptionManagmetVC.h"
 #import "PPFulfillmentPickupStoreViewController.h"
 #import "PPFirebaseCompat.h"
 #import "PPProSessionCoordinator.h"
@@ -1224,6 +1226,42 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     }
 }
 
+- (void)pp_viewPartnerAccounting {
+    NSString *orderID = self.model.parentOrderId;
+    NSString *profileID = self.model.providerProfileID;
+    PPProviderType type = PPProviderTypeFromIdentifier(self.model.providerType);
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    NSUInteger generation = PPProSessionCoordinator.shared.sessionGeneration;
+    if (!uid.length || !orderID.length || PPProSessionCoordinator.shared.isSuspendedOrLocked) return;
+    __weak typeof(self) weakSelf = self;
+    [PPProviderApplicationManager.shared fetchOwnedSubscriptionsWithCompletion:^(NSArray<PPProviderOwnedSubscription *> *items, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || self.navigationController.topViewController != self ||
+            generation != PPProSessionCoordinator.shared.sessionGeneration ||
+            ![uid isEqualToString:PPProSessionCoordinator.shared.activeUID] ||
+            ![self.model.parentOrderId isEqualToString:orderID] ||
+            PPProSessionCoordinator.shared.isSuspendedOrLocked || PPProSessionCoordinator.shared.isTransitionInProgress) return;
+        NSMutableArray<NSString *> *matches = NSMutableArray.array;
+        for (PPProviderOwnedSubscription *entry in items) {
+            if (![entry.userID isEqualToString:uid]) continue;
+            BOOL match = profileID.length ? [entry.profile.profileID isEqualToString:profileID] :
+                (type != PPProviderTypeUnspecified && type == entry.profile.providerType);
+            if (match && entry.profile.profileID.length) [matches addObject:entry.profile.profileID];
+        }
+        if (error || matches.count != 1) {
+            [PPHUD showError:kLang(@"ProSubscriptions_Unavailable")];
+            return;
+        }
+        [self dismissSlipSheet];
+        PPProviderSubscriptionManagmetVC *vc = [[PPProviderSubscriptionManagmetVC alloc] init];
+        vc.selectedSubscriptionProfileID = matches.firstObject;
+        vc.accountingOrderID = orderID;
+        vc.opensAccounting = YES;
+        vc.suppressAutoDashboardTransition = YES;
+        [self.navigationController pushViewController:vc animated:YES];
+    }];
+}
+
 - (void)appendOrderAmounts:(UIStackView *)content {
     if (self.model.hasMoneyProjection) {
         [content addArrangedSubview:[self financialLedgerRowWithTitle:kLang(@"Fulfillment_Subtotal") value:[self moneyString:self.model.subtotal] muted:NO]];
@@ -1236,6 +1274,17 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
     UILabel *caption = PPFulfillmentGrowingLabel([Styling fontRegular:15], UIColor.ppTextSecondary);
     caption.text = kLang(self.model.hasMoneyProjection ? @"ProFulfillment_OrderMoneyCaption" : @"ProFulfillment_MoneyUnavailable");
     [content addArrangedSubview:caption];
+    if (self.model.hasMoneyProjection && self.model.parentOrderId.length) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setTitle:kLang(@"PartnerFinance_openOrder") forState:UIControlStateNormal];
+        button.titleLabel.font = [Styling fontRegular:16];
+        button.titleLabel.adjustsFontForContentSizeCategory = YES;
+        button.titleLabel.numberOfLines = 0;
+        button.accessibilityIdentifier = @"pro.fulfillment.accounting";
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        [button addTarget:self action:@selector(pp_viewPartnerAccounting) forControlEvents:UIControlEventTouchUpInside];
+        [content addArrangedSubview:button];
+    }
 }
 
 - (void)appendOrderContext:(UIStackView *)content {

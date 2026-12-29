@@ -5,6 +5,7 @@
 
 #import "PPServiceModel.h"
 #import "ArabicNormalizer.h"
+#import <math.h>
 
 // Private readwrite redeclaration
 @interface PPServiceModel ()
@@ -32,12 +33,44 @@
 
 #pragma mark - Localized Helpers
 
-- (NSString *)localizedTypeName {
-    switch (self.type) {
-        case PPServiceTypeGrooming: return kLang(@"typeGrooming");
-        case PPServiceTypeTraining: return kLang(@"typeTraining");
-        default: return @"";
++ (NSNumber *)validatedOfferPrice:(NSString *)input {
+    NSMutableString *text = [[input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] mutableCopy];
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if ((c >= 0x0660 && c <= 0x0669) || (c >= 0x06F0 && c <= 0x06F9)) {
+            [text replaceCharactersInRange:NSMakeRange(i, 1) withString:[@(c & 15) stringValue]];
+        } else if (c == ',' || c == 0x066B) {
+            [text replaceCharactersInRange:NSMakeRange(i, 1) withString:@"."];
+        }
     }
+    if (![text rangeOfString:@"^[0-9]+(\\.[0-9]{1,2})?$" options:NSRegularExpressionSearch].length) return nil;
+    double amount = text.doubleValue;
+    return isfinite(amount) && amount > 0 ? @(amount) : nil;
+}
+
+- (PPServiceOfferKind)offerKind {
+    // Older pickers wrote the last two button indices directly. Templates use
+    // the grooming family plus a more specific category, in either language.
+    NSInteger legacy = self.type;
+    NSString *name = [self.category isKindOfClass:NSString.class] ? self.category.lowercaseString : @"";
+    if (legacy == 3 || [name containsString:@"board"] || [name containsString:@"hotel"] ||
+        [name containsString:@"فندق"] || [name containsString:@"استضافة"]) return PPServiceOfferKindBoarding;
+    if (legacy == 2 || [name containsString:@"care"] || [name containsString:@"رعاية"] ||
+        [name containsString:@"استحمام طبي"] || [name containsString:@"عناية وصحة"]) return PPServiceOfferKindCare;
+    if ([name containsString:@"train"] || [name containsString:@"تدريب"]) return PPServiceOfferKindTraining;
+    if ([name containsString:@"groom"] || [name containsString:@"حلاقة"] ||
+        [name containsString:@"عناية"]) return PPServiceOfferKindGrooming;
+    return self.type == PPServiceTypeGrooming ? PPServiceOfferKindGrooming : PPServiceOfferKindTraining;
+}
+
+- (NSString *)localizedTypeName {
+    switch (self.offerKind) {
+        case PPServiceOfferKindGrooming: return kLang(@"typeGrooming");
+        case PPServiceOfferKindTraining: return kLang(@"typeTraining");
+        case PPServiceOfferKindCare: return kLang(@"pro_services_care");
+        case PPServiceOfferKindBoarding: return kLang(@"pro_services_boarding");
+    }
+    return @"";
 }
 
 - (NSString *)localizedVerificationStatus {
@@ -79,7 +112,7 @@
         d[@"durationMinutes"] = @(self.durationMinutes);
     }
     d[@"isHomeVisit"]    = @(self.isHomeVisit);
-    if (self.inclusions.count > 0) {
+    if (self.inclusions != nil) {
         d[@"inclusions"] = self.inclusions;
     }
     d[@"updatedAt"]      = [NSDate date];

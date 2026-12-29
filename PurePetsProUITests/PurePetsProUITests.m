@@ -34,6 +34,44 @@
     // Use XCTAssert and related functions to verify your tests produce the correct results.
 }
 
+// Opt in only with a signed-in test partner whose single profile has one
+// pending EGP 90.00 sale and one pending USD 47.50 sale. No writes or login bypass.
+- (void)testPartnerHubDoesNotAggregateMixedCurrencies {
+    XCTSkipUnless([NSProcessInfo.processInfo.environment[@"PP_PRO_FINANCE_SEED"] isEqualToString:@"EGP_USD"],
+                  @"Requires the isolated two-currency partner fixture.");
+    XCUIApplication *app = [XCUIApplication new];
+    app.launchArguments = @[@"-AppLanguage", @"en"];
+    [app launch];
+    XCUIElement *manage = app.buttons[@"pro.home.subscription.manage"];
+    XCTAssertTrue([manage waitForExistenceWithTimeout:20]);
+    if (!manage.hittable) [app swipeUp];
+    [manage tap];
+    XCUIElement *open = app.buttons[@"pro.finance.open"];
+    XCTAssertTrue([open waitForExistenceWithTimeout:15]);
+    [open tap];
+    XCUIElement *pending = app.staticTexts[@"pro.finance.pending"];
+    XCTAssertTrue([pending waitForExistenceWithTimeout:15]);
+    BOOL egpFirst = [pending.label containsString:@"EGP"];
+    NSArray<NSString *> *codes = egpFirst ? @[@"EGP", @"USD", @"EGP"] : @[@"USD", @"EGP", @"USD"];
+    for (NSUInteger i = 0; i < codes.count; i++) {
+        NSString *code = codes[i];
+        NSString *amount = [code isEqualToString:@"EGP"] ? @"90.00" : @"47.50";
+        NSPredicate *exact = [NSPredicate predicateWithFormat:@"label CONTAINS %@ AND label CONTAINS %@", code, amount];
+        XCUIElement *hero = [[app.staticTexts matchingIdentifier:@"pro.finance.pending"] matchingPredicate:exact].firstMatch;
+        XCTAssertTrue([hero waitForExistenceWithTimeout:12]);
+        XCTAssertFalse([hero.label containsString:@"137.50"]);
+        XCTAssertFalse([hero.label containsString:([code isEqualToString:@"EGP"] ? @"USD" : @"EGP")]);
+        if (i + 1 == codes.count) break;
+        XCUIElement *menu = [app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
+            @"label CONTAINS %@ OR value == %@ OR label == %@", @"Currency", code, code]].firstMatch;
+        XCTAssertTrue([menu waitForExistenceWithTimeout:4]);
+        [menu tap];
+        XCUIElement *other = app.buttons[codes[i + 1]];
+        XCTAssertTrue([other waitForExistenceWithTimeout:4]);
+        [other tap];
+    }
+}
+
 - (void)testLaunchPerformance {
     // This measures how long it takes to launch your application.
     [self measureWithMetrics:@[[[XCTApplicationLaunchMetric alloc] init]] block:^{

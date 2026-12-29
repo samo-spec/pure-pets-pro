@@ -13,6 +13,7 @@
     m.ownerID = PPSafeString(dict[@"ownerID"]);
     m.ownerType = PPSafeString(dict[@"ownerType"]);
     m.providerType = PPSafeString(dict[@"providerType"]);
+    m.providerProfileID = PPSafeString(dict[@"providerProfileID"] ?: dict[@"providerProfileId"]);
     m.fulfillmentMode = PPSafeString(dict[@"fulfillmentMode"]);
     m.pickupBranchID = [dict[@"pickupBranchId"] isKindOfClass:NSString.class] ? dict[@"pickupBranchId"] : @"";
     m.deliveryRequestCommandID = [dict[@"deliveryRequestCommandId"] isKindOfClass:NSString.class] ? dict[@"deliveryRequestCommandId"] : @"";

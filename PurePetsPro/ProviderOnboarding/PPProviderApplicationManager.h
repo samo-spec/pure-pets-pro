@@ -33,6 +33,8 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @property (nonatomic, copy) NSString *planID;
 /// Present only for server-normalized subscription options.
 @property (nonatomic, copy) NSString *subscriptionPlanHash;
+@property (nonatomic, copy) NSArray<NSDictionary *> *subscriptionFeatures;
+@property (nonatomic, strong, nullable) NSNumber *subscriptionCommission;
 @property (nonatomic, assign) PPProviderType providerType;
 @property (nonatomic, copy) NSString *status;
 @property (nonatomic, strong) NSDictionary *name;
@@ -155,6 +157,8 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @property (nonatomic, copy) NSArray<NSString *> *requestActions;
 @property (nonatomic, copy) NSDictionary *subscriptionRequest;
 @property (nonatomic, assign) BOOL requestFlowAvailable;
+@property (nonatomic, copy) NSArray<NSDictionary *> *billingInvoices;
+@property (nonatomic, copy) NSArray<NSDictionary *> *subscriptionHistory;
 @end
 
 @interface PPProviderApplicationDraft : NSObject
@@ -250,6 +254,9 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 - (void)fetchOwnedSubscriptionsWithCompletion:(void(^ NS_SWIFT_UI_ACTOR)(NSArray<PPProviderOwnedSubscription *> * _Nullable subscriptions, NSError * _Nullable error))completion NS_SWIFT_NAME(fetchOwnedSubscriptions(completion:));
 - (void)fetchSubscriptionOptionsForProfileID:(NSString *)profileID
                                 completion:(void(^ NS_SWIFT_UI_ACTOR)(PPProviderOwnedSubscription * _Nullable subscription, NSArray<PPProviderPlan *> * _Nullable plans, NSError * _Nullable error))completion NS_SWIFT_NAME(fetchSubscriptionOptions(forProfileID:completion:));
+- (void)readProviderFinance:(NSString *)operation
+                   payload:(NSDictionary *)payload
+                completion:(void(^ NS_SWIFT_UI_ACTOR)(NSDictionary * _Nullable result, NSError * _Nullable error))completion NS_SWIFT_NAME(readFinance(_:payload:completion:));
 - (void)submitSubscriptionRequest:(NSDictionary *)request
                       completion:(void(^ NS_SWIFT_UI_ACTOR)(NSDictionary * _Nullable result, NSError * _Nullable error))completion NS_SWIFT_NAME(submitSubscriptionRequest(_:completion:));
 + (BOOL)isDefinitiveSubscriptionRequestError:(NSError *)error NS_SWIFT_NAME(isDefinitiveSubscriptionRequestError(_:));

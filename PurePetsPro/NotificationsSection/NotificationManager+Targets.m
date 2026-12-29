@@ -183,6 +183,13 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
     // A scoped chat notification belongs to its authorized case, never the general message inbox.
     NSString *caseRoute = PPProNotificationTargetsTrimmedString(safePayload[@"route"]).lowercaseString;
     NSString *caseScope = PPProNotificationTargetsTrimmedString(safePayload[@"scope"]).lowercaseString;
+    NSDictionary *financeMeta = [safePayload[@"meta"] isKindOfClass:NSDictionary.class] ? safePayload[@"meta"] : @{};
+    NSString *financialRoute = caseRoute.length ? caseRoute : PPProNotificationTargetsTrimmedString(financeMeta[@"route"]);
+    NSString *financialScope = caseScope.length ? caseScope : PPProNotificationTargetsTrimmedString(financeMeta[@"scope"]);
+    if (([financialRoute isEqualToString:@"provider/accounting"] && [financialScope isEqualToString:@"provider.settlements"]) ||
+        ([financialScope isEqualToString:@"provider.account"] && PPProNotificationTargetsTrimmedString(safePayload[@"subscriptionEvent"] ?: financeMeta[@"subscriptionEvent"]).length)) {
+        return PPProNotificationTargetKindPartnerLifecycle;
+    }
     NSString *organizationID = PPProNotificationTargetsTrimmedString(safePayload[@"organizationId"]);
     if ([caseRoute isEqualToString:@"community/organization"]) {
         return [caseScope isEqualToString:@"provider.onboarding"] && PPProNotificationDocumentIDIsValid(organizationID) &&

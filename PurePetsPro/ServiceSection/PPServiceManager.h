@@ -27,14 +27,18 @@ typedef void(^PPBookingArrayBlock)(NSArray<PPServiceBookingItem *> * _Nullable b
 - (id<FIRListenerRegistration>)observeServicesForOwnerID:(NSString *)ownerID
                                                  onChange:(PPServiceArrayBlock)onChange;
 - (void)fetchServiceByID:(NSString *)serviceID
-              completion:(void(^)(PPServiceModel * _Nullable service, NSError * _Nullable error))completion;
+              completion:(void(^ NS_SWIFT_UI_ACTOR)(PPServiceModel * _Nullable service, NSError * _Nullable error))completion;
 
 // ── Bookings & Requests Pipeline (Provider Follow-Up) ──
 - (id<FIRListenerRegistration>)observeBookingsForOwnerID:(NSString *)ownerID
                                                 onChange:(PPBookingArrayBlock)onChange;
+/// Reads only the named provider request from the server. Never submits a transition.
+- (void)checkBooking:(NSString *)requestID owner:(NSString *)owner
+          completion:(void(^ NS_SWIFT_UI_ACTOR)(PPServiceBookingItem * _Nullable booking, NSError * _Nullable error))completion
+    NS_SWIFT_NAME(checkBooking(_:owner:completion:));
 - (void)transitionBooking:(NSString *)requestID owner:(NSString *)owner
                 operation:(NSString *)operation revision:(NSInteger)revision reason:(NSString *)reason
-               completion:(PPServiceVoidBlock)completion
+               completion:(void(^ NS_SWIFT_UI_ACTOR)(NSError * _Nullable error))completion
     NS_SWIFT_NAME(transitionBooking(_:owner:operation:revision:reason:completion:));
 - (void)saveBooking:(PPServiceBookingItem *)booking
          completion:(nullable PPServiceVoidBlock)completion;

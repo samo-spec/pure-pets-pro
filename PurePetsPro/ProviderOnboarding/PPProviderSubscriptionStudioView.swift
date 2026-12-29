@@ -10,6 +10,14 @@ private struct PPSubscriptionPlanOption: Identifiable, Sendable {
     let planHash: String
     let isPercentagePricing: Bool
     let recommended: Bool
+    let rate: Double?
+    let features: [String]
+}
+
+private struct PPFinanceRoute: Identifiable {
+    let id: String
+    var order = ""
+    var payouts = false
 }
 
 private struct PPSubscriptionRequestIntent: Identifiable, Sendable {
@@ -33,6 +41,13 @@ public struct PPProviderSubscriptionStudioView: View {
     private let onMessage: (String, String) -> Void
     private let onClose: () -> Void
 
+    private let opensAccounting: Bool
+    private let accountingOrderID: String
+    private let showsPayoutsFirst: Bool
+    @State private var presentedInitial = false
+    @State private var finance: PPFinanceRoute?
+    @State private var comparing: PPSubscriptionPlanOption?
+    @State private var selectedComparison: PPSubscriptionPlanOption?
     @State private var records: [PPProviderOwnedSubscription] = []
     @State private var selectedRecord: PPProviderOwnedSubscription?
     @State private var availablePlans: [PPSubscriptionPlanOption] = []
@@ -62,7 +77,11 @@ public struct PPProviderSubscriptionStudioView: View {
 
     init(selectedProfileID: String?, workforceOnly: Bool, onSelect: @escaping (String) -> Void,
          onApplications: @escaping (Bool) -> Void, onMessage: @escaping (String, String) -> Void,
-         onClose: @escaping () -> Void) {
+         onClose: @escaping () -> Void, opensAccounting: Bool = false,
+         accountingOrderID: String = "", showsPayoutsFirst: Bool = false) {
+        self.opensAccounting = opensAccounting
+        self.accountingOrderID = accountingOrderID
+        self.showsPayoutsFirst = showsPayoutsFirst
         self.selectedProfileID = selectedProfileID
         self.workforceOnly = workforceOnly
         self.onSelect = onSelect
@@ -127,6 +146,33 @@ public struct PPProviderSubscriptionStudioView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && !isSubmitting && errorMessage == nil { reloadData() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .ppProviderFinanceChanged)) { _ in
+            if scenePhase == .active && !isSubmitting { reloadData() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in
+            stopObserving()
+            boundUID = ""
+            selectedComparison = nil
+            comparing = nil
+            finance = nil
+            requestIntent = nil
+            reviewedPayload = nil
+            requestNotes = ""
+            records = []
+            selectedRecord = nil
+            availablePlans = []
+            lifecycleState = nil
+            errorMessage = text("ProSubscriptions_AccountChanged")
+        }
+        .sheet(item: $finance, onDismiss: { if scenePhase == .active { reloadData() } }) { route in
+            PPProviderAccountingHubView(profileID: route.id, owner: boundUID,
+                initialOrderID: route.order, payoutsFirst: route.payouts,
+                showPlan: {
+                    finance = nil
+                    if !isDetail { onSelect(route.id) }
+                }, close: { finance = nil })
+        }
+        .sheet(item: $comparing, onDismiss: finishComparison) { plan in comparison(plan) }
         .sheet(item: $requestIntent, onDismiss: showPendingMessage) { intent in requestComposer(intent) }
         .accessibilityIdentifier(isDetail ? "pro.subscription.detail" : "pro.subscription.inventory")
     }
@@ -210,10 +256,17 @@ public struct PPProviderSubscriptionStudioView: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(records, id: \.profile.profileID) { record in
-                        Button { onSelect(record.profile.profileID) } label: { inventoryRow(record) }
-                            .buttonStyle(PPProHomeControlStyle())
-                            .accessibilityHint(text("ProSubscriptions_ChooseHint"))
-                            .accessibilityIdentifier("pro.subscription.choose." + record.profile.profileID)
+                        let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) :
+                            AnyLayout(HStackLayout(alignment: .center, spacing: 6))
+                        layout {
+                            Button { onSelect(record.profile.profileID) } label: { inventoryRow(record) }
+                                .buttonStyle(PPProHomeControlStyle())
+                                .accessibilityHint(text("ProSubscriptions_ChooseHint"))
+                                .accessibilityIdentifier("pro.subscription.choose." + record.profile.profileID)
+                            PPProviderBalanceLink(profile: record.profile.profileID, owner: record.userID) {
+                                finance = PPFinanceRoute(id: record.profile.profileID)
+                            }.padding(14)
+                        }
                         if record.profile.profileID != records.last?.profile.profileID {
                             Divider().padding(.leading, 70).accessibilityHidden(true)
                         }
@@ -293,11 +346,21 @@ public struct PPProviderSubscriptionStudioView: View {
         }
         .padding(20).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
         if record.subscriptionStatus == "unmanaged" { notice("PartnerSub_UnmanagedHint", symbol: "info.circle") }
+        expiry(record)
+        PPProviderBalanceLink(profile: record.profile.profileID, owner: record.userID) {
+            finance = PPFinanceRoute(id: record.profile.profileID)
+        }
+        agreement(record)
         selectedProfileWarnings(record)
         requestState(record)
         if record.requestActions.contains("renew") {
             action("ProSubscriptions_RequestRenewal", symbol: "arrow.clockwise") {
                 prepareRequest(record, action: "renew", plan: nil)
+            }
+        }
+        if record.requestActions.contains("cancel") {
+            action("PartnerFinance_cancel", symbol: "calendar.badge.minus") {
+                prepareRequest(record, action: "cancel", plan: nil)
             }
         }
         if record.requestActions.contains("change_plan") {
@@ -344,8 +407,8 @@ public struct PPProviderSubscriptionStudioView: View {
                                 .foregroundStyle(palette.accentText)
                                 .environment(\.layoutDirection, .leftToRight)
                             if !isCurrentPlan || !["active", "paused"].contains(record.subscriptionStatus) {
-                                action(isCurrentPlan ? "ProSubscriptions_RequestThisPlan" : "ProSubscriptions_RequestPlan", symbol: "arrow.triangle.2.circlepath") {
-                                    prepareRequest(record, action: "change_plan", plan: plan)
+                                action("PartnerFinance_compare", symbol: "rectangle.split.2x1") {
+                                    comparing = plan
                                 }
                             }
                         }
@@ -391,15 +454,166 @@ public struct PPProviderSubscriptionStudioView: View {
                 Label(text("ProSubscriptions_RequestStatus_" + requestStatus), systemImage: "doc.text.magnifyingglass")
                     .font(PPBrandFont.bold(18, relativeTo: .headline))
                 if let action = record.subscriptionRequest["action"] as? String {
-                    Text(text(action == "renew" ? "ProSubscriptions_RequestRenewal" : "ProSubscriptions_RequestPlan"))
+                    Text(requestTitle(action))
                         .font(PPBrandFont.medium(15, relativeTo: .body))
                 }
+                if requestStatus == "rejected" { resubmit(record) }
                 if requestStatus == "pending" {
                     Text(text("ProSubscriptions_ReviewRequired")).font(PPBrandFont.regular(15, relativeTo: .body))
                 }
             }
             .foregroundStyle(palette.secondary).padding(20).frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+
+    private func format(_ key: String) -> String { PPFinanceFormat.label(key) }
+
+    private func featureLines(_ raw: Any?) -> [String] {
+        let items = raw as? [[String: Any]] ?? []
+        return items.filter { $0["enabled"] as? Bool != false }
+            .sorted { ($0["sortOrder"] as? Int ?? 0) < ($1["sortOrder"] as? Int ?? 0) }
+            .compactMap { item in
+                let name = PPFinanceFormat.localized(item["title"])
+                guard !name.isEmpty else { return nil }
+                let limit = item["limitValue"] as? String ?? ""
+                return [name, limit].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+    }
+
+    private func requestTitle(_ action: String) -> String {
+        switch action {
+        case "cancel": return format("cancel")
+        case "renew": return text("ProSubscriptions_RequestRenewal")
+        default: return text("ProSubscriptions_RequestPlan")
+        }
+    }
+
+    @ViewBuilder private func expiry(_ record: PPProviderOwnedSubscription) -> some View {
+        if let expiry = record.profile.subscriptionExpiresAt(), record.subscriptionStatus == "active" {
+            let days = max(0, Int(ceil(expiry.timeIntervalSinceNow / 86400)))
+            if days <= 14 {
+                let tint = days <= 3 ? Color(uiColor: .systemRed) : Color(uiColor: .systemOrange)
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().stroke(tint.opacity(0.16), lineWidth: 4)
+                        Circle().trim(from: 0, to: CGFloat(days) / 14)
+                            .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text(days.formatted()).font(PPBrandFont.bold(16, relativeTo: .body))
+                    }.frame(width: 60, height: 60).accessibilityHidden(true)
+                    Text(String(format: format("remaining"), days)).font(PPBrandFont.bold(18, relativeTo: .headline))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func agreement(_ record: PPProviderOwnedSubscription) -> some View {
+        let snapshot = record.profile.subscription["planSnapshot"] as? [String: Any] ?? [:]
+        let included = featureLines(snapshot["localizedFeatures"])
+        if !included.isEmpty || !record.billingInvoices.isEmpty || !record.subscriptionHistory.isEmpty {
+            DisclosureGroup(format("history")) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(included.indices, id: \.self) { index in
+                        Label(included[index], systemImage: "checkmark")
+                    }
+                    ForEach(record.billingInvoices.indices, id: \.self) { index in
+                        let invoice = record.billingInvoices[index]
+                        Divider()
+                        Text(PPFinanceFormat.localized(invoice["planName"])).font(PPBrandFont.bold(18, relativeTo: .headline))
+                        Text(PPFinanceFormat.money(invoice["collectedAmount"], invoice["currency"] as? String ?? ""))
+                        Text(PPFinanceFormat.date(invoice["createdAt"]))
+                        if let ref = invoice["paymentReference"] as? String { Text(verbatim: ref).privacySensitive() }
+                    }
+                    ForEach(record.subscriptionHistory.indices, id: \.self) { index in
+                        let item = record.subscriptionHistory[index]
+                        Divider()
+                        Text(PPFinanceFormat.localized(item["planName"]))
+                        Text(PPFinanceFormat.date(item["periodStartedAt"] ?? item["createdAt"]) + " – " +
+                            PPFinanceFormat.date(item["expiresAt"])).foregroundStyle(palette.secondary)
+                    }
+                }.padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(PPBrandFont.medium(17, relativeTo: .body))
+            .padding(18).background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    private func comparison(_ plan: PPSubscriptionPlanOption) -> some View {
+        NavigationStack {
+            ScrollView {
+                if let current = selectedRecord {
+                    let snapshot = current.profile.subscription["planSnapshot"] as? [String: Any] ?? [:]
+                    let rate = (snapshot["platformCommissionRate"] ?? snapshot["commissionRate"]) as? NSNumber
+                    let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) :
+                        AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                    VStack(alignment: .leading, spacing: 20) {
+                        layout {
+                            column(format("current"), title(current), current.currentPriceLine, rate?.doubleValue,
+                                   featureLines(snapshot["localizedFeatures"]))
+                            column(format("proposed"), plan.title, plan.priceLine, plan.rate, plan.features)
+                        }
+                        if let old = rate?.doubleValue, let proposed = plan.rate, old > proposed {
+                            Text(String(format: format("difference"), PPFinanceFormat.rate(old - proposed)))
+                                .foregroundStyle(palette.accentText)
+                        }
+                        notice("ProSubscriptions_ReviewRequired", symbol: "checkmark.shield")
+                        Button {
+                            selectedComparison = plan
+                            comparing = nil
+                        } label: {
+                            Text(text("ProSubscriptions_RequestPlan")).frame(maxWidth: .infinity, minHeight: 52)
+                                .foregroundStyle(Color.white)
+                                .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(PPProHomeControlStyle()).disabled(isRefreshing || isSubmitting)
+                    }.padding(20)
+                }
+            }
+            .background(palette.canvas).foregroundStyle(palette.text)
+            .navigationTitle(format("compare")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(text("Close")) { comparing = nil } }
+        }.environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+    }
+    private func column(_ caption: String, _ name: String, _ price: String, _ commission: Double?, _ features: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(caption).foregroundStyle(palette.secondary)
+            Text(name).font(PPBrandFont.bold(21, relativeTo: .headline))
+            Text(price).font(PPBrandFont.medium(17, relativeTo: .body))
+            Divider()
+            Text(format("rate")).foregroundStyle(palette.secondary)
+            Text(PPFinanceFormat.rate(commission)).font(PPBrandFont.bold(19, relativeTo: .headline))
+            ForEach(features.indices, id: \.self) { index in Label(features[index], systemImage: "checkmark") }
+        }
+        .font(PPBrandFont.regular(15, relativeTo: .body))
+        .fixedSize(horizontal: false, vertical: true).padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func finishComparison() {
+        guard let plan = selectedComparison, let current = selectedRecord else { return }
+        selectedComparison = nil
+        guard availablePlans.contains(where: { $0.id == plan.id && $0.planHash == plan.planHash }) else {
+            onMessage(text("ProSubscriptions_RequestNotAcceptedTitle"), text("ProSubscriptions_RequestNotAcceptedBody"))
+            return
+        }
+        prepareRequest(current, action: "change_plan", plan: plan)
+    }
+
+    @ViewBuilder private func resubmit(_ record: PPProviderOwnedSubscription) -> some View {
+        let request = record.subscriptionRequest
+        if let publicNote = request["partnerMessage"] as? String, !publicNote.isEmpty {
+            Text(verbatim: publicNote).foregroundStyle(palette.text)
+        }
+        if let kind = request["action"] as? String, record.requestActions.contains(kind) {
+            if kind == "change_plan" {
+                if let plan = availablePlans.first(where: { $0.id == request["planId"] as? String }) {
+                    action("PartnerFinance_resubmit", symbol: "pencil") { comparing = plan }
+                }
+            } else {
+                action("PartnerFinance_resubmit", symbol: "pencil") { prepareRequest(record, action: kind, plan: nil) }
+            }
         }
     }
 
@@ -508,10 +722,15 @@ public struct PPProviderSubscriptionStudioView: View {
                     return
                 }
                 selectedRecord = record
+                if opensAccounting && !presentedInitial {
+                    presentedInitial = true
+                    finance = PPFinanceRoute(id: profileID, order: accountingOrderID, payouts: showsPayoutsFirst)
+                }
                 availablePlans = (plans ?? []).map { plan in
                     PPSubscriptionPlanOption(id: plan.planID, title: plan.localizedName(), subtitle: plan.localizedDescriptionText(),
                         priceLine: plan.localizedPriceLine(), planHash: plan.subscriptionPlanHash,
-                        isPercentagePricing: plan.costType == .percentage, recommended: plan.recommended)
+                        isPercentagePricing: plan.costType == .percentage, recommended: plan.recommended,
+                        rate: plan.subscriptionCommission?.doubleValue, features: featureLines(plan.subscriptionFeatures))
                 }
                 errorMessage = nil
             }
@@ -546,16 +765,16 @@ public struct PPProviderSubscriptionStudioView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(text(intent.action == "renew" ? "ProSubscriptions_RequestRenewal" : "ProSubscriptions_RequestPlan"))
+                    Text(requestTitle(intent.action))
                         .font(PPBrandFont.bold(28, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
                     Text(intent.title).font(PPBrandFont.medium(16, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
                     Text(intent.planTitle).font(PPBrandFont.bold(23, relativeTo: .title3))
                     notice("ProSubscriptions_ReviewRequired", symbol: "checkmark.shield")
-                    Text(text("ProSubscriptions_Notes")).font(PPBrandFont.bold(16, relativeTo: .headline))
+                    Text(intent.action == "cancel" ? format("reason") : text("ProSubscriptions_Notes")).font(PPBrandFont.bold(16, relativeTo: .headline))
                     TextEditor(text: $requestNotes)
                         .font(PPBrandFont.regular(17, relativeTo: .body)).frame(minHeight: 120)
                         .padding(10).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
-                        .accessibilityLabel(text("ProSubscriptions_Notes"))
+                        .accessibilityLabel(intent.action == "cancel" ? format("reason") : text("ProSubscriptions_Notes"))
                         .disabled(isSubmitting || reviewedPayload != nil)
                         .onChange(of: requestNotes) { _, _ in
                             while requestNotes.utf16.count > 500 { requestNotes.removeLast() }
@@ -577,7 +796,9 @@ public struct PPProviderSubscriptionStudioView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 16))
-                }.disabled(isSubmitting).accessibilityIdentifier("pro.subscription.request.submit")
+                }.disabled(isSubmitting || (intent.action == "cancel" &&
+                    requestNotes.trimmingCharacters(in: .whitespacesAndNewlines).count < 3))
+                .accessibilityIdentifier("pro.subscription.request.submit")
                 Button(text("Cancel")) { requestIntent = nil }.frame(minHeight: 44).disabled(isSubmitting)
             }.foregroundStyle(palette.accentText).padding(20)
         }
@@ -590,9 +811,15 @@ public struct PPProviderSubscriptionStudioView: View {
         let uid = boundUID
         let generation = submissionGeneration
         if reviewedPayload == nil {
-            reviewedPayload = ["profileId": intent.profileID, "action": intent.action, "planId": intent.planID,
-                "expectedPlanHash": intent.planHash, "expectedVersion": intent.version, "idempotencyKey": intent.id,
-                "notes": requestNotes.trimmingCharacters(in: .whitespacesAndNewlines)]
+            let notes = requestNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard notes.utf16.count <= 500, intent.action != "cancel" || notes.count >= 3 else { return }
+            var payload: [String: Any] = ["profileId": intent.profileID, "action": intent.action,
+                "expectedVersion": intent.version, "idempotencyKey": intent.id, "notes": notes]
+            if intent.action != "cancel" {
+                payload["planId"] = intent.planID
+                payload["expectedPlanHash"] = intent.planHash
+            }
+            reviewedPayload = payload
         }
         guard let payload = reviewedPayload else { return }
         isSubmitting = true; submissionError = nil
@@ -608,6 +835,7 @@ public struct PPProviderSubscriptionStudioView: View {
             guard error == nil, result?["ok"] as? Bool == true else {
                 submissionError = text("ProSubscriptions_RequestFailed"); drainQueuedRefresh(); return
             }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             pendingMessage = (text("ProSubscriptions_RequestSentTitle"), text("ProSubscriptions_RequestSentBody"))
             requestIntent = nil; reviewedPayload = nil
             reloadData()
@@ -624,6 +852,9 @@ public struct PPProviderSubscriptionStudioView: View {
 @objc(PPProviderSubscriptionStudioHostingController)
 public final class PPProviderSubscriptionStudioHostingController: UIViewController {
     @objc public var selectedSubscriptionProfileID: String?
+    @objc public var accountingOrderID: String?
+    @objc public var opensAccounting = false
+    @objc public var showsPayoutsFirst = false
     @objc public var workforceOnly = false
     @objc public var onSelectSubscription: ((String) -> Void)?
     @objc public var onApplications: ((Bool) -> Void)?
@@ -645,7 +876,8 @@ public final class PPProviderSubscriptionStudioHostingController: UIViewControll
             onSelect: { [weak self] in self?.onSelectSubscription?($0) },
             onApplications: { [weak self] in self?.onApplications?($0) },
             onMessage: { [weak self] in self?.onMessage?($0, $1) },
-            onClose: { [weak self] in self?.onCloseHandler?() })
+            onClose: { [weak self] in self?.onCloseHandler?() },
+            opensAccounting: opensAccounting, accountingOrderID: accountingOrderID ?? "", showsPayoutsFirst: showsPayoutsFirst)
         let host = UIHostingController(rootView: studio)
         addChild(host); host.view.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(host.view)
         NSLayoutConstraint.activate([

@@ -188,6 +188,7 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
               staged:(BOOL)stagedDiscovery
           completion:(PPDeliveryCompanyActionCompletion)completion {
     PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    FIRAuth *auth = [session activeAuth];
     FIRUser *currentUser = stagedDiscovery ? session.stagedAuthenticatedUser : session.currentUser;
     FIRFunctions *functions = stagedDiscovery ? session.bootstrapFunctionsForStagedSlot : session.activeFunctions;
     BOOL (^sameAccount)(void) = ^BOOL{
@@ -235,7 +236,7 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 finishAndRetry(NO);
             });
-            FIRApp *targetApp = functions.app ?: currentUser.app;
+            FIRApp *targetApp = auth.app ?: [session activeAuth].app;
             [currentUser getIDTokenForcingRefresh:YES completion:^(NSString * _Nullable token, NSError * _Nullable tokenError) {
                 BOOL authRefreshed = token.length > 0 && tokenError == nil;
                 #if __has_include(<FirebaseAppCheck/FirebaseAppCheck.h>) || defined(PP_FIREBASE_APP_CHECK_IMPORTED)

@@ -10,7 +10,8 @@
 #import "PPServiceModel.h"
 #import "PPServiceManager.h"
 #import "PPAddEditServiceViewController.h"
-#import "PPServiceSubscriptionViewController.h"
+#import "PPProviderSubscriptionManagmetVC.h"
+#import "PPProSessionCoordinator.h"
 #import "PPServicesListViewController.h"
 #import "PPServiceRequestsViewController.h"
 #import "PPFirebaseCompat.h"
@@ -30,6 +31,7 @@
 @property (nonatomic, strong) UILabel *heroSubtitle;
 @property (nonatomic, strong) UILabel *heroPriceBadge;
 @property (nonatomic, strong) UIView *actionBar;
+@property (nonatomic, strong) UIView *reviewsSection;
 @end
 
 @implementation PPServiceDetailViewController
@@ -66,6 +68,7 @@
     [self setupScrollView];
     [self setupHeroHeader];
     [self setupInfoSections];
+    [self pp_setupReviewsSection];
     [self setupActionBar];
 
     __weak typeof(self) weakSelf = self;
@@ -160,20 +163,6 @@
     formatter.dateStyle = NSDateFormatterMediumStyle;
     formatter.timeStyle = NSDateFormatterNoStyle;
     return [formatter stringFromDate:date];
-}
-
-- (NSString *)pp_subscriptionStateText {
-    NSString *status = self.service.subscriptionStatus.lowercaseString ?: @"";
-    if ([status isEqualToString:@"active"] || [status isEqualToString:@"enabled"] || [status isEqualToString:@"live"]) {
-        return kLang(@"Serv_Sub_Active");
-    }
-    if ([status isEqualToString:@"inactive"] || [status isEqualToString:@"disabled"] || [status isEqualToString:@"expired"] || [status isEqualToString:@"ended"]) {
-        return kLang(@"Serv_Sub_Inactive");
-    }
-    if (self.service.subscriptionStatus.length > 0) {
-        return self.service.subscriptionStatus;
-    }
-    return self.service.subscriptionActive ? kLang(@"Serv_Sub_Active") : kLang(@"Serv_Sub_Inactive");
 }
 
 - (UIColor *)pp_availabilityAccentColor {
@@ -368,8 +357,10 @@
                                                 iconName:@"doc.text.fill"]];
 
     NSInteger mins = self.service.durationMinutes > 0 ? self.service.durationMinutes : 45;
-    NSString *durStr = (mins >= 480) ? (Language.isRTL ? @"يوم كامل" : @"Full Day") : [NSString stringWithFormat:@"%ld %@", (long)mins, Language.isRTL ? @"دقيقة" : @"min"];
-    [overviewViews addObject:[self pp_detailCardWithLabel:(Language.isRTL ? @"المدة التقديرية" : @"Duration")
+    NSString *durStr = mins == 1440 ? kLang(@"pro_services_day_24") : mins == 480 ? kLang(@"pro_services_day") :
+        [NSString stringWithFormat:kLang(@"pro_services_minutes"),
+         [NSNumberFormatter localizedStringFromNumber:@(mins) numberStyle:NSNumberFormatterDecimalStyle]];
+    [overviewViews addObject:[self pp_detailCardWithLabel:kLang(@"pro_services_duration")
                                                    value:durStr
                                                 iconName:@"clock.arrow.circlepath"]];
     [overviewViews addObject:[self pp_detailCardWithLabel:(Language.isRTL ? @"موقع الخدمة" : @"Service Location")
@@ -395,16 +386,6 @@
     [statusViews addObject:[self pp_detailCardWithLabel:kLang(@"Serv_Field_Verification")
                                                  value:[self.service localizedVerificationStatus]
                                               iconName:@"checkmark.shield.fill"]];
-    if (self.service.subscriptionPlan.length > 0) {
-        [statusViews addObject:[self pp_detailCardWithLabel:kLang(@"Serv_Sub_Plan")
-                                                     value:[self pp_displayText:self.service.subscriptionPlan]
-                                                  iconName:@"crown.fill"]];
-    }
-    if (self.service.subscriptionPlan.length > 0 || self.service.subscriptionStatus.length > 0 || self.service.subscriptionActive) {
-        [statusViews addObject:[self pp_detailCardWithLabel:kLang(@"Serv_Action_Subscription")
-                                                     value:[self pp_subscriptionStateText]
-                                                  iconName:@"crown.fill"]];
-    }
     [self.contentStack addArrangedSubview:[self pp_sectionBlockWithTitle:kLang(@"Serv_Section_Status")
                                                                 subtitle:kLang(@"Serv_Section_Status_Hint")
                                                                     icon:@"checkmark.seal.fill"
@@ -423,19 +404,6 @@
                                                        value:updatedAtText
                                                     iconName:@"clock.fill"]];
     }
-    NSString *subscriptionStart = [self pp_formattedDate:self.service.subscriptionStartDate];
-    if (subscriptionStart.length > 0) {
-        [timelineViews addObject:[self pp_detailCardWithLabel:kLang(@"Serv_Sub_StartDate")
-                                                       value:subscriptionStart
-                                                    iconName:@"calendar.badge.plus"]];
-    }
-    NSString *subscriptionEnd = [self pp_formattedDate:self.service.subscriptionEndDate];
-    if (subscriptionEnd.length > 0) {
-        [timelineViews addObject:[self pp_detailCardWithLabel:kLang(@"Serv_Sub_EndDate")
-                                                       value:subscriptionEnd
-                                                    iconName:@"calendar.badge.minus"]];
-    }
-
     if (timelineViews.count > 0) {
         [self.contentStack addArrangedSubview:[self pp_sectionBlockWithTitle:kLang(@"Serv_Section_Timeline")
                                                                     subtitle:kLang(@"Serv_Section_Timeline_Hint")
@@ -443,7 +411,7 @@
                                                                        views:timelineViews]];
     }
 
-    [self pp_setupReviewsSection];
+    if (self.reviewsSection) [self.contentStack addArrangedSubview:self.reviewsSection];
 }
 
 - (void)pp_setupReviewsSection {
@@ -475,7 +443,7 @@
                                                           subtitle:summary
                                                               icon:@"star.bubble.fill"
                                                              views:reviewViews];
-                [weakSelf.contentStack addArrangedSubview:block];
+                weakSelf.reviewsSection = block;
             } else {
                 UIView *emptyCard = [weakSelf pp_detailCardWithLabel:Language.isRTL ? @"لا توجد تقييمات مسجلة بعد" : @"No reviews yet"
                                                                value:Language.isRTL ? @"ستظهر هنا آراء وتقييمات العملاء فور اكتمال الجلسات." : @"Verified client reviews will appear here once bookings complete."
@@ -484,8 +452,9 @@
                                                           subtitle:Language.isRTL ? @"تقييمات العملاء المعتمدة" : @"Verified customer ratings"
                                                               icon:@"star.bubble.fill"
                                                              views:@[emptyCard]];
-                [weakSelf.contentStack addArrangedSubview:block];
+                weakSelf.reviewsSection = block;
             }
+            [weakSelf.contentStack addArrangedSubview:weakSelf.reviewsSection];
         });
     }];
 }
@@ -658,7 +627,9 @@
                                                        systemName:@"crown.fill"
                                                            filled:NO
                                                            action:@selector(subscriptionTapped)];
-    [stack addArrangedSubview:subscriptionButton];
+    if ([self.service.serviceOwnerID isEqualToString:PPProSessionCoordinator.shared.activeUID]) {
+        [stack addArrangedSubview:subscriptionButton];
+    }
 
     UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
@@ -709,12 +680,28 @@
 - (void)editTapped {
     [PPFunc pp_playTapEffect];
     PPAddEditServiceViewController *vc = [[PPAddEditServiceViewController alloc] initWithService:self.service];
+    __weak typeof(self) weakSelf = self;
+    vc.onSaved = ^(PPServiceModel *saved) {
+        __strong typeof(weakSelf) detail = weakSelf;
+        if (![saved.serviceID isEqualToString:detail.service.serviceID] ||
+            ![saved.serviceOwnerID isEqualToString:detail.service.serviceOwnerID]) return;
+        detail.service = saved;
+        [detail.heroArea removeFromSuperview];
+        for (UIView *section in detail.contentStack.arrangedSubviews) [section removeFromSuperview];
+        [detail setupHeroHeader];
+        [detail setupInfoSections];
+    };
     [self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)subscriptionTapped {
     [PPFunc pp_playTapEffect];
-    PPServiceSubscriptionViewController *vc = [[PPServiceSubscriptionViewController alloc] initWithService:self.service];
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    if (!uid.length || ![uid isEqualToString:self.service.serviceOwnerID] || PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+        PPProSessionCoordinator.shared.isTransitionInProgress) return;
+    PPProviderSubscriptionManagmetVC *vc = [[PPProviderSubscriptionManagmetVC alloc] init];
+    vc.selectedSubscriptionProfileID = [uid stringByAppendingString:@"_service"];
+    vc.suppressAutoDashboardTransition = YES;
     [self.navigationController pushViewController:vc animated:YES];
 }
 

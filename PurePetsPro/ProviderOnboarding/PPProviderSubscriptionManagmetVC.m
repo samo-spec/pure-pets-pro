@@ -51,6 +51,9 @@
     }];
 
     self.hostingController.selectedSubscriptionProfileID = self.selectedSubscriptionProfileID;
+    self.hostingController.opensAccounting = self.opensAccounting;
+    self.hostingController.accountingOrderID = self.accountingOrderID;
+    self.hostingController.showsPayoutsFirst = self.showsPayoutsFirst;
     UserModel *user = [UserManager shared].currentUser;
     self.hostingController.workforceOnly = [user.uid isEqualToString:self.actorUID] && [user.accountType isEqualToString:@"staff"];
     self.hostingController.onSelectSubscription = ^(NSString *profileID) {

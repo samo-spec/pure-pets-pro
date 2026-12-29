@@ -356,7 +356,12 @@ static BOOL PPProviderBool(id value) {
     self.percentageCustomLabel = PPSafeString(dictionary[@"percentageCustomLabel"]).length ? PPSafeString(dictionary[@"percentageCustomLabel"]) : PPSafeString(planSnapshot[@"percentageCustomLabel"]);
     self.platformCommissionRate = PPSafeDouble(dictionary[@"platformCommissionRate"] ?: dictionary[@"commissionRate"] ?: planSnapshot[@"platformCommissionRate"] ?: planSnapshot[@"commissionRate"]);
     self.rank = PPSafeIntegerUniversal(dictionary[@"rank"] ?: planSnapshot[@"rank"]);
-    self.recommended = [PPSafeNumber(dictionary[@"recommended"] ?: planSnapshot[@"recommended"]) boolValue];
+    self.recommended = [PPSafeNumber(dictionary[@"isRecommended"] ?: dictionary[@"recommended"] ?: planSnapshot[@"recommended"]) boolValue];
+    self.subscriptionFeatures = PPSafeArray(dictionary[@"localizedFeatures"] ?: planSnapshot[@"localizedFeatures"]);
+    id commission = dictionary[@"platformCommissionRate"] ?: dictionary[@"commissionRate"] ?: planSnapshot[@"platformCommissionRate"] ?: planSnapshot[@"commissionRate"];
+    self.subscriptionCommission = [commission isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)commission) != CFBooleanGetTypeID() && isfinite([commission doubleValue]) &&
+        [commission doubleValue] >= 0 && [commission doubleValue] <= 100 ? commission : nil;
     self.features = PPSafeArray(dictionary[@"features"]).count ? PPSafeArray(dictionary[@"features"]) : PPSafeArray(planSnapshot[@"features"]);
 }
 
@@ -1251,9 +1256,11 @@ static BOOL PPProviderBool(id value) {
     owned.version = [PPSafeNumber(record[@"version"]) integerValue];
     NSArray *actions = [record[@"requestActions"] isKindOfClass:NSArray.class] ? record[@"requestActions"] : @[];
     owned.requestActions = [actions filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id item, __unused NSDictionary *bindings) {
-        return [item isKindOfClass:NSString.class] && [@[@"renew", @"change_plan"] containsObject:item];
+        return [item isKindOfClass:NSString.class] && [@[@"renew", @"change_plan", @"cancel"] containsObject:item];
     }]];
     owned.subscriptionRequest = PPSafeDict(record[@"subscriptionRequest"]);
+    owned.billingInvoices = @[];
+    owned.subscriptionHistory = @[];
     id flowAvailable = record[@"requestFlowAvailable"];
     BOOL legacyFlow = [record[@"requestActions"] isKindOfClass:NSArray.class];
     owned.requestFlowAvailable = flowAvailable == nil ? legacyFlow :
@@ -1336,7 +1343,32 @@ static BOOL PPProviderBool(id value) {
             [plan pp_populateWithDictionary:row documentID:PPSafeString(row[@"id"])];
             if (plan.providerType == owned.profile.providerType && plan.planID.length && plan.subscriptionPlanHash.length == 64) [plans addObject:plan];
         }
+        owned.billingInvoices = PPSafeArray(result[@"invoices"]);
+        owned.subscriptionHistory = PPSafeArray(result[@"history"]);
         completion(owned, plans.copy, nil);
+    }];
+}
+
+// All finance reads reuse the active Firebase app, its auth generation fence and its contract-version gate.
+- (void)readProviderFinance:(NSString *)operation payload:(NSDictionary *)payload
+                completion:(void(^)(NSDictionary *, NSError *))completion {
+    NSString *uid = PPProSessionCoordinator.shared.activeUID ?: @"";
+    BOOL receipt = [operation isEqualToString:@"getProviderSettlementReceipt"];
+    BOOL available = [@[@"getMyProviderAccountingSummary", @"getMyProviderLedger", @"getProviderSettlementReceipt"] containsObject:operation];
+    if (!available || !uid.length || PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+        PPProSessionCoordinator.shared.isTransitionInProgress ||
+        !PPSafeString(payload[receipt ? @"settlementId" : @"profileId"]).length) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, PPProviderError(kLang(@"ProSubscriptions_Unavailable"))); });
+        return;
+    }
+    [self pp_callSubscriptionFunction:operation payload:payload completion:^(NSDictionary *result, NSError *error) {
+        if (error || ![result[@"ok"] isEqual:@YES] || ![uid isEqualToString:PPSafeString(result[@"userId"])] ||
+            PPProSessionCoordinator.shared.isSuspendedOrLocked || PPProSessionCoordinator.shared.isTransitionInProgress ||
+            ![PPSafeString(result[receipt ? @"settlementId" : @"profileId"]) isEqualToString:payload[receipt ? @"settlementId" : @"profileId"]]) {
+            completion(nil, error ?: PPProviderError(kLang(@"ProSubscriptions_Unavailable")));
+            return;
+        }
+        completion(result, nil);
     }];
 }
 

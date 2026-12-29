@@ -254,11 +254,23 @@ struct PPOrganizationCaseView: View {
     private var needsDate: Bool { ["propose_pickup","schedule_meet_and_greet","request_home_check"].contains(selectedAction) }
     private var needsNote: Bool { ["request_questions","request_home_check","reject","cancel_handover","report_handover_issue"].contains(selectedAction) }
     private var noteLabel: String { selectedAction == "request_questions" ? "question" : needsDate ? "instructions" : "reason" }
+    private var trimmedPlace: String { place.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var valid: Bool {
-        let length = note.trimmingCharacters(in: .whitespacesAndNewlines).count
-        return (!needsDate || (!place.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && when > Date())) &&
-            (!needsNote || length >= (selectedAction == "request_questions" ? 3 : 10)) &&
-            length <= (selectedAction == "request_questions" ? 300 : 500) &&
+        let message = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let location = trimmedPlace
+        let placeLimit = selectedAction == "propose_pickup" ? 300 : 240
+        let messageLimit: Int
+        switch selectedAction {
+        case "request_questions": messageLimit = 300
+        case "propose_pickup": messageLimit = 800
+        case "request_home_check": messageLimit = 1000
+        case "schedule_meet_and_greet": messageLimit = 500
+        default: messageLimit = 600
+        }
+        return (!needsDate || (!location.isEmpty && location.utf16.count <= placeLimit && when > Date())) &&
+            (!needsNote || message.count >= (selectedAction == "request_questions" ? 3 : 10)) &&
+            message.utf16.count <= messageLimit &&
             (selectedAction != "record_release" || released)
     }
 
@@ -382,7 +394,7 @@ struct PPOrganizationCaseView: View {
         case "propose_pickup":
             payload["startsAt"] = date
             payload["timeZone"] = TimeZone.current.identifier
-            payload["place"] = place
+            payload["place"] = trimmedPlace
             payload["instructions"] = trimmed
         case "start_handover", "record_release":
             guard let revision = value.handover["revision"] as? Int else { problem = orgText("conflict"); return }
@@ -392,9 +404,9 @@ struct PPOrganizationCaseView: View {
             payload["message"] = trimmed
             payload["questions"] = [["prompt": trimmed, "required": true] as [String: Any]]
         case "schedule_meet_and_greet":
-            payload["meetingDetails"] = ["mode":"in_person", "startsAt":date, "location":place, "message":trimmed]
+            payload["meetingDetails"] = ["mode":"in_person", "startsAt":date, "location":trimmedPlace, "message":trimmed]
         case "request_home_check":
-            payload["homeCheckDetails"] = ["mode":"in_person", "proposedAt":date, "location":place, "instructions":trimmed]
+            payload["homeCheckDetails"] = ["mode":"in_person", "proposedAt":date, "location":trimmedPlace, "instructions":trimmed]
         case "report_handover_issue", "cancel_handover", "reject":
             payload["reason"] = trimmed
         case "start_review", "approve": break

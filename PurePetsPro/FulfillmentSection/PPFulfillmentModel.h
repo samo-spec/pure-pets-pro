@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *ownerID;
 @property (nonatomic, copy) NSString *ownerType;
 @property (nonatomic, copy) NSString *providerType;
+@property (nonatomic, copy) NSString *providerProfileID;
 @property (nonatomic, copy) NSString *fulfillmentMode;
 @property (nonatomic, copy) NSString *status;
 /// Confirmed dispatch origin, independent of the inventory branch.

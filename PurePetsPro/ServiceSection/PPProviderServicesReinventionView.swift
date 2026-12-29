@@ -24,13 +24,14 @@ private enum ServiceFormat {
     }
 
     static func duration(_ minutes: Int) -> String {
-        if minutes >= 480 { return serviceText("day") }
+        if minutes == 1440 { return serviceText("day_24") }
+        if minutes == 480 { return serviceText("day") }
         return minutes > 0 ? serviceText("minutes", count(minutes)) : ""
     }
 }
 
 public enum PPServiceCategoryKind: String, CaseIterable, Identifiable, Hashable {
-    case all, grooming, training, boarding, available, paused
+    case all, grooming, training, care, boarding, available, paused
 
     public var id: String { rawValue }
 
@@ -41,7 +42,7 @@ public enum PPServiceCategoryKind: String, CaseIterable, Identifiable, Hashable 
 
 // MARK: - View Models
 
-public struct PPServiceItemDisplayModel: Identifiable, Equatable {
+public struct PPServiceItemDisplayModel: Identifiable, Equatable, Sendable {
     public let id: String
     public var serviceOwnerID: String
     public var title: String
@@ -51,7 +52,7 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
     public var category: String
     public var categoryID: String
     public var petMainKindID: Int
-    public var type: Int // 0 = Training, 1 = Grooming
+    public var type: Int // PPServiceOfferKind, never written as a wire type
     public var imageURL: String
     public var isAvailable: Bool
     public var isLive: Bool
@@ -99,7 +100,7 @@ public struct PPServiceItemDisplayModel: Identifiable, Equatable {
 
 private func bookingText(_ key: String) -> String { Language.get("svc_" + key, alter: nil) }
 
-public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
+public struct PPServiceBookingDisplayModel: Identifiable, Equatable, Sendable {
     public let id: String
     public var serviceTitle: String
     public var petName: String
@@ -115,6 +116,7 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     var serviceID = ""
     var revision = 0
     var owner = ""
+    var preferredDate: Date?
     var instructions = ""
     var resolution = ""
     var displayStatus: String { isNew ? "requested" : isScheduled ? "accepted" : status }
@@ -153,6 +155,24 @@ public struct PPServiceBookingDisplayModel: Identifiable, Equatable {
     public var isCompleted: Bool { status == "completed" }
 }
 
+private extension PPServiceBookingDisplayModel {
+    var preference: String {
+        guard let date = preferredDate else {
+            return bookingDateText.isEmpty ? bookingText("no_time") : bookingDateText
+        }
+        return date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(ServiceFormat.locale))
+    }
+
+    var statusLabel: String {
+        switch displayStatus {
+        case "requested", "accepted", "in_progress", "completed", "declined", "disputed",
+             "cancelled_by_provider", "cancelled_by_customer", "cancelled_by_admin":
+            return bookingText(displayStatus)
+        default: return serviceText("status_unknown")
+        }
+    }
+}
+
 // MARK: - Provider offers and requests
 
 @MainActor
@@ -171,6 +191,8 @@ public final class PPServiceCockpitStore: ObservableObject {
     @Published public var searchQuery = ""
     @Published public var selectedBookingLane = "all"
     @Published var focusedBooking: String?
+    @Published var expandedBooking: String?
+    @Published private(set) var requestScrollID = UUID()
     @Published private(set) var bookingScope: PPServiceItemDisplayModel?
     private(set) var bookingCounts: [String: Int] = [:]
     private var models: [String: PPServiceModel] = [:]
@@ -196,7 +218,14 @@ public final class PPServiceCockpitStore: ObservableObject {
         }
     }
     @Published private(set) var updatingRequest: String?
-    @Published private(set) var bookingFailure: (id: String, message: String)?
+    struct BookingRecovery {
+        let revision: Int
+        let operation: String
+        let acknowledged: Bool
+        var checkFailed = false
+    }
+    @Published private(set) var recovery: [String: BookingRecovery] = [:]
+    @Published private(set) var checking = Set<String>()
     private var toastID = UUID()
     var retryBookings: (() -> Void)?
 
@@ -226,7 +255,9 @@ public final class PPServiceCockpitStore: ObservableObject {
         failedChanges = [:]
         failedPrices = [:]
         updatingRequest = nil
-        bookingFailure = nil
+        expandedBooking = nil
+        recovery = [:]
+        checking = []
         pricingFailure = nil
     }
 
@@ -252,6 +283,11 @@ public final class PPServiceCockpitStore: ObservableObject {
 
     func bookingsUnavailable(denied: Bool = false) {
         bookingsReadDenied = denied
+        if denied {
+            expandedBooking = nil
+            recovery = [:]
+            checking = []
+        }
         bookingsFailed = true
         bookingsLoaded = false
         bookingCounts = [:]
@@ -286,7 +322,7 @@ public final class PPServiceCockpitStore: ObservableObject {
                 id: s.serviceID, serviceOwnerID: s.serviceOwnerID, title: s.title,
                 descriptionText: s.descriptionText, price: s.price, currency: s.currency.isEmpty ? "QAR" : s.currency,
                 category: s.category, categoryID: s.categoryID, petMainKindID: s.petMainKindID,
-                type: s.type == .grooming ? 1 : 0, imageURL: s.imageURL,
+                type: s.offerKind.rawValue, imageURL: s.imageURL,
                 isAvailable: s.isAvailable, isLive: s.isLive(),
                 durationText: ServiceFormat.duration(s.durationMinutes),
                 locationText: serviceText(s.isHomeVisit ? "home" : "center"), audienceText: audience
@@ -327,12 +363,10 @@ public final class PPServiceCockpitStore: ObservableObject {
 
             switch selectedCategory {
             case .all: return true
-            case .grooming: return item.type == 1 || item.category.localizedCaseInsensitiveContains("groom")
-                || item.category.contains("حلاقة") || item.category.contains("عناية")
-            case .training: return item.type == 0 || item.category.localizedCaseInsensitiveContains("train")
-                || item.category.contains("تدريب")
-            case .boarding: return item.category.localizedCaseInsensitiveContains("board")
-                || item.category.contains("فندق") || item.category.contains("استضافة")
+            case .grooming: return item.type == PPServiceOfferKind.grooming.rawValue
+            case .training: return item.type == PPServiceOfferKind.training.rawValue
+            case .care: return item.type == PPServiceOfferKind.care.rawValue
+            case .boarding: return item.type == PPServiceOfferKind.boarding.rawValue
             case .available: return item.isLive
             case .paused: return !item.isAvailable
             }
@@ -356,13 +390,26 @@ public final class PPServiceCockpitStore: ObservableObject {
     func openBookings(for service: PPServiceItemDisplayModel? = nil, focus: String? = nil) {
         bookingScope = service
         focusedBooking = focus
+        expandedBooking = focus
+        requestScrollID = UUID()
         selectedBookingLane = "all"
+        selectedHorizon = 1
+    }
+
+    func openRequest(_ id: String) {
+        guard bookings.contains(where: { $0.id == id }) else { return }
+        focusedBooking = nil
+        expandedBooking = id
+        requestScrollID = UUID()
         selectedHorizon = 1
     }
 
     public var activeServicesCount: Int { services.filter(\.isLive).count }
     public var pausedServicesCount: Int { services.filter { !$0.isAvailable }.count }
-    public var newBookingsCount: Int { bookings.filter(\.isNew).count }
+    var requestsAwaitingReply: [PPServiceBookingDisplayModel] {
+        bookings.filter { $0.isNew && $0.revision > 0 && updatingRequest != $0.id && recovery[$0.id] == nil }
+    }
+    public var newBookingsCount: Int { requestsAwaitingReply.count }
 
     public var averagePriceFormatted: String {
         guard let currency = services.first?.currency else { return "—" }
@@ -501,44 +548,88 @@ public final class PPServiceCockpitStore: ObservableObject {
     }
 
     func submit(_ booking: PPServiceBookingDisplayModel, operation: String, reason: String) {
-        guard updatingRequest == nil, owns(booking.owner),
-              bookings.contains(where: { $0.id == booking.id && $0.revision == booking.revision && $0.status == booking.status }) else {
+        guard updatingRequest == nil, owns(booking.owner), recovery[booking.id] == nil,
+              !checking.contains(booking.id), booking.revision > 0,
+              bookings.contains(where: { $0.id == booking.id && $0.revision == booking.revision &&
+                  $0.owner == booking.owner && $0.status == booking.status }) else {
             showToast(bookingText("stale"))
             return
         }
-        bookingFailure = nil
         updatingRequest = booking.id
         PPServiceManager.shared().transitionBooking(booking.id, owner: booking.owner, operation: operation,
             revision: booking.revision, reason: reason) { [weak self] error in
             guard let self, self.owns(booking.owner) else { return }
             self.updatingRequest = nil
-            if let error {
-                self.bookingFailure = (booking.id, error.localizedDescription)
-                self.showToast(error.localizedDescription)
-            } else {
+            // The listener and callable may arrive in either order. A later revision wins.
+            // The feed can be temporarily empty while its listener reconnects.
+            if !self.bookingsReadDenied && !self.bookings.contains(where: {
+                $0.id == booking.id && $0.revision > booking.revision
+            }) {
+                self.recovery[booking.id] = BookingRecovery(revision: booking.revision, operation: operation,
+                                                           acknowledged: error == nil)
+                if error != nil {
+                    UIAccessibility.post(notification: .announcement, argument: serviceText("unconfirmed", bookingText(operation)))
+                }
+            }
+            if error == nil {
                 self.showToast(bookingText("updated"))
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
         }
     }
 
+    func checkStatus(of booking: PPServiceBookingDisplayModel) {
+        let id = booking.id
+        guard owns(booking.owner), let attempt = recovery[id], attempt.revision >= booking.revision,
+              !checking.contains(id), updatingRequest != id else { return }
+        checking.insert(id)
+        PPServiceManager.shared().checkBooking(id, owner: booking.owner) { [weak self] item, error in
+            guard let self, self.owns(booking.owner) else { return }
+            self.checking.remove(id)
+            guard self.recovery[id]?.revision == attempt.revision,
+                  let index = self.bookings.firstIndex(where: { $0.id == id && $0.owner == booking.owner }),
+                  self.bookings[index].revision <= attempt.revision else { return }
+            guard error == nil, let item, item.requestID == id, item.serviceOwnerID == booking.owner,
+                  item.revision >= attempt.revision, !attempt.acknowledged || item.revision > attempt.revision else {
+                self.recovery[id]?.checkFailed = true
+                UIAccessibility.post(notification: .announcement, argument: serviceText("check_failed"))
+                return
+            }
+            self.bookings[index] = Self.displayBooking(item)
+            self.recovery[id] = nil
+            UIAccessibility.post(notification: .announcement, argument: serviceText("checked"))
+        }
+    }
+
+    private nonisolated static func displayBooking(_ b: PPServiceBookingItem) -> PPServiceBookingDisplayModel {
+        var row = PPServiceBookingDisplayModel(
+            id: b.requestID, serviceTitle: b.serviceTitle, petName: b.petName, petBreed: b.petBreed,
+            customerName: b.customerName, customerPhone: b.customerPhone, bookingDateText: b.bookingDateText,
+            locationText: b.locationText, price: b.price, currency: b.currency,
+            status: b.status, petPhotoURL: b.petPhotoURL
+        )
+        row.preferredDate = b.bookingDate
+        row.owner = b.serviceOwnerID
+        row.serviceID = b.serviceID
+        row.revision = b.revision
+        row.instructions = b.petNotes
+        row.resolution = b.inclusionsText
+        return row
+    }
+
     public func updateFromBookings(_ rawBookings: [PPServiceBookingItem]) {
         guard !sessionUnavailable else { return }
         var counts: [String: Int] = [:]
-        let mapped = rawBookings.filter { owns($0.serviceOwnerID) }.map { b in
-            var row = PPServiceBookingDisplayModel(
-                id: b.requestID, serviceTitle: b.serviceTitle, petName: b.petName, petBreed: b.petBreed,
-                customerName: b.customerName, customerPhone: b.customerPhone, bookingDateText: b.bookingDateText,
-                locationText: b.locationText, price: b.price, currency: b.currency,
-                status: b.status, petPhotoURL: b.petPhotoURL
-            )
-            row.owner = b.serviceOwnerID
-            row.serviceID = b.serviceID
-            row.revision = b.revision
-            row.instructions = b.petNotes
-            row.resolution = b.inclusionsText
+        let previous = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
+        var seen = Set<String>()
+        var mapped: [PPServiceBookingDisplayModel] = []
+        for item in rawBookings where owns(item.serviceOwnerID) && !item.requestID.isEmpty {
+            guard seen.insert(item.requestID).inserted else { continue }
+            var row = Self.displayBooking(item)
+            if let newer = previous[row.id], newer.revision > row.revision { row = newer }
+            if let attempt = recovery[row.id], row.revision > attempt.revision { recovery[row.id] = nil }
             if !row.serviceID.isEmpty { counts[row.serviceID, default: 0] += 1 }
-            return row
+            mapped.append(row)
         }
         bookingCounts = counts
         bookings = mapped
@@ -585,13 +676,13 @@ private extension View {
             .overlay(shape.strokeBorder(Color(UIColor.ppSurfaceBorder).opacity(0.65), lineWidth: 1).allowsHitTesting(false))
     }
 
-    func serviceAction(primary: Bool = false, quiet: Bool = false) -> some View {
+    func serviceAction(primary: Bool = false, quiet: Bool = false, label: UIColor = .ppAccentText) -> some View {
         font(PPFont.bold(17))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 46)
-            .foregroundStyle(primary ? Color.white : Color(UIColor.ppAccentText))
+            .foregroundStyle(primary ? Color.white : Color(label))
             .background(primary ? Color(UIColor.ppPrimary) : (quiet ? Color.clear : Color(UIColor.ppSurfaceOverlay)),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
@@ -601,8 +692,7 @@ private extension View {
         font(.system(size: 18, weight: .semibold))
             .frame(width: 44, height: 44)
             .foregroundStyle(primary ? Color.white : Color(UIColor.ppTextPrimary))
-            .background(primary ? Color(UIColor.ppPrimary) : Color(UIColor.ppSurface),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(primary ? Color(UIColor.ppPrimary) : Color(UIColor.ppSurface), in: Circle())
             .contentShape(Rectangle())
     }
 }
@@ -711,12 +801,15 @@ public struct PPProviderServicesReinventionView: View {
                 .padding(.bottom, 18)
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
             .scrollDismissesKeyboard(.interactively)
-            .id(store.selectedHorizon)
+            .id(store.selectedHorizon == 0 ? "offers" : store.requestScrollID.uuidString + store.selectedBookingLane)
             if !inlineTools && !store.sessionUnavailable && !searching {
-                tools.frame(maxWidth: 720).padding(.horizontal, 16).padding(.vertical, 8)
+                tools.frame(maxWidth: 720).padding(.horizontal, 16).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(UIColor.ppSurface).ignoresSafeArea(edges: .bottom))
+                    .overlay(alignment: .top) { Divider() }
             }
         }
         .background(Color(UIColor.ppBackground).ignoresSafeArea())
@@ -785,7 +878,7 @@ public struct PPProviderServicesReinventionView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 4) {
             if textSize.isAccessibilitySize {
                 Text(serviceText("title")).font(PPFont.bold(26, relativeTo: .title2))
                     .fixedSize(horizontal: false, vertical: true)
@@ -794,7 +887,7 @@ public struct PPProviderServicesReinventionView: View {
             }
             HStack(spacing: 9) {
                 Button { onDismiss?() } label: {
-                    Image(systemName: "arrow.backward").serviceIcon()
+                    Image(systemName: "chevron.backward").font(.title3.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(serviceText("back"))
                 if textSize.isAccessibilitySize {
                     Spacer()
@@ -831,8 +924,7 @@ public struct PPProviderServicesReinventionView: View {
                     tab(1, serviceText("bookings"), count: store.bookingsLoaded ? store.bookings.count : nil,
                         failed: store.bookingsFailed)
                 }
-                .padding(4)
-                .background(Color(UIColor.ppSeparator).opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+                .background(alignment: .bottom) { Divider() }
             }
         }
         .buttonStyle(ServicePress())
@@ -855,12 +947,16 @@ public struct PPProviderServicesReinventionView: View {
                     Image(systemName: "exclamationmark.circle").font(.body)
                 } else if let value {
                     Text(value).font(PPFont.bold(15)).monospacedDigit()
+                        .padding(.horizontal, 7).frame(minHeight: 23)
+                        .background(selected ? Color(UIColor.ppSoftRose) : Color(UIColor.ppSeparator).opacity(0.48), in: Capsule())
                 }
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(selected ? Color(UIColor.ppAccentText) : Color(UIColor.ppTextSecondary))
-            .background(selected ? Color(UIColor.ppSurface) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(alignment: .bottom) {
+                if selected { Capsule().fill(Color(UIColor.ppPrimary)).frame(height: 3).padding(.horizontal, 34) }
+            }
             .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
@@ -875,25 +971,29 @@ public struct PPProviderServicesReinventionView: View {
                 if let onOpenTemplatePicker { onOpenTemplatePicker() }
                 else { store.showTemplatePickerSheet = true }
             } label: {
-                Label(serviceText("templates"), systemImage: "square.grid.2x2").serviceAction(quiet: true)
+                Label(serviceText("templates"), systemImage: "square.grid.2x2").serviceAction(quiet: true, label: .ppTextPrimary)
             }
             .disabled(store.offersReadDenied)
             .opacity(store.offersReadDenied ? 0.5 : 1)
+            if !inlineTools { Divider().frame(height: 20) }
             Button {
                 if let onOpenSchedule { onOpenSchedule() }
                 else { store.showScheduleSheet = true }
             } label: {
-                Label(serviceText("hours"), systemImage: "clock").serviceAction(quiet: true)
+                Label(serviceText("hours"), systemImage: "clock").serviceAction(quiet: true, label: .ppTextPrimary)
             }
         }
         .buttonStyle(ServicePress())
-        .padding(6)
+        .padding(4)
         .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - Offers
 
     @ViewBuilder private var offers: some View {
+        if store.bookingsLoaded, let first = store.requestsAwaitingReply.first {
+            replyCue(first)
+        }
         if store.offersFailed {
             ServiceMessage(title: serviceText(store.offersReadDenied ? "no_offers_access" : "offer_error"),
                            symbol: store.offersReadDenied ? "lock" : "wifi.exclamationmark",
@@ -918,6 +1018,54 @@ public struct PPProviderServicesReinventionView: View {
                 }
             }
         }
+    }
+
+    private func replyCue(_ first: PPServiceBookingDisplayModel) -> some View {
+        let count = store.newBookingsCount
+        let name = first.petName.isEmpty ? first.serviceTitle : first.petName
+        return Button {
+            searching = false
+            store.openBookings()
+            store.openRequest(first.id)
+        } label: {
+            HStack(alignment: .bottom, spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(count == 1 ? serviceText("reply_one") : serviceText("reply_count", ServiceFormat.count(count)))
+                        .font(PPFont.bold(24, relativeTo: .title2))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text([name, first.preference].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(PPFont.medium(16))
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Text(serviceText("review_request"))
+                        Image(systemName: "chevron.forward").font(.footnote.bold()).accessibilityHidden(true)
+                    }
+                    .font(PPFont.bold(17))
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(Color.white)
+                    .background(Color(UIColor.ppPrimary), in: Capsule())
+                }
+                .padding(.vertical, 15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if textSize < .xxLarge {
+                    Image("homeHeroDog")
+                        .resizable().scaledToFit()
+                        .scaleEffect(x: isRTL ? 1 : -1, y: 1)
+                        .frame(maxWidth: 138, maxHeight: 138, alignment: .bottom)
+                        .overlay(alignment: .topLeading) {
+                            Image(systemName: "sparkle").foregroundStyle(Color(UIColor.ppQuickActionAdoption))
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, 18).padding(.trailing, textSize < .xxLarge ? 6 : 18)
+            .background(Color(UIColor.ppQuickActionAdoption).opacity(0.12).background(Color(UIColor.ppWarmPorcelain)))
+            .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ServicePress())
+        .accessibilityIdentifier("pro.services.firstReply")
     }
 
     private func offerCard(_ item: PPServiceItemDisplayModel) -> some View {
@@ -957,7 +1105,7 @@ public struct PPProviderServicesReinventionView: View {
     }
 
     private var searchAndFilters: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 2) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
@@ -976,7 +1124,6 @@ public struct PPProviderServicesReinventionView: View {
             }
             .padding(.leading, 14).padding(.trailing, store.searchQuery.isEmpty ? 14 : 2)
             .frame(minHeight: 48)
-            .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 15))
             Menu {
                 Picker(serviceText("filter"), selection: $store.selectedCategory) {
                     ForEach(PPServiceCategoryKind.allCases) { category in
@@ -984,12 +1131,15 @@ public struct PPProviderServicesReinventionView: View {
                     }
                 }
             } label: {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-                    .serviceIcon(primary: store.selectedCategory != .all)
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(store.selectedCategory == .all ? Color(UIColor.ppTextPrimary) : Color(UIColor.ppAccentText))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(serviceText("filter"))
             .accessibilityValue(store.selectedCategory.title(isRTL: isRTL))
         }
+        .padding(.trailing, 5)
+        .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var overview: some View {
@@ -1043,16 +1193,19 @@ public struct PPProviderServicesReinventionView: View {
     // MARK: - Bookings
 
     @ViewBuilder private var requests: some View {
-        if onOpenPipeline != nil && !store.bookingsReadDenied {
-            Button { onOpenPipeline?() } label: {
-                HStack {
-                    Label(serviceText("history"), systemImage: "clock.arrow.circlepath")
-                    Spacer(minLength: 6)
-                    Image(systemName: "chevron.forward").accessibilityHidden(true)
+        if !store.bookingsReadDenied {
+            ServiceActionPair {
+                if store.bookingsLoaded { bookingFilters }
+                if let onOpenPipeline {
+                    Button(action: onOpenPipeline) {
+                        Label(serviceText("request_history"), systemImage: "clock.arrow.circlepath")
+                            .font(PPFont.bold(17))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ServicePress())
                 }
-                .serviceAction(quiet: true)
             }
-            .buttonStyle(ServicePress())
         }
         if let scope = store.bookingScope {
             Button { store.openBookings() } label: {
@@ -1072,7 +1225,6 @@ public struct PPProviderServicesReinventionView: View {
         } else if !store.bookingsLoaded {
             loading
         } else {
-            bookingFilters
             let rows = store.filteredBookings
             if let focus = store.focusedBooking, !store.bookings.contains(where: { $0.id == focus }) {
                 Label(serviceText("missing_request"), systemImage: "info.circle")
@@ -1083,10 +1235,31 @@ public struct PPProviderServicesReinventionView: View {
                                action: store.selectedBookingLane != "all" || store.bookingScope != nil ? bookingText("all") : nil,
                                onTap: { store.openBookings() })
             } else {
-                LazyVStack(spacing: 14) {
-                    ForEach(rows) { booking in
-                        PPServiceBookingCardView(booking: booking, store: store)
+                let active = rows.first { $0.id == store.expandedBooking } ?? rows.first(where: { $0.isNew }) ?? rows[0]
+                PPServiceBookingCardView(booking: active, store: store)
+                    .id(active.id)
+                    .onAppear {
+                        // Keep the request and its confirmation in place as the live feed reorders.
+                        if store.focusedBooking == nil && store.expandedBooking != active.id {
+                            store.expandedBooking = active.id
+                        }
                     }
+                if rows.count > 1 {
+                    Text(serviceText("other_requests"))
+                        .font(PPFont.bold(19, relativeTo: .headline))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 3)
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.filter { $0.id != active.id }) { row in
+                            Button { store.openRequest(row.id) } label: {
+                                BookingSummary(booking: row, needsCheck: store.recovery[row.id] != nil)
+                            }
+                            .buttonStyle(ServicePress())
+                            Divider()
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .background(Color(UIColor.ppSurface), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 }
             }
         }
@@ -1096,28 +1269,36 @@ public struct PPProviderServicesReinventionView: View {
         let counts = Dictionary(grouping: store.scopedBookings, by: \.status).mapValues(\.count)
         let lanes = [("all", bookingText("all")), ("new", bookingText("requested")),
                      ("scheduled", bookingText("accepted")), ("in_progress", bookingText("in_progress")),
-                     ("completed", bookingText("completed"))]
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+                     ("completed", bookingText("completed")), ("disputed", bookingText("disputed")),
+                     ("declined", bookingText("declined")), ("cancelled_by_provider", bookingText("cancelled_by_provider")),
+                     ("cancelled_by_customer", bookingText("cancelled_by_customer")),
+                     ("cancelled_by_admin", bookingText("cancelled_by_admin"))]
+        let label = lanes.first { $0.0 == store.selectedBookingLane }?.1 ?? bookingText("all")
+        return Menu {
+            Picker(serviceText("filter_requests"), selection: Binding(get: { store.selectedBookingLane }, set: { key in
+                store.focusedBooking = nil
+                store.expandedBooking = nil
+                store.selectedBookingLane = key
+            })) {
                 ForEach(lanes, id: \.0) { key, text in
-                    let selected = store.selectedBookingLane == key
-                    let count = key == "all" ? counts.values.reduce(0, +) : counts[key, default: 0]
-                    Button {
-                        store.focusedBooking = nil
-                        store.selectedBookingLane = key
-                    } label: {
-                        Text(serviceText("lane", text, ServiceFormat.count(count)))
-                            .font(PPFont.bold(16))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .foregroundStyle(selected ? Color.white : Color(UIColor.ppTextPrimary))
-                            .background(selected ? Color(UIColor.ppPrimary) : Color(UIColor.ppSurface), in: Capsule())
-                    }
-                    .buttonStyle(ServicePress())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    let count = key == "all" ? store.scopedBookings.count : counts[key, default: 0]
+                    Text(serviceText("lane", text, ServiceFormat.count(count))).tag(key)
                 }
             }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "slider.horizontal.3").accessibilityHidden(true)
+                Text(label).fixedSize(horizontal: false, vertical: true)
+                Text(ServiceFormat.count(store.filteredBookings.count))
+                    .padding(.horizontal, 7).background(Color(UIColor.ppSeparator).opacity(0.5), in: Capsule())
+                Image(systemName: "chevron.down").font(.footnote).accessibilityHidden(true)
+            }
+            .font(PPFont.bold(16))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .foregroundStyle(Color(UIColor.ppTextPrimary))
+            .contentShape(Rectangle())
         }
+        .accessibilityHint(serviceText("filter_requests"))
     }
 
     private var loading: some View {
@@ -1150,13 +1331,13 @@ private struct ServiceThumbnail: View {
                 symbol
             }
         }
-        .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(width: 76, height: 76)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityHidden(true)
     }
 
     private var symbol: some View {
-        Image(systemName: service.type == 1 ? "scissors" : "figure.walk")
+        Image(systemName: [0: "figure.walk", 1: "scissors", 2: "heart", 3: "house"][service.type] ?? "pawprint")
             .font(.system(size: 24, weight: .medium))
             .foregroundStyle(Color(UIColor.ppAccentText))
     }
@@ -1170,8 +1351,9 @@ private struct ServiceQuote: View {
             HStack(spacing: 12) {
                 price.fixedSize()
                 Spacer(minLength: 0)
-                audience.fixedSize()
                 duration.fixedSize()
+                Spacer(minLength: 0)
+                audience.fixedSize()
             }
             VStack(alignment: .leading, spacing: 6) {
                 price
@@ -1250,7 +1432,7 @@ public struct PPServiceAtelierCardView: View {
             }
             ServiceActionPair {
                 Button(action: onEdit) {
-                    Label(serviceText("edit"), systemImage: "pencil").serviceAction()
+                    Label(serviceText("edit_listing"), systemImage: "pencil").serviceAction()
                 }
                 .accessibilityLabel(serviceText("edit_offer", service.title))
                 Button(action: onTapQuickPrice) {
@@ -1263,8 +1445,11 @@ public struct PPServiceAtelierCardView: View {
             if bookings > 0 {
                 Button(action: onBookings) {
                     HStack(spacing: 8) {
-                        Label(serviceText("requests_count", ServiceFormat.count(bookings)), systemImage: "calendar")
+                        Label(serviceText("service_bookings"), systemImage: "calendar")
                         Spacer(minLength: 2)
+                        Text(ServiceFormat.count(bookings)).font(PPFont.bold(15))
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Color(UIColor.ppSurfaceOverlay), in: Capsule())
                         Image(systemName: "chevron.forward").accessibilityHidden(true)
                     }
                     .font(PPFont.bold(17))
@@ -1310,10 +1495,11 @@ public struct PPServiceAtelierCardView: View {
                         }
                         .font(PPFont.medium(16))
                         .foregroundStyle(Color(UIColor.ppTextSecondary))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color(service.isLive ? UIColor.ppSuccess : UIColor.ppSeparator).opacity(service.isLive ? 0.10 : 0.42),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -1342,6 +1528,78 @@ public struct PPServiceAtelierCardView: View {
 
 // MARK: - Booking card
 
+private struct BookingStatus: View {
+    let booking: PPServiceBookingDisplayModel
+    private var symbol: String {
+        switch booking.status {
+        case "new": return "clock"
+        case "scheduled", "completed": return "checkmark"
+        case "in_progress": return "play.fill"
+        case "disputed": return "exclamationmark.bubble"
+        default: return "minus.circle"
+        }
+    }
+    private var tint: UIColor {
+        switch booking.status {
+        case "new": return .ppWarning
+        case "scheduled", "completed": return .ppSuccess
+        case "in_progress": return .ppAccentText
+        default: return .ppTextSecondary
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.footnote.weight(.semibold)).accessibilityHidden(true)
+            Text(booking.statusLabel).font(PPFont.bold(16)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Color(UIColor.ppTextPrimary))
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Color(tint).opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct BookingSummary: View {
+    let booking: PPServiceBookingDisplayModel
+    let needsCheck: Bool
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let pet = booking.petName.isEmpty ? bookingText("pet") : booking.petName
+        let layout = size >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        HStack(spacing: 9) {
+            if !size.isAccessibilitySize {
+                Text(String(pet.prefix(1))).font(PPFont.bold(18))
+                    .foregroundStyle(Color(UIColor.ppAccentText))
+                    .frame(width: 38, height: 38).background(Color(UIColor.ppSurfaceOverlay), in: Circle())
+                    .accessibilityHidden(true)
+            }
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text([pet, booking.customerName].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(PPFont.bold(18))
+                    Text(booking.serviceTitle).font(PPFont.medium(16))
+                    Text(booking.bookingDateText.isEmpty ? "#" + String(booking.id.suffix(8)) : booking.preference)
+                        .font(PPFont.medium(15)).foregroundStyle(Color(UIColor.ppTextSecondary))
+                    if needsCheck {
+                        Label(serviceText("check"), systemImage: "exclamationmark.circle")
+                            .font(PPFont.bold(16)).foregroundStyle(Color(UIColor.ppAccentText))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                BookingStatus(booking: booking)
+            }
+            Image(systemName: "chevron.forward").font(.footnote)
+                .foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 12).contentShape(Rectangle())
+        .accessibilityHint(bookingText("detail"))
+    }
+}
+
 public struct PPServiceBookingCardView: View {
     public let booking: PPServiceBookingDisplayModel
     @ObservedObject var store: PPServiceCockpitStore
@@ -1362,14 +1620,7 @@ public struct PPServiceBookingCardView: View {
 
     private var focused: Bool { store.focusedBooking == booking.id }
 
-    private var status: String {
-        switch booking.displayStatus {
-        case "requested", "accepted", "in_progress", "completed", "declined", "disputed",
-             "cancelled_by_provider", "cancelled_by_customer", "cancelled_by_admin":
-            return bookingText(booking.displayStatus)
-        default: return serviceText("status_unknown")
-        }
-    }
+    @Environment(\.dynamicTypeSize) private var textSize
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1379,25 +1630,35 @@ public struct PPServiceBookingCardView: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack {
-                    requestState.fixedSize()
+                    BookingStatus(booking: booking).fixedSize()
                     Spacer(minLength: 8)
                     identifier.fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    requestState
+                    BookingStatus(booking: booking)
                     identifier
                 }
             }
-            Text(booking.serviceTitle).font(PPFont.bold(21, relativeTo: .headline))
-                .accessibilityAddTraits(.isHeader)
-            if booking.price > 0 {
-                Text(ServiceFormat.money(booking.price, booking.currency))
-                    .font(PPFont.bold(20))
-                    .accessibilityLabel(bookingText("price"))
-                    .accessibilityValue(ServiceFormat.money(booking.price, booking.currency))
+            ServiceActionPair {
+                Text(booking.serviceTitle)
+                    .font(PPFont.bold(22, relativeTo: .headline))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                if booking.price > 0 {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(ServiceFormat.money(booking.price, booking.currency)).font(PPFont.bold(21))
+                        Text(bookingText("price")).font(PPFont.medium(15))
+                            .foregroundStyle(Color(UIColor.ppTextSecondary))
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
-            Divider()
+            preference
             participants
+            if !booking.locationText.isEmpty {
+                Label(booking.locationText, systemImage: "mappin")
+                    .foregroundStyle(Color(UIColor.ppTextSecondary))
+            }
             if !booking.instructions.isEmpty {
                 Label(booking.instructions, systemImage: "text.alignleading")
                     .accessibilityLabel(bookingText("notes") + " " + booking.instructions)
@@ -1405,13 +1666,18 @@ public struct PPServiceBookingCardView: View {
             if !booking.resolution.isEmpty {
                 Label(booking.resolution, systemImage: "checkmark.seal")
             }
-            if let failure = store.bookingFailure, failure.id == booking.id {
-                Label(failure.message, systemImage: "exclamationmark.circle")
-                    .font(PPFont.medium(17))
-                    .foregroundStyle(Color(UIColor.ppAccentText))
-            }
             if store.updatingRequest == booking.id {
                 ProgressView(bookingText("pending")).frame(maxWidth: .infinity, minHeight: 44)
+            } else if let recovery = store.recovery[booking.id] {
+                recoveryPanel(recovery)
+            } else if booking.revision < 1 {
+                Label(bookingText("stale"), systemImage: "exclamationmark.circle")
+                Button(bookingText("retry")) { store.retryBookings?() }.serviceAction()
+            } else if booking.isNew {
+                ServiceActionPair {
+                    transitionButton("accept")
+                    transitionButton("decline").frame(maxWidth: textSize >= .xxLarge ? .infinity : 114)
+                }
             } else {
                 if let first = actions.first { transitionButton(first) }
                 if actions.count > 1 {
@@ -1448,14 +1714,61 @@ public struct PPServiceBookingCardView: View {
 
     private var confirmationMessage: String {
         guard let selected else { return "" }
-        let time = selected.bookingDateText.isEmpty ? bookingText("no_time") : selected.bookingDateText
-        var lines = [selected.serviceTitle, selected.petName, time, "#" + String(selected.id.suffix(8))]
+        let time = selected.bookingDateText.isEmpty ? bookingText("no_time") : bookingText("time") + " · " + selected.preference
+        let amount = selected.price > 0 ? ServiceFormat.money(selected.price, selected.currency) : ""
+        var lines = [selected.serviceTitle, selected.petName, selected.customerName, time, amount, "#" + String(selected.id.suffix(8))]
         if operation == "dispute" { lines.append(serviceText("reason_limit")) }
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    private var requestState: some View {
-        Text(status).font(PPFont.bold(17)).foregroundStyle(Color(UIColor.ppAccentText))
+    private func recoveryPanel(_ issue: PPServiceCockpitStore.BookingRecovery) -> some View {
+        let title = issue.checkFailed ? serviceText("check_failed") :
+            (issue.acknowledged ? serviceText("awaiting_sync") : serviceText("unconfirmed", bookingText(issue.operation)))
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: "exclamationmark.circle").font(PPFont.bold(18))
+            if !issue.acknowledged {
+                Text(serviceText("last_state", booking.statusLabel)).font(PPFont.medium(16))
+            }
+            if store.checking.contains(booking.id) {
+                ProgressView(serviceText("checking")).frame(maxWidth: .infinity, minHeight: 46)
+            } else {
+                Button { store.checkStatus(of: booking) } label: {
+                    Label(serviceText(issue.checkFailed ? "check_again" : "check"), systemImage: "arrow.clockwise")
+                        .serviceAction(primary: true)
+                }
+                .accessibilityIdentifier("pro.services.recheck")
+            }
+        }
+        .padding(14)
+        .background(Color(UIColor.ppWarning).opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var preference: some View {
+        HStack(spacing: 12) {
+            if let date = booking.preferredDate, !textSize.isAccessibilitySize {
+                VStack(spacing: 0) {
+                    Text(date.formatted(.dateTime.month(.abbreviated).locale(ServiceFormat.locale)))
+                        .font(PPFont.bold(14)).padding(.horizontal, 7).padding(.vertical, 3)
+                        .frame(maxWidth: .infinity).foregroundStyle(Color.white).background(Color(UIColor.ppPrimary))
+                    Text(date.formatted(.dateTime.day().locale(ServiceFormat.locale)))
+                        .font(PPFont.bold(22)).padding(.vertical, 2)
+                }
+                .frame(minWidth: 49).fixedSize()
+                .background(Color(UIColor.ppSurface))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            } else {
+                Image(systemName: "calendar").foregroundStyle(Color(UIColor.ppTextSecondary)).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(bookingText("time")).font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppTextSecondary))
+                Text(booking.preference).font(PPFont.bold(18))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(13)
+        .background(Color(UIColor.ppBackground), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
     }
 
     private var identifier: some View {
@@ -1466,42 +1779,50 @@ public struct PPServiceBookingCardView: View {
     }
 
     private var participants: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            let pet = booking.petName.isEmpty ? bookingText("pet") : booking.petName
-            Label([pet, booking.petBreed].filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "pawprint")
+        ServiceActionPair {
+            person("pawprint", label: bookingText("pet"), value: [booking.petName, booking.petBreed])
             HStack {
-                Label(booking.customerName.isEmpty ? bookingText("customer") : booking.customerName, systemImage: "person")
+                person("person", label: bookingText("customer"), value: [booking.customerName])
                 if !booking.customerPhone.isEmpty {
-                    Spacer()
                     Button {
                         if let url = URL(string: "tel:" + booking.customerPhone.replacingOccurrences(of: " ", with: "")) {
                             UIApplication.shared.open(url)
                         }
-                    } label: {
-                        Image(systemName: "phone").serviceIcon()
-                    }
+                    } label: { Image(systemName: "phone").serviceIcon() }
                     .accessibilityLabel(serviceText("call"))
                 }
             }
-            Label(booking.bookingDateText.isEmpty ? bookingText("no_time") :
-                    bookingText("time") + " · " + booking.bookingDateText, systemImage: "calendar")
-            if !booking.locationText.isEmpty {
-                Label(booking.locationText, systemImage: "mappin")
+        }
+    }
+
+    private func person(_ icon: String, label: String, value: [String]) -> some View {
+        let name = value.filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: 9) {
+            Image(systemName: icon).frame(width: 36, height: 36)
+                .background(Color(UIColor.ppBackground), in: Circle()).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name.isEmpty ? label : name).font(PPFont.bold(17))
+                if !name.isEmpty { Text(label).font(PPFont.medium(15)).foregroundStyle(Color(UIColor.ppTextSecondary)) }
             }
         }
-        .font(PPFont.medium(17))
-        .foregroundStyle(Color(UIColor.ppTextSecondary))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func transitionButton(_ op: String) -> some View {
         let primary = ["accept", "start", "complete"].contains(op)
         return Button {
+            store.expandedBooking = booking.id
             selected = booking
             operation = op
             reason = ""
             confirm = true
         } label: {
-            Text(bookingText(op)).serviceAction(primary: primary, quiet: !primary)
+            HStack(spacing: 6) {
+                if op == "accept" { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(bookingText(op))
+            }
+            .serviceAction(primary: primary, quiet: !primary && op != "decline")
         }
         .disabled(store.updatingRequest != nil)
         .accessibilityLabel(serviceText("request_action", bookingText(op), String(booking.id.suffix(8))))
@@ -1550,7 +1871,8 @@ public struct PPServiceQuickPricingSheetView: View {
     @ObservedObject var store: PPServiceCockpitStore
     public var onSave: (Double, Bool) -> Void
     public var onDismiss: () -> Void
-    @State private var currentPrice: Double
+    @State private var priceInput: String
+    @FocusState private var editingPrice: Bool
     @State private var isAvailable: Bool
     @State private var discard = false
     @Environment(\.dynamicTypeSize) private var size
@@ -1561,8 +1883,17 @@ public struct PPServiceQuickPricingSheetView: View {
         self.store = store
         self.onSave = onSave
         self.onDismiss = onDismiss
-        _currentPrice = State(initialValue: service.price)
+        _priceInput = State(initialValue: Self.editableAmount(service.price))
         _isAvailable = State(initialValue: service.isAvailable)
+    }
+
+    private static func editableAmount(_ price: Double) -> String {
+        price.formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(ServiceFormat.locale))
+    }
+
+    private var currentPrice: Double {
+        if priceInput == Self.editableAmount(service.price) { return service.price }
+        return PPServiceModel.validatedOfferPrice(priceInput)?.doubleValue ?? 0
     }
 
     private var saving: Bool { store.pendingOffers.contains(service.id) }
@@ -1575,36 +1906,15 @@ public struct PPServiceQuickPricingSheetView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(serviceText("original", ServiceFormat.money(service.price, service.currency)))
                     .font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppTextSecondary))
-                Text(ServiceFormat.money(currentPrice, service.currency))
-                    .font(PPFont.bold(32, relativeTo: .title)).monospacedDigit()
-                    .accessibilityLabel(serviceText("new_price"))
-                    .accessibilityValue(ServiceFormat.money(currentPrice, service.currency))
-                    .accessibilityAdjustableAction { direction in
-                        guard !saving else { return }
-                        switch direction {
-                        case .increment: adjustPrice(10)
-                        case .decrement: adjustPrice(-10)
-                        @unknown default: break
-                        }
-                    }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 110 : 56), spacing: 6)], spacing: 8) {
-                    ForEach(priceSteps, id: \.self) { delta in
-                        Button { adjustPrice(delta) } label: {
-                            Text(verbatim: (delta < 0 ? "−" : "+") + abs(delta).formatted(.number.locale(ServiceFormat.locale)))
-                                .environment(\.layoutDirection, .leftToRight)
-                                .font(PPFont.bold(18))
-                                .frame(maxWidth: .infinity, minHeight: 46)
-                                .foregroundStyle(Color(UIColor.ppAccentText))
-                                .background(Color(UIColor.ppSurfaceOverlay), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .accessibilityLabel(serviceText(delta < 0 ? "decrease" : "increase",
-                                                        ServiceFormat.money(abs(delta), service.currency)))
-                        .disabled(saving)
-                    }
-                }
-                Text(serviceText("example", ServiceFormat.money(currentPrice * 5, service.currency)))
+                priceEditor
+                Label(serviceText("quote_unchanged"), systemImage: "info.circle")
                     .font(PPFont.medium(16))
                     .foregroundStyle(Color(UIColor.ppTextSecondary))
+                if currentPrice > 0 && (currentPrice * 5).isFinite {
+                    Text(serviceText("example", ServiceFormat.money(currentPrice * 5, service.currency)))
+                        .font(PPFont.medium(16))
+                        .foregroundStyle(Color(UIColor.ppTextSecondary))
+                }
                 Divider()
                 if service.restricted {
                     Label(serviceText("restricted"), systemImage: "lock")
@@ -1623,11 +1933,20 @@ public struct PPServiceQuickPricingSheetView: View {
             if saving {
                 ProgressView(serviceText("saving")).frame(maxWidth: .infinity, minHeight: 50)
             } else {
-                Button { onSave(currentPrice, isAvailable) } label: {
+                Button {
+                    editingPrice = false
+                    onSave(currentPrice, isAvailable)
+                } label: {
                     Text(serviceText("save")).serviceAction(primary: true)
                 }
                 .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.55)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(bookingText("done")) { editingPrice = false }
             }
         }
         .interactiveDismissDisabled(dirty && !saving)
@@ -1641,6 +1960,69 @@ public struct PPServiceQuickPricingSheetView: View {
         if dirty && !saving { discard = true } else { onDismiss() }
     }
 
+    private var priceEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TextField(serviceText("new_price"), text: $priceInput)
+                    .font(PPFont.bold(27, relativeTo: .title2))
+                    .monospacedDigit()
+                    .keyboardType(.decimalPad)
+                    .focused($editingPrice)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .accessibilityLabel(serviceText("new_price") + " " + service.currency)
+                Text(service.currency == "QAR" ? serviceText("qar") : service.currency)
+                    .font(PPFont.medium(17))
+                Menu {
+                    ForEach(priceSteps, id: \.self) { delta in
+                        Button(serviceText(delta < 0 ? "decrease" : "increase",
+                                           ServiceFormat.money(abs(delta), service.currency))) {
+                            adjustPrice(delta)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plusminus").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(serviceText("price"))
+                .accessibilityValue(ServiceFormat.money(currentPrice, service.currency))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: adjustPrice(10)
+                    case .decrement: adjustPrice(-10)
+                    @unknown default: break
+                    }
+                }
+            }
+            .padding(.leading, 12)
+            .background(Color(UIColor.ppBackground), in: RoundedRectangle(cornerRadius: 14))
+            if currentPrice <= 0 || !currentPrice.isFinite {
+                Label(serviceText("enter_price"), systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(16)).foregroundStyle(Color(UIColor.ppAccentText))
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 110 : 56), spacing: 6)], spacing: 8) {
+                ForEach([80, 120, 150, 200, 250], id: \.self) { value in
+                    let selected = currentPrice == Double(value)
+                    Button {
+                        editingPrice = false
+                        priceInput = Self.editableAmount(Double(value))
+                    } label: {
+                        Text(ServiceFormat.count(value))
+                            .font(PPFont.bold(17))
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .foregroundStyle(Color(selected ? UIColor.ppAccentText : UIColor.ppTextPrimary))
+                            .background(Color(selected ? UIColor.ppSoftRose : UIColor.ppBackground),
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .overlay {
+                                if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(UIColor.ppPrimary)) }
+                            }
+                    }
+                    .accessibilityLabel(ServiceFormat.money(Double(value), service.currency))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .disabled(saving)
+    }
+
     private var priceSteps: [Double] {
         let room = max(0, currentPrice - 10)
         var steps: [Double] = []
@@ -1651,7 +2033,8 @@ public struct PPServiceQuickPricingSheetView: View {
 
     private func adjustPrice(_ delta: Double) {
         guard !saving, delta > 0 || currentPrice > 10 else { return }
-        currentPrice = max(10, currentPrice + delta)
+        editingPrice = false
+        priceInput = Self.editableAmount(max(10, currentPrice + delta))
         UISelectionFeedbackGenerator().selectionChanged()
     }
 }

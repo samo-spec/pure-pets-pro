@@ -30,28 +30,49 @@ check('Pro access remains feature/subscription based and separate from staff cla
   assert(!/isAdmin|isOwner|customClaims/.test(gate));
 });
 
-check('failed access verification and confirmed no access have distinct recovery messages', () => {
-  for (const [source, start, end] of [
-    [login, '- (void)pp_preflightDeliveryCompanyMembershipForUID:', '- (void)pp_gatekeepServiceProviderForUID:'],
-    [scene, '- (void)pp_routeAfterDeliveryCompanyPreflightForUID:', '- (void)showDashboardWithDeliveryCompanyProfile:']
-  ]) {
-    const body = section(source, start, end);
-    assert(body.includes('ProAccess_CheckFailedTitle'));
-    assert(body.includes('ProAccess_NotEnabledTitle'));
-    assert(body.includes('ProAccess_BecomePartner'));
-    assert(body.includes('ProAccess_UseAnotherAccount'));
-    assert(!body.includes('DeliveryLogin_CheckFailed'));
-    assert(body.includes('currentUser.uid isEqualToString:uid'));
+check('fleet preflight binds the active account and never grants a workspace on lookup failure', () => {
+  const preflight = section(login, '- (void)pp_preflightDeliveryCompanyMembershipForUID:', '- (void)pp_gatekeepServiceProviderForUID:');
+  // Ignore the declaration in the SceneDelegate class extension.
+  const route = section(scene.slice(scene.indexOf('@implementation SceneDelegate')),
+    '- (void)pp_routeAfterDeliveryCompanyPreflightForUID:', '- (void)pp_rememberAuthorizedIdentity');
+  for (const body of [preflight, route]) {
+    const guard = section(body, 'NSString *activeUID =', 'BOOL requiresSelection =');
+    assert(guard.includes('[PPProSessionCoordinator.shared activeUID]'));
+    assert.match(guard, /if \(!\[activeUID isEqualToString:uid\]\) \{[^}]*return;/);
+    const member = section(body, 'if (profile.companyID.length > 0)', 'if (error)');
+    assert.match(member, /if \(!profile.isRestrictedWorkspace\) \{\s*\[PPDeliveryCompanyService.shared storeVerifiedProfile:profile\];/);
+    assert(member.includes('showDeliveryWorkspaceForProfile:profile'));
+    assert.doesNotMatch(body.slice(body.indexOf('if (error)')),
+      /storeVerifiedProfile:|showDeliveryWorkspaceForProfile:|initWithDeliveryCompanyProfile:|AppRootDashboard/);
+    assert.doesNotMatch(body, /ProAccess_(CheckFailedTitle|NotEnabledTitle|BecomePartner|UseAnotherAccount)|DeliveryLogin_CheckFailed/);
   }
-  assert(scene.includes('if (hasProviderAccess)'));
-  assert(scene.includes('hasProviderAccess:YES'));
-  assert(scene.includes('routingGeneration != self.pp_proAccessRoutingGeneration'));
+  assert.match(preflight, /if \(error\) \{[^}]*self.resumePartnerApplicationAfterAuth = NO;\s*\}[\s\S]*\[self pp_continueToProviderOnboarding\];/);
+  const failed = section(route, 'if (error)', 'if (!hasProviderAccess && fallbackRoot == AppRootProviderStatus)');
+  assert(failed.includes('self.pp_autoPresentProviderStatusOnNextRoot = NO'));
+  assert.match(failed, /if \(hasProviderAccess\) \{\s*\[self setRoot:fallbackRoot animated:animated\];\s*\} else \{\s*\[self setRoot:AppRootProviderStatus animated:animated\];\s*\}\s*return;/);
+  assert.match(route, /if \(!hasProviderAccess && fallbackRoot == AppRootProviderStatus\) \{[^}]*setRoot:AppRootProviderStatus[^}]*return;/);
+  assert(route.includes('routingGeneration != self.pp_proAccessRoutingGeneration'));
+});
+
+check('provider access rejects blocked or stale sessions before onboarding or dashboard routing', () => {
+  const gate = section(login, '- (void)pp_gatekeepServiceProviderForUID:', '- (void)pp_finishLoginAndStartUserStream');
+  assert.match(gate, /!\[PPProSessionCoordinator\.shared\.currentUser\.uid isEqualToString:uid\]\) \{\s*return;/);
+  const denied = section(gate, 'if (!allowed)', '[self pp_finishLoginAndStartUserStream]');
+  const blocked = section(denied, 'if (PPProLoginUserDocIsBlocked', 'if ([userDoc[@"ppOrganizationApplicant"]');
+  assert(blocked.includes('forceSecuritySignOutWithCompletion:nil'));
+  assert.doesNotMatch(blocked, /pp_continueToProviderOnboarding|pp_preflightDeliveryCompanyMembershipForUID:/);
+  assert(denied.includes('[self pp_preflightDeliveryCompanyMembershipForUID:uid]'));
+  assert(denied.includes('onboarding.count > 0 ? onboarding : userDoc'));
+  assert(denied.includes('stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet'));
+  const restore = section(scene, '- (void)startFlowForAuthUser:', '- (void)setRoot:(AppRoot)target animated:(BOOL)animated {');
+  assert.match(restore, /!\[\[PPProSessionCoordinator\.shared currentUser\]\.uid isEqualToString:authUID\]\) return;/);
+  assert.match(restore, /if \(error \|\| !userDoc\) \{\s*\[weakSelf setRoot:AppRootLogin animated:YES\];\s*return;/);
+  assert.match(restore, /if \(PPSceneUserDocIsBlocked\([^\n]*\)\) \{[^}]*forceSecuritySignOutWithCompletion:nil[^}]*setRoot:AppRootLogin[^}]*return;/);
+  assert.match(restore, /hasProviderAccess:NO\s+fallbackRoot:AppRootProviderStatus/);
+  assert(restore.includes('hasProviderAccess:YES'));
   assert(scene.includes('if (generation != self.pp_rootTransitionGeneration) return;'));
   assert(scene.includes('generation:generation completion:completion'));
   assert(!scene.includes('weakSelf.currentRoot = AppRootSplash;\n                    [weakSelf setRoot:capturedTarget'));
-  assert(login.includes('[retrySelf pp_gatekeepServiceProviderForUID:uid]'));
-  assert(login.includes('onboarding.count > 0 ? onboarding : userDoc'));
-  assert(login.includes('stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet'));
 });
 
 check('account switch requires an explicit action in the informational PPAlert', () => {

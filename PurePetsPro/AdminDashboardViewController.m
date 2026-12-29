@@ -448,6 +448,7 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
         return;
     }
     [self pp_refreshDeliveryCompanyDashboardSummary];
+    [self pp_refreshCommandCenterSnapshot];
     [self pp_rebuildDashboardFormPreservingOffset:YES];
     if (UsrMgr.currentUser) {
         [self updateHeaderWithUser:UsrMgr.currentUser];

@@ -16,7 +16,16 @@ typedef NS_ENUM(NSInteger, PPServiceType) {
     PPServiceTypeGrooming = 1
 };
 
+/// Display groups only. The wire format still uses PPServiceType and category.
+typedef NS_ENUM(NSInteger, PPServiceOfferKind) {
+    PPServiceOfferKindTraining,
+    PPServiceOfferKindGrooming,
+    PPServiceOfferKindCare,
+    PPServiceOfferKindBoarding
+};
+
 @interface PPServiceModel : NSObject <NSCopying>
+@property (nonatomic, readonly) PPServiceOfferKind offerKind;
 
 // ── Core Provider Fields ──
 @property (nonatomic, copy)   NSString *serviceID;
@@ -67,6 +76,8 @@ typedef NS_ENUM(NSInteger, PPServiceType) {
 + (instancetype)fromDictionary:(NSDictionary *)dict withID:(NSString *)serviceID;
 
 // ── Helpers ──
+/// The editor and the quick price sheet accept Latin and Arabic digits with up to two decimals.
++ (nullable NSNumber *)validatedOfferPrice:(NSString *)input NS_SWIFT_NAME(validatedOfferPrice(_:));
 - (NSString *)localizedTypeName;
 - (NSString *)localizedVerificationStatus;
 - (NSString *)localizedAvailabilityStatus;

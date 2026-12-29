@@ -10,7 +10,6 @@
 		2260E2338E45DC3B89B24190 /* QBVideoIndicatorView.m in Sources */ = {isa = PBXBuildFile; fileRef = 294016D134F03A5C420FA7F3 /* QBVideoIndicatorView.m */; };
 		25C7C405B2192F6EC79745BC /* QB.m in Sources */ = {isa = PBXBuildFile; fileRef = 07DD358CFAD6FBBAB5CD3504 /* QB.m */; };
 		36FADF15B587D56DABE98527 /* PPColorUtils.m in Sources */ = {isa = PBXBuildFile; fileRef = 7DB9D83B879A58F4F60D242D /* PPColorUtils.m */; };
-		46E5A999B95D4FD8BDD6A964 /* PPVetSubscriptionViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = EF6EFC6E14664F16AB54D315 /* PPVetSubscriptionViewController.m */; };
 		533CBA5E149AA91874136710 /* QBImagePicker.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = F18B2ED8BBF11FC7A093DEDC /* QBImagePicker.storyboard */; };
 		581500F3F2D98A60E69551A6 /* QBSlomoIconView.m in Sources */ = {isa = PBXBuildFile; fileRef = 38AB14AA34F486C60429D7F7 /* QBSlomoIconView.m */; };
 		6354F03D931845639C592CFF /* PPProRootTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6DA4CC6A2BB459BAE2B8EAA /* PPProRootTabBarController.swift */; };
@@ -199,7 +198,6 @@
 		F2CCF4362F8CA17F007FBAD4 /* PPServiceModel.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF42D2F8CA17F007FBAD4 /* PPServiceModel.m */; };
 		F2CCF4372F8CA17F007FBAD4 /* PPServiceDetailViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4292F8CA17F007FBAD4 /* PPServiceDetailViewController.m */; };
 		F2CCF4382F8CA17F007FBAD4 /* PPAddEditServiceViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4252F8CA17F007FBAD4 /* PPAddEditServiceViewController.m */; };
-		F2CCF4392F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4312F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.m */; };
 		F2CCF44B2F8CA17F007FBAD4 /* PPFulfillmentCell.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4422F8CA17F007FBAD4 /* PPFulfillmentCell.m */; };
 		F2CCF44C2F8CA17F007FBAD4 /* PPFulfillmentListViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4462F8CA17F007FBAD4 /* PPFulfillmentListViewController.m */; };
 		F2CCF44D2F8CA17F007FBAD4 /* PPFulfillmentManager.m in Sources */ = {isa = PBXBuildFile; fileRef = F2CCF4482F8CA17F007FBAD4 /* PPFulfillmentManager.m */; };
@@ -287,6 +285,7 @@
 		EFAC56B4802006AB331FBE34 /* PPOrganizationApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6A1D2EC5259C8E0A7AEEAC7 /* PPOrganizationApplication.swift */; };
 		F4B100400000000000000002 /* PPProviderApplicationStatusStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200400000000000000002 /* PPProviderApplicationStatusStudioView.swift */; };
 		F4B100400000000000000003 /* PPProviderSubscriptionStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200400000000000000003 /* PPProviderSubscriptionStudioView.swift */; };
+		A311B7C088220000000000AE /* PPProviderAccountingHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A311B7C088220000000000AF /* PPProviderAccountingHubView.swift */; };
 		F4D000100000000000000001 /* PPDeliveryDriverModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D000200000000000000001 /* PPDeliveryDriverModels.swift */; };
 		F4D000100000000000000002 /* PPDeliveryDriverControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D000200000000000000002 /* PPDeliveryDriverControlView.swift */; };
 		F4D000100000000000000003 /* PPDeliveryDriverHomeControlSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D000200000000000000003 /* PPDeliveryDriverHomeControlSection.swift */; };
@@ -345,7 +344,6 @@
 		38AB14AA34F486C60429D7F7 /* QBSlomoIconView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QBSlomoIconView.m; sourceTree = "<group>"; };
 		38FBF58EF5983E375E028134 /* ImageViewerController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ImageViewerController.h; sourceTree = "<group>"; };
 		458FA916CB944554AF3741C4 /* PPVetDetailViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPVetDetailViewController.h; sourceTree = "<group>"; };
-		45D8EF9E5C16403AA9701DB1 /* PPVetSubscriptionViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPVetSubscriptionViewController.h; sourceTree = "<group>"; };
 		48315371333844CE99A6638A /* PPVetModel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPVetModel.m; sourceTree = "<group>"; };
 		4869E8934E399602C4C8FC68 /* QBVideoIndicatorView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QBVideoIndicatorView.h; sourceTree = "<group>"; };
 		5049D2B95AC57DD90700A7C7 /* QBAssetCell.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QBAssetCell.m; sourceTree = "<group>"; };
@@ -396,7 +394,6 @@
 		E41611160000000000000002 /* PPFulfillmentPickupStoreViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPFulfillmentPickupStoreViewController.h; sourceTree = "<group>"; };
 		E41611160000000000000003 /* PPFulfillmentPickupStoreViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPFulfillmentPickupStoreViewController.m; sourceTree = "<group>"; };
 		EC26493C439637AD9C289661 /* Pods-PurePetsPro.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PurePetsPro.release.xcconfig"; path = "Target Support Files/Pods-PurePetsPro/Pods-PurePetsPro.release.xcconfig"; sourceTree = "<group>"; };
-		EF6EFC6E14664F16AB54D315 /* PPVetSubscriptionViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPVetSubscriptionViewController.m; sourceTree = "<group>"; };
 		EFBAA62442349371CE398FC6 /* PPPickerAssetManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPPickerAssetManager.m; sourceTree = "<group>"; };
 		F18B2ED8BBF11FC7A093DEDC /* QBImagePicker.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = QBImagePicker.storyboard; sourceTree = "<group>"; };
 		F2052C822F7E175300C06FDF /* PPPaddingLabel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPPaddingLabel.h; sourceTree = "<group>"; };
@@ -701,8 +698,6 @@
 		F2CCF42D2F8CA17F007FBAD4 /* PPServiceModel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPServiceModel.m; sourceTree = "<group>"; };
 		F2CCF42E2F8CA17F007FBAD4 /* PPServicesListViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPServicesListViewController.h; sourceTree = "<group>"; };
 		F2CCF42F2F8CA17F007FBAD4 /* PPServicesListViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPServicesListViewController.m; sourceTree = "<group>"; };
-		F2CCF4302F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPServiceSubscriptionViewController.h; sourceTree = "<group>"; };
-		F2CCF4312F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPServiceSubscriptionViewController.m; sourceTree = "<group>"; };
 		F2CCF4412F8CA17F007FBAD4 /* PPFulfillmentCell.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPFulfillmentCell.h; sourceTree = "<group>"; };
 		F2CCF4422F8CA17F007FBAD4 /* PPFulfillmentCell.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPFulfillmentCell.m; sourceTree = "<group>"; };
 		F2CCF4432F8CA17F007FBAD4 /* PPFulfillmentDetailViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPFulfillmentDetailViewController.h; sourceTree = "<group>"; };
@@ -843,6 +838,7 @@
 		E6A1D2EC5259C8E0A7AEEAC7 /* PPOrganizationApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOrganizationApplication.swift; sourceTree = "<group>"; };
 		F4B200400000000000000002 /* PPProviderApplicationStatusStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderApplicationStatusStudioView.swift; sourceTree = "<group>"; };
 		F4B200400000000000000003 /* PPProviderSubscriptionStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderSubscriptionStudioView.swift; sourceTree = "<group>"; };
+		A311B7C088220000000000AF /* PPProviderAccountingHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderAccountingHubView.swift; sourceTree = "<group>"; };
 		F4D000200000000000000001 /* PPDeliveryDriverModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPDeliveryDriverModels.swift; sourceTree = "<group>"; };
 		F4D000200000000000000002 /* PPDeliveryDriverControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPDeliveryDriverControlView.swift; sourceTree = "<group>"; };
 		F4D000200000000000000003 /* PPDeliveryDriverHomeControlSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPDeliveryDriverHomeControlSection.swift; sourceTree = "<group>"; };
@@ -1578,8 +1574,6 @@
 				F2CCF42D2F8CA17F007FBAD4 /* PPServiceModel.m */,
 				F2CCF42E2F8CA17F007FBAD4 /* PPServicesListViewController.h */,
 				F2CCF42F2F8CA17F007FBAD4 /* PPServicesListViewController.m */,
-				F2CCF4302F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.h */,
-				F2CCF4312F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.m */,
 				F2CCF4812F8CA17F007FBAD4 /* PPServiceRequestsViewController.h */,
 				F2CCF4822F8CA17F007FBAD4 /* PPServiceRequestsViewController.m */,
 				F2CCF4842F8CA17F007FBAD4 /* PPServiceScheduleViewController.h */,
@@ -1808,6 +1802,7 @@
 				F2B8FCDD2FDE4FC8007E0B01 /* PPProviderSubscriptionManagmetVC.h */,
 				F2B8FCDE2FDE4FCE007E0B01 /* PPProviderSubscriptionManagmetVC.m */,
 				F4B200400000000000000003 /* PPProviderSubscriptionStudioView.swift */,
+				A311B7C088220000000000AF /* PPProviderAccountingHubView.swift */,
 			);
 			path = ProviderOnboarding;
 			sourceTree = "<group>";
@@ -1862,8 +1857,6 @@
 				2C97DB99BC4542DD8F31D494 /* PPAddEditVetViewController.m */,
 				458FA916CB944554AF3741C4 /* PPVetDetailViewController.h */,
 				CEFE7BC8BF5E4D1DA7960E4A /* PPVetDetailViewController.m */,
-				45D8EF9E5C16403AA9701DB1 /* PPVetSubscriptionViewController.h */,
-				EF6EFC6E14664F16AB54D315 /* PPVetSubscriptionViewController.m */,
 				F4B20020000000000000000D /* PPAddEditVetStudioScreen.swift */,
 			);
 			path = VeterinarianSection;
@@ -2119,7 +2112,6 @@
 				66213DB3EE11415A8153A6AA /* PPAddEditVetViewController.m in Sources */,
 				F26600A02FF18195005B4BD4 /* PPQuickActionsRailView.m in Sources */,
 				86200C95A3CA4EA2AD869767 /* PPVetDetailViewController.m in Sources */,
-				46E5A999B95D4FD8BDD6A964 /* PPVetSubscriptionViewController.m in Sources */,
 				C54AFB88580CEB55093C550F /* ImageViewerController.m in Sources */,
 				FB2EBAA84B72D8DD66303849 /* PPImageCollection.m in Sources */,
 				F365046C8B45B516F5C8261B /* PPImageCollectionRow.m in Sources */,
@@ -2196,7 +2188,6 @@
 				F2CCF4372F8CA17F007FBAD4 /* PPServiceDetailViewController.m in Sources */,
 				F2CCF4382F8CA17F007FBAD4 /* PPAddEditServiceViewController.m in Sources */,
 				F294D3CC2FEDCDC800A6D657 /* PPProCoverImageCell.m in Sources */,
-				F2CCF4392F8CA17F007FBAD4 /* PPServiceSubscriptionViewController.m in Sources */,
 				F2CCF4832F8CA17F007FBAD4 /* PPServiceRequestsViewController.m in Sources */,
 				F2CCF4862F8CA17F007FBAD4 /* PPServiceScheduleViewController.m in Sources */,
 				F2CCF4892F8CA17F007FBAD4 /* PPServiceTemplatePickerViewController.m in Sources */,
@@ -2221,6 +2212,7 @@
 				EFAC56B4802006AB331FBE34 /* PPOrganizationApplication.swift in Sources */,
 				F4B100400000000000000002 /* PPProviderApplicationStatusStudioView.swift in Sources */,
 				F4B100400000000000000003 /* PPProviderSubscriptionStudioView.swift in Sources */,
+				A311B7C088220000000000AE /* PPProviderAccountingHubView.swift in Sources */,
 				F4B100300000000000000001 /* PPAdminDesignCompat.swift in Sources */,
 				F4B100300000000000000090 /* PPPeekabooLoading.swift in Sources */,
 				F4B100300000000000000002 /* PPAccessoryVariantError.swift in Sources */,

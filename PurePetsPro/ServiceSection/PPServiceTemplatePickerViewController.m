@@ -21,7 +21,7 @@
 @property (nonatomic, assign) double price;
 @property (nonatomic, assign) NSInteger petKindID;
 @property (nonatomic, assign) PPServiceType type;
-@property (nonatomic, copy) NSString *duration;
+@property (nonatomic, assign) NSInteger durationMinutes;
 @end
 
 @implementation PPServiceTemplateItem
@@ -160,7 +160,9 @@
     _categoryLabel.text = item.categoryName;
     _descLabel.text = item.desc;
     _pricePill.text = [NSString stringWithFormat:@"  %.0f QAR  ", item.price];
-    _durationPill.text = [NSString stringWithFormat:@"⏱️ %@", item.duration];
+    _durationPill.text = item.durationMinutes == 1440 ? kLang(@"pro_services_day_24") :
+        [NSString stringWithFormat:kLang(@"pro_services_minutes"),
+         [NSNumberFormatter localizedStringFromNumber:@(item.durationMinutes) numberStyle:NSNumberFormatterDecimalStyle]];
     _iconView.image = [UIImage systemImageNamed:item.iconName
                         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]];
 }
@@ -203,7 +205,7 @@
     t1.price = 150.0;
     t1.petKindID = 1;
     t1.type = PPServiceTypeGrooming;
-    t1.duration = Language.isRTL ? @"45 دقيقة" : @"45 min";
+    t1.durationMinutes = 45;
     [self.templates addObject:t1];
 
     PPServiceTemplateItem *t2 = [PPServiceTemplateItem new];
@@ -214,7 +216,7 @@
     t2.price = 250.0;
     t2.petKindID = 1;
     t2.type = PPServiceTypeTraining;
-    t2.duration = Language.isRTL ? @"60 دقيقة" : @"60 min";
+    t2.durationMinutes = 60;
     [self.templates addObject:t2];
 
     PPServiceTemplateItem *t3 = [PPServiceTemplateItem new];
@@ -225,7 +227,7 @@
     t3.price = 120.0;
     t3.petKindID = 2;
     t3.type = PPServiceTypeGrooming;
-    t3.duration = Language.isRTL ? @"40 دقيقة" : @"40 min";
+    t3.durationMinutes = 40;
     [self.templates addObject:t3];
 
     PPServiceTemplateItem *t4 = [PPServiceTemplateItem new];
@@ -236,7 +238,7 @@
     t4.price = 180.0;
     t4.petKindID = 1;
     t4.type = PPServiceTypeGrooming;
-    t4.duration = Language.isRTL ? @"يوم كامل (24 ساعة)" : @"Full Day (24 hrs)";
+    t4.durationMinutes = 1440;
     [self.templates addObject:t4];
 
     PPServiceTemplateItem *t5 = [PPServiceTemplateItem new];
@@ -247,7 +249,7 @@
     t5.price = 140.0;
     t5.petKindID = 2; // Cats
     t5.type = PPServiceTypeGrooming;
-    t5.duration = Language.isRTL ? @"50 دقيقة" : @"50 min";
+    t5.durationMinutes = 50;
     [self.templates addObject:t5];
 
     PPServiceTemplateItem *t6 = [PPServiceTemplateItem new];
@@ -258,7 +260,7 @@
     t6.price = 95.0;
     t6.petKindID = 0; // All Pets
     t6.type = PPServiceTypeGrooming;
-    t6.duration = Language.isRTL ? @"25 دقيقة" : @"25 min";
+    t6.durationMinutes = 25;
     [self.templates addObject:t6];
 }
 
@@ -343,6 +345,7 @@
     model.currency = @"QAR";
     model.petMainKindID = item.petKindID;
     model.type = item.type;
+    model.durationMinutes = item.durationMinutes;
     model.isAvailable = YES;
 
     if (self.onSelectTemplate) {

@@ -117,8 +117,10 @@ check('other provider workspaces and the backend command boundary remain in thei
 });
 check('callable App Check refresh targets the named account slot app and bounds transient read retries to discovery', () => {
   const callBody = section(service, '- (void)callFunction:(NSString *)name\n             payload:(NSDictionary *)payload\n          allowRetry:(BOOL)allowRetry', '- (void)refreshConfiguredProfileWithCompletion:');
-  assert(callBody.includes('FIRApp *targetApp = functions.app ?: currentUser.app;'));
+  assert(callBody.includes('FIRAuth *auth = [session activeAuth];'));
+  assert(callBody.includes('FIRApp *targetApp = auth.app ?: [session activeAuth].app;'));
   assert(callBody.includes('[FIRAppCheck appCheckWithApp:targetApp]'));
+  assert(!callBody.includes('functions.app') && !callBody.includes('currentUser.app'));
   assert(callBody.includes('PPDCIsTransientReadDiscoveryError(name, error)'));
   const retryClassifier = section(service, 'static BOOL PPDCIsTransientReadDiscoveryError', '- (void)callFunction:(NSString *)name\n             payload:(NSDictionary *)payload\n          allowRetry:(BOOL)allowRetry');
   assert(retryClassifier.includes('[functionName isEqualToString:PPDCFunctionGetMyCompanies]'));
@@ -139,5 +141,7 @@ check('Home tracks delivery membership as a required operational source and retr
   assert(retry.includes('[PPDeliveryCompanyService.shared invalidateRecentMembershipDiscovery];'));
   assert(retry.includes('[self pp_refreshDeliveryCompanyMembership];'));
   assert(dashboard.includes('name:PPDeliveryCompanyMembershipDidChangeNotification'));
+  const configureProfile = section(dashboard, '- (void)configureDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile {', '#pragma mark - Build Form');
+  assert(configureProfile.includes('[self pp_refreshCommandCenterSnapshot];'));
 });
 console.log(`PASS ${passed} Home delivery visibility source contracts. Native runtime is UNVERIFIED.`);

@@ -264,7 +264,7 @@ Reassignment: AWAITING_HANDOVER/DELIVERY_FAILED → back to DELIVERY_REQUESTED
 - `PPServiceCell` — cell with service info
 - `PPServiceDetailViewController` — detail with subscription info + "My Plan" action
 - `PPAddEditServiceViewController` — add/edit form with image picker
-- `PPServiceSubscriptionViewController` — plan management
+- `PPProviderSubscriptionManagmetVC` — plan management
 
 ---
 
@@ -291,7 +291,7 @@ Reassignment: AWAITING_HANDOVER/DELIVERY_FAILED → back to DELIVERY_REQUESTED
 - `PPVetCell` — displays subscription tier badge (red if expired, brand color if active)
 - `PPVetDetailViewController` — detail with subscription info
 - `PPAddEditVetViewController` — add/edit form
-- `PPVetSubscriptionViewController` — XLForm-based subscription plan management
+- `PPProviderSubscriptionManagmetVC` — owner subscription management
 
 ---
 
@@ -315,19 +315,9 @@ Products from pharmacies are stored in the unified `petAccessories` collection �
 
 ### 4.8 Subscription Management in Pro
 
-Subscriptions are managed differently by provider type:
+**Provider subscriptions**
 
-**Vet Subscriptions** (`PPVetSubscriptionViewController`):
-- XLForm-based controller
-- Tier selection: Free (0), Basic (1), Premium (2)
-- Start/end date pickers
-- Active toggle
-- Writes to `veterinarians/{vetID}` fields: `subscriptionTier`, `subscriptionActive`, `subscriptionStartDate`, `subscriptionEndDate`
-
-**Service Subscriptions** (`PPServiceSubscriptionViewController`):
-- Plan management for service providers
-- Subscription fields on `serviceOffers` docs are read-only in the Pro app — only staff can modify them
-- The VC displays current plan and allows management actions
+Vet and service workspaces open the signed-in owner's agreement through PPProviderSubscriptionManagmetVC and the shared PPProviderSubscriptionStudioView. The server validates requests, records decisions and returns the effective plan snapshot. PPProviderAccountingHubView reads only the owner's ledger and payouts, separated by currency.
 
 **User Subscriptions** (backed by Cloud Functions):
 - Stored on `UsersCol/{uid}.subscription` object
@@ -698,7 +688,7 @@ Premium (2) — Full profile, can post services + medicines, priority listing
 ```
 
 **Management flow:**
-1. Pro app: `PPVetSubscriptionViewController` writes directly to vet document
+1. The Pro app submits a scoped request for the vet provider profile.
 2. Console: `Veterinarians` page has subscription management modal with plan selector, tier selector, duration quick-buttons (1/3/6/12 months)
 3. Consumer app: Reads `subscriptionActive && subscriptionTier > 0` to display tier badge on vet viewer
 

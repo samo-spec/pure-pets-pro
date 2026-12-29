@@ -3,6 +3,7 @@
 #import "YYKit.h"
 #import "PPFirebaseCompat.h"
 #import "PPProviderApplicationStatusViewController.h"
+#import "PPProviderSubscriptionManagmetVC.h"
 #import "PPDeliveryCompanyDetailViewController.h"
 #import "PPDeliveryCompanyService.h"
 #import "PPAlertHelper.h"
@@ -975,6 +976,25 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
          [@[@"onboarding", @"dashboard", @"restrictions", @"offboarding"] containsObject:route];
      BOOL isDeliveryAccessUpdate = [route isEqualToString:@"pro_access_request"] ||
          [eventType isEqualToString:@"applicant.access.updated"];
+     NSString *scope = PPSceneTrimmed(safePayload[@"scope"] ?: meta[@"scope"]);
+     BOOL settlement = [route isEqualToString:@"provider/accounting"] && [scope isEqualToString:@"provider.settlements"];
+     BOOL subscription = [scope isEqualToString:@"provider.account"] &&
+        PPSceneTrimmed(safePayload[@"subscriptionEvent"] ?: meta[@"subscriptionEvent"]).length;
+     if (settlement || subscription) {
+          NSString *profile = PPSceneTrimmed(safePayload[@"profileId"] ?: meta[@"profileId"]);
+          NSString *uid = PPProSessionCoordinator.shared.activeUID;
+          if (!uid.length || ![profile hasPrefix:[uid stringByAppendingString:@"_"]] || [profile containsString:@"/"] ||
+              PPProSessionCoordinator.shared.isSuspendedOrLocked || PPProSessionCoordinator.shared.isTransitionInProgress) return;
+          UINavigationController *navigation = [self pp_notificationsNavigationController];
+          if (!navigation) return;
+          PPProviderSubscriptionManagmetVC *vc = [[PPProviderSubscriptionManagmetVC alloc] init];
+          vc.selectedSubscriptionProfileID = profile;
+          vc.suppressAutoDashboardTransition = YES;
+          vc.opensAccounting = settlement;
+          vc.showsPayoutsFirst = settlement;
+          [navigation pushViewController:vc animated:YES];
+          return;
+     }
      if (!isPartnerLifecycle && !isDeliveryAccessUpdate && !isOrganizationCase) return;
 
      FIRUser *currentUser = PPProSessionCoordinator.shared.currentUser;

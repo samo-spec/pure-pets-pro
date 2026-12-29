@@ -8,6 +8,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL suppressAutoDashboardTransition;
 /// Nil opens the full inventory. A stable ID opens only that owned agreement.
 @property (nonatomic, copy, nullable) NSString *selectedSubscriptionProfileID;
+@property (nonatomic, copy, nullable) NSString *accountingOrderID;
+@property (nonatomic, assign) BOOL opensAccounting;
+@property (nonatomic, assign) BOOL showsPayoutsFirst;
 
 @end
 

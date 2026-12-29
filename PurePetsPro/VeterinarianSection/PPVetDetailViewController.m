@@ -7,7 +7,8 @@
 #import "PPVetModel.h"
 #import "PPVetManager.h"
 #import "PPAddEditVetViewController.h"
-#import "PPVetSubscriptionViewController.h"
+#import "PPProviderSubscriptionManagmetVC.h"
+#import "PPProSessionCoordinator.h"
 #import "PPFirebaseCompat.h"
 
 @interface PPVetDetailInfoCell : UITableViewCell
@@ -465,7 +466,12 @@
         return;
     }
     [PPFunc pp_playTapEffect];
-    PPVetSubscriptionViewController *vc = [[PPVetSubscriptionViewController alloc] initWithVet:self.vet];
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    if (!uid.length || ![uid isEqualToString:self.vet.userID] || PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+        PPProSessionCoordinator.shared.isTransitionInProgress) return;
+    PPProviderSubscriptionManagmetVC *vc = [[PPProviderSubscriptionManagmetVC alloc] init];
+    vc.selectedSubscriptionProfileID = [uid stringByAppendingString:@"_vet"];
+    vc.suppressAutoDashboardTransition = YES;
     [self.navigationController pushViewController:vc animated:YES];
 }
 

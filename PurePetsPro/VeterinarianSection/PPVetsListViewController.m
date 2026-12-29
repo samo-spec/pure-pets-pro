@@ -12,7 +12,8 @@
 #import "PPVetCell.h"
 #import "PPAddEditVetViewController.h"
 #import "PPVetDetailViewController.h"
-#import "PPVetSubscriptionViewController.h"
+#import "PPProviderSubscriptionManagmetVC.h"
+#import "PPProSessionCoordinator.h"
 #import "PPFirebaseCompat.h"
 
 typedef NS_ENUM(NSInteger, PPVetListFilter) {
@@ -1399,7 +1400,12 @@ typedef NS_ENUM(NSInteger, PPVetListFilter) {
 - (void)manageSubscriptionForVet:(PPVetModel *)vet {
     if (!vet || ![self pp_canManageVetWorkspace]) return;
     [PPFunc pp_playTapEffect];
-    PPVetSubscriptionViewController *vc = [[PPVetSubscriptionViewController alloc] initWithVet:vet];
+    NSString *uid = PPProSessionCoordinator.shared.activeUID;
+    if (!uid.length || ![uid isEqualToString:vet.userID] || PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+        PPProSessionCoordinator.shared.isTransitionInProgress) return;
+    PPProviderSubscriptionManagmetVC *vc = [[PPProviderSubscriptionManagmetVC alloc] init];
+    vc.selectedSubscriptionProfileID = [uid stringByAppendingString:@"_vet"];
+    vc.suppressAutoDashboardTransition = YES;
     [self.navigationController pushViewController:vc animated:YES];
 }
 

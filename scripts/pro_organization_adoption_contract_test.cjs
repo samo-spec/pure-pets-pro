@@ -86,3 +86,26 @@ for (const key of [...literals.map(row => row[1]), 'owner','manager','reviewer',
   assert(ar.includes(key), 'Missing organization localization ' + key);
 }
 console.log('PASS project source entries and Arabic/English parity for ' + ar.length + ' organization strings');
+
+const studio = form.slice(form.indexOf('struct PPOrganizationApplicationView'));
+assert.doesNotMatch(studio, /\bForm\s*\{/);
+contains(studio, 'PPStudioStepBar(', '.safeAreaInset(edge: .bottom', 'case 0: plans(access)',
+  'case 1: profile', 'case 2: privateDetails', 'default: review', 'identity(full: true)',
+  '.privacySensitive()', 'PPPartnerNativeDocumentScanner', '.fileImporter(', 'PhotosPicker(',
+  '.onReceive(NotificationCenter.default.publisher(for: .ppOrgTransition))', 'returnTo(2)',
+  'url.user == nil', 'url.password == nil', 'draft.hash == plan.subscriptionPlanHash');
+assert.match(studio, /private func abandonSession\(\)[\s\S]*?line1 = ""\s+privateCity = ""\s+email = ""\s+phone = ""/);
+assert.match(studio, /guard accepted, !required\.isEmpty[\s\S]*?await recheck\(\)[\s\S]*?guard ready, stage == 3, accepted, let selected/);
+contains(form, 'providerStatus', 'organizationStatus', 'verificationStatus', 'operationalState', 'termStatus',
+  'next == "correct"', 'next == "term"', 'next == "activate"', 'next == "active"', 'next == "restricted"');
+const studioFormats = language => {
+  const data = read(language + '.lproj/Localizable.strings');
+  return Object.fromEntries([...data.matchAll(/^"OrgAdopt_(studio\w+)"\s*=\s*"(.+)";$/gm)]
+    .map(([, key, value]) => [key, (value.match(/%(?:\d+\$)?[d@]/g) || []).sort()]));
+};
+const formats = studioFormats('en');
+assert.deepEqual(formats, studioFormats('ar'));
+assert.deepEqual(formats.studioStep, ['%1$d', '%2$d']);
+assert.deepEqual(formats.studioEdit, ['%@']);
+assert.deepEqual(formats.studioExpiry, ['%@']);
+console.log('PASS organization studio stages, verification boundary, account cleanup and bilingual placeholders');

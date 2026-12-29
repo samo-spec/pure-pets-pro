@@ -1682,14 +1682,15 @@ struct PPPartnerNativeDocumentScanner: UIViewControllerRepresentable {
 
 // MARK: - Reusable Studio Subviews
 
-private struct PPStudioStepBar: View {
+struct PPStudioStepBar: View {
     let steps: [PPPartnerStudioStep]
     let currentStep: PPPartnerStudioStep
+    var activeColor: Color = Color(uiColor: .ppPrimary)
     var body: some View {
         HStack(spacing: 6) {
             ForEach(steps) { step in
                 Capsule()
-                    .fill(step.rawValue <= currentStep.rawValue ? Color(uiColor: .ppPrimary) : Color(.tertiarySystemFill))
+                    .fill(step.rawValue <= currentStep.rawValue ? activeColor : Color(.tertiarySystemFill))
                     .frame(height: step == currentStep ? 7 : 4)
                     .frame(maxWidth: .infinity)
             }

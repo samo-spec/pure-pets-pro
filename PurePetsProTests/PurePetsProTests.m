@@ -18,11 +18,59 @@
 #import "PPProviderApplicationManager.h"
 #import "../PurePetsPro/PharmacySection/PPPharmacySearch.h"
 
+// Exercise the same owner projection as the callable, without a network request.
+@interface PPProviderApplicationManager (FinanceProjectionTests)
+- (nullable PPProviderOwnedSubscription *)pp_ownedSubscriptionFromDictionary:(NSDictionary *)record uid:(NSString *)uid;
+@end
+
 @interface PurePetsProTests : XCTestCase
 
 @end
 
 @implementation PurePetsProTests
+
+- (void)testPartnerCurrencyAndNetStayWithTheirOwnFulfillment {
+    NSDictionary *egp = @{@"subtotal": @100.0, @"platformCommission": @10.0, @"providerNet": @90.0, @"currency": @"egp"};
+    NSDictionary *usd = @{@"subtotal": @50.0, @"platformCommission": @2.5, @"providerNet": @47.5, @"currency": @"USD"};
+    PPFulfillmentModel *first = [PPFulfillmentModel modelFromDictionary:@{
+        @"providerProfileID": @"partner_vet", @"money": egp, @"parentDeliveryFee": @5
+    } fulfillmentID:@"egypt"];
+    PPFulfillmentModel *second = [PPFulfillmentModel modelFromDictionary:@{
+        @"providerProfileId": @"partner_vet", @"money": usd
+    } fulfillmentID:@"dollar"];
+    XCTAssertTrue(first.hasMoneyProjection && second.hasMoneyProjection);
+    XCTAssertEqualObjects(first.providerProfileID, second.providerProfileID);
+    XCTAssertEqualObjects(first.providerProfileID, @"partner_vet");
+    XCTAssertEqualObjects(first.currency, @"EGP");
+    XCTAssertEqualObjects(second.currency, @"USD");
+    XCTAssertEqualWithAccuracy(first.providerNet, 90.0, 0.001);
+    XCTAssertEqualWithAccuracy(second.providerNet, 47.5, 0.001);
+    NSMutableDictionary *missing = [usd mutableCopy];
+    [missing removeObjectForKey:@"currency"];
+    PPFulfillmentModel *unpriced = [PPFulfillmentModel modelFromDictionary:@{
+        @"ownerID": @"partner", @"money": missing
+    } fulfillmentID:@"unpriced"];
+    XCTAssertFalse(unpriced.hasMoneyProjection);
+    XCTAssertEqual(unpriced.providerProfileID.length, 0u);
+}
+
+- (void)testOwnedSubscriptionsKeepSnapshotCurrenciesAndRejectOtherAccounts {
+    PPProviderApplicationManager *manager = PPProviderApplicationManager.shared;
+    NSDictionary *(^record)(NSString *, NSString *) = ^NSDictionary *(NSString *type, NSString *currency) {
+        return @{@"userId": @"owner", @"providerType": type, @"profileId": [@"owner_" stringByAppendingString:type],
+                 @"planId": @"studio", @"requestActions": @[@"cancel", @"settle"],
+                 @"subscription": @{@"planSnapshot": @{@"costValue": @100, @"currency": currency, @"billingInterval": @"monthly"}}};
+    };
+    NSDictionary *clinic = record(@"vet", @"EGP");
+    PPProviderOwnedSubscription *vet = [manager pp_ownedSubscriptionFromDictionary:clinic uid:@"owner"];
+    PPProviderOwnedSubscription *shop = [manager pp_ownedSubscriptionFromDictionary:record(@"service", @"USD") uid:@"owner"];
+    XCTAssertEqualObjects(vet.profile.currency, @"EGP");
+    XCTAssertEqualObjects(shop.profile.currency, @"USD");
+    XCTAssertTrue([vet.currentPriceLine containsString:@"EGP"]);
+    XCTAssertTrue([shop.currentPriceLine containsString:@"USD"]);
+    XCTAssertEqualObjects(vet.requestActions, (@[@"cancel"]));
+    XCTAssertNil([manager pp_ownedSubscriptionFromDictionary:clinic uid:@"other"]);
+}
 
 - (void)testProgressivePharmacySearch {
     PPPharmacySearchEntry *entry = [[PPPharmacySearchEntry alloc]

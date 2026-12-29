@@ -9,6 +9,37 @@ extension Notification.Name {
     static let ppOrganizationCaseChanged = Notification.Name("PPOrganizationCaseChanged")
 }
 
+
+private extension Notification.Name {
+    static let ppOrgTransition = Notification.Name("PPProSessionTransitionWillBeginNotification")
+}
+
+private enum PPOrgStudio {
+    static let purple = Color(red: 115.0/255, green: 86.0/255, blue: 179.0/255)
+    static func ink(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.81, green: 0.74, blue: 1) : purple
+    }
+}
+
+private struct PPOrgCorrection: View {
+    let note: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(orgText("correctionTitle"), systemImage: "pencil")
+                .font(PPBrandFont.bold(17, relativeTo: .headline))
+                .foregroundStyle(PPOrgStudio.ink(scheme))
+            Text(verbatim: note.isEmpty ? orgText("termsChanged") : note)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PPOrgStudio.ink(scheme).opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 @MainActor
 struct PPOrganizationStatusSection: View {
     @StateObject private var operations = PPOrgOperations()
@@ -28,51 +59,95 @@ struct PPOrganizationStatusSection: View {
     private var next: String { summary.orgString("nextAction") }
     private var palette: PPProPalette { .resolve(scheme) }
 
+    private var accent: Color { PPOrgStudio.ink(scheme) }
+    private let states = ["providerStatus", "organizationStatus", "verificationStatus", "operationalState", "termStatus"]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !summary.isEmpty {
-                let name = summary.orgMap("organization").orgString("name")
-                Text(name.isEmpty ? orgText("activity") : name)
-                    .font(PPBrandFont.bold(24, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
-                Text(orgText("next_" + next)).font(PPBrandFont.medium(17, relativeTo: .body))
-                ForEach(["providerStatus","organizationStatus","verificationStatus","operationalState","termStatus"], id: \.self) { field in
-                    LabeledContent(orgText(field)) { Text(status(summary.orgString(field))) }
-                        .font(PPBrandFont.regular(16, relativeTo: .body))
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            if !summary.isEmpty || hasAccess || problem != nil {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !summary.isEmpty {
+                        let name = summary.orgMap("organization").orgString("name")
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: "person.3.fill").foregroundStyle(accent).accessibilityHidden(true)
+                                .frame(width: 44, height: 44).background(accent.opacity(0.10), in: Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(name.isEmpty ? orgText("activity") : name)
+                                    .font(PPBrandFont.bold(23, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
+                                Text(orgText("next_" + next)).foregroundStyle(palette.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Button { operations.run { await refresh() } } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                            }.accessibilityLabel(orgText("refresh")).buttonStyle(PPProHomeControlStyle())
+                        }
+                        if next == "correct" {
+                            PPOrgCorrection(note: summary.orgString("correction"))
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(states, id: \.self) { key in
+                                Divider().accessibilityHidden(true)
+                                let value = status(summary.orgString(key))
+                                ViewThatFits(in: .horizontal) {
+                                    HStack {
+                                        Text(orgText(key)).foregroundStyle(palette.secondary).fixedSize()
+                                        Spacer(minLength: 12)
+                                        Text(value).font(PPBrandFont.bold(16, relativeTo: .body)).fixedSize()
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(orgText(key)).foregroundStyle(palette.secondary)
+                                        Text(value).font(PPBrandFont.bold(16, relativeTo: .body))
+                                    }
+                                }
+                                .padding(.vertical, 9)
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                        if !enabled {
+                            Text(orgText("limited")).foregroundStyle(palette.secondary)
+                        } else if next == "correct" || next == "submit" {
+                            PPOrgPrimary(title: orgText(next), action: onApply)
+                        } else if next == "activate" {
+                            Toggle(orgText("ready"), isOn: $ready).tint(PPOrgStudio.purple)
+                            PPOrgPrimary(title: orgText("activate"), busy: pending) {
+                                operations.run { await refresh(activate: true) }
+                            }.disabled(!ready)
+                        } else if next == "term" && !summary.orgString("profileId").isEmpty {
+                            PPOrgPrimary(title: orgText("term")) { showTerm = true }
+                        }
+                    }
+                    if hasAccess {
+                        if summary.isEmpty || next == "active" || next == "restricted" {
+                            PPOrgPrimary(title: orgText("workspace"), action: onWorkspace)
+                        } else {
+                            Button(orgText("workspace"), action: onWorkspace).frame(minHeight: 44)
+                        }
+                    }
+                    if let problem {
+                        PPOrgProblem(message: problem, retry: { operations.run { await refresh() } })
+                    } else if pending && next != "activate" {
+                        ProgressView().accessibilityLabel(orgText("refresh"))
+                    }
                 }
-                if next == "correct", !summary.orgString("correction").isEmpty {
-                    Label(summary.orgString("correction"), systemImage: "pencil")
-                }
-                if !enabled {
-                    Text(orgText("limited")).foregroundStyle(.secondary)
-                } else if next == "correct" || next == "submit" {
-                    PPOrgPrimary(title: orgText(next), action: onApply)
-                } else if next == "activate" {
-                    Toggle(orgText("ready"), isOn: $ready)
-                    PPOrgPrimary(title: orgText("activate"), busy: pending) {
-                        operations.run { await refresh(activate: true) }
-                    }.disabled(!ready)
-                } else if next == "term" && !summary.orgString("profileId").isEmpty {
-                    PPOrgPrimary(title: orgText("term")) { showTerm = true }
-                }
+                .font(PPBrandFont.medium(16, relativeTo: .body))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(18)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            } else if pending {
+                ProgressView().frame(maxWidth: .infinity).accessibilityLabel(orgText("checkStatus"))
             }
-            if hasAccess {
-                if summary.isEmpty || next == "active" || next == "restricted" {
-                    PPOrgPrimary(title: orgText("workspace"), action: onWorkspace)
-                } else {
-                    Button(orgText("workspace"), action: onWorkspace).frame(minHeight: 44)
-                }
-            }
-            if let problem {
-                PPOrgProblem(message: problem, retry: { operations.run { await refresh() } })
-            } else if !summary.isEmpty {
-                Button(orgText("refresh")) { operations.run { await refresh() } }.frame(minHeight: 44)
-            }
-            if pending { ProgressView() }
         }
         .foregroundStyle(palette.text)
-        .tint(palette.accentText)
+        .tint(accent)
         .disabled(pending)
+        .onReceive(NotificationCenter.default.publisher(for: .ppOrgTransition)) { _ in
+            operations.cancel()
+            showTerm = false
+            ready = false
+            summary = [:]
+            hasAccess = false
+            enabled = false
+            problem = nil
+        }
         .onDisappear { operations.cancel() }
         .task(id: uid) { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .ppOrganizationCaseChanged)) { _ in
@@ -115,12 +190,15 @@ struct PPOrganizationStatusSection: View {
         }
         do {
             let access = try await PPOrgAccess.load(session)
+            if summary.orgString("organizationId") != access.summary.orgString("organizationId") ||
+                (summary["version"] as? Int) != (access.summary["version"] as? Int) ||
+                access.summary.orgString("nextAction") != "activate" { ready = false }
             summary = access.summary
             enabled = access.enabled
             hasAccess = !access.memberships.isEmpty
             if next != "active" { problem = outcome }
         } catch {
-            enabled = false
+            enabled = false; ready = false
             summary = [:]
             hasAccess = false
             if session.current { problem = orgRecovery(error) }
@@ -149,7 +227,10 @@ private struct PPOrganizationDraft: Codable, Sendable {
 
     mutating func removeExpiredEvidence() {
         let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
-        evidence = evidence.filter { (uploadedAt[$0.key] ?? .distantPast) > cutoff }
+        evidence = evidence.filter { key, value in
+            guard !value.isEmpty, let start = uploadedAt[key] else { return false }
+            return start > cutoff && start <= Date()
+        }
     }
 
     mutating func prefill(_ summary: [String: Any]) {
@@ -234,60 +315,131 @@ struct PPOrganizationApplicationView: View {
     private var required: [String] { access?.documents ?? [] }
     private var palette: PPProPalette { .resolve(scheme) }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let access, ready {
-                    Section {
-                        Text(orgText(stages[stage])).font(PPBrandFont.bold(24, relativeTo: .title2))
-                            .accessibilityAddTraits(.isHeader)
-                        ProgressView(value: Double(stage + 1), total: Double(stages.count))
-                        if !access.summary.orgString("correction").isEmpty {
-                            Label(access.summary.orgString("correction"), systemImage: "pencil")
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.verticalSizeClass) private var heightClass
+    @FocusState private var fieldFocus: String?
+    @AccessibilityFocusState private var atHeading: Bool
+    @State private var attempted = false
+    @State private var refreshing = false
+    @State private var wasInBackground = false
+    @State private var invalidated = false
+    @State private var reportingError = false
+
+    private var accent: Color { PPOrgStudio.ink(scheme) }
+    private var locked: Bool { busy || refreshing || invalidated }
+    private var inlineDock: Bool { size.isAccessibilitySize || heightClass == .compact }
+    private var steps: [PPPartnerStudioStep] { [.plan, .identity, .credentials, .review] }
+    private var stepLabel: String { String(format: orgText("studioStep"), stage + 1, stages.count) }
+
+    private var studio: some View {
+        VStack(spacing: 0) {
+            topBar
+            if let access, ready {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text(orgText(stages[stage]))
+                                .font(PPBrandFont.bold(29, relativeTo: .title))
+                                .accessibilityAddTraits(.isHeader).accessibilityFocused($atHeading)
+                                .accessibilityValue(stepLabel)
+                            if stage == 0 && access.summary.orgString("nextAction") == "correct" {
+                                PPOrgCorrection(note: access.summary.orgString("correction"))
+                            }
+                            switch stage {
+                            case 0: plans(access)
+                            case 1: profile
+                            case 2: privateDetails
+                            default: review
+                            }
+                            if let problem {
+                                PPOrgProblem(message: problem).id("problem")
+                            }
+                            if inlineDock { dock }
                         }
+                        .padding(.horizontal, 20).padding(.vertical, 16)
+                        .frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
                     }
-                    switch stage {
-                    case 0: plans(access)
-                    case 1: profile
-                    case 2: privateDetails
-                    default: review
+                    .id(stage)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: reportingError) { _, _ in
+                        if problem != nil { proxy.scrollTo("problem", anchor: .bottom) }
                     }
-                    if let problem { PPOrgProblem(message: problem) }
-                    if !access.plans.isEmpty {
-                        PPOrgPrimary(title: orgText(stage == 3 ? "submitNow" : "continue"), busy: busy) {
-                            operations.run { await advance() }
-                        }.disabled(selected == nil || (stage == 3 && !accepted))
+                    .onChange(of: problem) { _, value in
+                        if value != nil { proxy.scrollTo("problem", anchor: .bottom) }
                     }
-                    if !draft.id.isEmpty { Button(orgText("saveExit")) { if save() { onBack() } }.frame(minHeight: 44) }
-                } else if let problem {
-                    PPOrgProblem(message: problem, retry: { operations.run { await load() } })
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !inlineDock { dock.padding(.horizontal, 20).padding(.vertical, 10).background(palette.canvas) }
+                }
+            } else if let problem {
+                ScrollView {
+                    PPOrgProblem(message: problem, retry: { operations.run { await load() } }).padding(24)
+                }
+            } else {
+                ProgressView(orgText("preparing")).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .id(stage)
-            .disabled(busy)
-            .font(PPBrandFont.regular(17, relativeTo: .body))
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(orgText("apply")).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(orgText(stage == 0 ? "cancel" : "back")) {
-                        if stage == 0 { onBack() } else { stage -= 1; accepted = false; problem = nil }
-                    }.disabled(busy)
+        }
+        .font(PPBrandFont.regular(17, relativeTo: .body))
+        .foregroundStyle(palette.text)
+        .background(palette.canvas.ignoresSafeArea())
+        .tint(accent)
+        .disabled(locked)
+    }
+
+    var body: some View {
+        studio
+        .interactiveDismissDisabled(locked || stage > 0)
+        .onChange(of: stage) { _, _ in
+            attempted = false; fieldFocus = nil; atHeading = true
+        }
+        .task(id: draft.evidence) {
+            while let oldest = draft.evidence.keys.compactMap({ draft.uploadedAt[$0] }).min() {
+                let remaining = oldest.addingTimeInterval(86400).timeIntervalSinceNow
+                do { try await Task.sleep(for: .seconds(max(1, min(remaining, 86400)))) }
+                catch { return }
+                guard !Task.isCancelled && session.current && !invalidated else { return }
+                guard !busy && !refreshing else { continue }
+                let before = draft.evidence.count
+                draft.removeExpiredEvidence()
+                if before != draft.evidence.count {
+                    if stage == 3 { returnTo(2) }
+                    accepted = false; problem = orgText("missingEvidence")
+                    _ = save()
                 }
             }
         }
-        .tint(palette.accentText)
-        .interactiveDismissDisabled(busy || stage > 0)
-        .onDisappear { operations.cancel() }
-        .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .ppOrgTransition)) { _ in abandonSession() }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionDidChangeActiveRuntimeNotification"))) { _ in
+            if !session.current { abandonSession() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionDidSuspendNotification"))) { _ in
+            abandonSession()
+        }
+        .onDisappear { if !scanning && !importing { operations.cancel() } }
+        .task { if !ready && !invalidated { await load() } }
         .onChange(of: phase) { _, value in
-            if value == .background && ready { _ = save() }
-            if value == .active && ready && !busy && !importing && !scanning { operations.run { await recheck() } }
+            if value == .background {
+                wasInBackground = true
+                if ready { _ = save() }
+            }
+            guard value == .active else { return }
+            guard session.current else { abandonSession(); return }
+            // Photo, document and camera permission sheets can briefly make the app inactive.
+            // Do not start a competing refresh while their completion is delivering an upload.
+            guard wasInBackground else { return }
+            wasInBackground = false
+            if ready && !locked && !importing && !scanning && picker == nil && !draft.id.isEmpty {
+                operations.run {
+                    guard !locked else { return }
+                    refreshing = true
+                    defer { refreshing = false }
+                    await recheck()
+                }
+            }
         }
         .onChange(of: picker) { _, item in
-            if let item { operations.run { await uploadLogo(item) } }
+            if let item, !invalidated { operations.run { await uploadLogo(item) } }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .jpeg, .png]) { result in
             if case .success(let url) = result { operations.run { await uploadFile(url) } }
@@ -310,126 +462,417 @@ struct PPOrganizationApplicationView: View {
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
     }
 
+    private func abandonSession() {
+        guard !invalidated else { return }
+        invalidated = true
+        operations.cancel()
+        line1 = ""
+        privateCity = ""
+        email = ""
+        phone = ""
+        draft = PPOrganizationDraft()
+        preview = nil
+        picker = nil
+        access = nil
+        accepted = false
+        ready = false
+        importing = false
+        scanning = false
+        problem = nil
+        onBack()
+    }
+
+    private func returnTo(_ index: Int) {
+        guard !locked, index < stage, index >= 0 else { return }
+        fieldFocus = nil; accepted = false; problem = nil
+        stage = index
+    }
+
+    private var topBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    if stage == 0 { onBack() } else { returnTo(stage - 1) }
+                } label: {
+                    Image(systemName: stage == 0 ? "xmark" : "chevron.backward")
+                        .font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                        .background(palette.surface, in: Circle())
+                }
+                .accessibilityLabel(orgText(stage == 0 ? "cancel" : "back"))
+                .buttonStyle(PPProHomeControlStyle())
+                if size.isAccessibilitySize {
+                    Text(stepLabel).font(PPBrandFont.medium(15, relativeTo: .subheadline))
+                } else {
+                    Text(orgText("apply")).font(PPBrandFont.bold(17, relativeTo: .headline))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if ready && !draft.id.isEmpty {
+                    Menu {
+                        if stage > 0 {
+                            ForEach(0..<stage, id: \.self) { index in
+                                Button(orgText(stages[index])) { returnTo(index) }
+                            }
+                            Divider()
+                        }
+                        Button(orgText("saveExit")) {
+                            guard websiteOK else {
+                                problem = orgText("studioURL")
+                                reportingError.toggle()
+                                return
+                            }
+                            if save() { onBack() }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            .background(palette.surface, in: Circle())
+                    }.accessibilityLabel(orgText("studioOptions"))
+                }
+            }
+            if ready {
+                PPStudioStepBar(steps: steps, currentStep: steps[stage], activeColor: accent)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: stage)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10).frame(maxWidth: 680)
+    }
+
+    @ViewBuilder private var dock: some View {
+        if access?.plans.isEmpty == false {
+            VStack(spacing: 6) {
+                if refreshing {
+                    ProgressView().accessibilityLabel(orgText("refresh"))
+                } else if !size.isAccessibilitySize {
+                    Text(stepLabel).font(PPBrandFont.medium(14, relativeTo: .footnote))
+                        .foregroundStyle(palette.secondary).accessibilityHidden(true)
+                }
+                PPOrgPrimary(title: orgText(stage == 3 ? "submitNow" : "continue"), busy: busy && stage == 3) {
+                    fieldFocus = nil
+                    attempted = true
+                    let source = stage
+                    operations.run {
+                        guard stage == source && !locked else { return }
+                        await advance()
+                        if problem != nil { reportingError.toggle() }
+                    }
+                }
+                .disabled(selected == nil || (stage == 3 && !accepted))
+            }.frame(maxWidth: 640).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func planDetails(_ plan: PPProviderPlan) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(plan.localizedName()).font(PPBrandFont.bold(20, relativeTo: .headline))
+            Text(plan.localizedPriceLine()).font(PPBrandFont.medium(18, relativeTo: .body))
+            Text(plan.localizedDescriptionText()).font(PPBrandFont.regular(16, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private func plans(_ access: PPOrgAccess) -> some View {
         if access.plans.isEmpty {
             PPOrgProblem(message: orgText("noPlans"), retry: { operations.run { await load() } })
         } else {
+            Label(orgText("activityHint"), systemImage: "person.3.fill").foregroundStyle(palette.secondary)
             ForEach(access.plans, id: \.planID) { plan in
+                let chosen = selected?.planID == plan.planID && draft.hash == plan.subscriptionPlanHash
                 Button {
-                    draft.plan = plan.planID
-                    draft.hash = plan.subscriptionPlanHash
-                    accepted = false
+                    draft.plan = plan.planID; draft.hash = plan.subscriptionPlanHash
+                    accepted = false; problem = nil
                 } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(plan.localizedName(), systemImage: draft.plan == plan.planID ? "checkmark.circle.fill" : "circle")
-                            .font(PPBrandFont.bold(18, relativeTo: .headline))
-                        Text(plan.localizedPriceLine()).foregroundStyle(palette.text)
-                        Text(plan.localizedDescriptionText()).foregroundStyle(palette.secondary)
-                    }.fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
-                }.accessibilityAddTraits(draft.plan == plan.planID ? .isSelected : [])
+                    HStack(alignment: .top, spacing: 12) {
+                        planDetails(plan).frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .font(.title2).foregroundStyle(chosen ? accent : palette.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(18)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(chosen ? accent : palette.hairline.opacity(0.3), lineWidth: chosen ? 2 : 0.5)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+    }
+
+    private var websiteOK: Bool {
+        if draft.website.isEmpty { return true }
+        guard let url = URLComponents(string: draft.website),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return false }
+        return !host.contains(where: { $0.isWhitespace }) && url.url != nil
+    }
+
+    private var countryOK: Bool {
+        draft.country.utf16.count == 2 &&
+            draft.country.range(of: "^[A-Za-z]{2}$", options: .regularExpression) != nil
+    }
+
+    private func input(_ key: String, _ value: Binding<String>, _ limit: Int, optional: Bool = false,
+                       keyboard: UIKeyboardType = .default, ltr: Bool = false, valid: Bool = true) -> some View {
+        let count = value.wrappedValue.utf16.count
+        let missing = !optional && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let invalid = count > limit || (missing && attempted) || (!valid && (count > 0 || attempted))
+        let notes = key == "description"
+        let color = invalid ? Color(uiColor: .systemRed) : (fieldFocus == key ? accent : palette.hairline)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(orgText(key)).font(PPBrandFont.medium(15, relativeTo: .subheadline)).accessibilityHidden(true)
+            TextField("", text: value, axis: notes ? .vertical : .horizontal)
+                .lineLimit(notes ? 3...12 : 1...1)
+                .keyboardType(keyboard)
+                .autocorrectionDisabled(ltr || key == "address" || key == "privateCity")
+                .textInputAutocapitalization(key == "country" ? .characters : (ltr ? .never : .sentences))
+                .environment(\.layoutDirection, ltr ? .leftToRight : (Language.isRTL() ? .rightToLeft : .leftToRight))
+                .focused($fieldFocus, equals: key)
+                .accessibilityLabel(orgText(key))
+                .padding(.horizontal, 12).padding(.vertical, 9).frame(minHeight: 48)
+                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(color, lineWidth: invalid || fieldFocus == key ? 1.5 : 0.5)
+                        .allowsHitTesting(false)
+                }
+            if notes || invalid || count > limit * 4 / 5 {
+                HStack(spacing: 6) {
+                    if invalid {
+                        Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                        Text(orgText(count > limit ? "studioTooLong" : (missing ? "studioRequired" :
+                            (key == "country" ? "country" : "studioURL"))))
+                    }
+                    Spacer(minLength: 0)
+                    Text(orgIdentifier("\(count) / \(limit)")).monospacedDigit().fixedSize()
+                }
+                .font(PPBrandFont.medium(13, relativeTo: .caption))
+                .foregroundStyle(invalid ? color : palette.secondary)
+            }
+        }
+    }
+
+    private var existingLogo: URL? {
+        guard let profile = access?.summary.orgMap("organization"), !draft.logo.isEmpty,
+              profile.orgString("logoAssetId") == draft.logo,
+              let url = URL(string: profile.orgString("logoURL")), url.scheme == "https",
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    private func identity(full: Bool) -> some View {
+        let place = [draft.city, draft.district, draft.country.uppercased()].filter { !$0.isEmpty }
+        let stacked = size.isAccessibilitySize
+        return VStack(alignment: .leading, spacing: 12) {
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) :
+                AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+            layout {
+                Group {
+                    if let preview {
+                        Image(uiImage: preview).resizable().scaledToFit()
+                    } else if let existingLogo {
+                        AsyncImage(url: existingLogo) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: {
+                            Image(systemName: "person.3.fill").font(.title).foregroundStyle(accent)
+                        }
+                    } else {
+                        Image(systemName: "person.3.fill").font(.title).foregroundStyle(accent)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 20))
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: draft.name.isEmpty ? orgText("name") : draft.name)
+                        .font(PPBrandFont.bold(22, relativeTo: .title2))
+                        .lineLimit(full ? nil : 2)
+                    if types.contains(draft.type) { Text(orgText(draft.type)) }
+                    if !place.isEmpty { Text(verbatim: place.joined(separator: " · ")).foregroundStyle(palette.secondary) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !draft.logo.isEmpty && preview == nil && existingLogo == nil {
+                Label(orgText("studioLogoSaved"), systemImage: "checkmark.circle")
+                    .font(PPBrandFont.medium(14, relativeTo: .footnote)).foregroundStyle(palette.secondary)
+            }
+            if full {
+                Text(verbatim: draft.description).fixedSize(horizontal: false, vertical: true)
+                if !draft.website.isEmpty {
+                    Text(verbatim: orgIdentifier(draft.website)).environment(\.layoutDirection, .leftToRight)
+                        .font(PPBrandFont.medium(15, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
+                }
             }
         }
     }
 
     @ViewBuilder private var profile: some View {
-        Section(orgText("publicHint")) {
-            Picker(orgText("type"), selection: $draft.type) {
-                Text(orgText("select")).tag("")
-                ForEach(types, id: \.self) { Text(orgText($0)).tag($0) }
-            }
-            TextField(orgText("name"), text: $draft.name)
-            TextField(orgText("description"), text: $draft.description, axis: .vertical).lineLimit(3...12)
-            TextField(orgText("website"), text: $draft.website)
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+        panel {
+            identity(full: false)
             PhotosPicker(selection: $picker, matching: .images) {
-                Label(orgText("logo"), systemImage: draft.logo.isEmpty ? "photo" : "checkmark.circle").frame(minHeight: 44)
+                Label(orgText("logo"), systemImage: "photo").frame(minHeight: 44)
+                    .foregroundStyle(accent)
             }
             if busy && target == "logo" { ProgressView(orgText("uploading")) }
+            Text(orgText("publicHint")).foregroundStyle(palette.secondary)
         }
-        Section(orgText("publicArea")) {
-            TextField(orgText("country"), text: $draft.country).textInputAutocapitalization(.characters).autocorrectionDisabled()
-            TextField(orgText("city"), text: $draft.city)
-            TextField(orgText("district"), text: $draft.district)
+        panel {
+            input("name", $draft.name, 140)
+            Text(orgText("type")).font(PPBrandFont.medium(15, relativeTo: .subheadline))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: size.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 132), spacing: 8)],
+                      alignment: .leading, spacing: 8) {
+                ForEach(types, id: \.self) { type in
+                    let chosen = draft.type == type
+                    Button { draft.type = type } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: chosen ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
+                            Text(orgText(type)).font(PPBrandFont.medium(15, relativeTo: .body))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .foregroundStyle(chosen ? accent : palette.text)
+                        .background(chosen ? accent.opacity(0.10) : palette.canvas, in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(PPProHomeControlStyle()).accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+            input("description", $draft.description, 2400)
+            input("website", $draft.website, 1000, optional: true, keyboard: .URL, ltr: true, valid: websiteOK)
+        }
+        panel {
+            Text(orgText("publicArea")).font(PPBrandFont.bold(19, relativeTo: .headline)).accessibilityAddTraits(.isHeader)
+            input("country", $draft.country, 2, keyboard: .asciiCapable, ltr: true, valid: countryOK)
+            input("city", $draft.city, 100)
+            input("district", $draft.district, 100, optional: true)
         }
     }
 
-    @ViewBuilder private var privateDetails: some View {
-        Section {
-            Label(orgText("privacy"), systemImage: "lock")
-            TextField(orgText("address"), text: $line1)
-            TextField(orgText("privateCity"), text: $privateCity)
-            TextField(orgText("email"), text: $email)
-                .keyboardType(.emailAddress).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .environment(\.layoutDirection, .leftToRight)
-            TextField(orgText("phone"), text: $phone).keyboardType(.phonePad).environment(\.layoutDirection, .leftToRight)
-        }.privacySensitive()
-        Section(orgText("evidence")) {
-            Text(orgText("fileHint")).foregroundStyle(palette.secondary)
-            Text(orgText("evidenceExpiry")).foregroundStyle(palette.secondary)
-            ForEach(required, id: \.self) { kind in
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(documentTitle(kind), systemImage: draft.evidence[kind] == nil ? "doc" : "checkmark.circle.fill")
-                    if busy && target == kind {
-                        ProgressView(orgText("uploading"))
-                    } else {
-                        Menu(orgText(draft.evidence[kind] == nil ? "attach" : "replace")) {
-                            Button(orgText("chooseFile")) { target = kind; importing = true }
-                            if VNDocumentCameraViewController.isSupported {
-                                Button(orgText("scan")) {
-                                    target = kind
-                                    operations.run {
-                                        guard await AVCaptureDevice.requestAccess(for: .video) else {
-                                            problem = orgText("camera"); return
-                                        }
-                                        if session.current && target == kind && stage == 2 { scanning = true }
+    private func documentRow(_ kind: String, editable: Bool) -> some View {
+        let attached = draft.evidence[kind] != nil
+        return VStack(alignment: .leading, spacing: 5) {
+            Label(documentTitle(kind), systemImage: attached ? "checkmark.circle.fill" : "doc")
+                .font(PPBrandFont.bold(17, relativeTo: .headline))
+                .foregroundStyle(attached ? accent : palette.text)
+            if let uploaded = draft.uploadedAt[kind], attached {
+                let expiry = uploaded.addingTimeInterval(86400)
+                Text(String(format: orgText("studioExpiry"), expiry.formatted(date: .abbreviated, time: .shortened)))
+                    .font(PPBrandFont.regular(15, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
+            } else {
+                Text(orgText("studioRequired")).foregroundStyle(palette.secondary)
+            }
+            if editable {
+                if busy && target == kind {
+                    ProgressView(orgText("uploading"))
+                } else {
+                    Menu {
+                        Button(orgText("chooseFile")) { target = kind; importing = true }
+                        if VNDocumentCameraViewController.isSupported {
+                            Button(orgText("scan")) {
+                                target = kind
+                                operations.run {
+                                    guard await AVCaptureDevice.requestAccess(for: .video) else {
+                                        problem = orgText("camera"); return
+                                    }
+                                    if !Task.isCancelled && session.current && !locked && target == kind && stage == 2 {
+                                        scanning = true
                                     }
                                 }
                             }
-                        }.frame(minHeight: 44)
+                        }
+                    } label: {
+                        Label(orgText(attached ? "replace" : "attach"), systemImage: "paperclip")
+                            .foregroundStyle(accent).frame(minHeight: 44)
                     }
-                    if uploadFailure == kind { Text(orgText("retryFile")).foregroundStyle(.secondary) }
+                    .accessibilityHint(documentTitle(kind))
                 }
+                if uploadFailure == kind { Text(orgText("retryFile")).foregroundStyle(palette.secondary) }
             }
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var privateDetails: some View {
+        panel {
+            Label(orgText("privacy"), systemImage: "lock.shield.fill").foregroundStyle(accent)
+            input("address", $line1, 200)
+            input("privateCity", $privateCity, 100)
+            Divider()
+            Text(orgText("studioContact")).font(PPBrandFont.medium(16, relativeTo: .body))
+            input("email", $email, 160, optional: true, keyboard: .emailAddress, ltr: true)
+            input("phone", $phone, 80, optional: true, keyboard: .phonePad, ltr: true)
+        }.privacySensitive()
+        panel {
+            Text(orgText("evidence")).font(PPBrandFont.bold(19, relativeTo: .headline)).accessibilityAddTraits(.isHeader)
+            Text(orgText("fileHint")).foregroundStyle(palette.secondary)
+            Text(orgText("evidenceExpiry")).foregroundStyle(palette.secondary)
+            ForEach(required, id: \.self) { kind in
+                Divider()
+                documentRow(kind, editable: true)
+            }
+        }.privacySensitive()
     }
 
     private func documentTitle(_ kind: String) -> String {
         switch kind {
         case "registration", "commercial_registration", "registration_certificate": return orgText("registration")
-        case "license", "organization_license": return orgText("license")
+        case "license", "organization_license", "rescue_license": return orgText("license")
         case "identity", "owner_id": return orgText("identity")
         default: return orgIdentifier(kind.replacingOccurrences(of: "_", with: " "))
         }
     }
 
-    @ViewBuilder private var review: some View {
-        Section(orgText("preview")) {
-            if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(height: 72).accessibilityHidden(true) }
-            Text(draft.name).font(PPBrandFont.bold(24, relativeTo: .title2))
-            Text(orgText(draft.type))
-            Text([draft.city, draft.district, draft.country].filter { !$0.isEmpty }.joined(separator: " · "))
-            Text(draft.description)
-            if !draft.website.isEmpty { Text(orgIdentifier(draft.website)) }
+    private func reviewHeading(_ key: String, index: Int) -> some View {
+        HStack(alignment: .center) {
+            Text(orgText(key)).font(PPBrandFont.bold(18, relativeTo: .headline))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 6)
+            Button { returnTo(index) } label: {
+                Image(systemName: "pencil").foregroundStyle(accent).frame(width: 44, height: 44)
+            }.accessibilityLabel(String(format: orgText("studioEdit"), orgText(stages[index])))
         }
-        Section {
-            Label(orgText("privateReady"), systemImage: "lock")
+    }
+
+    @ViewBuilder private var review: some View {
+        panel {
+            reviewHeading("preview", index: 1)
+            identity(full: true)
+        }
+        panel {
+            reviewHeading("evidence", index: 2)
+            Label(orgText("privateReady"), systemImage: "lock.shield.fill").foregroundStyle(accent)
             DisclosureGroup(orgText("checkFiles")) {
                 ForEach(required, id: \.self) { kind in
-                    Label(documentTitle(kind), systemImage: draft.evidence[kind] == nil ? "doc" : "checkmark.circle")
+                    Divider()
+                    documentRow(kind, editable: false).padding(.vertical, 6)
                 }
             }
-            if let selected {
-                Text(selected.localizedName()).font(PPBrandFont.bold(18, relativeTo: .headline))
-                Text(selected.localizedPriceLine())
-                Text(selected.localizedDescriptionText())
+        }.privacySensitive()
+        if let selected {
+            panel {
+                reviewHeading("studioPlan", index: 0)
+                planDetails(selected)
+                Divider()
+                Toggle(orgText("terms"), isOn: $accepted).tint(PPOrgStudio.purple)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Toggle(orgText("terms"), isOn: $accepted)
         }
     }
 
     private func load() async {
-        guard !busy else { return }
+        guard !locked else { return }
+        guard session.current else { abandonSession(); return }
         busy = true; problem = nil; ready = false
+        stage = 0; accepted = false; preview = nil; target = ""; uploadFailure = nil
         defer { busy = false }
         do {
             let value = try await PPOrgAccess.load(session)
@@ -439,7 +882,11 @@ struct PPOrganizationApplicationView: View {
                 throw PPOrgError.conflict
             }
             access = value
-            if value.plans.isEmpty { ready = true; return }
+            if value.plans.isEmpty {
+                draft = PPOrganizationDraft()
+                ready = true
+                return
+            }
             let reservation = try await PPAdoptProStore.shared.organizationRequest("submitProviderApplication", [
                 "organizationAction": "reserve"
             ], session: session, mutation: true, intent: "reserve-" + String(summary["version"] as? Int ?? 0))
@@ -456,6 +903,11 @@ struct PPOrganizationApplicationView: View {
             try session.check()
             if let saved = restored, saved.id == id, saved.version == version {
                 draft = saved
+                if !websiteOK {
+                    draft.website = ""
+                    problem = orgText("studioURL")
+                    _ = save()
+                }
                 draft.removeExpiredEvidence()
                 if selected == nil && !draft.plan.isEmpty {
                     draft.hash = ""; draft.plan = ""; problem = orgText("termsChanged")
@@ -494,22 +946,23 @@ struct PPOrganizationApplicationView: View {
 
     private func save() -> Bool {
         guard session.current, !draft.id.isEmpty else { return false }
-        do { try draft.save(session.uid); return true }
+        // A pasted credential-bearing URL must never become part of the public draft.
+        var safe = draft
+        if !websiteOK { safe.website = "" }
+        do { try safe.save(session.uid); return true }
         catch { problem = orgText("draftError"); return false }
     }
 
     private func advance() async {
-        guard session.current, !busy, selected != nil else { return }
+        guard ready, session.current, !locked, selected != nil else { return }
         problem = nil
         if stage == 1 {
-            let url = URLComponents(string: draft.website)
             guard types.contains(draft.type), !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   draft.name.utf16.count <= 140, !draft.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  draft.description.utf16.count <= 2400, draft.country.range(of: "^[A-Za-z]{2}$", options: .regularExpression) != nil,
+                  draft.description.utf16.count <= 2400, countryOK,
                   !draft.city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.city.utf16.count <= 100,
                   draft.district.utf16.count <= 100, draft.website.utf16.count <= 1000,
-                  draft.website.isEmpty || (["https","http"].contains(url?.scheme ?? "") && url?.host != nil &&
-                                             url?.user == nil && url?.password == nil) else {
+                  websiteOK else {
                 problem = orgText("publicValidation"); return
             }
         }
@@ -523,11 +976,11 @@ struct PPOrganizationApplicationView: View {
             guard required.allSatisfy({ draft.evidence[$0] != nil }) else { problem = orgText("missingEvidence"); return }
         }
         if stage < 3 {
-            _ = save()
+            guard save() else { return }
             stage += 1
             return
         }
-        guard accepted else { return }
+        guard accepted, !required.isEmpty else { return }
         busy = true
         defer { busy = false }
         await recheck()
@@ -574,7 +1027,7 @@ struct PPOrganizationApplicationView: View {
     }
 
     private func uploadLogo(_ item: PhotosPickerItem) async {
-        guard !busy else { return }
+        guard ready, stage == 1, !locked, session.current else { return }
         busy = true; target = "logo"; problem = nil
         defer { busy = false; picker = nil }
         do {
@@ -586,6 +1039,7 @@ struct PPOrganizationApplicationView: View {
             try session.check()
             let assets = try await PPAdoptProStore.shared.uploadMedia([data], contextID: draft.id,
                 organizationID: draft.id, contextType: "organization_logo")
+            try session.check()
             guard let asset = assets.first else { throw PPOrgError.invalidFile }
             draft.logo = asset; preview = image
             _ = save()
@@ -593,7 +1047,7 @@ struct PPOrganizationApplicationView: View {
     }
 
     private func uploadFile(_ url: URL) async {
-        guard !busy, session.current, required.contains(target) else { return }
+        guard ready, stage == 2, !locked, session.current, required.contains(target) else { return }
         let selectedKind = target
         busy = true
         defer { busy = false }
@@ -614,16 +1068,21 @@ struct PPOrganizationApplicationView: View {
     }
 
     private func uploadEvidence(_ data: Data, content: String) async {
-        guard !busy, required.contains(target) else { return }
+        guard ready, stage == 2, session.current, !locked, required.contains(target) else { return }
         let kind = target
         busy = true; problem = nil; uploadFailure = nil
         defer { busy = false }
         do {
             guard !data.isEmpty, data.count <= 2 * 1024 * 1024 else { throw PPOrgError.invalidFile }
-            let intent = draft.uploadIntents[kind] ?? UUID().uuidString
+            try session.check()
+            // Never restart a staged file's clock when retrying a lost response.
+            let now = Date()
+            let prior = draft.uploadedAt[kind] ?? .distantPast
+            let replay = draft.uploadIntents[kind] != nil && prior <= now && prior > now.addingTimeInterval(-86400)
+            let intent = (replay ? draft.uploadIntents[kind] : nil) ?? UUID().uuidString
             draft.uploadIntents[kind] = intent
             draft.evidence[kind] = nil
-            draft.uploadedAt[kind] = nil
+            draft.uploadedAt[kind] = replay ? prior : now
             guard save() else { return }
             let result = try await PPAdoptProStore.shared.organizationRequest("submitProviderApplication", [
                 "organizationAction": "upload_document", "organizationId": draft.id, "expectedVersion": draft.version,
@@ -632,8 +1091,8 @@ struct PPOrganizationApplicationView: View {
             let documentID = result.orgString("documentId")
             guard !documentID.isEmpty, result.orgString("type") == kind else { throw PPOrgError.invalidFile }
             draft.evidence[kind] = documentID
-            draft.uploadedAt[kind] = Date()
             draft.uploadIntents[kind] = nil
+            draft.removeExpiredEvidence()
             _ = save()
         } catch { uploadFailure = kind; problem = orgRecovery(error) }
     }

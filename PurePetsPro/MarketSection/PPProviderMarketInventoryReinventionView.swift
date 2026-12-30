@@ -508,6 +508,23 @@ public enum PPInventoryDisplayEntry: Identifiable {
 
 // MARK: - Cockpit ViewModel
 
+/// A single unconfirmed count can be compared with the next authorized branch read.
+/// This is an in-memory receipt only. It has no command or retry capability.
+struct PPMarketCountAttempt {
+    let id: String
+    let branch: String
+    let owner: String
+    let generation: UInt
+    let previous: Int
+    let entered: Int
+
+    func matches(_ product: PetAccessory?) -> Bool {
+        guard let product else { return false }
+        return generation == PPProSessionCoordinator.shared().sessionGeneration &&
+            product.accessoryID == id && product.branchID == branch && product.ownerID == owner
+    }
+}
+
 public final class PPInventoryCockpitViewModel: ObservableObject {
     @Published public var items: [PPInventoryItemModel] = []
     @Published public var searchText: String = ""
@@ -527,6 +544,19 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     private(set) var products: [String: PetAccessory] = [:]
     var selectedMembers: [String: String] = [:]
     private(set) var submittingIDs = Set<String>()
+    private var countAttempt: PPMarketCountAttempt?
+
+    var unconfirmedCount: PPMarketCountAttempt? {
+        guard status == "ready", !isReadOnly, !isSubmitting, bannerIsError,
+              let countAttempt, countAttempt.matches(products[countAttempt.id]) else { return nil }
+        return countAttempt
+    }
+
+    func dismissBanner() {
+        countAttempt = nil
+        bannerMessage = ""
+    }
+
     private var editedOption: (family: String, id: String, owner: String, branch: String, generation: UInt)?
     @Published public var isHeroCollapsed: Bool {
         didSet {
@@ -691,9 +721,12 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     }
 
     public func reset(_ newStatus: String, message: String = "") {
-        // A completed command reloads the whole branch. Keep only the selected
-        // option's identifiers until the next authoritative snapshot arrives.
-        if !isSubmitting || newStatus != "loading" { editedOption = nil }
+        // A command reloads the branch before its completion arrives. Keep the selection
+        // and count receipt only through that reload, then validate both against the new scope.
+        if !isSubmitting || newStatus != "loading" {
+            editedOption = nil
+            countAttempt = nil
+        }
         submittingIDs.removeAll()
         scope = UUID()
         selectedMembers.removeAll()
@@ -716,6 +749,7 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
             return PPInventoryItemModel.from(source)
         }
         products = catalog
+        if let attempt = countAttempt, !attempt.matches(catalog[attempt.id]) { countAttempt = nil }
         if let option = editedOption, let product = catalog[option.id],
            PPProSessionCoordinator.shared().sessionGeneration == option.generation,
            product.ownerID == option.owner, product.branchID == option.branch,
@@ -738,6 +772,14 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
             }
         }
         submittingIDs = Set(ids)
+        countAttempt = nil
+        if action == "set_stock", ids.count == 1, let id = ids.first, let product = products[id],
+           let branch = product.branchID, !branch.isEmpty, !product.ownerID.isEmpty,
+           let current = items.first(where: { $0.id == id }) {
+            countAttempt = PPMarketCountAttempt(id: id, branch: branch, owner: product.ownerID,
+                generation: PPProSessionCoordinator.shared().sessionGeneration,
+                previous: current.stock, entered: quantity)
+        }
         editedOption = nil
         if ids.count == 1, let id = ids.first, let product = products[id],
            let family = product.productFamilyId, selectedMembers[family] == id,
@@ -750,7 +792,8 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
         command?(action, ids, quantity)
     }
 
-    func finish(_ success: Bool, _ detail: String) {
+    func finish(_ success: Bool, _ detail: String, afterCommandReload: Bool = false) {
+        if success || !afterCommandReload { countAttempt = nil }
         submittingIDs.removeAll()
         isSubmitting = false
         bannerIsError = !success
@@ -1015,7 +1058,10 @@ public struct PPProviderMarketInventoryView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $quantityPadItem, onDismiss: finishQuantityEdit) { item in
-            PPMarketQuantitySheet(initial: context(for: item), commit: commitQuantity)
+            let receipt = viewModel.unconfirmedCount
+            PPMarketQuantitySheet(initial: context(for: item),
+                                  unconfirmed: receipt?.id == item.id ? receipt : nil,
+                                  commit: commitQuantity)
                 .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
@@ -1193,12 +1239,23 @@ public struct PPProviderMarketInventoryView: View {
         HStack(spacing: 8) {
             Image(systemName: viewModel.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(viewModel.bannerIsError ? PPAdminPalette.error : PPAdminPalette.success)
-            Text(viewModel.bannerMessage)
-                .font(PPFont.medium(13, relativeTo: .footnote))
-                .foregroundStyle(PPAdminPalette.primaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(viewModel.bannerMessage)
+                    .font(PPFont.medium(15, relativeTo: .footnote))
+                    .foregroundStyle(PPAdminPalette.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let receipt = viewModel.unconfirmedCount,
+                   let item = viewModel.items.first(where: { $0.id == receipt.id }), canAdjust(item) {
+                    Button(marketText("MarketSheet_ReviewCount")) {
+                        handle(.quantity, for: item, scope: viewModel.scope)
+                    }
+                    .font(PPFont.bold(16, relativeTo: .callout))
+                    .foregroundStyle(PPMarketStyle.accent).frame(minHeight: 44)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                viewModel.bannerMessage = ""
+                viewModel.dismissBanner()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
@@ -1340,7 +1397,10 @@ public struct PPProviderMarketInventoryView: View {
     }
 
     private func finishQuantityEdit() {
-        defer { quantityScope = nil; returnToItem = nil }
+        defer {
+            quantityScope = nil
+            returnToItem = nil
+        }
         guard let menu = returnToItem, menu.scope == viewModel.scope, !viewModel.isSubmitting,
               viewModel.status == "ready",
               let item = viewModel.items.first(where: { $0.id == menu.id }) else { return }
@@ -1351,7 +1411,7 @@ public struct PPProviderMarketInventoryView: View {
         PPMarketItemContext(item: item, product: viewModel.products[item.id], branch: viewModel.branchTitle)
     }
 
-    // An outdated draft stays in the sheet for review. A write always requires a fresh, explicit save.
+    // A changed balance requires review and an explicit save against the refreshed item.
     private func commitQuantity(_ quantity: Int, for item: PPInventoryItemModel) -> PPMarketItemContext? {
         guard quantityScope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting,
               quantityPadItem?.id == item.id else {
@@ -1521,7 +1581,10 @@ public final class PPProviderTransferSheet: NSObject {
         }
         let targets = options.filter { $0.id != sourceID }
         guard let source = options.first(where: { $0.id == sourceID }), !targets.isEmpty, available > 0 else { return }
-        let context = item.map { PPMarketItemContext(item: .from($0), product: nil, branch: source.title) }
+        let context = item.map {
+            PPMarketItemContext(item: .from($0), product: $0.asPetAccessory(), branch: source.title,
+                                selectedOption: $0.variantOptionLabel)
+        }
         let form = ProviderTransferForm(name: name, context: context, source: source, targets: targets,
                                         available: available, submit: submit)
             .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
@@ -1570,7 +1633,7 @@ private struct ProviderTransferForm: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     Text(marketText("MarketSheet_From")).font(PPFont.bold(18, relativeTo: .headline))
-                    PPMarketFact(label: source.title, value: String(format: marketText("MarketSheet_Units"), String(available)))
+                    PPMarketFact(label: source.title, value: marketCount(available))
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(marketText("MarketSheet_To")).font(PPFont.bold(16, relativeTo: .headline))
@@ -1663,11 +1726,13 @@ public final class PPProviderMarketInventoryHostingController: UIViewController 
     @objc public func updateInventoryBranchTitle(_ title: String) {
         viewModel.branchTitle = title
     }
+    @objc public var inventoryIsReadOnly: Bool { viewModel.isReadOnly }
+
     @objc public func setInventoryReadOnly(_ readOnly: Bool) {
         viewModel.isReadOnly = readOnly
     }
     @objc public func finishInventoryCommand(_ success: Bool, message: String) {
-        viewModel.finish(success, message)
+        viewModel.finish(success, message, afterCommandReload: viewModel.status == "loading")
     }
 
     public override func viewDidLoad() {

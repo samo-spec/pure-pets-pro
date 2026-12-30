@@ -3556,7 +3556,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
         __strong typeof(ws) self = ws;
         if (![self inventoryCanAct]) return;
         PPProviderMarketItem *item = [self scopedItemWithID:itemID];
-        if (item) [self openEditorForItem:item];
+        if (item) [self openEditorForItem:item opensAtPricing:YES];
     };
     self.nextgenCockpitVC.onBranchesRequested = ^{
         __strong typeof(ws) self = ws;
@@ -4434,7 +4434,12 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
             if ([self inventoryEpochMatches:epoch] && [self inventoryCanAct] &&
                 [self.inventoryBranchID isEqualToString:item.inventoryBranchID]) [self startListening];
         }];
+    controller.marketPresentation = YES;
+    controller.inventoryReadOnly = self.nextgenCockpitVC.inventoryIsReadOnly;
+    NSString *photo = item.imageURLsArray.firstObject;
+    if (photo.length) controller.marketPhotoURL = [NSURL URLWithString:photo];
     controller.modalPresentationStyle = UIModalPresentationPageSheet;
+    controller.sheetPresentationController.prefersGrabberVisible = YES;
     [self presentViewController:controller animated:YES completion:nil];
 }
 
@@ -4446,7 +4451,7 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
     NSUUID *epoch = self.inventoryEpoch;
     NSString *source = self.inventoryBranchID;
     __weak typeof(self) ws = self;
-    [PPProviderTransferSheet presentFrom:self name:item.name ?: @"" sourceID:source available:item.quantity
+    [PPProviderTransferSheet presentFrom:self item:item sourceID:source available:item.quantity
         branches:self.inventoryBranches submit:^(NSString *destination, NSInteger quantity, NSString *commandID) {
             __strong typeof(ws) self = ws;
             if (![self inventoryEpochMatches:epoch] || ![self inventoryCanAct] ||
@@ -4761,9 +4766,14 @@ typedef NS_ENUM(NSInteger, PPProviderMarketSort) {
 }
 
 - (void)openEditorForItem:(PPProviderMarketItem *)item {
+    [self openEditorForItem:item opensAtPricing:NO];
+}
+
+- (void)openEditorForItem:(PPProviderMarketItem *)item opensAtPricing:(BOOL)opensAtPricing {
     if (!item) return;
     PPProviderMarketItemEditorViewController *vc = [[PPProviderMarketItemEditorViewController alloc] initWithItem:item];
     vc.inventoryBranch = [self editorBranchForID:item.inventoryBranchID ?: self.inventoryBranchID];
+    vc.opensAtPricing = opensAtPricing;
     __weak typeof(self) ws = self;
     vc.onSave = ^{ [ws updateUI]; };
     [self.navigationController pushViewController:vc animated:YES];

@@ -9,6 +9,8 @@ import UIKit
 /// Owns just the pending count. A conflicting balance never replays a save automatically.
 struct PPMarketQuantitySheet: View {
     let initial: PPMarketItemContext
+    let unconfirmed: PPMarketCountAttempt?
+    @State private var reviewedAttempt = false
     let commit: (Int, PPInventoryItemModel) -> PPMarketItemContext?
     @State private var revised: PPMarketItemContext?
     @State private var conflict: Conflict?
@@ -16,12 +18,20 @@ struct PPMarketQuantitySheet: View {
 
     private struct Conflict {
         let latest: PPMarketItemContext
+        let previous: Int
         let proposed: Int
+        let uncertain: Bool
+    }
+
+    private var review: Conflict? {
+        if let conflict { return conflict }
+        guard !reviewedAttempt, let attempt = unconfirmed else { return nil }
+        return Conflict(latest: initial, previous: attempt.previous, proposed: attempt.entered, uncertain: true)
     }
 
     var body: some View {
         let context = revised ?? initial
-        if let conflict {
+        if let conflict = review {
             NavigationStack {
                 PPMarketPage {
                     Image(systemName: "arrow.counterclockwise")
@@ -32,7 +42,7 @@ struct PPMarketQuantitySheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(marketText("MarketSheet_CheckAgain")).font(PPFont.bold(23, relativeTo: .title2))
                             .accessibilityAddTraits(.isHeader)
-                        Text(marketText("MarketSheet_NotSaved")).font(PPFont.medium(17)).foregroundStyle(.secondary)
+                        Text(marketText(conflict.uncertain ? "MarketSheet_PendingBody" : "MarketSheet_NotSaved")).font(PPFont.medium(17)).foregroundStyle(.secondary)
                     }
                     PPMarketItemIdentity(context: conflict.latest)
                     VStack(spacing: 0) {
@@ -40,7 +50,7 @@ struct PPMarketQuantitySheet: View {
                             PPMarketFact(label: marketText("MarketSheet_Branch"), value: conflict.latest.branch)
                             Divider()
                         }
-                        PPMarketFact(label: marketText("MarketSheet_Previous"), value: String(context.item.stock))
+                        PPMarketFact(label: marketText("MarketSheet_Previous"), value: String(conflict.previous))
                         Divider()
                         PPMarketFact(label: marketText("MarketSheet_Current"), value: String(conflict.latest.item.stock))
                         Divider()
@@ -50,11 +60,13 @@ struct PPMarketQuantitySheet: View {
                     .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 18))
                 } controls: {
                     Button(marketText("MarketSheet_ReviewCount")) {
+                        reviewedAttempt = true
                         revised = conflict.latest
                         self.conflict = nil
                     }.buttonStyle(PPMarketPrimaryButton())
                 }
-                .navigationTitle(marketText("MarketSheet_Updated"))
+                .navigationTitle(marketText(conflict.uncertain ? "MarketSheet_PendingTitle" :
+                    (conflict.previous == conflict.latest.item.stock ? "MarketSheet_Updated" : "MarketSheet_SaveChanged")))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -66,7 +78,7 @@ struct PPMarketQuantitySheet: View {
             PPProviderInventoryQuantityPad(title: context.title, imageURL: context.imageURL,
                                            sku: context.item.sku, quantity: context.item.stock, market: context) { total in
                 if let latest = commit(total, context.item) {
-                    conflict = Conflict(latest: latest, proposed: total)
+                    conflict = Conflict(latest: latest, previous: context.item.stock, proposed: total, uncertain: false)
                 }
             }
         }
@@ -114,7 +126,9 @@ struct PPProviderInventoryQuantityPad: View {
     private var tone: Color {
         difference == 0 ? AdminSurface.emerald : (difference < 0 ? AdminSurface.crimson : AdminSurface.amber)
     }
-    private var wide: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
+    private var wide: Bool {
+        sizeClass == .regular && (market == nil ? !typeSize.isAccessibilitySize : typeSize < .xxLarge)
+    }
     private var variance: String {
         if difference == 0 { return Language.get("TactilePad_Matched_Badge", alter: nil) }
         let key = difference < 0 ? "TactilePad_Deficit_Badge" : "TactilePad_Surplus_Badge"
@@ -164,7 +178,8 @@ struct PPProviderInventoryQuantityPad: View {
                     }
                 }
             } controls: {
-                Button(String(format: marketText("MarketSheet_SaveCount"), value.englishDigits)) {
+                let key = value == reference ? "MarketSheet_NoChange" : "MarketSheet_SaveCount"
+                Button(String(format: marketText(key), value.englishDigits)) {
                     commit()
                 }
                 .buttonStyle(PPMarketPrimaryButton())
@@ -184,7 +199,7 @@ struct PPProviderInventoryQuantityPad: View {
     }
 
     private var stackCount: Bool {
-        typeSize >= .xxLarge || max(input.count, String(reference).count) > 5 || wide
+        typeSize >= .xLarge || max(input.count, String(reference).count) > 4 || wide
     }
 
     private func comparison(_ context: PPMarketItemContext) -> some View {
@@ -234,7 +249,7 @@ struct PPProviderInventoryQuantityPad: View {
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: total)
                 if !stackCount {
-                    Text(marketText("MarketSheet_Unit")).font(PPFont.medium(14, relativeTo: .caption))
+                    Text(marketUnit(total)).font(PPFont.medium(14, relativeTo: .caption))
                 }
             }
         }
@@ -454,7 +469,8 @@ struct PPProviderInventoryQuantityPad: View {
         }
         return Button {
             switch index {
-            case 10: if market != nil { adjust(-1) } else { clear() }
+            case 10:
+                if market != nil { adjust(-1) } else { clear() }
             case 12: erase()
             default: append(digit)
             }

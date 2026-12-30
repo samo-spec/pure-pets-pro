@@ -46,6 +46,7 @@ struct PPAccessoryVariantMatrixView: View {
     var onOpenVariantProduct: ((String) -> Void)?
     var onConfigurePharmacyOptions: (() -> Void)? = nil
     var branchName: String = ""
+    var marketPresentation = false
     @State private var showingMatrix = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -153,7 +154,8 @@ struct PPAccessoryVariantMatrixView: View {
                 case .manageLots(let variant, let title):
                     if let scope = model.lotScope(for: variant.productId) {
                         PPInventoryLotsScreen(scope: scope, productName: title, branchName: branchName,
-                                              allowChanges: model.canChangeLots,
+                                              allowChanges: model.canChangeLots, marketPresentation: marketPresentation,
+                                              marketPhotoURL: variant.primaryImageURL.isEmpty ? nil : URL(string: variant.primaryImageURL),
                                               onChange: { lotsChanged = true }, close: { activeSheet = nil })
                     } else {
                         ContentUnavailableView(Language.get("Rx_ScopeChanged", alter: nil), systemImage: "lock")
@@ -2598,6 +2600,9 @@ private func lotCopy(_ arabic: String, _ english: String) -> String {
 
 @objc(PPInventoryLotsController)
 public final class PPInventoryLotsController: UIViewController {
+    @objc public var marketPresentation = false
+    @objc public var inventoryReadOnly = false
+    @objc public var marketPhotoURL: URL?
     private let scope: PPInventoryLotScope
     private let productName: String
     private let branchName: String
@@ -2623,7 +2628,8 @@ public final class PPInventoryLotsController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         let screen = PPInventoryLotsScreen(scope: scope, productName: productName, branchName: branchName,
-            allowChanges: true, onChange: { [weak self] in self?.changed = true },
+            allowChanges: !inventoryReadOnly, marketPresentation: marketPresentation, marketPhotoURL: marketPhotoURL,
+            onChange: { [weak self] in self?.changed = true },
             close: { [weak self] in self?.dismiss(animated: true) })
         let host = UIHostingController(rootView: screen)
         addChild(host)
@@ -2720,6 +2726,8 @@ private struct PPInventoryLotsScreen: View {
     let productName: String
     let branchName: String
     let allowChanges: Bool
+    var marketPresentation = false
+    var marketPhotoURL: URL? = nil
     let onChange: () -> Void
     let close: () -> Void
 
@@ -2747,12 +2755,14 @@ private struct PPInventoryLotsScreen: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AdminSurface.background.ignoresSafeArea()
+                (marketPresentation ? PPMarketStyle.paper : AdminSurface.background).ignoresSafeArea()
                 if let snapshot, let action {
                     PPInventoryLotForm(
                         scope: scope,
                         productName: productName,
                         branchName: branchName,
+                        marketPresentation: marketPresentation,
+                        marketPhotoURL: marketPhotoURL,
                         snapshot: snapshot,
                         action: action,
                         existing: selected,
@@ -2780,6 +2790,8 @@ private struct PPInventoryLotsScreen: View {
                         refresh()
                     }
                     .transition(.opacity)
+                } else if marketPresentation {
+                    marketDirectory.transition(.opacity)
                 } else {
                     mainContent
                         .transition(.opacity)
@@ -2819,6 +2831,117 @@ private struct PPInventoryLotsScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in close() }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionDidSuspendNotification"))) { _ in close() }
     }
+
+    private var marketDirectory: some View {
+        PPMarketPage {
+            if let receipt { receiptToast(receipt) }
+            PPMarketToolHeader(title: productName, branch: branchName, url: marketPhotoURL)
+            if loading {
+                loadingStateCard
+            } else if loadFailure {
+                failureStateCard
+            } else if let snapshot {
+                VStack(spacing: 0) {
+                    PPMarketFact(label: marketText("MarketSheet_Stock"), value: snapshot.quantity.formatted())
+                    if !snapshot.official && snapshot.hasLotData {
+                        Divider()
+                        PPMarketFact(label: marketText("MarketSheet_Unassigned"), value: snapshot.unassigned.formatted())
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 18))
+                if !canEdit { readOnlyBanner(snapshot) }
+                if let next = nextUsableLot(snapshot.lots) {
+                    fefoSpotlightCard(next)
+                }
+                lotsSection(snapshot)
+                if !snapshot.legacyBatch.isEmpty || snapshot.legacyExpiry != nil {
+                    legacyCatalogCard(snapshot)
+                }
+            }
+        } controls: {
+            if let snapshot, canEdit {
+                let layout = dynamicTypeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) :
+                    AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        begin(.receive)
+                    } label: {
+                        Label(PPLotAction.receive.title, systemImage: "plus")
+                    }
+                    .buttonStyle(PPMarketPrimaryButton())
+                    .accessibilityIdentifier("pro.lots.receive")
+                    if snapshot.unassigned > 0 {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            begin(.assign)
+                        } label: {
+                            Label(marketText("MarketSheet_Assign"), systemImage: "tag")
+                                .font(PPFont.bold(17)).foregroundStyle(PPMarketStyle.accent)
+                                .padding(.horizontal, 12).frame(minWidth: 86, minHeight: 50)
+                                .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(PPLotAction.assign.title)
+                        .accessibilityIdentifier("pro.lots.assign")
+                    }
+                }
+                Text(marketText("MarketSheet_LotHelp")).font(PPFont.medium(14, relativeTo: .footnote))
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .refreshable { if !loading { refresh() } }
+    }
+
+    private func marketLotRow(_ lot: PPInventoryLot, editable: Bool) -> some View {
+        let badge = lotStatusBadge(lot)
+        let layout = dynamicTypeSize >= .xxLarge || lot.quantity > 99999
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(alignment: .center, spacing: 8) {
+                layout {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: lot.number).font(PPFont.bold(18, relativeTo: .headline)).monospacedDigit()
+                            .environment(\.layoutDirection, .leftToRight)
+                        if let expiry = lot.expiry {
+                            Label(expiry.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
+                                .font(PPFont.medium(15, relativeTo: .footnote)).foregroundStyle(.secondary)
+                        }
+                        Label(badge.label, systemImage: badge.icon).font(PPFont.bold(14, relativeTo: .footnote))
+                            .foregroundStyle(badge.tint)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: dynamicTypeSize >= .xxLarge ? .leading : .trailing, spacing: 2) {
+                        Text(verbatim: lot.quantity.formatted()).font(PPFont.bold(22, relativeTo: .title3))
+                            .monospacedDigit().accessibilityLabel(marketText("Rx_CurrentUnits") + " " + lot.quantity.formatted())
+                        if let initial = lot.initialQuantity, initial > 0 {
+                            Text(verbatim: String(format: marketText("MarketSheet_InitialCount"), initial.formatted()))
+                                .font(PPFont.medium(14, relativeTo: .caption)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                if editable && (!lot.isExpired || lot.quantity > 0 || lot.initialQuantity != nil) {
+                    actions(for: lot)
+                }
+            }
+            if let initial = lot.initialQuantity, initial > 0 {
+                ProgressView(value: min(1, max(0, Double(lot.quantity) / Double(initial))))
+                    .tint(badge.tint).accessibilityHidden(true)
+            }
+            if !lot.supplier.isEmpty {
+                Label(lot.supplier, systemImage: "building.2").font(PPFont.medium(15, relativeTo: .footnote))
+            }
+            if !lot.notes.isEmpty {
+                Text(verbatim: lot.notes).font(PPFont.regular(16)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.vertical, 4)
+    }
+
 
     // MARK: - Main Scroll Canvas & Pinned Dock
 
@@ -3239,7 +3362,11 @@ private struct PPInventoryLotsScreen: View {
                 } else {
                     LazyVStack(spacing: 10) {
                         ForEach(rows) { lot in
-                            lotCard(lot, editable: allowChanges && snapshot.editable)
+                            if marketPresentation {
+                                marketLotRow(lot, editable: canEdit)
+                            } else {
+                                lotCard(lot, editable: allowChanges && snapshot.editable)
+                            }
                         }
                     }
                 }
@@ -3291,8 +3418,10 @@ private struct PPInventoryLotsScreen: View {
     }
 
     private func directoryToolbar(_ snapshot: PPInventoryLotSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        let controls = marketPresentation ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            controls {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14, weight: .medium))
@@ -3309,6 +3438,7 @@ private struct PPInventoryLotsScreen: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 15))
+                                .frame(minWidth: marketPresentation ? 44 : nil, minHeight: marketPresentation ? 44 : nil)
                                 .foregroundStyle(AdminCommandInk.tertiary)
                         }
                         .buttonStyle(.plain)
@@ -3316,7 +3446,7 @@ private struct PPInventoryLotsScreen: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 42)
+                .frame(minHeight: marketPresentation ? 48 : 42)
                 .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
 
@@ -3339,13 +3469,17 @@ private struct PPInventoryLotsScreen: View {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.system(size: 12, weight: .semibold))
+                        if marketPresentation {
+                            Text(lotCopy("الترتيب", "Sort by")).font(PPFont.medium(15, relativeTo: .footnote))
+                            Spacer(minLength: 4)
+                        }
                         Text(sort.title)
                             .font(AdminType.caption1Bold)
-                            .lineLimit(1)
+                            .lineLimit(marketPresentation ? nil : 1)
                     }
                     .foregroundStyle(AdminSurface.primaryText)
                     .padding(.horizontal, 11)
-                    .frame(minHeight: 42)
+                    .frame(minHeight: marketPresentation ? 48 : 42)
                     .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
                 }
@@ -3383,6 +3517,7 @@ private struct PPInventoryLotsScreen: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .frame(minHeight: marketPresentation ? 44 : nil)
                         .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
@@ -3710,6 +3845,8 @@ private struct PPInventoryLotForm: View {
     let scope: PPInventoryLotScope
     let productName: String
     let branchName: String
+    let marketPresentation: Bool
+    let marketPhotoURL: URL?
     let snapshot: PPInventoryLotSnapshot
     let action: PPLotAction
     let existing: PPInventoryLot?
@@ -3864,7 +4001,12 @@ private struct PPInventoryLotForm: View {
         ZStack(alignment: .bottom) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    contextHeaderCard
+                    if marketPresentation {
+                        PPMarketToolHeader(title: productName, branch: branchName, url: marketPhotoURL)
+                        Divider()
+                    } else {
+                        contextHeaderCard
+                    }
 
                     identityCard
                         .disabled(busy || pending != nil)
@@ -3898,14 +4040,17 @@ private struct PPInventoryLotForm: View {
                         failureRecoveryCard
                     }
 
-                    Spacer(minLength: 108)
+                    Spacer(minLength: marketPresentation ? 12 : 108)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, marketPresentation ? 20 : 16)
                 .padding(.top, 14)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if marketPresentation { formActionDock }
+            }
 
-            formActionDock
+            if !marketPresentation { formActionDock }
         }
         .onAppear(perform: prepareForm)
         .toolbar {

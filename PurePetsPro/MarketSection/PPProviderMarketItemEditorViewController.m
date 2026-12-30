@@ -70,6 +70,7 @@
     }];
 
     self.hostingController.inventoryBranch = self.inventoryBranch;
+    self.hostingController.opensAtPricing = self.opensAtPricing;
     self.hostingController.view.semanticContentAttribute = Language.semanticAttributeForCurrentLanguage;
     [self addChildViewController:self.hostingController];
     self.hostingController.view.translatesAutoresizingMaskIntoConstraints = NO;

@@ -1597,6 +1597,7 @@ struct PPAccessoryVariantSection: View {
     private let pharmacyBranchDisplayName: String?
     private let inline: Bool
     private let pinsSaveDockExternally: Bool
+    private let marketPresentation: Bool
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.pharmacyVariantPresentation) private var pharmacy
@@ -1628,7 +1629,9 @@ struct PPAccessoryVariantSection: View {
     init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil,
          onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil,
          pharmacyBranchDisplayName: String? = nil, inline: Bool = false,
+         marketPresentation: Bool = false,
          pinsSaveDockExternally: Bool = false, onRequestClose: @escaping () -> Void) {
+        self.marketPresentation = marketPresentation
         self.inline = inline
         self.pinsSaveDockExternally = pinsSaveDockExternally
         self.onRequestClose = onRequestClose
@@ -1654,6 +1657,14 @@ struct PPAccessoryVariantSection: View {
                 }
             } else if pharmacy, let item = model.rootAccessory {
                 pharmacyProduct(item)
+                Divider()
+            } else if marketPresentation, let item = model.rootAccessory, !model.isLoading {
+                let english = item.nameEn ?? ""
+                let primary = Language.isRTL() ? item.name : english
+                let fallback = Language.isRTL() ? english : item.name
+                PPMarketToolHeader(title: primary.isEmpty ? fallback : primary,
+                                   branch: pharmacyBranchDisplayName ?? item.branchCode ?? "",
+                                   url: PetAccessory.firstImageURL(for: item), option: item.resolvedOptionDisplayTitle ?? "")
                 Divider()
             } else if let item = model.rootAccessory, let draft = model.draft, !model.isLoading {
                 studioProductContext(item: item, draft: draft)
@@ -1688,6 +1699,8 @@ struct PPAccessoryVariantSection: View {
             } else if let draft = model.draft {
                 if pharmacy && !inline {
                     pharmacyOptions
+                } else if marketPresentation {
+                    marketTabs(draft)
                 } else {
                     studioHeaderDeck(for: draft)
                 }
@@ -1699,7 +1712,8 @@ struct PPAccessoryVariantSection: View {
                     PPAccessoryVariantMatrixView(
                         model: model,
                         onOpenVariantProduct: onOpenVariantProduct,
-                        branchName: pharmacyBranchDisplayName ?? model.rootAccessory?.branchCode ?? ""
+                        branchName: pharmacyBranchDisplayName ?? model.rootAccessory?.branchCode ?? "",
+                        marketPresentation: marketPresentation
                     )
                     .disabled(model.isEditingLocked)
                 }
@@ -2011,6 +2025,39 @@ struct PPAccessoryVariantSection: View {
             }
         } else {
             return count == 0 ? "Custom" : (count == 1 ? "1 value" : "\(count) values")
+        }
+    }
+
+    private func marketTabs(_ draft: PPAccessoryVariantFamily) -> some View {
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            ForEach(VariantSectionTab.allCases) { tab in
+                let selected = selectedTab == tab
+                let count = tab == .options ? draft.optionDefinitions.count : draft.variants.count
+                let title = tab == .options ? tab.localizedTitle : marketText("Options_Tab_Variants")
+                Button {
+                    guard !selected else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { selectedTab = tab }
+                } label: {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 7) {
+                            Text(verbatim: title).font(PPFont.bold(17, relativeTo: .headline))
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                            Text(verbatim: count.formatted()).monospacedDigit().font(PPFont.bold(15))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(PPMarketStyle.inset, in: Capsule())
+                        }
+                        .foregroundStyle(selected ? PPMarketStyle.accent : Color.secondary)
+                        .frame(minHeight: 40)
+                        Rectangle().fill(selected ? PPMarketStyle.accent : Color(uiColor: .separator).opacity(0.55))
+                            .frame(height: 2)
+                    }
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityLabel(title).accessibilityValue(count.formatted())
+            }
         }
     }
 
@@ -2331,6 +2378,7 @@ private struct PPAccessoryVariantStudioCanvas: View {
     @ObservedObject var model: PPAccessoryVariantSectionModel
     let pharmacyPresentation: Bool
     let pharmacyBranchDisplayName: String?
+    let marketPresentation: Bool
     let onDidRevertToNormal: () -> Void
     let onRootAccessoryUpdated: (PetAccessory) -> Void
     let onRequestClose: () -> Void
@@ -2349,13 +2397,15 @@ private struct PPAccessoryVariantStudioCanvas: View {
                 onDidRevertToNormal: onDidRevertToNormal,
                 onRootAccessoryUpdated: onRootAccessoryUpdated,
                 pharmacyBranchDisplayName: pharmacyBranchDisplayName,
+                marketPresentation: marketPresentation,
                 pinsSaveDockExternally: !pharmacyPresentation,
                 onRequestClose: onRequestClose
             )
             .padding(.horizontal, AdminSpacing.screenMargin)
             .padding(.vertical, 16)
         }
-        .background((pharmacyPresentation ? AdminSurface.surface : AdminSurface.background).ignoresSafeArea())
+        .background((marketPresentation ? PPMarketStyle.paper :
+                        (pharmacyPresentation ? AdminSurface.surface : AdminSurface.background)).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsPinnedDock {
                 pinnedBottomDock
@@ -2501,6 +2551,7 @@ private struct PPAccessoryVariantStudioCanvas: View {
     private var hostingController: UIViewController?
     private var onSavedHandler: ((PetAccessory) -> Void)?
     @objc public var pharmacyPresentation = false
+    @objc public var marketPresentation = false
     @objc public var pharmacyBranchDisplayName: String?
 
     // Only the owning editor decides whether to return to inventory. A nested
@@ -2543,6 +2594,7 @@ private struct PPAccessoryVariantStudioCanvas: View {
 
     @objc public init(marketItem: PPProviderMarketItem) {
         super.init(nibName: nil, bundle: nil)
+        marketPresentation = marketItem.accessKindType != 4
         Task { [weak self] in
             await self?.model.load(for: marketItem)
         }
@@ -2576,6 +2628,7 @@ private struct PPAccessoryVariantStudioCanvas: View {
             model: model,
             pharmacyPresentation: pharmacyPresentation,
             pharmacyBranchDisplayName: pharmacyBranchDisplayName,
+            marketPresentation: marketPresentation && !pharmacyPresentation,
             onDidRevertToNormal: { [weak self] in
                 self?.dismiss(animated: true, completion: nil)
             },

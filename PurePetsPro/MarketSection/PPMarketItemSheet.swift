@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// Presentation only. The cockpit rechecks scope, revision and eligibility after dismissal.
 struct PPMarketItemContext {
@@ -13,12 +14,13 @@ struct PPMarketItemContext {
     let details: String
     let imageURL: URL?
 
-    init(item: PPInventoryItemModel, product: PetAccessory?, branch: String) {
+    init(item: PPInventoryItemModel, product: PetAccessory?, branch: String, selectedOption: String = "") {
         self.item = item
         self.branch = branch
         let ar = Language.isRTL()
         let title = item.displayName(isRTL: ar)
-        let variant = product?.resolvedOptionDisplayTitle ?? item.variantOptionSummary ?? ""
+        let variant = selectedOption.isEmpty
+            ? (product?.resolvedOptionDisplayTitle ?? item.variantOptionSummary ?? "") : selectedOption
         option = variant == title ? "" : variant
         let descriptions = [product?.desc ?? "", product?.descEn ?? ""]
         details = (ar ? descriptions : Array(descriptions.reversed()))
@@ -35,6 +37,16 @@ struct PPMarketItemContext {
 }
 
 func marketText(_ key: String) -> String { Language.get(key, alter: nil) }
+
+func marketUnit(_ quantity: Int) -> String {
+    if quantity == 1 { return marketText("MarketSheet_OneUnit") }
+    if (3...10).contains(quantity % 100) { return marketText("MarketSheet_FewUnits") }
+    return marketText("MarketSheet_Unit")
+}
+
+func marketCount(_ quantity: Int) -> String {
+    String(format: marketText("MarketSheet_Units"), String(quantity), marketUnit(quantity))
+}
 
 enum PPMarketStyle {
     static let paper = Color(uiColor: .systemBackground)
@@ -139,6 +151,38 @@ struct PPMarketItemIdentity: View {
     }
 }
 
+
+/// Compact identity shared by the selected item's tools. It never reads or edits inventory.
+struct PPMarketToolHeader: View {
+    let title: String
+    let branch: String
+    let url: URL?
+    var option: String = ""
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
+            AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            PPMarketPortrait(url: url, size: 56)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title).font(PPFont.bold(18, relativeTo: .headline))
+                if !option.isEmpty && option != title {
+                    Text(verbatim: option).font(PPFont.medium(16, relativeTo: .callout))
+                        .accessibilityLabel(marketText("MarketSheet_SelectedOption") + " " + option)
+                }
+                if !branch.isEmpty {
+                    Label(branch, systemImage: "building.2")
+                        .font(PPFont.medium(15, relativeTo: .subheadline)).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct PPMarketFact: View {
     let label: String
     let value: String
@@ -161,6 +205,15 @@ struct PPMarketFact: View {
     }
 }
 
+private struct PPMarketSeam: Shape {
+    func path(in rect: CGRect) -> Path {
+        var line = Path()
+        line.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        line.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return line
+    }
+}
+
 // The seam stays attached to its contents as labels and numbers wrap.
 struct PPMarketTicket<Balance: View, Footer: View>: View {
     let title: String
@@ -175,14 +228,14 @@ struct PPMarketTicket<Balance: View, Footer: View>: View {
                 .padding(.top, 18)
             balance.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
-            Rectangle()
+            PPMarketSeam()
                 .stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                .foregroundStyle(.white.opacity(0.34)).frame(height: 0)
+                .foregroundStyle(.white.opacity(0.34)).frame(height: 1)
                 .overlay {
                     HStack {
-                        Circle().offset(x: -7)
+                        Circle().frame(width: 14, height: 14).offset(x: -7)
                         Spacer()
-                        Circle().offset(x: 7)
+                        Circle().frame(width: 14, height: 14).offset(x: 7)
                     }
                     .environment(\.layoutDirection, .leftToRight)
                     .foregroundStyle(PPMarketStyle.paper).frame(height: 14).padding(.horizontal, -20)
@@ -274,14 +327,19 @@ struct PPMarketBalance: View {
             Text(verbatim: String(context.item.stock))
                 .font(PPFont.bold(56, relativeTo: .largeTitle)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.4)
-            Text(marketText("MarketSheet_Unit")).font(PPFont.medium(20, relativeTo: .title3))
+            Text(marketUnit(context.item.stock)).font(PPFont.medium(20, relativeTo: .title3))
         }
+    }
+
+    private var wrappedCount: some View {
+        Text(verbatim: marketCount(context.item.stock))
+            .font(PPFont.bold(30, relativeTo: .title)).fixedSize(horizontal: false, vertical: true)
     }
 
     var body: some View {
         PPMarketTicket(title: context.branchStock) {
-            ViewThatFits(in: .horizontal) {
-                if size < .xxLarge {
+            if size < .xxLarge {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
                         count.fixedSize()
                         Spacer(minLength: 0)
@@ -299,10 +357,11 @@ struct PPMarketBalance: View {
                         .frame(width: 92, height: 80)
                         .foregroundStyle(PPMarketStyle.gold.opacity(0.8)).accessibilityHidden(true)
                     }
+                    count.fixedSize()
+                    wrappedCount
                 }
-                count.fixedSize()
-                Text(verbatim: String(format: marketText("MarketSheet_Units"), String(context.item.stock)))
-                    .font(PPFont.bold(30, relativeTo: .title)).fixedSize(horizontal: false, vertical: true)
+            } else {
+                wrappedCount
             }
         } footer: {
             if canAdjust {
@@ -520,7 +579,7 @@ struct PPMarketItemSheet: View {
                 layout {
                     price.foregroundStyle(PPMarketStyle.accent)
                     if size < .xxLarge { Circle().fill(.secondary).frame(width: 4, height: 4) }
-                    Text(verbatim: String(format: marketText("MarketSheet_Units"), String(item.stock)))
+                    Text(verbatim: marketCount(item.stock))
                         .font(PPFont.bold(20, relativeTo: .title3))
                 }
                 listingStatus(listed)
@@ -567,7 +626,7 @@ struct PPMarketItemSheet: View {
                         .font(PPFont.bold(16, relativeTo: .headline))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14).padding(.vertical, 10)
-                        .frame(maxWidth: size >= .xxLarge ? .infinity : nil, minHeight: 50)
+                        .frame(maxWidth: size >= .xLarge ? .infinity : nil, minHeight: 50)
                         .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 16))
                 }.buttonStyle(.plain)
             }
@@ -577,7 +636,7 @@ struct PPMarketItemSheet: View {
     }
 
     private var controlLayout: AnyLayout {
-        size >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        size >= .xLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
     }
 
     private var changedMessage: some View {

@@ -2,6 +2,49 @@ import UIKit
 import SwiftUI
 import SafariServices
 
+// MARK: - Shared Pro destination artwork
+
+/// Mirrors the feature identifiers, never localized titles or row positions.
+/// Original colors and reading direction are independent of the button tint.
+enum PPProFeatureArt: String {
+    case pulse
+    case fulfillment, marketplace, pharmacy, services, veterinary, adoption
+    case deliveryCompany, driverCockpit, delivery
+    case providerSupportChats, notificationsInbox
+    case applications, subscriptions, facility, branches, members, personal, policies
+
+    var assetName: String {
+        "proFeature" + rawValue.prefix(1).uppercased() + String(rawValue.dropFirst())
+    }
+
+    static func lens(_ id: String) -> Self? {
+        switch id {
+        case "all": return .pulse
+        case PPProWorkspaceLens.deliveryID: return .delivery
+        default: return Self(rawValue: id)
+        }
+    }
+
+    @MainActor
+    func icon(_ side: CGFloat) -> some View {
+        Image(decorative: assetName)
+            .resizable()
+            .renderingMode(.original)
+            .scaledToFit()
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+extension PPProCommandCapability {
+    var featureArt: PPProFeatureArt? {
+        // A driver-only membership can carry the fleet identifier.
+        if routeTag == "driverCockpit" || routeTag == "deliveryCockpit" { return .driverCockpit }
+        return PPProFeatureArt(rawValue: id)
+    }
+}
+
 // MARK: - Pro root navigation artwork
 // UITabBarController remains the only navigation owner. Its native bar is a
 // safe-area/visibility host; PPProCustomDockView owns the visible interaction.
@@ -1562,6 +1605,7 @@ private struct PPProTabActionRow: View {
     let subtitle: String
     let symbol: String
     let tint: Color
+    var artwork: PPProFeatureArt? = nil
     var badgeCount: Int = 0
     var isDestructive: Bool = false
     let palette: PPProPalette
@@ -1573,11 +1617,15 @@ private struct PPProTabActionRow: View {
         Button(action: onTap) {
             HStack(spacing: 14) {
                 if !sizeCategory.isAccessibilityCategory {
-                    Image(systemName: symbol)
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(tint)
-                        .frame(width: 25)
-                        .accessibilityHidden(true)
+                    if let artwork {
+                        artwork.icon(42)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(tint)
+                            .frame(width: 25)
+                            .accessibilityHidden(true)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -2036,6 +2084,9 @@ private struct PPProOperationsStudioView: View {
                 .padding(.top, 4)
             }
             VStack(alignment: .leading, spacing: 6) {
+                if items.count == 1, !sizeCategory.isAccessibilityCategory, let artwork = selected.featureArt {
+                    artwork.icon(56)
+                }
                 Text(selected.title)
                     .font(PPProType.bold(30, relativeTo: .title))
                     .foregroundStyle(palette.text)
@@ -2065,9 +2116,13 @@ private struct PPProOperationsStudioView: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selectedID = item.id }
         } label: {
             stack {
-                Image(systemName: item.symbolName)
-                    .font(.system(size: 22, weight: .regular))
-                    .accessibilityHidden(true)
+                if let artwork = item.featureArt, !sizeCategory.isAccessibilityCategory {
+                    artwork.icon(sizeCategory >= .extraExtraLarge ? 40 : 52)
+                } else {
+                    Image(systemName: item.symbolName)
+                        .font(.system(size: 22, weight: .regular))
+                        .accessibilityHidden(true)
+                }
                 Text(taskLabel(item))
                     .font(PPProType.bold(18, relativeTo: .callout))
                     .multilineTextAlignment(.center)
@@ -2127,13 +2182,15 @@ private struct PPProOperationsStudioView: View {
         }
     }
 
+    private var artworkInset: CGFloat { sizeCategory.isAccessibilityCategory ? 0 : 42 + 14 }
+
     private func moduleRow(_ item: PPProCommandCapability) -> some View {
         VStack(spacing: 0) {
             PPProTabActionRow(title: item.title, subtitle: detail(item), symbol: item.symbolName,
-                              tint: palette.text, palette: palette) {
+                              tint: palette.text, artwork: item.featureArt, palette: palette) {
                 open(item.routeTag)
             }
-            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+            Divider().padding(.leading, artworkInset)
         }
     }
 
@@ -2141,13 +2198,13 @@ private struct PPProOperationsStudioView: View {
     private func fieldRows(branch: Bool, team: Bool) -> some View {
         if branch {
             PPProTabActionRow(title: branchTitle, subtitle: branchDetail, symbol: "mappin.and.ellipse",
-                              tint: palette.text, palette: palette) { open("branchesManagement") }
-            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+                              tint: palette.text, artwork: .branches, palette: palette) { open("branchesManagement") }
+            Divider().padding(.leading, artworkInset)
         }
         if team {
             PPProTabActionRow(title: teamTitle, subtitle: teamDetail, symbol: "person.2",
-                              tint: palette.text, palette: palette) { open("deliveryCompanyMembers") }
-            Divider().padding(.leading, sizeCategory.isAccessibilityCategory ? 0 : 39)
+                              tint: palette.text, artwork: .members, palette: palette) { open("deliveryCompanyMembers") }
+            Divider().padding(.leading, artworkInset)
         }
     }
 
@@ -2416,6 +2473,12 @@ private struct PPProConnectHubView: View {
     private func channelButton(_ channel: Channel) -> some View {
         let active = current == channel
         let ink = active ? Color.white : palette.text
+        let count = Text(countText(channel, compact: true))
+            .font(.system(size: countSize, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+        let countOnly = count.minimumScaleFactor(0.66)
+            .frame(maxWidth: .infinity, alignment: .leading)
         let selectedSurface = palette.isDark
             ? Color(red: 0.32, green: 0.19, blue: 0.24)
             : Color(red: 0.196, green: 0.157, blue: 0.188)
@@ -2425,17 +2488,18 @@ private struct PPProConnectHubView: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selection = channel }
         } label: {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(countText(channel, compact: true))
-                        .font(.system(size: countSize, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.66)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: channel == .chats ? "bubble.left.and.bubble.right" : "bell")
-                        .font(.system(size: 22, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? Color.white : palette.secondary)
-                        .accessibilityHidden(true)
+                // A narrow tile should drop the decoration before shrinking its count.
+                if !sizeCategory.isAccessibilityCategory, let artwork = PPProFeatureArt(rawValue: channel.id) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            count.fixedSize(horizontal: true, vertical: false)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            artwork.icon(sizeCategory >= .extraExtraLarge ? 48 : 38)
+                        }
+                        countOnly
+                    }
+                } else {
+                    countOnly
                 }
                 Text(channel.title)
                     .font(PPProType.bold(20, relativeTo: .headline))
@@ -2495,6 +2559,9 @@ private struct PPProConnectHubView: View {
             }
             .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 6) {
+                if channels.count == 1, !sizeCategory.isAccessibilityCategory {
+                    PPProFeatureArt.notificationsInbox.icon(44)
+                }
                 Text(channel.heading)
                     .font(PPProType.bold(25, relativeTo: .title2))
                     .foregroundStyle(palette.text)
@@ -2880,6 +2947,9 @@ private struct PPProBusinessHubView: View {
                 }
             } label: {
                 HStack(spacing: 12) {
+                    if !sizeCategory.isAccessibilityCategory, let artwork = PPProFeatureArt(rawValue: entry.id.rawValue) {
+                        artwork.icon(42)
+                    }
                     Text(entry.title)
                         .font(PPProType.bold(22, relativeTo: .title3))
                         .foregroundStyle(expanded ? palette.accentText : palette.text)

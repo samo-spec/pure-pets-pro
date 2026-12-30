@@ -4155,7 +4155,11 @@ private struct PPProLensRail: View {
             presented = false
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: symbol).frame(width: 24).accessibilityHidden(true)
+                if !sizeCategory.isAccessibilityCategory, let artwork = PPProFeatureArt.lens(id) {
+                    artwork.icon(38)
+                } else {
+                    Image(systemName: symbol).frame(width: 24).accessibilityHidden(true)
+                }
                 Text(title)
                     .font(PPProType.medium(18, relativeTo: .body))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -5910,7 +5914,7 @@ struct PPProPulseView: View {
                 .font(PPProType.bold(17, relativeTo: .headline))
                 .foregroundStyle(palette.text)
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: isAccessibilitySize ? 220 : 148), spacing: 10)], alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: isAccessibilitySize ? 220 : 178), spacing: 10)], alignment: .leading, spacing: 10) {
                 padLensButton(id: "all", title: localized("ProHome_AllWorkspaces"), symbol: "square.grid.2x2", count: 0, readOnly: false)
                 ForEach(store.workspaceLenses) { lens in
                     padLensButton(id: lens.id, title: lens.title, symbol: lens.symbolName, count: lens.actionCount, readOnly: lens.isReadOnly)
@@ -5927,9 +5931,13 @@ struct PPProPulseView: View {
         let selected = store.selectedWorkspaceID == id
         return Button { selectLens(id) } label: {
             HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .accessibilityHidden(true)
+                if !isAccessibilitySize, let artwork = PPProFeatureArt.lens(id) {
+                    artwork.icon(32)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
                 Text(title)
                     .font(PPProType.medium(13, relativeTo: .subheadline))
                     .fixedSize(horizontal: false, vertical: true)
@@ -6063,12 +6071,16 @@ struct PPProPulseView: View {
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: capability.symbolName)
-                        .font(.system(size: 21, weight: .semibold))
-                        .foregroundStyle(theme.accent)
-                        .frame(width: 44, height: 44)
-                        .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-                        .accessibilityHidden(true)
+                    if let artwork = capability.featureArt {
+                        artwork.icon(44)
+                    } else {
+                        Image(systemName: capability.symbolName)
+                            .font(.system(size: 21, weight: .semibold))
+                            .foregroundStyle(theme.accent)
+                            .frame(width: 44, height: 44)
+                            .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                            .accessibilityHidden(true)
+                    }
                     Spacer(minLength: 0)
                     if capability.isReadOnly {
                         Image(systemName: "eye.fill").foregroundStyle(palette.secondary).accessibilityHidden(true)
@@ -6196,6 +6208,14 @@ struct PPProPulseView: View {
         return localized(count == 1 ? "pro.round.pulse.delivery" : "pro.round.pulse.deliveries")
     }
 
+    private func focusArtwork(_ item: PPProCommandCapability) -> Image {
+        let artwork: PPProFeatureArt? = store.selectedWorkspaceID == "all" ? .pulse : item.featureArt
+        guard let artwork, let image = UIImage(named: artwork.assetName) else {
+            return Image("homeHeroDog")
+        }
+        return Image(uiImage: image)
+    }
+
     private func providerFocus(_ item: PPProCommandCapability) -> some View {
         let info = workspaceInfo(item)
         let showArtwork = sizeCategory < .extraExtraLarge
@@ -6204,7 +6224,7 @@ struct PPProPulseView: View {
         return Button {
             openShiftWorkspace(item)
         } label: {
-            HStack(alignment: .bottom, spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(briefGreeting)
                         .font(PPProType.bold(18, relativeTo: .subheadline))
@@ -6233,11 +6253,14 @@ struct PPProPulseView: View {
                 .frame(maxWidth: .infinity, minHeight: 202, alignment: .leading)
 
                 if showArtwork {
-                    Image("homeHeroDog")
+                    focusArtwork(item)
                         .resizable()
+                        .renderingMode(.original)
                         .scaledToFit()
-                        .frame(minWidth: 0, maxWidth: 178)
+                        .frame(minWidth: 0, maxWidth: 144, maxHeight: 144)
+                        .padding(.horizontal, 12)
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 }
             }
             .foregroundStyle(palette.text)
@@ -6371,7 +6394,8 @@ struct PPProPulseView: View {
             ForEach(signals.filter { $0.id != "notifications" }) { signal in
                 signalRow(signal)
             }
-            focusRow(localized("NotificationsTitle"), symbol: "bell", count: snapshot.inboxUnreadCount) {
+            focusRow(localized("NotificationsTitle"), symbol: "bell", artwork: .notificationsInbox,
+                     count: snapshot.inboxUnreadCount) {
                 openNotifications()
             }
             .accessibilityIdentifier("pro.home.notifications")
@@ -6383,14 +6407,15 @@ struct PPProPulseView: View {
         let retry = summary.actionRoute == "__retrySubscription"
         focusRow(retry ? summary.actionTitle : localized("ProHomeFocus_Plans"),
                  detail: subscriptionDetail(summary),
-                 symbol: retry ? "arrow.clockwise" : "rectangle.stack", loading: summary.isLoading) {
+                 symbol: retry ? "arrow.clockwise" : "rectangle.stack",
+                 artwork: retry ? nil : .subscriptions, loading: summary.isLoading) {
             activate(summary.actionRoute)
         }
         .disabled(summary.isLoading || summary.actionRoute.isEmpty)
         .accessibilityIdentifier("pro.home.subscription.manage")
 
         if summary.pendingCount > 0, !summary.pendingActionTitle.isEmpty, !summary.pendingActionRoute.isEmpty {
-            focusRow(summary.pendingActionTitle, symbol: "clock") { activate(summary.pendingActionRoute) }
+            focusRow(summary.pendingActionTitle, symbol: "clock", artwork: .applications) { activate(summary.pendingActionRoute) }
                 .accessibilityIdentifier("pro.home.subscription.pendingRequest")
         }
         if !summary.additionalActionTitle.isEmpty, !summary.additionalActionRoute.isEmpty {
@@ -6424,20 +6449,28 @@ struct PPProPulseView: View {
         let action = signal.actionTarget
         let showsTarget = PPProPulseScope.isActionable(signal) && !action.primaryActionTitle.isEmpty
         return focusRow(signal.title, detail: showsTarget ? action.primaryActionTitle : signal.subtitle,
-                        symbol: signal.symbolName, count: signal.badgeCount) {
+                        symbol: signal.symbolName,
+                        artwork: signal.routeTag == "providerSupportChats" ? .providerSupportChats : nil,
+                        count: signal.badgeCount) {
             focusSignal(signal)
         }
         .accessibilityIdentifier("pro.home.signal.\(signal.id)")
     }
 
-    private func focusRow(_ title: String, detail: String = "", symbol: String, count: Int = 0,
+    private func focusRow(_ title: String, detail: String = "", symbol: String,
+                          artwork: PPProFeatureArt? = nil, count: Int = 0,
                           loading: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let iconWidth: CGFloat = isAccessibilitySize ? 24 : 40
+        return Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
+                if let artwork, !isAccessibilitySize {
+                    artwork.icon(iconWidth)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: iconWidth)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(PPProType.bold(20, relativeTo: .headline))
@@ -6470,7 +6503,7 @@ struct PPProPulseView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 58)
             .contentShape(Rectangle())
-            .overlay(alignment: .top) { Divider().padding(.leading, 36) }
+            .overlay(alignment: .top) { Divider().padding(.leading, iconWidth + 12) }
         }
         .buttonStyle(PPProHomeControlStyle())
     }
@@ -6564,15 +6597,20 @@ struct PPProPulseView: View {
         let personal = item.routeTag == driverWorkspaceRoute
         let symbol = personal ? "point.topleft.down.to.point.bottomright.curvepath"
             : PPProHomeLabel.symbol(item.id, fallback: item.symbolName)
+        let iconWidth: CGFloat = isAccessibilitySize ? 25 : 40
         let row = Button {
             openNextWorkspace(item)
         } label: {
             HStack(spacing: 13) {
-                Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(palette.text)
-                    .frame(width: 25)
-                    .accessibilityHidden(true)
+                if let artwork = item.featureArt, !isAccessibilitySize {
+                    artwork.icon(iconWidth)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(palette.text)
+                        .frame(width: iconWidth)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(personal ? workspaceAction(item) : briefTitle(item))
                         .font(PPProType.bold(20, relativeTo: .headline))
@@ -6603,7 +6641,7 @@ struct PPProPulseView: View {
             .frame(maxWidth: .infinity, minHeight: 58)
             .contentShape(Rectangle())
             .overlay(alignment: .top) {
-                if showsDivider { Divider().padding(.leading, 38) }
+                if showsDivider { Divider().padding(.leading, iconWidth + 13) }
             }
         }
         .buttonStyle(PPProHomeControlStyle())

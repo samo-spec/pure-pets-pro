@@ -9,6 +9,7 @@
 
 @property (nonatomic, copy) void (^onSave)(void);
 @property (nonatomic, assign) NSInteger initialAccessKindType;
+@property (nonatomic, assign) BOOL opensAtPricing;
 @property (nonatomic, strong, nullable) PPMarketplaceBranch *inventoryBranch;
 
 // Private methods

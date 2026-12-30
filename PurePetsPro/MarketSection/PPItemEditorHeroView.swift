@@ -295,6 +295,7 @@ private struct PPMarketNumericField: UIViewRepresentable {
 
 public struct PPProviderMarketItemStudioScreen: View {
     let initialItem: PPProviderMarketItem?
+    let opensAtPricing: Bool
     @State private var confirmedItem: PPProviderMarketItem?
     @StateObject private var variantModel = PPAccessoryVariantSectionModel()
     private var itemToEdit: PPProviderMarketItem? { confirmedItem ?? initialItem }
@@ -321,6 +322,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var localImages: [UIImage] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showListingPhotos = false
+    @State private var localCover = false
+    @State private var photoReadFailed = false
     @State private var selectedVideoItem: PhotosPickerItem?
     @State private var preparedVideo: PPMarketCatalogVideo?
     @State private var videos: [[String: Any]] = []
@@ -342,6 +345,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     @State private var variantsAfterSave = false
     @State private var lotsAfterSave = false
     @State private var initialVariantInputs: [String] = []
+    @State private var initialCatalogInputs: [String] = []
 
     // Step 2: Specifications
     @State private var selectedSpeciesID: Int = 1
@@ -367,6 +371,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     // Step 3: Pricing & Stock
     @State private var priceString: String = ""
     @State private var costPriceString: String = ""
+    @State private var fixedDiscount = false
+    @State private var inactiveDiscount = ""
     @State private var discountPercentString: String = ""
     @State private var discountAmountString: String = ""
     @State private var wholesaleEnabled: Bool = false
@@ -462,6 +468,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             }
             return nil
         case .pricing:
+            if let warning = editPriceWarning { return warning }
             if !isStageComplete(.pricing) {
                 return tr("أدخل السعر الأساسي للصنف للمتابعة.", "Enter the base price to continue.")
             }
@@ -485,42 +492,11 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .ignoresSafeArea()
                 .onTapGesture { dismissKeyboard() }
 
-            VStack(spacing: 0) {
-                if listingEditor { reviewHeader } else { wizardHeaderBar }
-
-                ScrollViewReader { proxy in
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 14) {
-                            if !customerReview {
-                                if listingEditor {
-                                    listingSteps.disabled(mediaLoading || variantModel.blocksIdentityChanges)
-                                } else {
-                                    stageCompassCard.disabled(selectedVideoItem != nil)
-                                }
-                                if let err = errorMessage, !err.isEmpty {
-                                    errorBanner(err).id("market.editor.saveError")
-                                }
-                            }
-                            EditorSection { stageContent }
-                        }
-                        .padding(.horizontal, listingEditor ? 20 : 16)
-                        .padding(.top, 6).padding(.bottom, 28)
-                        .frame(maxWidth: listingEditor ? 700 : .infinity)
-                        .frame(maxWidth: .infinity).id("market.editor.top")
-                    }
-                    .onChange(of: activeStage) { _, current in
-                        if reviewingCorrection != current { reviewingCorrection = nil }
-                        if errorMessage == nil { proxy.scrollTo("market.editor.top", anchor: .top) }
-                    }
-                    .onChange(of: errorMessage) { _, message in
-                        guard let message, !message.isEmpty else { return }
-                        proxy.scrollTo("market.editor.saveError", anchor: .top)
-                        UIAccessibility.post(notification: .announcement, argument: message)
-                    }
-                }
-
-                if customerReview { listingAction } else {
-                    stickyBottomActionDock.disabled(variantModel.blocksIdentityChanges)
+            Group {
+                if showListingPhotos && isEditing && listingEditor {
+                    EditorSection { marketMedia }
+                } else {
+                    wizard
                 }
             }
             .disabled(isSaving || unconfirmedProductID != nil)
@@ -540,6 +516,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             if !hasLoadedInitialData {
                 hasLoadedInitialData = true
                 seedFormFromItem()
+                if opensAtPricing && isEditing { activeStage = .pricing }
                 initialVariantInputs = variantInputs
                 loadLiveSpeciesCatalog()
             }
@@ -607,6 +584,47 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     // MARK: 1. Top Navigation Bar
+
+    private var wizard: some View {
+        VStack(spacing: 0) {
+            if listingEditor { reviewHeader } else { wizardHeaderBar }
+
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 14) {
+                        if !customerReview {
+                            if listingEditor {
+                                listingSteps.disabled(mediaLoading || variantModel.blocksIdentityChanges)
+                            } else {
+                                stageCompassCard.disabled(selectedVideoItem != nil)
+                            }
+                            if let err = errorMessage, !err.isEmpty {
+                                errorBanner(err).id("market.editor.saveError")
+                            }
+                        }
+                        EditorSection { stageContent }
+                    }
+                    .padding(.horizontal, listingEditor ? 20 : 16)
+                    .padding(.top, 6).padding(.bottom, 28)
+                    .frame(maxWidth: listingEditor ? 700 : .infinity)
+                    .frame(maxWidth: .infinity).id("market.editor.top")
+                }
+                .onChange(of: activeStage) { _, current in
+                    if reviewingCorrection != current { reviewingCorrection = nil }
+                    if errorMessage == nil { proxy.scrollTo("market.editor.top", anchor: .top) }
+                }
+                .onChange(of: errorMessage) { _, message in
+                    guard let message, !message.isEmpty else { return }
+                    proxy.scrollTo("market.editor.saveError", anchor: .top)
+                    UIAccessibility.post(notification: .announcement, argument: message)
+                }
+            }
+
+            if customerReview { listingAction } else {
+                stickyBottomActionDock.disabled(variantModel.blocksIdentityChanges)
+            }
+        }
+    }
 
     private func confirmExit() {
         guard !variantModel.isWriting else { return }
@@ -847,7 +865,144 @@ public struct PPProviderMarketItemStudioScreen: View {
         }
     }
 
-    private var listingIdentity: some View {
+    private var mediaLink: some View {
+        Button {
+            dismissKeyboard()
+            showListingPhotos = true
+        } label: {
+            reviewLayout {
+                previewPhoto
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(marketText("MarketSheet_Media"), systemImage: "photo.on.rectangle")
+                        .font(PPFont.bold(18, relativeTo: .headline)).foregroundStyle(PPMarketStyle.accent)
+                    Text(verbatim: String(format: marketText("MarketSheet_PhotoCount"), String(totalImageCount)))
+                        .font(PPFont.medium(16, relativeTo: .callout)).foregroundStyle(.secondary)
+                    if preparedVideo != nil || !videos.isEmpty {
+                        Label(marketText("MarketVideo_Attached"), systemImage: "video")
+                            .font(PPFont.medium(15, relativeTo: .footnote))
+                    }
+                }
+                if !reviewStacked { Spacer(minLength: 4) }
+                Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 19))
+        }
+        .buttonStyle(.plain).disabled(mediaLoading)
+        .accessibilityIdentifier("pro.market.editor.media")
+    }
+
+    private var marketMedia: some View {
+        NavigationStack {
+            PPMarketPage {
+                let preferred = ar ? nameAr : nameEn
+                PPMarketFact(label: marketText("MarketSheet_Product"),
+                             value: preferred.isEmpty ? (ar ? nameEn : nameAr) : preferred)
+                VStack(spacing: 12) {
+                    ForEach(Array(cloudImageURLs.enumerated()), id: \.offset) { index, url in
+                        mediaPhoto(position: index + 1, cover: !localCover && index == 0) {
+                            PPMarketPortrait(url: URL(string: url), size: 86)
+                        } select: {
+                            guard cloudImageURLs.indices.contains(index), cloudImageURLs[index] == url else { return }
+                            cloudImageURLs.move(fromOffsets: IndexSet(integer: index), toOffset: 0)
+                            localCover = false
+                        } remove: {
+                            guard cloudImageURLs.indices.contains(index), cloudImageURLs[index] == url else { return }
+                            cloudImageURLs.remove(at: index)
+                        }
+                    }
+                    ForEach(Array(localImages.enumerated()), id: \.offset) { index, image in
+                        mediaPhoto(position: cloudImageURLs.count + index + 1,
+                                   cover: (localCover || cloudImageURLs.isEmpty) && index == 0) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(width: 86, height: 86)
+                                .clipShape(RoundedRectangle(cornerRadius: 16)).accessibilityHidden(true)
+                        } select: {
+                            guard localImages.indices.contains(index), localImages[index] === image else { return }
+                            localImages.move(fromOffsets: IndexSet(integer: index), toOffset: 0)
+                            localCover = true
+                        } remove: {
+                            guard localImages.indices.contains(index), localImages[index] === image else { return }
+                            if index == 0 { localCover = false }
+                            localImages.remove(at: index)
+                        }
+                    }
+                    if !selectedPhotoItems.isEmpty {
+                        ProgressView().accessibilityLabel(marketText("MarketSheet_LoadingPhotos"))
+                    } else if totalImageCount < 9 {
+                        PhotosPicker(selection: $selectedPhotoItems, maxSelectionCount: max(1, 9 - totalImageCount),
+                                     matching: .images) {
+                            Label(marketText("MarketSheet_AddPhotos"), systemImage: "plus")
+                                .font(PPFont.bold(17, relativeTo: .headline))
+                                .padding(8).frame(maxWidth: .infinity, minHeight: 50)
+                                .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 15))
+                        }
+                    }
+                    if photoReadFailed {
+                        Label(marketText("MarketSheet_PhotoFailure"), systemImage: "exclamationmark.circle")
+                            .font(PPFont.medium(16)).foregroundStyle(PPMarketStyle.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .disabled(mediaLoading || variantModel.blocksIdentityChanges)
+                Divider()
+                videoControls.disabled(!selectedPhotoItems.isEmpty || variantModel.blocksIdentityChanges)
+            } controls: {
+                Button(marketText("Done")) { showListingPhotos = false }
+                    .buttonStyle(PPMarketPrimaryButton()).disabled(mediaLoading)
+            }
+            .navigationTitle(marketText("MarketSheet_Media"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(PPMarketStyle.accent)
+    }
+
+    private func mediaPhoto<Photo: View>(position: Int, cover: Bool, @ViewBuilder photo: () -> Photo,
+                                         select: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
+        let identity = String(format: marketText(cover ? "MarketSheet_CoverPosition" : "MarketSheet_PhotoPosition"),
+                              String(position), String(totalImageCount))
+        return VStack(spacing: 10) {
+            Divider()
+            reviewLayout {
+                photo()
+                VStack(alignment: .leading, spacing: 0) {
+                    if cover {
+                        Label(marketText("MarketSheet_Cover"), systemImage: "checkmark.circle")
+                            .foregroundStyle(PPMarketStyle.available).frame(minHeight: 44)
+                            .accessibilityLabel(identity)
+                    } else {
+                        Button(marketText("MarketSheet_MakeCover"), action: select).frame(minHeight: 44)
+                            .accessibilityLabel(marketText("MarketSheet_MakeCover") + ", " + identity)
+                    }
+                    Button(marketText("Rx_RemovePhoto"), role: .destructive, action: remove)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel(marketText("Rx_RemovePhoto") + ", " + identity)
+                }
+                .font(PPFont.bold(16, relativeTo: .callout)).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var videoControls: some View {
+        CatalogVideoSection(selectedVideoItem: $selectedVideoItem, preparedVideo: $preparedVideo,
+                            videos: $videos, videoChanged: $videoChanged, videoError: $videoError,
+                            videoPreview: $videoPreview, videoDurationText: videoDurationText)
+    }
+
+
+    @ViewBuilder private var listingIdentity: some View {
+        if isEditing {
+            VStack(alignment: .leading, spacing: 14) {
+                mediaLink
+                EditorSection { listingNames }
+            }
+        } else {
+            newListingIdentity
+        }
+    }
+
+    private var newListingIdentity: some View {
         VStack(alignment: .leading, spacing: 10) {
             reviewLayout {
                 EditorSection { listingPhoto }
@@ -936,15 +1091,13 @@ public struct PPProviderMarketItemStudioScreen: View {
             symbol: "photo.on.rectangle.angled"
         ) {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !listingEditor { photoGallery }
-                    if accessKindType != 3 {
-                        CatalogVideoSection(selectedVideoItem: $selectedVideoItem, preparedVideo: $preparedVideo,
-                                            videos: $videos, videoChanged: $videoChanged, videoError: $videoError,
-                                            videoPreview: $videoPreview, videoDurationText: videoDurationText)
+                if !listingEditor || !isEditing {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !listingEditor { photoGallery }
+                        if accessKindType != 3 { videoControls }
                     }
+                    .disabled(variantModel.blocksIdentityChanges)
                 }
-                .disabled(variantModel.blocksIdentityChanges)
 
                 if listingEditor && itemToEdit?.isArchived != true && PPAccessoryVariantService.shared.canManageVariants {
                     EditorSection { identityVariants }
@@ -984,8 +1137,11 @@ public struct PPProviderMarketItemStudioScreen: View {
     // A studio commit changes the catalog revision. Keep unsaved editor input
     // in the normal validation/save path, then load the confirmed record.
     private var variantInputs: [String] {
-        [nameAr, nameEn, descAr, descEn, sku, barcode, priceString, costPriceString,
-         discountPercentString, discountAmountString, wholesalePriceString, String(wholesaleEnabled),
+        catalogInputs + [priceString, costPriceString, discountPercentString, discountAmountString]
+    }
+
+    private var catalogInputs: [String] {
+        [nameAr, nameEn, descAr, descEn, sku, barcode, wholesalePriceString, String(wholesaleEnabled),
          String(quantity), String(showInAppMarket), String(isNewCondition), String(accessKindType),
          String(selectedSpeciesID), String(selectedSubCategoryID), selectedPhysicalSpec?.rawValue ?? "",
          dimensionWidth, dimensionHeight, sizeValue, weightValue, weightUnit] + cloudImageURLs
@@ -1454,7 +1610,133 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // MARK: - STEP 3: Pricing & Stock (Matching Screenshot 10)
 
-    private var step3PricingCard: some View {
+    private var itemContext: some View {
+        Group {
+            if let item = itemToEdit {
+                let name = ar ? nameAr : nameEn
+                let fallback = ar ? nameEn : nameAr
+                let preferred = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : name
+                let option = item.variantOptionLabel
+                reviewLayout {
+                    if (localCover || cloudImageURLs.isEmpty), let image = localImages.first {
+                        Image(uiImage: image).resizable().scaledToFit().frame(width: 54, height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
+                    } else {
+                        PPMarketPortrait(url: cloudImageURLs.first.flatMap { URL(string: $0) }, size: 54)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: preferred.isEmpty ? PPInventoryItemModel.from(item).displayName(isRTL: ar) : preferred)
+                            .font(PPFont.bold(18, relativeTo: .headline))
+                        if !option.isEmpty { Text(verbatim: option).font(PPFont.medium(16)) }
+                        if !inventoryBranchTitle.isEmpty {
+                            Label(inventoryBranchTitle, systemImage: "building.2")
+                                .font(PPFont.medium(15, relativeTo: .subheadline)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// Use the existing price strings and final price calculation all the way through review and save.
+    private var editPricing: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            itemContext
+            priceField("MarketSheet_BasePrice", text: $priceString, required: true)
+            Divider()
+            reviewLayout {
+                Text(marketText("MarketSheet_Discount"))
+                    .font(PPFont.bold(18, relativeTo: .headline)).accessibilityAddTraits(.isHeader)
+                if !reviewStacked { Spacer(minLength: 0) }
+                if !discountPercentString.isEmpty || !discountAmountString.isEmpty || !inactiveDiscount.isEmpty {
+                    Button(marketText("MarketSheet_RemoveDiscount")) {
+                        dismissKeyboard()
+                        discountPercentString = ""
+                        discountAmountString = ""
+                        inactiveDiscount = ""
+                    }
+                    .font(PPFont.bold(16, relativeTo: .callout)).foregroundStyle(PPMarketStyle.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("pro.market.offer.remove")
+                }
+            }
+            let mode = Binding<Bool>(get: { fixedDiscount }, set: { useFixed in
+                guard useFixed != fixedDiscount else { return }
+                dismissKeyboard()
+                let outgoing = fixedDiscount ? discountAmountString : discountPercentString
+                discountPercentString = useFixed ? "" : inactiveDiscount
+                discountAmountString = useFixed ? inactiveDiscount : ""
+                inactiveDiscount = outgoing
+                fixedDiscount = useFixed
+            })
+            if reviewStacked {
+                Picker(marketText("MarketSheet_DiscountType"), selection: mode) { discountChoices }
+                    .pickerStyle(.menu).frame(minHeight: 44)
+            } else {
+                Picker(marketText("MarketSheet_DiscountType"), selection: mode) { discountChoices }
+                    .pickerStyle(.segmented).frame(minHeight: 44)
+            }
+            if fixedDiscount {
+                priceField("MarketSheet_AmountOff", text: $discountAmountString)
+            } else {
+                priceField("MarketSheet_PercentOff", text: $discountPercentString)
+            }
+            if let warning = editPriceWarning {
+                Label(warning, systemImage: "exclamationmark.circle")
+                    .font(PPFont.medium(16, relativeTo: .callout)).foregroundStyle(PPMarketStyle.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            PPMarketFact(label: marketText("MarketSheet_AfterDiscount"),
+                         value: computedFinalPrice.formatted(.currency(code: "QAR").locale(reviewLocale)))
+                .padding(.horizontal, 14).padding(.vertical, 3)
+                .background((computedFinalPrice > 0 ? PPMarketStyle.available : PPMarketStyle.accent).opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityIdentifier("pro.market.offer.finalPrice")
+            Divider()
+            priceField("MarketSheet_Cost", text: $costPriceString)
+            stockSummary.accessibilityElement(children: .combine)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tint(PPMarketStyle.accent)
+    }
+
+    private var editPriceWarning: String? {
+        guard isEditing && listingEditor else { return nil }
+        let raw = PPEditorNumericParser.normalize(fixedDiscount ? discountAmountString : discountPercentString)
+        if raw.isEmpty {
+            return inactiveDiscount.isEmpty ? nil : marketText("MarketSheet_OfferModeHint")
+        }
+        guard let discount = Double(raw), discount.isFinite, discount >= 0,
+              discount <= (fixedDiscount ? parsedBasePrice : 100) else {
+            return marketText(fixedDiscount ? "MarketSheet_CheckAmount" : "MarketSheet_CheckPercent")
+        }
+        return nil
+    }
+
+    @ViewBuilder private var discountChoices: some View {
+        Text(marketText("MarketSheet_Percent")).tag(false)
+        Text(marketText("MarketSheet_FixedAmount")).tag(true)
+    }
+
+    private func priceField(_ key: String, text: Binding<String>, required: Bool = false) -> some View {
+        let title = marketText(key)
+        return labeledNumericContainer(title: title, required: required) {
+            PPMarketNumericField(placeholder: "0.00", text: text, accessibilityName: title)
+        }
+    }
+
+    @ViewBuilder private var step3PricingCard: some View {
+        if isEditing && listingEditor {
+            editPricing
+        } else {
+            standardPricing
+        }
+    }
+
+    private var standardPricing: some View {
         decisionSurfaceCard(
             eyebrow: tr("السعر والمخزون", "Pricing & Stock"),
             title: tr("حدّد سعر البيع والعرض والكمية", "Set selling price, offer, and quantity"),
@@ -1622,6 +1904,8 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var reviewTitle: String {
+        if isEditing && opensAtPricing && activeStage == .pricing { return marketText("MarketSheet_Offer") }
+        if isEditing && !marketMedicine { return marketText("MarketSheet_Edit") }
         if marketMedicine {
             return Language.get(isEditing ? "Pharmacy_Edit_Title" : "Pharmacy_Add_Title", alter: nil)
         }
@@ -1645,11 +1929,29 @@ public struct PPProviderMarketItemStudioScreen: View {
                         activeStage = step
                     }
                 } label: {
-                    Text(step == .release ? tr("مراجعة", "Review") : step.shortPillTitle(ar: ar))
-                        .font(selected ? PPFont.bold(16, relativeTo: .callout) : PPFont.medium(16, relativeTo: .callout))
-                        .foregroundStyle(selected ? PPEditorPalette.primaryText : PPEditorPalette.secondaryText)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    let caption = step == .release ? tr("مراجعة", "Review") : step.shortPillTitle(ar: ar)
+                    if isEditing {
+                        VStack(spacing: 5) {
+                            Text(verbatim: String(step.rawValue + 1))
+                                .font(PPFont.bold(14, relativeTo: .caption)).monospacedDigit()
+                                .padding(4).frame(minWidth: 24, minHeight: 24)
+                                .foregroundStyle(selected ? Color.white : Color.secondary)
+                                .background(selected ? PPMarketStyle.action : PPMarketStyle.inset, in: Circle())
+                                .accessibilityHidden(true)
+                            Text(verbatim: caption).font(PPFont.bold(15, relativeTo: .callout))
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(selected ? PPMarketStyle.accent : Color.secondary)
+                            Rectangle().fill(selected ? PPMarketStyle.accent : Color(uiColor: .separator).opacity(0.55))
+                                .frame(height: 2)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50).contentShape(Rectangle())
+                    } else {
+                        Text(verbatim: caption)
+                            .font(selected ? PPFont.bold(16, relativeTo: .callout) : PPFont.medium(16, relativeTo: .callout))
+                            .foregroundStyle(selected ? PPEditorPalette.primaryText : PPEditorPalette.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    }
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityLabel(step.stageTitle(ar: ar))
@@ -1807,7 +2109,9 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var previewPhoto: some View {
         ZStack {
             PPEditorPalette.background
-            if let raw = cloudImageURLs.first, let url = URL(string: raw) {
+            if localCover, let image = localImages.first {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else if let raw = cloudImageURLs.first, let url = URL(string: raw) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image): image.resizable().scaledToFill()
@@ -2106,6 +2410,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                             .accessibilityHint(tr("تعديل الكمية الافتتاحية", "Edit opening stock"))
                     }
                 } else {
+                    if isEditing && activeStage == .specifications { itemContext }
                     Text(activeStage.stageTitle(ar: ar))
                         .font(PPFont.bold(25, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
                     Text(subtitle).font(PPFont.regular(16)).foregroundStyle(.secondary)
@@ -2886,6 +3191,7 @@ public struct PPProviderMarketItemStudioScreen: View {
             }
             await MainActor.run {
                 let remaining = max(0, 9 - totalImageCount)
+                photoReadFailed = added.count < items.count
                 localImages.append(contentsOf: added.prefix(remaining))
                 selectedPhotoItems = []
             }
@@ -2954,6 +3260,8 @@ public struct PPProviderMarketItemStudioScreen: View {
         costPriceString = costVal > 0 ? String(format: "%.2f", costVal) : ""
         let dpVal = item.discountPercent?.doubleValue ?? 0
         let daVal = item.discountAmount?.doubleValue ?? 0
+        fixedDiscount = dpVal <= 0 && daVal > 0
+        inactiveDiscount = ""
         if dpVal > 0 {
             discountPercentString = String(format: "%.2f", dpVal)
         } else if daVal > 0 {
@@ -2963,6 +3271,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         wholesalePriceString = ""
         quantity = max(0, Int(item.quantity))
         showInAppMarket = item.showInAppMarket
+        initialCatalogInputs = catalogInputs
     }
 
     private func catalogMetadata(for photos: [String]) -> [[String: Any]] {
@@ -3001,6 +3310,14 @@ public struct PPProviderMarketItemStudioScreen: View {
             return
         }
 
+        if let warning = editPriceWarning {
+            errorMessage = warning
+            activeStage = .pricing
+            return
+        }
+        // A price-only change must not re-publish an item or replace unrelated listing metadata.
+        let pricingOnly = opensAtPricing && isEditing && initialCatalogInputs == catalogInputs
+            && localImages.isEmpty && !videoChanged
         isSaving = true
         errorMessage = nil
         photoUploadFailed = false
@@ -3020,7 +3337,14 @@ public struct PPProviderMarketItemStudioScreen: View {
                     uploadingPhotos = true
                     let uploaded = try await uploadImagesToFirebaseStorage(images: localImages)
                     uploadingPhotos = false
-                    finalURLs.append(contentsOf: uploaded)
+                    // The cover is a draft preference until the existing upload succeeds.
+                    if localCover, let cover = uploaded.first {
+                        finalURLs.insert(cover, at: 0)
+                        finalURLs.append(contentsOf: uploaded.dropFirst())
+                    } else {
+                        finalURLs.append(contentsOf: uploaded)
+                    }
+                    localCover = false
                     // Keep the same URLs if a later upload or command needs a retry.
                     cloudImageURLs = finalURLs
                     localImages = []
@@ -3102,7 +3426,11 @@ public struct PPProviderMarketItemStudioScreen: View {
                     let existingID = existing.itemID
                     savedID = existingID
                     fields.removeValue(forKey: "quantity")
-                    fields["wholesalePrice"] = NSNull()
+                    if pricingOnly {
+                        let pricingKeys: Set<String> = ["price", "finalPrice", "hasOffer", "discountPercent",
+                                                        "discountAmount", "costPrice"]
+                        fields = fields.filter { pricingKeys.contains($0.key) }
+                    }
                     fields["expectedRevision"] = existing.revision
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                         PPProviderMarketplaceManager.shared().updateMarketItem(existingID, fields: fields) { success, msg, err in
@@ -3242,6 +3570,7 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
     private let onSavedHandler: (() -> Void)?
     private var hostingController: UIHostingController<PPProviderMarketItemStudioScreen>?
     @objc public var inventoryBranch: PPMarketplaceBranch?
+    @objc public var opensAtPricing = false
 
     @objc public init(
         marketItem: PPProviderMarketItem? = nil,
@@ -3291,6 +3620,8 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
             branchName: branchTitle.isEmpty ? branchID : branchTitle,
             onChange: { committed = true }
         )
+        controller.marketPresentation = itemToEdit != nil
+        controller.marketPhotoURL = PetAccessory.firstImageURL(for: product)
         controller.onClose = { [weak self] in
             self?.closeAfterTool(afterSave: afterSave, committed: committed)
         }
@@ -3308,6 +3639,7 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
               PPAccessoryVariantService.shared.canManageVariants else { return false }
         let studio = PPAccessoryVariantStudioHostController(accessory: product)
         studio.pharmacyPresentation = product.accessKindType.rawValue == 4
+        studio.marketPresentation = itemToEdit != nil && !studio.pharmacyPresentation
         studio.pharmacyBranchDisplayName = inventoryBranch?.displayName()
         var committed = false
         studio.onInventoryReloadRequired = { committed = true }
@@ -3337,6 +3669,7 @@ public final class PPProviderMarketItemStudioHostingController: UIViewController
             ? matchingBranch?.displayName() : nil
         let studioView = PPProviderMarketItemStudioScreen(
             initialItem: self.itemToEdit,
+            opensAtPricing: opensAtPricing,
             initialAccessKindType: Int(self.initialAccessKindType),
             inventoryBranchID: branchID,
             inventoryBranchTitle: branchTitle ?? "",

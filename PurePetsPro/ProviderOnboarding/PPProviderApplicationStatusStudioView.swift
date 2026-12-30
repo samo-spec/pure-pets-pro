@@ -40,6 +40,11 @@ public struct PPProviderApplicationStatusStudioView: View {
     private let onClose: () -> Void
     private let onAutomaticDashboardTransition: (() -> Void)?
     private let focusedApplicationID: String?
+    private let onOpenMarketplace: ((String) -> Bool)?
+    private let onRefreshMarketplace: ((String) -> Void)?
+    @State private var marketplaceNeedsRefresh = false
+    @State private var marketplaceReviewUID: String?
+    @State private var selectedMarketplaceID: String?
 
     // Observed State
     @State private var state: PPProviderOnboardingState? = nil
@@ -72,9 +77,13 @@ public struct PPProviderApplicationStatusStudioView: View {
         onTransitionToDashboard: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onAutomaticDashboardTransition: (() -> Void)? = nil,
-        focusedApplicationID: String? = nil
+        focusedApplicationID: String? = nil,
+        onOpenMarketplace: ((String) -> Bool)? = nil,
+        onRefreshMarketplace: ((String) -> Void)? = nil
     ) {
         self.focusedApplicationID = focusedApplicationID
+        self.onOpenMarketplace = onOpenMarketplace
+        self.onRefreshMarketplace = onRefreshMarketplace
         self.onPresentApply = onPresentApply
         self.onTransitionToDashboard = onTransitionToDashboard
         self.onClose = onClose
@@ -100,7 +109,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                         .frame(maxWidth: .infinity)
                     }
                 } else {
-                    if let focusedApplicationID, let state, !state.isBlocked {
+                    if let focusedApplicationID = focusedApplicationID ?? selectedMarketplaceID, let state, !state.isBlocked {
                         applicationDetail(focusedApplicationID, state: state)
                     } else {
                         mainContentScrollView
@@ -124,6 +133,9 @@ public struct PPProviderApplicationStatusStudioView: View {
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in
             stopObservingState()
             boundUID = ""
+            marketplaceReviewUID = nil
+            selectedMarketplaceID = nil
+            marketplaceNeedsRefresh = false
             teamPresented = false
             state = nil
             agreement = nil
@@ -137,7 +149,13 @@ public struct PPProviderApplicationStatusStudioView: View {
         .sheet(isPresented: $teamPresented) {
             PPPartnerTeamSheet(uid: boundUID)
         }
-        .sheet(item: $agreement) { route in
+        .sheet(item: $agreement, onDismiss: {
+            guard let uid = marketplaceReviewUID else { return }
+            marketplaceReviewUID = nil
+            guard !uid.isEmpty, uid == boundUID, uid == PPDeliveryCompanyService.currentAccountUID(),
+                  !isActivating, !isLoading, state?.isBlocked == false else { return }
+            startObservingState()
+        }) { route in
             if route.uid == boundUID && route.uid == PPDeliveryCompanyService.currentAccountUID() {
                 PPProviderSubscriptionStudioView(selectedProfileID: route.id, workforceOnly: false,
                     onSelect: { _ in }, onApplications: { _ in agreement = nil },
@@ -164,7 +182,9 @@ public struct PPProviderApplicationStatusStudioView: View {
 
     private var navigationHeader: some View {
         HStack(spacing: 12) {
-            headerControl("xmark", title: text("Close"), action: onClose)
+            headerControl("xmark", title: text("Close")) {
+                if selectedMarketplaceID != nil { selectedMarketplaceID = nil } else { onClose() }
+            }
             Text(text("ProStatus_Navigation"))
                 .font(PPBrandFont.bold(18, relativeTo: .headline))
                 .foregroundStyle(palette.text)
@@ -194,7 +214,10 @@ public struct PPProviderApplicationStatusStudioView: View {
     private func startObservingState() {
         stopObservingState()
         let uid = PPDeliveryCompanyService.currentAccountUID()
+        marketplaceNeedsRefresh = false
         if boundUID != uid {
+            marketplaceReviewUID = nil
+            selectedMarketplaceID = nil
             didAutoTransition = false
             retryActivation = nil
             agreement = nil
@@ -307,7 +330,7 @@ public struct PPProviderApplicationStatusStudioView: View {
                     } else if application.isApproved() {
                         if let profile = profiles.first(where: { $0.providerType == application.providerType }) {
                             profileSection(profile, state: state)
-                            if state.isActive(for: profile.providerType) {
+                            if profile.providerType != .marketplace && state.isActive(for: profile.providerType) {
                                 Button(text("ProStatus_OpenWorkspace"), action: onTransitionToDashboard)
                                     .frame(minHeight: 48).buttonStyle(.borderedProminent)
                             }
@@ -323,6 +346,15 @@ public struct PPProviderApplicationStatusStudioView: View {
                         Button(flow("edit")) { onPresentApply(application.providerType) }
                             .frame(minHeight: 48).buttonStyle(.borderedProminent)
                     }
+                } else if state.uid == boundUID, !boundUID.isEmpty,
+                          boundUID == PPDeliveryCompanyService.currentAccountUID(),
+                          identifier == boundUID + "_marketplace",
+                          !state.applications.contains(where: { $0.providerType == .marketplace }),
+                          let profile = state.profilesByType["marketplace"], profile.profileID == identifier,
+                          profile.providerType == .marketplace {
+                    // A verified owner profile may outlive the application history.
+                    if let reviewMessage { Text(reviewMessage) }
+                    profileSection(profile, state: state)
                 } else {
                     Text(flow("missingApplication")).font(PPBrandFont.medium(17, relativeTo: .body))
                     Button(text("TryAgain"), action: refreshData).frame(minHeight: 48)
@@ -355,9 +387,12 @@ public struct PPProviderApplicationStatusStudioView: View {
                             changesRequestedCard(application)
                                 .disabled(!state.initialDataAuthoritative || isActivating)
                         }
+                        let setup = profiles.first { $0.providerType == .marketplace &&
+                            ($0.isSetupRequired() || completedProfileID == $0.profileID) }
+                        if let setup { profileSection(setup, state: state) }
                         if hasDriverWorkspace || hasActiveProfile(state) { workspaceSection(state) }
                         teamEntry
-                        ForEach(profiles, id: \.profileID) { profile in
+                        ForEach(profiles.filter { $0.profileID != setup?.profileID }, id: \.profileID) { profile in
                             profileSection(profile, state: state)
                         }
                         PPOrganizationStatusSection(uid: state.uid, onApply: { onPresentApply(.organization) },
@@ -617,8 +652,10 @@ public struct PPProviderApplicationStatusStudioView: View {
     // A profile, not the user document, owns the subscription and setup revision.
     private func profileSection(_ profile: PPProviderProfile, state: PPProviderOnboardingState) -> some View {
         let activity = PPProviderApplicationManager.localizedTitle(for: profile.providerType)
-        let current = profile.effectiveSubscriptionStatus() == "active"
+        let term = profile.effectiveSubscriptionStatus()
+        let current = term == "active"
         let restricted = profile.isRestricted() || profile.isSuspended()
+        let market = profile.providerType == .marketplace && profile.profileID == boundUID + "_marketplace"
         return VStack(alignment: .leading, spacing: 14) {
             Text(activity).font(PPBrandFont.bold(22, relativeTo: .title3))
                 .foregroundStyle(palette.text).accessibilityAddTraits(.isHeader)
@@ -630,29 +667,16 @@ public struct PPProviderApplicationStatusStudioView: View {
                 Text(text("ProSubscriptions_Restricted")).font(PPBrandFont.regular(16, relativeTo: .body))
                     .foregroundStyle(palette.secondary)
             }
-            Button {
-                guard boundUID == state.uid, boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
-                reviewMessage = nil
-                agreement = PPPartnerAgreement(id: profile.profileID, uid: boundUID)
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.localizedSubscriptionSummary()).font(PPBrandFont.medium(16, relativeTo: .body))
-                            .foregroundStyle(palette.text)
-                        Text(flow(current ? "manage" : "reviewTerm"))
-                            .font(PPBrandFont.bold(16, relativeTo: .body)).foregroundStyle(palette.accentText)
-                    }.fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward").accessibilityHidden(true)
-                }.frame(minHeight: 48).contentShape(Rectangle())
+            if market && !restricted && !current {
+                marketplaceTermStep(profile, term: term, authoritative: state.initialDataAuthoritative)
+            } else {
+                subscriptionRow(profile, activity: activity, current: current, authoritative: state.initialDataAuthoritative)
             }
-            .buttonStyle(PPProHomeControlStyle())
-            .disabled(isActivating || !state.initialDataAuthoritative)
-            .accessibilityHint(activity)
-            .accessibilityIdentifier("pro.partner.terms.\(profile.providerType.rawValue)")
             if profile.operationalState == "setup_required" && !restricted {
                 Divider()
                 guidedSetup(profile, authoritative: state.initialDataAuthoritative)
+            } else if market && current && !restricted && profile.operationalState == "active" {
+                marketplaceDestination(profile, state: state)
             } else if completedProfileID == profile.profileID && profile.operationalState == "active" {
                 Label(flow("activated"), systemImage: "checkmark.circle")
                     .font(PPBrandFont.medium(16, relativeTo: .body)).foregroundStyle(palette.accentText)
@@ -661,6 +685,105 @@ public struct PPProviderApplicationStatusStudioView: View {
         .padding(18)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
         .privacySensitive()
+    }
+
+    private func presentTerms(_ profile: PPProviderProfile) {
+        guard let state, state.initialDataAuthoritative, !state.isBlocked, !isActivating,
+              !boundUID.isEmpty, boundUID == state.uid, boundUID == PPDeliveryCompanyService.currentAccountUID(),
+              state.profilesByType.values.contains(where: { $0 === profile }) else { return }
+        reviewMessage = nil
+        marketplaceReviewUID = profile.providerType == .marketplace ? boundUID : nil
+        agreement = PPPartnerAgreement(id: profile.profileID, uid: boundUID)
+    }
+
+    private func subscriptionRow(_ profile: PPProviderProfile, activity: String, current: Bool, authoritative: Bool) -> some View {
+        Button {
+            presentTerms(profile)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(profile.localizedSubscriptionSummary()).font(PPBrandFont.medium(16, relativeTo: .body))
+                        .foregroundStyle(palette.text)
+                    Text(flow(current ? "manage" : "reviewTerm"))
+                        .font(PPBrandFont.bold(16, relativeTo: .body)).foregroundStyle(palette.accentText)
+                }.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").accessibilityHidden(true)
+            }.frame(minHeight: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .disabled(isActivating || !authoritative)
+        .accessibilityHint(activity)
+        .accessibilityIdentifier("pro.partner.terms.\(profile.providerType.rawValue)")
+    }
+
+    private func marketplaceTermMessage(_ term: String) -> String {
+        switch term {
+        case "unmanaged": return flow("marketNoTerm")
+        case "expired": return flow("marketExpired")
+        case "cancelled": return flow("marketCancelled")
+        case "paused": return text("ProSubscriptions_MarketPaused")
+        default: return text("ProSubscriptions_MarketVerify")
+        }
+    }
+
+    @ViewBuilder private func marketplaceTermStep(_ profile: PPProviderProfile, term: String, authoritative: Bool) -> some View {
+        if authoritative {
+            Text(marketplaceTermMessage(term))
+                .font(PPBrandFont.medium(16, relativeTo: .body)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if term == "unavailable" { refreshData() } else { presentTerms(profile) }
+            } label: {
+                Text(term == "unavailable" ? text("TryAgain") : flow("marketReview"))
+                    .font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isActivating)
+            .accessibilityIdentifier("pro.partner.marketplace.term")
+        } else {
+            ProgressView(text("ProStatus_VerifyingEligibility"))
+        }
+    }
+
+    @ViewBuilder private func marketplaceDestination(_ profile: PPProviderProfile, state: PPProviderOnboardingState) -> some View {
+        if completedProfileID == profile.profileID {
+            Label(flow("activated"), systemImage: "checkmark.circle")
+                .font(PPBrandFont.medium(16, relativeTo: .body)).foregroundStyle(palette.accentText)
+        }
+        if !state.isActive(for: .marketplace) || marketplaceNeedsRefresh {
+            Text(flow("marketSync")).font(PPBrandFont.medium(16, relativeTo: .body))
+                .foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
+            Button(flow("marketRetry")) {
+                guard !boundUID.isEmpty, boundUID == state.uid,
+                      boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
+                onRefreshMarketplace?(boundUID)
+                refreshData()
+            }
+            .frame(minHeight: 48).disabled(isActivating)
+            .accessibilityIdentifier("pro.partner.marketplace.retry")
+        } else {
+            Button {
+                guard let live = self.state, live.uid == boundUID,
+                      boundUID == PPDeliveryCompanyService.currentAccountUID(),
+                      live.profilesByType["marketplace"] === profile,
+                      live.isActive(for: .marketplace), !isActivating else { return }
+                if let onOpenMarketplace {
+                    marketplaceNeedsRefresh = !onOpenMarketplace(boundUID)
+                } else {
+                    onTransitionToDashboard()
+                }
+            } label: {
+                Text(onOpenMarketplace == nil ? text("ProStatus_OpenWorkspace") : flow("marketInventory"))
+                    .font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent).disabled(isActivating)
+            .accessibilityIdentifier("pro.partner.marketplace.open")
+        }
     }
 
     private func guidedSetup(_ profile: PPProviderProfile, authoritative: Bool) -> some View {
@@ -709,10 +832,10 @@ public struct PPProviderApplicationStatusStudioView: View {
                 Button(text("TryAgain"), action: refreshData)
                     .frame(minHeight: 44).disabled(isActivating)
             }
-            if !current {
+            if !current && profile.providerType != .marketplace {
                 Text(flow("termNeeded")).font(PPBrandFont.regular(16, relativeTo: .body))
                     .foregroundStyle(palette.secondary)
-            } else {
+            } else if current {
                 Button { submit(profile, step: nil) } label: {
                     HStack {
                         if busy && change?.key == nil { ProgressView().tint(.white) }
@@ -785,6 +908,9 @@ public struct PPProviderApplicationStatusStudioView: View {
             retryActivation = nil
             guard profile.operationalState == "active" else { setupErrorID = profile.profileID; return }
             completedProfileID = profile.profileID
+            if profile.providerType == .marketplace, profile.profileID == boundUID + "_marketplace" {
+                onRefreshMarketplace?(boundUID)
+            }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             UIAccessibility.post(notification: .announcement, argument: flow("activated"))
         }
@@ -849,6 +975,16 @@ public struct PPProviderApplicationStatusStudioView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityElement(children: .combine)
+                    if app.providerType == .marketplace, app.isApproved(),
+                       app.applicationID == boundUID + "_marketplace" {
+                        Button(text("ProSubscriptions_MarketStatus")) {
+                            guard boundUID == state.uid, boundUID == PPDeliveryCompanyService.currentAccountUID(),
+                                  state.initialDataAuthoritative, !state.isBlocked, !isActivating else { return }
+                            selectedMarketplaceID = app.applicationID
+                        }
+                        .frame(minHeight: 48).disabled(!state.initialDataAuthoritative || isActivating)
+                        .accessibilityIdentifier("pro.partner.marketplace.status")
+                    }
                     if app.applicationID != records.last?.applicationID { Divider() }
                 }
             }
@@ -971,6 +1107,8 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
     private var onCloseHandler: (() -> Void)?
     @objc public var allowsAutomaticDashboardTransition = true
     @objc public var focusedApplicationID: String?
+    @objc public var onOpenMarketplace: ((String) -> Bool)?
+    @objc public var onRefreshMarketplace: ((String) -> Void)?
     @objc public var onAutomaticDashboardTransition: (() -> Void)?
 
     @objc public init(
@@ -1011,7 +1149,9 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
             onAutomaticDashboardTransition: allowsAutomaticDashboardTransition ? { [weak self] in
                 self?.onAutomaticDashboardTransition?()
             } : nil,
-            focusedApplicationID: focusedApplicationID
+            focusedApplicationID: focusedApplicationID,
+            onOpenMarketplace: onOpenMarketplace,
+            onRefreshMarketplace: onRefreshMarketplace
         )
 
         let host = UIHostingController(rootView: studioView)
@@ -1661,6 +1801,7 @@ struct PPPartnerTeamSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focus: String?
     @State private var owned: [PPTeamMember] = []
     @State private var memberships: [PPTeamMember] = []
@@ -1682,6 +1823,8 @@ struct PPPartnerTeamSheet: View {
     @State private var failure: String?
     @State private var success: String?
     @State private var epoch = UUID()
+    @State private var copiedID = false
+    @State private var copiedMemberID = false
 
     init(uid: String, profileID: String? = nil) {
         self.uid = uid
@@ -1689,6 +1832,9 @@ struct PPPartnerTeamSheet: View {
         _focus = State(initialValue: profileID)
     }
 
+    private var palette: PPProPalette { .resolve(colorScheme) }
+    private var rtl: Bool { Language.isRTL() }
+    private func ui(_ ar: String, _ en: String) -> String { rtl ? ar : en }
     private func t(_ key: String) -> String { Language.get("PartnerTeam_" + key, alter: nil) }
     private func label(_ value: String) -> String { "\u{2068}\(value)\u{2069}" }
     private func name(_ entry: PPTeamMember) -> String {
@@ -1716,34 +1862,99 @@ struct PPPartnerTeamSheet: View {
         return t("title")
     }
 
+    private func roleIcon(_ role: String) -> String {
+        switch role {
+        case "owner": return "crown.fill"
+        case "manager": return "person.badge.shield.checkmark.fill"
+        case "inventory_staff": return "shippingbox.fill"
+        case "fulfillment_staff": return "bag.fill"
+        case "finance_viewer": return "chart.bar.doc.horizontal.fill"
+        default: return "person.fill"
+        }
+    }
+
+    private func businessIcon(_ entry: PPTeamMember) -> String {
+        entry.providerType == "pharmacy" ? "cross.case.fill" : "storefront.fill"
+    }
+
+    private func statusColor(_ status: String) -> Color {
+        switch status {
+        case "active": return Color(uiColor: .systemGreen)
+        case "invited": return Color(uiColor: .systemOrange)
+        case "suspended": return Color(uiColor: .systemRed)
+        default: return palette.secondary
+        }
+    }
+
+    private func statusIcon(_ status: String) -> String {
+        switch status {
+        case "active": return "checkmark.circle.fill"
+        case "invited": return "clock.badge.exclamationmark.fill"
+        case "suspended": return "pause.circle.fill"
+        default: return "xmark.circle.fill"
+        }
+    }
+
+    private var pendingInvitations: [PPTeamMember] {
+        memberships.filter { $0.status == "invited" }
+    }
+
+    private var otherMemberships: [PPTeamMember] {
+        memberships.filter { $0.status != "invited" }
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if let failure {
-                    Section {
-                        Text(t(failure)).fixedSize(horizontal: false, vertical: true)
-                        if let uncertain {
-                            Button(t("retry")) { submit(uncertain) }
-                        }
-                        Button(t("refresh")) { reload() }
-                        if focus != nil { Button(t("allTeams")) { focus = nil; reload() } }
-                    }
-                } else {
-                    if let success {
-                        Section { Label(t(success), systemImage: "checkmark.circle").accessibilityAddTraits(.isHeader) }
-                    }
-                    if loading { ProgressView(t("checking")) }
-                    if loaded {
-                        if let shop {
-                            if editing { editor(shop) } else { detail(shop) }
+            ZStack {
+                palette.canvas.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if let failure {
+                            failureCard(failure)
                         } else {
-                            directory
+                            if let success {
+                                successBanner(success)
+                            }
+                            if loading && !loaded {
+                                loadingCard
+                            }
+                            if loaded {
+                                if let shop {
+                                    if editing { editor(shop) } else { detail(shop) }
+                                } else {
+                                    directory
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 680)
+                    .frame(maxWidth: .infinity)
+                }
+                .refreshable {
+                    guard !editing, uncertain == nil else { return }
+                    await fetch()
+                }
+                .disabled(loading)
+
+                if loading && loaded {
+                    Color.black.opacity(0.08).ignoresSafeArea()
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(palette.accent)
+                        Text(t("checking"))
+                            .font(PPFont.medium(15, relativeTo: .callout))
+                            .foregroundStyle(palette.text)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(palette.surfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 1))
+                    .shadow(color: palette.shadow, radius: 14, y: 6)
                 }
             }
-            .listStyle(.insetGrouped)
-            .disabled(loading)
             .privacySensitive()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -1752,18 +1963,24 @@ struct PPPartnerTeamSheet: View {
                     Button(Language.get(editing ? "Cancel" : "Close", alter: nil)) {
                         if editing { editing = false; original = nil; failure = nil; uncertain = nil }
                         else { dismiss() }
-                    }.disabled(loading && editing)
+                    }
+                    .font(PPFont.medium(16, relativeTo: .body))
+                    .disabled(loading && editing)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if !editing {
-                        Button { reload() } label: { Image(systemName: "arrow.clockwise") }
-                            .accessibilityLabel(t("refresh")).disabled(loading)
+                        Button { reload() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .accessibilityLabel(t("refresh"))
+                        .disabled(loading)
                     }
                 }
             }
         }
-        .tint(PPProPalette.resolve(colorScheme).accentText)
-        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .tint(palette.accentText)
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
         .interactiveDismissDisabled(loading && uncertain != nil)
         .confirmationDialog(confirm.map { t($0.action) } ?? t("title"),
             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
@@ -1790,108 +2007,749 @@ struct PPPartnerTeamSheet: View {
         .accessibilityIdentifier("pro.partner.team")
     }
 
-    @ViewBuilder private var directory: some View {
-        Section {
-            Text(t("about")).font(.body).foregroundStyle(.secondary)
-            LabeledContent(t("myID")) {
-                Text(verbatim: uid).textSelection(.enabled).font(.body.monospaced())
-                    .environment(\.layoutDirection, .leftToRight).privacySensitive()
+    // MARK: - Surface Primitives
+
+    private func studioCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            content()
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 1 / UIScreen.main.scale)
+        )
+        .shadow(color: palette.isDark ? .clear : palette.shadow.opacity(0.6), radius: 10, y: 3)
+    }
+
+    private var fadedDivider: some View {
+        LinearGradient(
+            stops: [
+                .init(color: palette.hairline.opacity(0), location: 0),
+                .init(color: palette.hairline, location: 0.16),
+                .init(color: palette.hairline, location: 0.84),
+                .init(color: palette.hairline.opacity(0), location: 1)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 1)
+        .accessibilityHidden(true)
+    }
+
+    private func sectionHeader(_ text: String, count: Int? = nil, accentColor: Color? = nil) -> some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(PPFont.bold(15, relativeTo: .subheadline))
+                .foregroundStyle(palette.secondary)
+                .accessibilityAddTraits(.isHeader)
+            if let count {
+                Text(count.formatted())
+                    .font(PPFont.bold(12, relativeTo: .caption).monospacedDigit())
+                    .foregroundStyle(accentColor ?? palette.accentText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background((accentColor ?? palette.accent).opacity(0.12), in: Capsule())
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
+    private func statusBadge(_ status: String) -> some View {
+        let color = statusColor(status)
+        return HStack(spacing: 5) {
+            Image(systemName: statusIcon(status))
+                .font(.system(size: 11, weight: .semibold))
+            Text(t(status))
+                .font(PPFont.bold(12, relativeTo: .caption))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func metaChip(icon: String, text: String, tint: Color? = nil) -> some View {
+        let fg = tint ?? palette.secondary
+        return HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(text)
+                .font(PPFont.medium(13, relativeTo: .caption))
+                .lineLimit(1)
+        }
+        .foregroundStyle(fg)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(palette.canvas, in: Capsule())
+        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.75))
+    }
+
+    private func copyText(_ value: String, flag: Binding<Bool>) {
+        UIPasteboard.general.string = value
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
+            flag.wrappedValue = true
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                flag.wrappedValue = false
             }
         }
-        if !memberships.isEmpty {
-            Section(t("inbox")) {
-                ForEach(memberships) { row in
+    }
+
+    // MARK: - Status Cards (Loading, Success, Failure)
+
+    private var loadingCard: some View {
+        studioCard {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .tint(palette.accent)
+                Text(t("checking"))
+                    .font(PPFont.medium(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 24)
+        }
+    }
+
+    private func successBanner(_ key: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color(uiColor: .systemGreen))
+            Text(t(key))
+                .font(PPFont.bold(15, relativeTo: .callout))
+                .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { success = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(palette.secondary)
+                    .frame(width: 28, height: 28)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color(uiColor: .systemGreen).opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color(uiColor: .systemGreen).opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private func failureCard(_ key: String) -> some View {
+        studioCard {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(uiColor: .systemOrange).opacity(0.14))
+                        .frame(width: 42, height: 42)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .systemOrange))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t(key))
+                        .font(PPFont.medium(15, relativeTo: .body))
+                        .foregroundStyle(palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(spacing: 10) {
+                if let uncertain {
+                    Button {
+                        submit(uncertain)
+                    } label: {
+                        Label(t("retry"), systemImage: "arrow.clockwise")
+                            .font(PPFont.bold(15, relativeTo: .callout))
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(palette.accent)
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        reload()
+                    } label: {
+                        Label(t("refresh"), systemImage: "arrow.triangle.2.circlepath")
+                            .font(PPFont.bold(14, relativeTo: .callout))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+
+                    if focus != nil {
+                        Button {
+                            focus = nil
+                            reload()
+                        } label: {
+                            Text(t("allTeams"))
+                                .font(PPFont.bold(14, relativeTo: .callout))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Directory (Account Pass + Invitations + Teams + Owned)
+
+    @ViewBuilder private var directory: some View {
+        accountPassCard
+
+        if !pendingInvitations.isEmpty {
+            sectionHeader(t("invited"), count: pendingInvitations.count, accentColor: Color(uiColor: .systemOrange))
+            ForEach(pendingInvitations) { row in
+                invitationCard(row)
+            }
+        }
+
+        if !otherMemberships.isEmpty {
+            sectionHeader(t("inbox"), count: otherMemberships.count)
+            VStack(spacing: 12) {
+                ForEach(otherMemberships) { row in
                     if row.status == "active" {
                         openShop(row)
                     } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            shopTitle(row)
-                            if row.status == "invited" {
-                                Text(t(row.role + "Hint")).font(.subheadline).foregroundStyle(.secondary)
-                                Button(t("accept")) { review("accept", row, shop: row) }
-                                    .buttonStyle(.borderedProminent).frame(minHeight: 44)
-                                Button(t("decline"), role: .destructive) { review("decline", row, shop: row) }
-                                    .buttonStyle(.borderless).frame(minHeight: 44)
+                        inactiveMembershipCard(row)
+                    }
+                }
+            }
+        }
+
+        if !owned.isEmpty {
+            sectionHeader(t("owned"), count: owned.count)
+            VStack(spacing: 12) {
+                ForEach(owned) { row in
+                    openShop(row)
+                }
+            }
+        }
+
+        if owned.isEmpty && memberships.isEmpty && cursor == nil {
+            emptyDirectoryCard
+        }
+
+        if cursor != nil {
+            more()
+        }
+    }
+
+    private var accountPassCard: some View {
+        studioCard {
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(palette.accent.opacity(0.12))
+                        .frame(width: 48, height: 48)
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("myID"))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .foregroundStyle(palette.text)
+                    Text(t("about"))
+                        .font(PPFont.regular(14, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            fadedDivider
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text(verbatim: uid)
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.text)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .privacySensitive()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 1)
+                )
+
+                HStack(spacing: 10) {
+                    Button {
+                        copyText(uid, flag: $copiedID)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: copiedID ? "checkmark.circle.fill" : "doc.on.doc.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(copiedID ? ui("تم النسخ", "Copied") : ui("نسخ المعرّف", "Copy ID"))
+                                .font(PPFont.bold(14, relativeTo: .callout))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(
+                            (copiedID ? Color(uiColor: .systemGreen) : palette.accent),
+                            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    ShareLink(item: uid) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(ui("مشاركة", "Share"))
+                                .font(PPFont.bold(14, relativeTo: .callout))
+                        }
+                        .foregroundStyle(palette.accentText)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func invitationCard(_ row: PPTeamMember) -> some View {
+        studioCard {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color(uiColor: .systemOrange).opacity(0.14))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: businessIcon(row))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .systemOrange))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(name(row))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .foregroundStyle(palette.text)
+                    HStack(spacing: 6) {
+                        metaChip(icon: roleIcon(row.role), text: t(row.role), tint: palette.text)
+                        metaChip(icon: "mappin.and.ellipse", text: scope(row))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(t(row.role + "Hint"))
+                .font(PPFont.regular(14, relativeTo: .subheadline))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            fadedDivider
+
+            HStack(spacing: 10) {
+                Button {
+                    review("accept", row, shop: row)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(t("accept"))
+                            .font(PPFont.bold(15, relativeTo: .callout))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    review("decline", row, shop: row)
+                } label: {
+                    Text(t("decline"))
+                        .font(PPFont.bold(14, relativeTo: .callout))
+                        .foregroundStyle(Color(uiColor: .systemRed))
+                        .frame(minHeight: 46)
+                        .padding(.horizontal, 16)
+                        .background(Color(uiColor: .systemRed).opacity(0.10), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func inactiveMembershipCard(_ row: PPTeamMember) -> some View {
+        studioCard {
+            HStack(alignment: .center, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(palette.canvas)
+                        .frame(width: 42, height: 42)
+                    Image(systemName: businessIcon(row))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.secondary)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name(row))
+                        .font(PPFont.bold(16, relativeTo: .headline))
+                        .foregroundStyle(palette.text)
+                    Text([t(row.role), scope(row)].joined(separator: " · "))
+                        .font(PPFont.regular(13, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                }
+                Spacer(minLength: 8)
+                statusBadge(row.status)
+            }
+        }
+    }
+
+    private var emptyDirectoryCard: some View {
+        studioCard {
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(palette.accent.opacity(0.10))
+                        .frame(width: 64, height: 64)
+                    Image(systemName: "person.2.wave.2.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                VStack(spacing: 6) {
+                    Text(ui("لا توجد فرق أو دعوات بعد", "No teams or invitations yet"))
+                        .font(PPFont.bold(17, relativeTo: .headline))
+                        .foregroundStyle(palette.text)
+                        .multilineTextAlignment(.center)
+                    Text(t("empty"))
+                        .font(PPFont.regular(14, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+        }
+    }
+
+    private func shopTitle(_ row: PPTeamMember) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(name(row))
+                .font(PPFont.bold(17, relativeTo: .headline))
+                .foregroundStyle(palette.text)
+            HStack(spacing: 6) {
+                metaChip(icon: roleIcon(row.role), text: t(row.role), tint: row.isOwner ? palette.accentText : palette.text)
+                metaChip(icon: "mappin.and.ellipse", text: scope(row))
+            }
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func openShop(_ row: PPTeamMember) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            focus = row.profileId
+            reload()
+        } label: {
+            studioCard {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill((row.isOwner ? palette.accent : Color(uiColor: .systemBlue)).opacity(0.12))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: row.isOwner ? "crown.fill" : businessIcon(row))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(row.isOwner ? palette.accent : Color(uiColor: .systemBlue))
+                    }
+                    shopTitle(row)
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        statusBadge(row.status)
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Workspace Detail Studio
+
+    @ViewBuilder private func detail(_ row: PPTeamMember) -> some View {
+        Button {
+            focus = nil
+            reload()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 12, weight: .bold))
+                Text(t("allTeams"))
+                    .font(PPFont.bold(14, relativeTo: .callout))
+            }
+            .foregroundStyle(palette.accentText)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
+            .background(palette.accent.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+
+        studioCard {
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(palette.accent.opacity(0.12))
+                        .frame(width: 50, height: 50)
+                    Image(systemName: row.isOwner ? "crown.fill" : businessIcon(row))
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(name(row))
+                        .font(PPFont.bold(19, relativeTo: .title3))
+                        .foregroundStyle(palette.text)
+                    HStack(spacing: 6) {
+                        statusBadge(row.status)
+                        metaChip(icon: roleIcon(row.role), text: t(row.role), tint: palette.text)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                metaChip(icon: "mappin.and.ellipse", text: scope(row))
+            }
+
+            fadedDivider
+
+            Text(t(row.role + "Hint"))
+                .font(PPFont.regular(14, relativeTo: .subheadline))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        if let summary {
+            sectionHeader(t("overview"))
+            overviewDeck(summary)
+        }
+
+        if row.isOwner {
+            sectionHeader(t("members"), count: members.count)
+
+            Button {
+                edit(nil)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.badge.plus")
+                        .font(.system(size: 16, weight: .bold))
+                    Text(t("invite"))
+                        .font(PPFont.bold(15, relativeTo: .callout))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(palette.accent, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pro.partner.team.invite")
+
+            if members.isEmpty {
+                studioCard {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.3")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(palette.secondary)
+                        Text(t("emptyMembers"))
+                            .font(PPFont.regular(14, relativeTo: .subheadline))
+                            .foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(members) { member in
+                        memberRowCard(member)
+                    }
+                }
+            }
+
+            if cursor != nil {
+                more()
+            }
+        }
+    }
+
+    private func overviewDeck(_ summary: PPTeamSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let hasCounts = summary.products != nil || summary.units != nil || summary.openOrders != nil
+            if hasCounts {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    if let count = summary.products {
+                        kpiTile(title: t("products"), value: count.formatted(), icon: "shippingbox.fill", tint: Color(uiColor: .systemBlue))
+                    }
+                    if let count = summary.units {
+                        kpiTile(title: t("units"), value: count.formatted(), icon: "cube.box.fill", tint: Color(uiColor: .systemTeal))
+                    }
+                    if let count = summary.openOrders {
+                        kpiTile(title: t("orders"), value: count.formatted(), icon: "bag.fill", tint: palette.accent)
+                    }
+                }
+            }
+
+            if let payments = summary.pending {
+                studioCard {
+                    HStack(spacing: 8) {
+                        Image(systemName: "banknote.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color(uiColor: .systemGreen))
+                        Text(t("pending"))
+                            .font(PPFont.bold(15, relativeTo: .subheadline))
+                            .foregroundStyle(palette.text)
+                    }
+                    if payments.isEmpty {
+                        Text(t("noPending"))
+                            .font(PPFont.regular(14, relativeTo: .subheadline))
+                            .foregroundStyle(palette.secondary)
+                    } else {
+                        VStack(spacing: 10) {
+                            ForEach(payments, id: \.currency) { balance in
+                                HStack {
+                                    Text(balance.currency)
+                                        .font(PPFont.bold(13, relativeTo: .caption))
+                                        .foregroundStyle(palette.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(palette.canvas, in: Capsule())
+                                    Spacer()
+                                    Text(balance.amount, format: .currency(code: balance.currency))
+                                        .font(PPFont.bold(20, relativeTo: .title3).monospacedDigit())
+                                        .foregroundStyle(palette.text)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if !owned.isEmpty {
-            Section(t("owned")) {
-                ForEach(owned) { row in openShop(row) }
+
+            if summary.truncated {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .systemOrange))
+                    Text(t("partial"))
+                        .font(PPFont.regular(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .systemOrange).opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
-        if owned.isEmpty && memberships.isEmpty && cursor == nil {
-            Section { Text(t("empty")).foregroundStyle(.secondary) }
+    }
+
+    private func kpiTile(title: String, value: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(0.12))
+                    .frame(width: 34, height: 34)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            Text(value)
+                .font(PPFont.bold(24, relativeTo: .title2).monospacedDigit())
+                .foregroundStyle(palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(title)
+                .font(PPFont.medium(13, relativeTo: .footnote))
+                .foregroundStyle(palette.secondary)
+                .lineLimit(2)
         }
-        if cursor != nil { more() }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 1 / UIScreen.main.scale)
+        )
     }
 
-    private func shopTitle(_ row: PPTeamMember) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(name(row)).font(.headline).foregroundStyle(.primary)
-            Text([t(row.role), scope(row), t(row.status)].joined(separator: " · "))
-                .font(.subheadline).foregroundStyle(.secondary)
-        }.frame(minHeight: 44).accessibilityElement(children: .combine)
-    }
-
-    private func openShop(_ row: PPTeamMember) -> some View {
+    private func memberRowCard(_ member: PPTeamMember) -> some View {
         Button {
-            focus = row.profileId
-            reload()
+            edit(member)
         } label: {
-            HStack { shopTitle(row); Spacer(); Image(systemName: "chevron.forward").accessibilityHidden(true) }
-        }
-    }
-
-    @ViewBuilder private func detail(_ row: PPTeamMember) -> some View {
-        Section {
-            Button(t("allTeams")) { focus = nil; reload() }
-            shopTitle(row)
-            Text(t(row.role + "Hint")).font(.subheadline).foregroundStyle(.secondary)
-        }
-        if let summary {
-            Section(t("overview")) {
-                if let count = summary.products { LabeledContent(t("products"), value: count.formatted()) }
-                if let count = summary.units { LabeledContent(t("units"), value: count.formatted()) }
-                if let count = summary.openOrders { LabeledContent(t("orders"), value: count.formatted()) }
-                if let payments = summary.pending {
-                    if payments.isEmpty { Text(t("noPending")).foregroundStyle(.secondary) }
-                    ForEach(payments, id: \.currency) { balance in
-                        LabeledContent(t("pending")) {
-                            Text(balance.amount, format: .currency(code: balance.currency)).monospacedDigit()
+            studioCard {
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(palette.accent.opacity(0.10))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: roleIcon(member.role))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(label(member.memberUid))
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        HStack(spacing: 6) {
+                            metaChip(icon: roleIcon(member.role), text: t(member.role), tint: palette.text)
+                            metaChip(icon: "mappin.and.ellipse", text: scope(member))
                         }
                     }
-                }
-                if summary.truncated { Text(t("partial")).font(.footnote).foregroundStyle(.secondary) }
-            }
-        }
-        if row.isOwner {
-            Section(t("members")) {
-                Button { edit(nil) } label: { Label(t("invite"), systemImage: "person.badge.plus") }
-                    .accessibilityIdentifier("pro.partner.team.invite")
-                if members.isEmpty { Text(t("emptyMembers")).foregroundStyle(.secondary) }
-                ForEach(members) { member in
-                    Button { edit(member) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(label(member.memberUid)).font(.body.monospaced()).foregroundStyle(.primary)
-                            Text([t(member.role), scope(member), t(member.status)].joined(separator: " · "))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }.frame(minHeight: 44)
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        statusBadge(member.status)
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.secondary)
+                            .accessibilityHidden(true)
                     }
                 }
-                if cursor != nil { more() }
             }
         }
+        .buttonStyle(.plain)
     }
 
     private func more(branches: Bool = false) -> some View {
-        Button(t(branches ? "moreBranches" : "more")) {
+        Button {
             Task { await fetch(page: branches ? .branches : .people) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(t(branches ? "moreBranches" : "more"))
+                    .font(PPFont.bold(14, relativeTo: .callout))
+            }
+            .foregroundStyle(palette.accentText)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 1)
+            )
         }
+        .buttonStyle(.plain)
     }
+
+    // MARK: - Invite & Access Editor
 
     private func edit(_ member: PPTeamMember?) {
         success = nil
@@ -1910,53 +2768,279 @@ struct PPPartnerTeamSheet: View {
 
     @ViewBuilder private func editor(_ row: PPTeamMember) -> some View {
         let action = original == nil || original?.status == "removed" ? "invite" : "change"
-        Section(name(row)) {
+
+        // Recipient Identity Card
+        sectionHeader(name(row))
+        studioCard {
             if let original {
-                Text(verbatim: original.memberUid).font(.body.monospaced()).textSelection(.enabled)
-                    .environment(\.layoutDirection, .leftToRight)
-                Text(t(original.status)).foregroundStyle(.secondary)
-            } else {
-                TextField(t("recipient"), text: $memberUID)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .accessibilityIdentifier("pro.partner.team.uid")
-                Text(t("uidHint")).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        Section(t("access")) {
-            Picker(t("role"), selection: $selectedRole) {
-                ForEach(PPTeamMember.roles, id: \.self) { role in Text(t(role)).tag(role) }
-            }
-            .onChange(of: selectedRole) { _, next in if next == "finance_viewer" { branchID = "" } }
-            Text(t(selectedRole + "Hint")).font(.subheadline).foregroundStyle(.secondary)
-            Picker(t("scope"), selection: $branchID) {
-                Text(t("all")).tag("")
-                if !branchID.isEmpty && !branches.contains(where: { $0.id == branchID }) {
-                    Text(original.map(scope) ?? label(branchID)).tag(branchID)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(t("recipient"))
+                            .font(PPFont.medium(13, relativeTo: .footnote))
+                            .foregroundStyle(palette.secondary)
+                        Text(verbatim: original.memberUid)
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.text)
+                            .textSelection(.enabled)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        copyText(original.memberUid, flag: $copiedMemberID)
+                    } label: {
+                        Image(systemName: copiedMemberID ? "checkmark.circle.fill" : "doc.on.doc")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(copiedMemberID ? Color(uiColor: .systemGreen) : palette.accentText)
+                            .frame(width: 40, height: 40)
+                            .background(palette.canvas, in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                ForEach(branches) { branch in Text(branchTitle(branch)).tag(branch.id) }
-            }.disabled(selectedRole == "finance_viewer")
-            if branchCursor != nil && selectedRole != "finance_viewer" { more(branches: true) }
+                fadedDivider
+                HStack {
+                    Text(ui("الحالة الحالية", "Current status"))
+                        .font(PPFont.medium(14, relativeTo: .subheadline))
+                        .foregroundStyle(palette.secondary)
+                    Spacer()
+                    statusBadge(original.status)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(t("recipient"))
+                            .font(PPFont.bold(15, relativeTo: .subheadline))
+                            .foregroundStyle(palette.text)
+                        Spacer()
+                        Button {
+                            if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !pasted.isEmpty {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                memberUID = pasted
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.on.clipboard")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(ui("لصق", "Paste"))
+                                    .font(PPFont.bold(13, relativeTo: .caption))
+                            }
+                            .foregroundStyle(palette.accentText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.accent.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField(t("recipient"), text: $memberUID)
+                            .font(.system(size: 15, weight: .medium, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .environment(\.layoutDirection, .leftToRight)
+                            .accessibilityIdentifier("pro.partner.team.uid")
+
+                        if !memberUID.isEmpty {
+                            Button {
+                                memberUID = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(palette.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(cleanUID == uid && !cleanUID.isEmpty ? Color(uiColor: .systemRed) : palette.hairline, lineWidth: 1)
+                    )
+
+                    Text(t("uidHint"))
+                        .font(PPFont.regular(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        Section {
-            Button(t(action)) {
+
+        // Interactive Role Selection Cards
+        sectionHeader(t("role"))
+        VStack(spacing: 10) {
+            ForEach(PPTeamMember.roles, id: \.self) { role in
+                let isSelected = selectedRole == role
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85)) {
+                        selectedRole = role
+                        if role == "finance_viewer" { branchID = "" }
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill((isSelected ? palette.accent : palette.secondary).opacity(isSelected ? 0.14 : 0.10))
+                                .frame(width: 40, height: 40)
+                            Image(systemName: roleIcon(role))
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(isSelected ? palette.accent : palette.secondary)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t(role))
+                                .font(PPFont.bold(16, relativeTo: .headline))
+                                .foregroundStyle(palette.text)
+                            Text(t(role + "Hint"))
+                                .font(PPFont.regular(13, relativeTo: .footnote))
+                                .foregroundStyle(palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(isSelected ? palette.accent : palette.hairline)
+                            .padding(.top, 2)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: isSelected ? 1.5 : 1 / UIScreen.main.scale)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        // Branch Scope Selector Card
+        sectionHeader(t("scope"))
+        studioCard {
+            branchOptionRow(id: "", title: t("all"), icon: "building.2.fill")
+            if !branchID.isEmpty && !branches.contains(where: { $0.id == branchID }) {
+                fadedDivider
+                branchOptionRow(id: branchID, title: original.map(scope) ?? label(branchID), icon: "mappin.and.ellipse")
+            }
+            ForEach(branches) { branch in
+                fadedDivider
+                branchOptionRow(id: branch.id, title: branchTitle(branch), icon: "mappin.and.ellipse")
+            }
+            if branchCursor != nil && selectedRole != "finance_viewer" {
+                fadedDivider
+                more(branches: true)
+            }
+        }
+        .opacity(selectedRole == "finance_viewer" ? 0.58 : 1.0)
+        .disabled(selectedRole == "finance_viewer")
+
+        // Primary Action CTA
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
                 confirm = PPTeamChange(action: action, profile: row.id, member: cleanUID,
                     version: original?.version ?? 0, role: selectedRole, branch: branchID,
                     scope: branchID.isEmpty ? t("all") : (branches.first { $0.id == branchID }.map(branchTitle) ?? label(branchID)),
                     business: name(row))
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: action == "invite" ? "paperplane.fill" : "arrow.triangle.2.circlepath")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(t(action))
+                        .font(PPFont.bold(16, relativeTo: .headline))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(
+                    (validInvite ? palette.accent : palette.secondary.opacity(0.35)),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
             }
+            .buttonStyle(.plain)
             .disabled(!validInvite)
             .accessibilityIdentifier("pro.partner.team.review")
-        } footer: { Text(t(action + "Hint")) }
+
+            Text(t(action + "Hint"))
+                .font(PPFont.regular(13, relativeTo: .footnote))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+
+        // Destructive Access Controls
         if let original, original.status != "removed" {
-            Section {
+            studioCard {
                 if original.status == "active" {
-                    Button(t("suspend"), role: .destructive) { review("suspend", original, shop: row) }
+                    Button {
+                        review("suspend", original, shop: row)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "pause.circle.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t("suspend"))
+                                    .font(PPFont.bold(15, relativeTo: .callout))
+                                Text(t("suspendHint"))
+                                    .font(PPFont.regular(12, relativeTo: .caption))
+                                    .foregroundStyle(palette.secondary)
+                            }
+                            Spacer()
+                        }
+                        .foregroundStyle(Color(uiColor: .systemOrange))
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    fadedDivider
                 }
-                Button(t("remove"), role: .destructive) { review("remove", original, shop: row) }
+                Button {
+                    review("remove", original, shop: row)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("remove"))
+                                .font(PPFont.bold(15, relativeTo: .callout))
+                            Text(t("removeHint"))
+                                .font(PPFont.regular(12, relativeTo: .caption))
+                                .foregroundStyle(palette.secondary)
+                        }
+                        Spacer()
+                    }
+                    .foregroundStyle(Color(uiColor: .systemRed))
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
+
+    private func branchOptionRow(id: String, title: String, icon: String) -> some View {
+        let isSelected = branchID == id
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            branchID = id
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accent : palette.secondary)
+                    .frame(width: 24)
+                Text(title)
+                    .font(isSelected ? PPFont.bold(15, relativeTo: .body) : PPFont.regular(15, relativeTo: .body))
+                    .foregroundStyle(palette.text)
+                Spacer()
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accent : palette.hairline)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Actions & Networking (Contract-Preserved)
 
     private func review(_ action: String, _ member: PPTeamMember, shop: PPTeamMember) {
         confirm = PPTeamChange(action: action, profile: shop.id, member: member.memberUid,

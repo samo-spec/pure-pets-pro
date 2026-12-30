@@ -73,6 +73,7 @@ private struct PPSubscriptionRequestIntent: Identifiable, Sendable {
     let planTitle: String
     let priceLine: String
     let agreementVersion: Int?
+    let firstMarketplaceTerm: Bool
 }
 
 /// UIKit owns selection and push/back. This view never chooses a primary plan.
@@ -82,6 +83,7 @@ public struct PPProviderSubscriptionStudioView: View {
     private let workforceOnly: Bool
     private let onSelect: (String) -> Void
     private let onApplications: (Bool) -> Void
+    private let onMarketplaceSetup: ((String) -> Void)?
     private let onMessage: (String, String) -> Void
     private let onClose: () -> Void
 
@@ -123,7 +125,8 @@ public struct PPProviderSubscriptionStudioView: View {
     init(selectedProfileID: String?, workforceOnly: Bool, onSelect: @escaping (String) -> Void,
          onApplications: @escaping (Bool) -> Void, onMessage: @escaping (String, String) -> Void,
          onClose: @escaping () -> Void, opensAccounting: Bool = false,
-         accountingOrderID: String = "", showsPayoutsFirst: Bool = false) {
+         accountingOrderID: String = "", showsPayoutsFirst: Bool = false,
+         onMarketplaceSetup: ((String) -> Void)? = nil) {
         self.opensAccounting = opensAccounting
         self.accountingOrderID = accountingOrderID
         self.showsPayoutsFirst = showsPayoutsFirst
@@ -131,6 +134,7 @@ public struct PPProviderSubscriptionStudioView: View {
         self.workforceOnly = workforceOnly
         self.onSelect = onSelect
         self.onApplications = onApplications
+        self.onMarketplaceSetup = onMarketplaceSetup
         self.onMessage = onMessage
         self.onClose = onClose
     }
@@ -352,6 +356,21 @@ public struct PPProviderSubscriptionStudioView: View {
         }
     }
 
+    // An application can name a plan before staff have started a term.
+    private func isOwnedMarketplace(_ record: PPProviderOwnedSubscription) -> Bool {
+        !boundUID.isEmpty && record.userID == boundUID && record.profile.providerType == .marketplace &&
+            record.profile.profileID == boundUID + "_marketplace"
+    }
+
+    private func needsFirstTerm(_ record: PPProviderOwnedSubscription) -> Bool {
+        isOwnedMarketplace(record) && record.subscriptionStatus == "unmanaged" &&
+            record.version == 0 && !record.profile.hasManagedSubscription()
+    }
+
+    private func pendingRequest(_ record: PPProviderOwnedSubscription) -> Bool {
+        record.subscriptionRequest["status"] as? String == "pending"
+    }
+
     private func inventoryRow(_ record: PPProviderOwnedSubscription) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: PPProviderApplicationManager.symbolName(for: record.profile.providerType))
@@ -360,12 +379,16 @@ public struct PPProviderSubscriptionStudioView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(providerTitle(record)).font(PPBrandFont.medium(14, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
                 Text(title(record)).font(PPBrandFont.bold(21, relativeTo: .title3)).foregroundStyle(palette.text)
+                if isOwnedMarketplace(record) && record.operationalStatus == "setup_required" {
+                    Text(operationTitle(record))
+                        .font(PPBrandFont.medium(15, relativeTo: .body)).foregroundStyle(palette.accentText)
+                }
                 Text(status(record)).font(PPBrandFont.medium(15, relativeTo: .body)).foregroundStyle(palette.text)
                 if record.profile.hasManagedSubscription() {
                     Text(String(format: text("ProSubscriptions_EndFormat"), endText(record)))
                         .font(PPBrandFont.regular(14, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
                 }
-                if record.subscriptionRequest["status"] as? String == "pending" {
+                if pendingRequest(record) {
                     Label(text("ProSubscriptions_RequestPending"), systemImage: "clock")
                         .font(PPBrandFont.medium(14, relativeTo: .subheadline)).foregroundStyle(palette.accentText)
                 }
@@ -378,11 +401,103 @@ public struct PPProviderSubscriptionStudioView: View {
         .padding(18).contentShape(Rectangle())
     }
 
+    // The owner endpoint and the live profile may arrive in either order.
+    // If they disagree, never offer a second request against the old agreement.
+    private func termMismatch(_ record: PPProviderOwnedSubscription) -> Bool {
+        guard isOwnedMarketplace(record), let state = lifecycleState,
+              state.uid == boundUID, state.initialDataAuthoritative,
+              let profile = state.profilesByType.values.first(where: { $0.profileID == record.profile.profileID }) else {
+            return false
+        }
+        let liveVersion = (profile.subscription["version"] as? NSNumber)?.intValue ?? 0
+        return liveVersion != record.version || profile.effectiveSubscriptionStatus() != record.subscriptionStatus
+    }
+
+    private func requiresVerification(_ record: PPProviderOwnedSubscription) -> Bool {
+        guard ["unmanaged", "active", "paused", "expired", "cancelled"].contains(record.subscriptionStatus),
+              !termMismatch(record) else { return true }
+        if record.subscriptionStatus == "unmanaged" {
+            guard needsFirstTerm(record) else { return true }
+            if record.requestFlowAvailable && record.requestActions.contains("change_plan") && !pendingRequest(record) {
+                return PPPartnerCommissionSchedule(record.commissionRules as NSDictionary) == nil
+            }
+        }
+        return false
+    }
+
+    private func requestAllowed(_ record: PPProviderOwnedSubscription) -> Bool {
+        !isOwnedMarketplace(record) || (record.requestFlowAvailable && !pendingRequest(record) &&
+            !requiresVerification(record))
+    }
+
+    @ViewBuilder private var marketplaceSupport: some View {
+        if let url = URL(string: "https://purepets.qa/support") {
+            Link(destination: url) {
+                Label(text("ProviderContactSupportButton"), systemImage: "arrow.up.forward")
+                    .font(PPBrandFont.bold(16, relativeTo: .headline))
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(palette.accentText)
+            .accessibilityIdentifier("pro.subscription.marketplace.support")
+        }
+    }
+
+    @ViewBuilder private func marketplaceNextStep(_ record: PPProviderOwnedSubscription) -> some View {
+        if requiresVerification(record) {
+            notice("ProSubscriptions_MarketVerify", symbol: "arrow.clockwise")
+            action("ProSubscriptions_Refresh", symbol: "arrow.clockwise") { startObserving() }
+            marketplaceSupport
+        } else if record.subscriptionStatus == "active" &&
+                    ["setup_required", "active"].contains(record.operationalStatus) {
+            let setup = record.operationalStatus == "setup_required"
+            Button {
+                guard selectedRecord === record, isOwnedMarketplace(record),
+                      record.profile.profileID == selectedProfileID, boundUID == PPDeliveryCompanyService.currentAccountUID(),
+                      !isRefreshing, !isSubmitting, !termMismatch(record) else { return }
+                // The native status controller verifies the application and actual entitlement.
+                // When presented by that same screen, simply return to its setup section.
+                if let onMarketplaceSetup { onMarketplaceSetup(record.profile.profileID) }
+                else { onApplications(false) }
+            } label: {
+                Text(text(setup ? "ProSubscriptions_MarketSetup" : "ProSubscriptions_MarketStatus"))
+                    .font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(setup ? Color.white : palette.accentText)
+                    .background(setup ? palette.accentStrong : palette.accentSoft,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(isRefreshing || isSubmitting)
+            .accessibilityIdentifier("pro.subscription.marketplace.status")
+        } else if !pendingRequest(record) {
+            if !record.requestFlowAvailable {
+                notice("ProSubscriptions_MarketStaff", symbol: "person.2")
+                marketplaceSupport
+            } else if record.subscriptionStatus == "paused" {
+                notice("ProSubscriptions_MarketPaused", symbol: "pause.circle")
+                marketplaceSupport
+            } else if record.requestActions.isEmpty && record.subscriptionStatus != "active" {
+                notice("ProSubscriptions_MarketNoRequest", symbol: "info.circle")
+                marketplaceSupport
+            }
+        }
+    }
+
     @ViewBuilder private func detail(_ record: PPProviderOwnedSubscription) -> some View {
+        let marketplace = isOwnedMarketplace(record)
+        let firstTerm = needsFirstTerm(record)
         VStack(alignment: .leading, spacing: 10) {
             Label(providerTitle(record), systemImage: PPProviderApplicationManager.symbolName(for: record.profile.providerType))
                 .font(PPBrandFont.medium(16, relativeTo: .subheadline)).foregroundStyle(palette.accentText)
             Text(title(record)).font(PPBrandFont.bold(32, relativeTo: .title)).accessibilityAddTraits(.isHeader)
+            if firstTerm && !record.profile.planID.isEmpty {
+                Text(text("ProSubscriptions_MarketChosen"))
+                    .font(PPBrandFont.regular(15, relativeTo: .body)).foregroundStyle(palette.secondary)
+            }
             if !record.displayName.isEmpty && record.displayName != record.userID {
                 Text(record.displayName).font(PPBrandFont.regular(17, relativeTo: .body)).foregroundStyle(palette.secondary)
             }
@@ -393,11 +508,17 @@ public struct PPProviderSubscriptionStudioView: View {
             if let started = record.profile.subscription["startedAt"] as? NSNumber, started.doubleValue.isFinite {
                 fact("PartnerSub_TermStarts", value: dateText(Date(timeIntervalSince1970: started.doubleValue / 1000)))
             }
-            fact("PartnerSub_TermEnds", value: endText(record))
+            if !firstTerm { fact("PartnerSub_TermEnds", value: endText(record)) }
             fact("PartnerSub_Operations", value: operationTitle(record))
         }
         .padding(20).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
-        if record.subscriptionStatus == "unmanaged" { notice("PartnerSub_UnmanagedHint", symbol: "info.circle") }
+        if marketplace {
+            marketplaceNextStep(record)
+            if pendingRequest(record) { requestState(record) }
+            if firstTerm && requestAllowed(record) { planOptions(record) }
+        } else if record.subscriptionStatus == "unmanaged" {
+            notice("PartnerSub_UnmanagedHint", symbol: "info.circle")
+        }
         expiry(record)
         PPProviderBalanceLink(profile: record.profile.profileID, owner: record.userID) {
             finance = PPFinanceRoute(id: record.profile.profileID)
@@ -408,7 +529,18 @@ public struct PPProviderSubscriptionStudioView: View {
         commissionSchedule(record)
         agreement(record)
         selectedProfileWarnings(record)
-        requestState(record)
+        if !marketplace || !pendingRequest(record) { requestState(record) }
+        if requestAllowed(record) {
+            requestActions(record, firstTerm: firstTerm)
+        }
+        if !marketplace {
+            notice(record.requestFlowAvailable ? "ProSubscriptions_ReviewRequired" : "ProSubscriptions_RequestsUnavailable", symbol: "checkmark.shield")
+        } else if record.subscriptionStatus == "active" && !record.requestFlowAvailable && !pendingRequest(record) {
+            notice("ProSubscriptions_RequestsUnavailable", symbol: "checkmark.shield")
+        }
+    }
+
+    @ViewBuilder private func requestActions(_ record: PPProviderOwnedSubscription, firstTerm: Bool) -> some View {
         if record.requestActions.contains("renew") {
             action("ProSubscriptions_RequestRenewal", symbol: "arrow.clockwise") {
                 prepareRequest(record, action: "renew", plan: nil)
@@ -419,21 +551,26 @@ public struct PPProviderSubscriptionStudioView: View {
                 prepareRequest(record, action: "cancel", plan: nil)
             }
         }
+        if !firstTerm { planOptions(record) }
+    }
+
+    @ViewBuilder private func planOptions(_ record: PPProviderOwnedSubscription) -> some View {
         if record.requestActions.contains("change_plan") {
+            let firstTerm = needsFirstTerm(record)
             VStack(alignment: .leading, spacing: 14) {
-                Text(text("ProSubscriptions_ChangePlanTitle"))
+                Text(text(firstTerm ? "ProSubscriptions_MarketFirst" : "ProSubscriptions_ChangePlanTitle"))
                     .font(PPBrandFont.bold(21, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
-                Text(text("ProSubscriptions_ReviewRequired"))
+                Text(text(firstTerm ? "ProSubscriptions_MarketFirstHint" : "ProSubscriptions_ReviewRequired"))
                     .font(PPBrandFont.regular(15, relativeTo: .body)).foregroundStyle(palette.secondary)
                 if !record.profile.planID.isEmpty && !availablePlans.contains(where: { $0.id == record.profile.planID }) {
                     VStack(alignment: .leading, spacing: 10) {
-                        currentPlanMarker
+                        planMarker(firstTerm: firstTerm)
                         Text(title(record)).font(PPBrandFont.bold(20, relativeTo: .headline))
                         if !record.currentPriceLine.isEmpty {
                             Text(record.currentPriceLine).font(PPBrandFont.bold(18, relativeTo: .title3))
                                 .foregroundStyle(palette.accentText).environment(\.layoutDirection, .leftToRight)
                         }
-                        Text(text("ProSubscriptions_CurrentPlanUnavailable"))
+                        Text(text(firstTerm ? "ProSubscriptions_MarketPlanUnavailable" : "ProSubscriptions_CurrentPlanUnavailable"))
                             .font(PPBrandFont.regular(15, relativeTo: .body)).foregroundStyle(palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -444,13 +581,14 @@ public struct PPProviderSubscriptionStudioView: View {
                 }
                 if availablePlans.isEmpty {
                     notice("ProSubscriptions_NoPlans", symbol: "rectangle.stack")
+                    if isOwnedMarketplace(record) && record.subscriptionStatus != "paused" { marketplaceSupport }
                 } else {
                     ForEach(availablePlans) { plan in
                         let isCurrentPlan = !record.profile.planID.isEmpty && plan.id == record.profile.planID
                         VStack(alignment: .leading, spacing: 10) {
                             Text(plan.title).font(PPBrandFont.bold(20, relativeTo: .headline))
                             if isCurrentPlan {
-                                currentPlanMarker
+                                planMarker(firstTerm: firstTerm)
                             } else if plan.recommended {
                                 Text(text("ProSubscriptions_Recommended")).font(PPBrandFont.medium(14, relativeTo: .subheadline)).foregroundStyle(palette.accentText)
                             }
@@ -461,7 +599,8 @@ public struct PPProviderSubscriptionStudioView: View {
                                 .foregroundStyle(palette.accentText)
                                 .environment(\.layoutDirection, .leftToRight)
                             if !isCurrentPlan || !["active", "paused"].contains(record.subscriptionStatus) {
-                                action("PartnerFinance_compare", symbol: "rectangle.split.2x1") {
+                                action(firstTerm ? "ProSubscriptions_MarketReviewPlan" : "PartnerFinance_compare",
+                                       symbol: firstTerm ? "doc.text" : "rectangle.split.2x1") {
                                     comparing = plan
                                 }
                             }
@@ -478,11 +617,11 @@ public struct PPProviderSubscriptionStudioView: View {
                 }
             }
         }
-        notice(record.requestFlowAvailable ? "ProSubscriptions_ReviewRequired" : "ProSubscriptions_RequestsUnavailable", symbol: "checkmark.shield")
     }
 
-    private var currentPlanMarker: some View {
-        Label(text("ProSubscriptions_CurrentPlan"), systemImage: "checkmark.circle.fill")
+    private func planMarker(firstTerm: Bool) -> some View {
+        Label(text(firstTerm ? "ProSubscriptions_MarketChosen" : "ProSubscriptions_CurrentPlan"),
+              systemImage: firstTerm ? "doc.text" : "checkmark.circle.fill")
             .font(PPBrandFont.medium(14, relativeTo: .subheadline)).foregroundStyle(palette.accentText)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -508,12 +647,15 @@ public struct PPProviderSubscriptionStudioView: View {
                 Label(text("ProSubscriptions_RequestStatus_" + requestStatus), systemImage: "doc.text.magnifyingglass")
                     .font(PPBrandFont.bold(18, relativeTo: .headline))
                 if let action = record.subscriptionRequest["action"] as? String {
-                    Text(requestTitle(action))
+                    let initial = isOwnedMarketplace(record) &&
+                        (record.subscriptionRequest["commandAction"] as? String == "create" || needsFirstTerm(record))
+                    Text(initial ? text("ProSubscriptions_MarketFirst") : requestTitle(action))
                         .font(PPBrandFont.medium(15, relativeTo: .body))
                 }
                 if requestStatus == "rejected" { resubmit(record) }
                 if requestStatus == "pending" {
-                    Text(text("ProSubscriptions_ReviewRequired")).font(PPBrandFont.regular(15, relativeTo: .body))
+                    Text(text(isOwnedMarketplace(record) ? "ProSubscriptions_MarketPending" : "ProSubscriptions_ReviewRequired"))
+                        .font(PPBrandFont.regular(15, relativeTo: .body))
                 }
             }
             .foregroundStyle(palette.secondary).padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -660,31 +802,42 @@ public struct PPProviderSubscriptionStudioView: View {
         NavigationStack {
             ScrollView {
                 if let current = selectedRecord {
+                    let firstTerm = needsFirstTerm(current)
                     let snapshot = current.profile.subscription["planSnapshot"] as? [String: Any] ?? [:]
                     let rate = snapshot["platformCommissionRate"] as? NSNumber
                     let layout = sizeCategory.isAccessibilityCategory ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) :
                         AnyLayout(HStackLayout(alignment: .top, spacing: 14))
                     VStack(alignment: .leading, spacing: 20) {
                         layout {
-                            column(format("current"), title(current), current.currentPriceLine, rate?.doubleValue,
-                                   featureLines(snapshot["localizedFeatures"]))
+                            if !firstTerm {
+                                column(format("current"), title(current), current.currentPriceLine, rate?.doubleValue,
+                                       featureLines(snapshot["localizedFeatures"]))
+                            }
                             column(format("proposed"), plan.title, plan.priceLine, plan.rate, plan.features)
                         }
                         commissionSchedule(current)
-                        notice("ProSubscriptions_ReviewRequired", symbol: "checkmark.shield")
+                        notice(firstTerm ? "ProSubscriptions_MarketFirstHint" : "ProSubscriptions_ReviewRequired",
+                               symbol: "checkmark.shield")
                         Button {
                             selectedComparison = plan
                             comparing = nil
                         } label: {
-                            Text(text("ProSubscriptions_RequestPlan")).frame(maxWidth: .infinity, minHeight: 52)
+                            Text(text(firstTerm ? "ProSubscriptions_RequestThisPlan" : "ProSubscriptions_RequestPlan"))
+                                .frame(maxWidth: .infinity, minHeight: 52)
                                 .foregroundStyle(Color.white)
                                 .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 16))
-                        }.buttonStyle(PPProHomeControlStyle()).disabled(isRefreshing || isSubmitting)
+                        }.buttonStyle(PPProHomeControlStyle())
+                            .disabled(isRefreshing || isSubmitting || !requestAllowed(current) ||
+                                      !current.requestActions.contains("change_plan") ||
+                                      (isOwnedMarketplace(current) && plan.id == current.profile.planID &&
+                                       ["active", "paused"].contains(current.subscriptionStatus)))
                     }.padding(20)
                 }
             }
             .background(palette.canvas).foregroundStyle(palette.text)
-            .navigationTitle(format("compare")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(selectedRecord.map { needsFirstTerm($0) } == true
+                             ? text("ProSubscriptions_MarketReviewPlan") : format("compare"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(text("Close")) { comparing = nil } }
         }.environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
     }
@@ -707,7 +860,10 @@ public struct PPProviderSubscriptionStudioView: View {
     private func finishComparison() {
         guard let plan = selectedComparison, let current = selectedRecord else { return }
         selectedComparison = nil
-        guard availablePlans.contains(where: { $0.id == plan.id && $0.planHash == plan.planHash }) else {
+        guard requestAllowed(current), current.requestActions.contains("change_plan"),
+              !(isOwnedMarketplace(current) && plan.id == current.profile.planID &&
+                ["active", "paused"].contains(current.subscriptionStatus)),
+              availablePlans.contains(where: { $0.id == plan.id && $0.planHash == plan.planHash }) else {
             onMessage(text("ProSubscriptions_RequestNotAcceptedTitle"), text("ProSubscriptions_RequestNotAcceptedBody"))
             return
         }
@@ -719,7 +875,7 @@ public struct PPProviderSubscriptionStudioView: View {
         if let publicNote = request["partnerMessage"] as? String, !publicNote.isEmpty {
             Text(verbatim: publicNote).foregroundStyle(palette.text)
         }
-        if let kind = request["action"] as? String, record.requestActions.contains(kind) {
+        if requestAllowed(record), let kind = request["action"] as? String, record.requestActions.contains(kind) {
             if kind == "change_plan" {
                 if let plan = availablePlans.first(where: { $0.id == request["planId"] as? String }) {
                     action("PartnerFinance_resubmit", symbol: "pencil") { comparing = plan }
@@ -877,20 +1033,23 @@ public struct PPProviderSubscriptionStudioView: View {
 
     private func prepareRequest(_ record: PPProviderOwnedSubscription, action: String, plan: PPSubscriptionPlanOption?) {
         guard record.userID == boundUID, boundUID == PPDeliveryCompanyService.currentAccountUID(),
-              record.profile.profileID == selectedProfileID, record.requestActions.contains(action) else { return }
+              selectedRecord === record, !isRefreshing, !isSubmitting, requestIntent == nil,
+              record.profile.profileID == selectedProfileID, record.requestActions.contains(action),
+              requestAllowed(record) else { return }
         requestNotes = ""; submissionError = nil; reviewedPayload = nil
         submissionGeneration = UUID()
         requestIntent = PPSubscriptionRequestIntent(profileID: record.profile.profileID, action: action,
             planID: plan?.id ?? "", planHash: plan?.planHash ?? "", version: record.version,
             title: providerTitle(record), planTitle: plan?.title ?? title(record),
             priceLine: plan?.priceLine ?? record.currentPriceLine,
-            agreementVersion: PPPartnerCommissionSchedule(record.commissionRules as NSDictionary)?.version)
+            agreementVersion: PPPartnerCommissionSchedule(record.commissionRules as NSDictionary)?.version,
+            firstMarketplaceTerm: needsFirstTerm(record) && action == "change_plan")
     }
     private func requestComposer(_ intent: PPSubscriptionRequestIntent) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(requestTitle(intent.action))
+                    Text(intent.firstMarketplaceTerm ? text("ProSubscriptions_MarketFirst") : requestTitle(intent.action))
                         .font(PPBrandFont.bold(28, relativeTo: .title2)).accessibilityAddTraits(.isHeader)
                     Text(intent.title).font(PPBrandFont.medium(16, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
                     Text(intent.planTitle).font(PPBrandFont.bold(23, relativeTo: .title3))
@@ -900,7 +1059,8 @@ public struct PPProviderSubscriptionStudioView: View {
                     if reviewedPayload == nil && !currentIntent(intent) {
                         notice("PartnerTerms_changed", symbol: "arrow.clockwise")
                     }
-                    notice("ProSubscriptions_ReviewRequired", symbol: "checkmark.shield")
+                    notice(intent.firstMarketplaceTerm ? "ProSubscriptions_MarketFirstHint" : "ProSubscriptions_ReviewRequired",
+                           symbol: "checkmark.shield")
                     Text(intent.action == "cancel" ? format("reason") : text("ProSubscriptions_Notes")).font(PPBrandFont.bold(16, relativeTo: .headline))
                     TextEditor(text: $requestNotes)
                         .font(PPBrandFont.regular(17, relativeTo: .body)).frame(minHeight: 120)
@@ -940,7 +1100,7 @@ public struct PPProviderSubscriptionStudioView: View {
     }
     private func currentIntent(_ intent: PPSubscriptionRequestIntent) -> Bool {
         guard let current = selectedRecord, current.userID == boundUID, current.profile.profileID == intent.profileID,
-              current.version == intent.version, current.requestActions.contains(intent.action),
+              current.version == intent.version, current.requestActions.contains(intent.action), requestAllowed(current),
               errorMessage == nil else { return false }
         if intent.action == "cancel" { return true }
         guard let rules = PPPartnerCommissionSchedule(current.commissionRules as NSDictionary),
@@ -1006,6 +1166,7 @@ public final class PPProviderSubscriptionStudioHostingController: UIViewControll
     @objc public var workforceOnly = false
     @objc public var onSelectSubscription: ((String) -> Void)?
     @objc public var onApplications: ((Bool) -> Void)?
+    @objc public var onMarketplaceSetup: ((String) -> Void)?
     @objc public var onMessage: ((String, String) -> Void)?
     private var onCloseHandler: (() -> Void)?
     private var onUpgradePlanHandler: ((PPProviderType) -> Void)?
@@ -1025,7 +1186,8 @@ public final class PPProviderSubscriptionStudioHostingController: UIViewControll
             onApplications: { [weak self] in self?.onApplications?($0) },
             onMessage: { [weak self] in self?.onMessage?($0, $1) },
             onClose: { [weak self] in self?.onCloseHandler?() },
-            opensAccounting: opensAccounting, accountingOrderID: accountingOrderID ?? "", showsPayoutsFirst: showsPayoutsFirst)
+            opensAccounting: opensAccounting, accountingOrderID: accountingOrderID ?? "", showsPayoutsFirst: showsPayoutsFirst,
+            onMarketplaceSetup: onMarketplaceSetup)
         let host = UIHostingController(rootView: studio)
         addChild(host); host.view.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(host.view)
         NSLayoutConstraint.activate([

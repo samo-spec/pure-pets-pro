@@ -286,4 +286,62 @@ check('owner projection honors explicit server read-only policy', () => {
   assert(parse.includes('record[@"requestFlowAvailable"]'));
   assert(parse.includes('if (!owned.requestFlowAvailable) owned.requestActions = @[];'));
 });
+const marketStatus = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationStatusStudioView.swift');
+check('Marketplace setup survives the last approval and opens only the verified owner activity', () => {
+  const tabs = read('PurePetsPro/Main Controllers/PPProRootTabBarController.swift');
+  const setup = section(dashboard, '- (PPProviderProfile *)pp_marketplaceNeedingAttention {', '- (void)refreshMarketplaceAccessForOwnerUID:');
+  for (const fragment of ['initialDataAuthoritative', 'state.uid isEqualToString:actor.uid', 'actor.isBlocked',
+    'state.isBlocked', 'PPProviderTypeMarketplace', 'profile.isRestricted', 'profile.isSuspended', '_marketplace', 'setup_required']) {
+    assert(setup.includes(fragment), fragment);
+  }
+  assert(!setup.includes('pendingCount'));
+  assert(setup.includes('profile.effectiveSubscriptionStatus') && setup.includes('![self pp_canManageMarketplace]'));
+  assert(dashboard.includes('@"ProSubscriptions_MarketSetup" : @"ProSubscriptions_MarketStatus"'));
+  assert(home.includes('activate("__marketplaceSetup")') && home.includes('onRoute("__marketplaceSetup")'));
+  assert(tabs.includes('onRoute("__marketplaceSetup")'));
+  const route = section(dashboard, 'if ([route isEqualToString:@"__marketplaceSetup"])', 'if ([route isEqualToString:@"__providerApplication"])');
+  for (const token of ['pp_marketplaceNeedingAttention', 'cancelPendingProAccessRouting',
+    'controller.focusedApplicationID = profile.profileID', 'suppressAutoDashboardTransition = YES']) assert(route.includes(token));
+  assert(!route.includes('marketItems'));
+  assert(marketStatus.indexOf('if let setup { profileSection(setup, state: state) }') >= 0);
+  assert(marketStatus.indexOf('if let setup { profileSection(setup, state: state) }') < marketStatus.indexOf('{ workspaceSection(state) }'));
+});
+
+check('Marketplace first-term requests preserve the read-only, pending and disagreement guards', () => {
+  const host = read('PurePetsPro/ProviderOnboarding/PPProviderSubscriptionManagmetVC.m');
+  const first = section(studio, 'private func needsFirstTerm', 'private func pendingRequest');
+  for (const token of ['isOwnedMarketplace(record)', '"unmanaged"', 'record.version == 0', '!record.profile.hasManagedSubscription()']) assert(first.includes(token));
+  const allowed = section(studio, 'private func requestAllowed', '@ViewBuilder private var marketplaceSupport');
+  for (const token of ['record.requestFlowAvailable', '!pendingRequest(record)', '!requiresVerification(record)']) assert(allowed.includes(token));
+  const verification = section(studio, 'private func requiresVerification', 'private func requestAllowed');
+  for (const token of ['!termMismatch(record)', 'needsFirstTerm(record)', 'PPPartnerCommissionSchedule', 'else { return true }']) assert(verification.includes(token));
+  assert(!verification.includes('"unavailable"'));
+  assert(studio.includes('ProSubscriptions_MarketChosen') && studio.includes('ProSubscriptions_MarketStaff'));
+  const focused = section(host, 'self.hostingController.onMarketplaceSetup =', 'self.hostingController.onMessage =');
+  for (const token of ['self.actorUID', 'self.selectedSubscriptionProfileID', '_marketplace', 'requiresTransitionRecovery',
+    'status.focusedApplicationID = profileID', 'status.suppressAutoDashboardTransition = YES']) assert(focused.includes(token));
+  assert(studio.includes('else { onApplications(false) }'));
+});
+
+check('Marketplace activation and inventory revalidate the session, term, checklist and dashboard', () => {
+  const submit = section(marketStatus, 'private func submit(_ profile:', 'private func reconcileChange');
+  for (const token of ['profile.isReadyForActivation()', 'profile.effectiveSubscriptionStatus() == "active"',
+    'PPPartnerDeclaration.allCases.allSatisfy', 'profile.profileVersion > 0', '$0 === profile']) assert(submit.includes(token));
+  for (const kind of ['unmanaged', 'expired', 'cancelled', 'paused']) assert(marketStatus.includes('case "' + kind + '":'));
+  assert(marketStatus.includes('live.isActive(for: .marketplace)'));
+  assert(marketStatus.includes('marketplaceNeedsRefresh = !onOpenMarketplace(boundUID)'));
+  assert(marketStatus.includes('profile.profileVersion >= version'));
+  assert(status.includes('pp_matchesMarketplaceActor:uid'));
+  const open = section(dashboard, '- (BOOL)openMarketplaceInventoryForOwnerUID:', '- (BOOL)pp_canAccessBranches {');
+  for (const token of ['pp_activeDashboardUser', 'nav.topViewController != source', 'pp_hasActiveProviderType:PPProviderTypeMarketplace',
+    'pp_canManageMarketplace', 'refreshMarketplaceAccessForOwnerUID:uid', 'pp_routeCommandCenterRoute:@"marketItems"']) assert(open.includes(token));
+  assert(open.indexOf('pp_canManageMarketplace') < open.indexOf('pp_routeCommandCenterRoute:@"marketItems"'));
+  for (const lang of ['ar','en']) {
+    const localized = read(`PurePetsPro/${lang}.lproj/Localizable.strings`);
+    for (const [, key] of marketStatus.matchAll(/flow\("(market\w+)"\)/g)) {
+      assert.equal(localized.split('"PartnerFlow_' + key + '" = ').length, 2, lang + ' ' + key);
+    }
+  }
+});
+
 console.log(`PASS ${passed} subscription/access source contracts. Native build, rendering and runtime are UNVERIFIED.`);

@@ -2655,6 +2655,12 @@ private struct PPProBusinessHubView: View {
                     )
                 }
 
+                if let title = snapshot.subscriptionCard?.marketplaceActionTitle, !title.isEmpty {
+                    PPProTabPrimaryAction(title: title, palette: palette) {
+                        onRoute("__marketplaceSetup")
+                    }
+                    .accessibilityIdentifier("pro.business.marketplace.setup")
+                }
                 if !plans.isEmpty {
                     section(Language.get("pro.round.business.plan", alter: "Plan and applications"),
                             entries: plans, active: active, shortcuts: plans + account)

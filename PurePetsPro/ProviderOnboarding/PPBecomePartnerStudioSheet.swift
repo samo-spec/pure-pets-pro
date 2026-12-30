@@ -2,10 +2,7 @@
 //  PPBecomePartnerStudioSheet.swift
 //  PurePetsPro
 //
-//  First-Principles Category-Defining Invention: SwiftyMax NextGen V10.
-//  The Authoritative Become a Partner & Provider Onboarding Studio Sheet.
-//  Tactile archetype switching, dynamic plan selection matrix, holographic legal pass,
-//  document scanning, and resilient Cloud Function submission.
+//  Shop Window partner application, hosted in the existing provider sheet.
 //
 
 import SwiftUI
@@ -243,6 +240,236 @@ public enum PPPartnerStudioStep: Int, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Shop Window presentation
+
+private func windowText(_ key: String) -> String {
+    Language.get("ProApply_Window_" + key, alter: nil)
+}
+
+private extension PPProPalette {
+    var windowPaper: Color { isDark ? Color(hex: "#2B2024") : Color(hex: "#F7F1ED") }
+    var windowLine: Color { isDark ? Color(hex: "#493A3F") : Color(hex: "#E6DADD") }
+    var windowSuccess: Color { isDark ? Color(hex: "#8FDAC4") : Color(hex: "#156960") }
+}
+
+private extension View {
+    func windowGroup(_ palette: PPProPalette) -> some View {
+        background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(palette.windowLine, lineWidth: 1) }
+    }
+}
+
+private extension PPProviderArchetypeItem {
+    var windowTitle: String {
+        switch providerType {
+        case .deliverySubscription: return windowText("delivery")
+        case .service: return windowText("service")
+        case .marketplace: return windowText("store")
+        case .deliveryCompany: return windowText("fleet")
+        default: return localizedTitle
+        }
+    }
+    var windowSubtitle: String {
+        switch providerType {
+        case .deliverySubscription: return windowText("deliveryHint")
+        case .service: return windowText("serviceHint")
+        case .marketplace: return windowText("storeHint")
+        case .deliveryCompany: return windowText("fleetHint")
+        case .vet: return windowText("vetHint")
+        case .pharmacy: return windowText("pharmacyHint")
+        default: return localizedSubtitle
+        }
+    }
+    var windowHint: String {
+        switch providerType {
+        case .deliverySubscription: return windowText("deliveryNeed")
+        case .service: return windowText("serviceNeed")
+        case .marketplace: return windowText("storeNeed")
+        case .deliveryCompany: return windowText("fleetNeed")
+        case .vet: return windowText("vetNeed")
+        case .pharmacy: return windowText("pharmacyNeed")
+        case .organization: return windowText("organizationNeed")
+        default: return ""
+        }
+    }
+    var windowSymbol: String {
+        switch providerType {
+        case .service: return "scissors"
+        case .marketplace: return "storefront"
+        case .deliveryCompany: return "box.truck"
+        default: return symbol
+        }
+    }
+    func windowTint(dark: Bool) -> Color {
+        switch providerType {
+        case .service: return Color(uiColor: .ppAccentText)
+        case .vet: return Color(hex: dark ? "#8FDAC4" : "#156960")
+        case .marketplace: return Color(hex: dark ? "#E6C87D" : "#995127")
+        case .pharmacy, .deliveryCompany, .organization: return Color(hex: dark ? "#C6B3F8" : "#684BB2")
+        default: return Color(hex: accentColorHex)
+        }
+    }
+}
+
+private extension PPQatarCityItem {
+    // Keep the stored area identifiers stable in either language.
+    func displayName(for area: String) -> String {
+        guard let index = areas.firstIndex(of: area) else { return area }
+        let labels = windowText("areas" + id).components(separatedBy: "،")
+        return labels.count == areas.count ? labels[index] : area
+    }
+}
+
+private struct PPPartnerShopWindow: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.layoutDirection) private var direction
+    private var palette: PPProPalette { .resolve(scheme) }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(windowText("activityTitle"))
+                    .font(PPBrandFont.bold(29, relativeTo: .title))
+                    .accessibilityAddTraits(.isHeader)
+                Text(windowText("activityHint"))
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
+            .padding(.leading, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 34)
+            if !size.isAccessibilitySize {
+                storefront
+                    .frame(maxWidth: 182)
+                    .containerRelativeFrame(.horizontal) { width, _ in min(182, width * 0.42) }
+                    .padding(.trailing, 8)
+                    .accessibilityHidden(true)
+            }
+        }
+        .background(alignment: .bottom) {
+            Canvas { context, bounds in
+                let profile: [CGPoint] = [
+                    .init(x: 0, y: 36), .init(x: 16, y: 36), .init(x: 16, y: 24), .init(x: 35, y: 24),
+                    .init(x: 35, y: 44), .init(x: 56, y: 44), .init(x: 56, y: 35), .init(x: 75, y: 35),
+                    .init(x: 75, y: 18), .init(x: 94, y: 18), .init(x: 94, y: 45), .init(x: 120, y: 45),
+                    .init(x: 120, y: 31), .init(x: 135, y: 31), .init(x: 135, y: 9), .init(x: 149, y: 9),
+                    .init(x: 149, y: 44), .init(x: 164, y: 44), .init(x: 164, y: 13), .init(x: 183, y: 0),
+                    .init(x: 183, y: 43), .init(x: 195, y: 43), .init(x: 195, y: 28), .init(x: 206, y: 28),
+                    .init(x: 206, y: 40), .init(x: 400, y: 40)
+                ]
+                var skyline = Path()
+                skyline.addLines(profile)
+                context.scaleBy(x: bounds.width / 400, y: 1)
+                context.stroke(skyline, with: .color(Color(hex: "#D88063").opacity(0.3)), lineWidth: 1)
+            }
+            .frame(height: 53)
+            .scaleEffect(x: direction == .rightToLeft ? -1 : 1, y: 1)
+            .accessibilityHidden(true)
+        }
+        .background(palette.windowPaper)
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 30, bottomTrailingRadius: 30))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var storefront: some View {
+        Canvas { context, bounds in
+            context.scaleBy(x: bounds.width / 184, y: bounds.height / 138)
+            func block(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
+                       _ color: String, _ radius: CGFloat = 0) {
+                let rect = CGRect(x: x, y: y, width: width, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(Color(hex: color)))
+            }
+            block(14, 9, 156, 129, "#D88063", 14)
+            block(19, 23, 146, 112, "#FFE5C4")
+            block(27, 42, 130, 84, "#512133")
+            block(31, 48, 122, 73, "#883D49")
+            var shade = Path()
+            shade.addLines([CGPoint(x: 31, y: 121), CGPoint(x: 110, y: 48),
+                            CGPoint(x: 153, y: 48), CGPoint(x: 153, y: 121)])
+            context.fill(shade, with: .color(Color(hex: "#672439")))
+            block(37, 75, 19, 44, "#EDAE60")
+            block(127, 65, 20, 54, "#EDAE60")
+            let cat = context.resolve(Image("homeHeroCat"))
+            let height = min(86, 96 * cat.size.height / max(1, cat.size.width))
+            let width = height * cat.size.width / max(1, cat.size.height)
+            context.draw(cat, in: CGRect(x: 92 - width / 2, y: 123 - height, width: width, height: height))
+            block(17, 17, 150, 6, "#682437", 3)
+            for i in 0..<9 {
+                let x = 16 + CGFloat(i) * 17
+                let edge = 6 + CGFloat(i) * 19
+                var stripe = Path()
+                stripe.move(to: CGPoint(x: x, y: 22))
+                stripe.addLine(to: CGPoint(x: x + 17.5, y: 22))
+                stripe.addLine(to: CGPoint(x: edge + 19.5, y: 46))
+                stripe.addQuadCurve(to: CGPoint(x: edge, y: 46), control: CGPoint(x: edge + 9.5, y: 63))
+                stripe.closeSubpath()
+                context.fill(stripe, with: .color(Color(hex: i.isMultiple(of: 2) ? "#B31D47" : "#FFF3D8")))
+            }
+            block(7, 123, 170, 7, "#FFC882", 3)
+            block(16, 130, 152, 5, "#A95338", 2)
+        }
+        .aspectRatio(184.0 / 138.0, contentMode: .fit)
+        .scaleEffect(x: direction == .rightToLeft ? 1 : -1, y: 1)
+    }
+}
+
+private struct PPPartnerFeeExample: View {
+    let rate: Decimal
+    let currency: String
+    @State private var amount = 100
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var palette: PPProPalette { .resolve(scheme) }
+
+    private func money(_ value: Decimal) -> String {
+        let number = value.formatted(.number.precision(.fractionLength(0...2)))
+        if currency.uppercased() == "QAR" { return String(format: windowText("riyal"), number) }
+        return value.formatted(.currency(code: currency))
+    }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        let fee = money(Decimal(amount) * rate / 100)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(windowText("itemPrice")).font(PPBrandFont.bold(17, relativeTo: .headline))
+            layout {
+                ForEach([50, 100, 200], id: \.self) { price in
+                    let chosen = amount == price
+                    Button {
+                        guard !chosen else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { amount = price }
+                    } label: {
+                        Text(money(Decimal(price)))
+                            .font(PPBrandFont.bold(17, relativeTo: .body))
+                            .foregroundStyle(chosen ? palette.accentText : palette.text)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(chosen ? palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PPProHomeControlStyle())
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                    .accessibilityValue(money(Decimal(price) * rate / 100) + " " + windowText("fee"))
+                    .accessibilityIdentifier("pro.onboarding.example.\(price)")
+                }
+            }
+            Rectangle()
+                .stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .foregroundStyle(palette.secondary.opacity(0.45))
+                .frame(height: 1)
+                .padding(.horizontal, -16)
+                .accessibilityHidden(true)
+            PPReviewRow(title: windowText("fee"), value: fee, accent: true)
+        }
+        .padding(16)
+        .background(palette.windowPaper, in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
 // MARK: - Main SwiftUI Studio Sheet
 
 public struct PPBecomePartnerStudioSheet: View {
@@ -278,11 +505,11 @@ public struct PPBecomePartnerStudioSheet: View {
                 if eligibleTypes.count == 1 { onDismiss() } else { activeType = .unspecified }
             }, onSubmitted: { onSubmitted(); onDismiss() })
         } else {
-        // A new provider gets its own form, plan request, scanner and image previews.
-        PPPartnerApplicationFlow(state: state, eligibleTypes: eligibleTypes, selectedType: activeType,
-                                 sessionGeneration: sessionGeneration, activityChoice: $activityChoice,
-                                 onOpenType: { activeType = $0 }, onSubmitted: onSubmitted, onDismiss: onDismiss)
-            .id(activeType.rawValue)
+            // A new provider gets its own form, plan request, scanner and image previews.
+            PPPartnerApplicationFlow(state: state, eligibleTypes: eligibleTypes, selectedType: activeType,
+                                     sessionGeneration: sessionGeneration, activityChoice: $activityChoice,
+                                     onOpenType: { activeType = $0 }, onSubmitted: onSubmitted, onDismiss: onDismiss)
+                .id(activeType.rawValue)
         }
     }
 }
@@ -398,41 +625,85 @@ private struct PPPartnerApplicationFlow: View {
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String? = nil
 
+    @State private var editingReview = false
+    @State private var returnToSection: PPPartnerStudioStep?
+    @State private var editingDocument: Int?
+    @State private var receivedStatus: String?
+    @State private var submissionUnconfirmed = false
+    @State private var offerStatusCheck = false
+    @State private var cameraFallbackTag: Int?
+    @State private var retryImages: [Int: UIImage] = [:]
+    @State private var retryErrors: [Int: String] = [:]
+    @AccessibilityFocusState private var headingFocused: Bool
+    @AccessibilityFocusState private var reviewFocus: PPPartnerStudioStep?
+    @AccessibilityFocusState private var documentFocus: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.layoutDirection) private var layoutDirection
     private var palette: PPProPalette { .resolve(colorScheme) }
+    private var opening: Bool { currentStep == .archetype }
+    private var finished: Bool { receivedStatus != nil }
+    private var useInlineActions: Bool { typeSize.isAccessibilitySize || verticalSize == .compact }
+    private var locked: Bool { documentWorkInProgress || isSubmitting }
+    private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.2) }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                onboardingHeader
+                if !useInlineActions { onboardingHeader }
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 22) {
+                        VStack(spacing: 0) {
                             Color.clear.frame(height: 0).id("partner.step.top")
-                            switch currentStep {
-                            case .archetype: archetypeStepView
-                            case .plan: planStepView
-                            case .identity: identityStepView
-                            case .credentials: credentialsStepView
-                            case .review: reviewStepView
-                            }
+                            if useInlineActions { onboardingHeader }
+                            pageContent
+                                .disabled(isSubmitting)
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 20)
+                            if useInlineActions { bottomActionBar }
                         }
-                        .frame(maxWidth: 640, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 20)
+                        .frame(maxWidth: 640)
                         .frame(maxWidth: .infinity)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: currentStep) { _, _ in
+                    .onChange(of: currentStep) { _, step in
+                        if step == .review, let section = returnToSection {
+                            proxy.scrollTo(section, anchor: .center)
+                            reviewFocus = section
+                            returnToSection = nil
+                        } else if step == .credentials, let tag = editingDocument {
+                            proxy.scrollTo(tag, anchor: .top)
+                            documentFocus = tag
+                            editingDocument = nil
+                        } else {
+                            proxy.scrollTo("partner.step.top", anchor: .top)
+                            headingFocused = true
+                        }
+                    }
+                    .onChange(of: finished || submissionUnconfirmed) { _, _ in
                         proxy.scrollTo("partner.step.top", anchor: .top)
+                        headingFocused = true
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { bottomActionBar }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !useInlineActions { bottomActionBar }
+                }
             }
             .foregroundStyle(palette.text)
-            .background(palette.canvas.ignoresSafeArea())
+            .background(palette.surface.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .interactiveDismissDisabled(locked)
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in
+                planRequestID = UUID()
+                documentRequest = nil
+                documentUploadTask?.cancel()
+                documentUploadTask = nil
+                retryImages.removeAll()
+                retryErrors.removeAll()
+                isSubmitting = false
+                onDismiss()
+            }
             .onAppear {
                 PPBrandFont.registerIfNeeded()
                 if !didSetupInitialData {
@@ -474,78 +745,134 @@ private struct PPPartnerApplicationFlow: View {
                 .interactiveDismissDisabled()
             }
             .alert(isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-                Alert(
-                    title: Text(Language.isRTL() ? "تنبيه" : "Notice"),
-                    message: Text(errorMessage ?? ""),
-                    dismissButton: .default(Text(Language.isRTL() ? "حسناً" : "OK"))
-                )
+                if offerStatusCheck {
+                    return Alert(title: Text(windowText("alert")), message: Text(errorMessage ?? ""),
+                                 primaryButton: .default(Text(windowText("check"))) {
+                                     offerStatusCheck = false
+                                     close()
+                                 },
+                                 secondaryButton: .cancel(Text(Language.get("Edit", alter: nil))) {
+                                     offerStatusCheck = false
+                                 })
+                }
+                return Alert(title: Text(windowText("alert")), message: Text(errorMessage ?? ""),
+                      dismissButton: .default(Text(Language.get("OK", alter: nil))))
+            }
+            .confirmationDialog(Language.get("ProDocumentCameraDenied", alter: nil),
+                                isPresented: Binding(get: { cameraFallbackTag != nil },
+                                                     set: { if !$0 { cameraFallbackTag = nil } }),
+                                titleVisibility: .visible, presenting: cameraFallbackTag) { tag in
+                Button(windowText("photo")) { triggerDocumentPhotoPicker(forTag: tag) }
+                Button(Language.get("Cancel", alter: nil), role: .cancel) {}
             }
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .tint(palette.accentText)
     }
 
+    @ViewBuilder private var pageContent: some View {
+        if finished {
+            submittedView
+        } else {
+            switch currentStep {
+            case .archetype: archetypeStepView
+            case .plan: planStepView
+            case .identity: identityStepView
+            case .credentials: credentialsStepView
+            case .review: reviewStepView
+            }
+        }
+    }
+
+    private var activity: String {
+        PPProviderArchetypeCatalog.item(for: selectedType)?.windowTitle ?? ""
+    }
+
     private func stepTitle(_ step: PPPartnerStudioStep) -> String {
         switch step {
-        case .identity: return trackText("Details", fallback: step.localizedTitle)
-        case .credentials: return trackText("Documents", fallback: step.localizedTitle)
-        default: return step.localizedTitle
+        case .archetype: return windowText("activity")
+        case .plan: return windowText("plan")
+        case .identity: return trackText("Details", fallback: windowText("details"))
+        case .credentials: return trackText("Documents", fallback: windowText("documents"))
+        case .review: return windowText("review")
         }
     }
 
     private var onboardingHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    planRequestID = UUID()
-                    if currentStep != .archetype { saveCurrentDraftLocally() }
-                    onDismiss()
-                } label: {
+        let index = (steps.firstIndex(of: currentStep) ?? 0) + 1
+        let count = String(format: windowText("step"), index, steps.count)
+        return VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 46, height: 46)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 15))
+                        .frame(width: 44, height: 44)
+                        .background(opening ? palette.surface : palette.canvas, in: Circle())
                 }
                 .buttonStyle(PPProHomeControlStyle())
-                .disabled(documentWorkInProgress || isSubmitting)
+                .disabled(locked)
                 .accessibilityLabel(Language.get("Close", alter: nil))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(trackText("Title", fallback: Language.isRTL() ? "طلب الشراكة" : "Partner application"))
-                        .font(PPBrandFont.bold(17, relativeTo: .headline))
-                    Text(stepTitle(currentStep))
-                        .font(PPBrandFont.medium(13, relativeTo: .subheadline))
-                        .foregroundStyle(palette.secondary)
+                Text(trackText("Title", fallback: windowText("title")))
+                    .font(PPBrandFont.bold(18, relativeTo: .headline))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                if finished {
+                    Color.clear.frame(width: 44, height: 1)
+                } else {
+                    Text(count)
+                        .font(PPBrandFont.bold(15, relativeTo: .subheadline))
+                        .foregroundStyle(palette.accentText)
+                        .monospacedDigit()
+                        .frame(minWidth: 44)
+                        .accessibilityLabel(stepTitle(currentStep) + ", " + count)
                 }
-                Spacer(minLength: 0)
-                Text(String(format: Language.isRTL() ? "%d من %d" : "%d of %d", (steps.firstIndex(of: currentStep) ?? 0) + 1, steps.count))
-                    .font(PPBrandFont.bold(13, relativeTo: .caption))
-                    .foregroundStyle(palette.accentText)
-                    .monospacedDigit()
             }
-            PPStudioStepBar(steps: steps, currentStep: currentStep)
+            if !finished {
+                HStack(spacing: 5) {
+                    ForEach(steps) { step in
+                        Capsule()
+                            .fill(step.rawValue <= currentStep.rawValue ? palette.accent : palette.hairline)
+                            .frame(height: 4)
+                    }
+                }
+                .animation(motion, value: currentStep)
+                .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(palette.canvas)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .background((opening ? palette.windowPaper : palette.surface).ignoresSafeArea(edges: .top))
     }
 
-    private func stepHeading(_ title: String, _ detail: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(palette.accentText)
-                .frame(width: 52, height: 52)
-                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 16))
-                .accessibilityHidden(true)
-            Text(title)
-                .font(PPBrandFont.bold(28, relativeTo: .title))
-                .accessibilityAddTraits(.isHeader)
-            Text(detail)
-                .font(PPBrandFont.regular(16, relativeTo: .body))
-                .foregroundStyle(palette.secondary)
+    private func stepHeading(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(activity)
+                    .font(PPBrandFont.bold(15, relativeTo: .subheadline))
+                    .foregroundStyle(palette.accentText)
+                Text(title)
+                    .font(PPBrandFont.bold(31, relativeTo: .largeTitle))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($headingFocused)
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(palette.accentText)
+                    .frame(width: 54, height: 56)
+                    .background(palette.windowPaper, in: RoundedRectangle(cornerRadius: 15))
+                    .rotationEffect(.degrees(Language.isRTL() ? -6 : 6))
+                    .accessibilityHidden(true)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Initial Prefill
@@ -635,7 +962,7 @@ private struct PPPartnerApplicationFlow: View {
             }
             availablePlans = (plans ?? []).filter { $0.providerType == requestedType && !$0.planID.isEmpty }
             guard !availablePlans.isEmpty else {
-                plansError = Language.isRTL() ? "لا توجد باقات متاحة لهذا المسار حالياً" : "No plans currently available for this category"
+                plansError = windowText("noPlans")
                 return
             }
             if let previousPlanID, !previousPlanID.isEmpty {
@@ -647,535 +974,764 @@ private struct PPPartnerApplicationFlow: View {
         }
     }
 
-    // MARK: - Step 1: Archetype Selection
+    // MARK: - Activity and plan
 
     private var archetypeStepView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            stepHeading(Language.isRTL() ? "ما نشاطك التجاري؟" : "What does your business do?",
-                        Language.isRTL() ? "اختر نشاطاً متاحاً لحسابك لعرض الباقات المناسبة." : "Choose an eligible activity to explore its available plans.", symbol: "building.2")
-            ForEach(PPProviderArchetypeCatalog.allItems.filter { eligibleTypes.contains($0.providerType) }) { item in
+        let choices = PPProviderArchetypeCatalog.allItems.filter { eligibleTypes.contains($0.providerType) }
+        return VStack(spacing: 0) {
+            PPPartnerShopWindow()
+                .padding(.horizontal, -20)
+                .padding(.bottom, 18)
+                .accessibilityFocused($headingFocused)
+            if choices.isEmpty {
+                Text(windowText("empty"))
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            }
+            ForEach(choices) { item in
                 let selected = activityChoice == item.providerType
                 Button {
-                    guard eligibleTypes.contains(item.providerType) else { return }
+                    guard !locked, eligibleTypes.contains(item.providerType), !selected else { return }
                     UISelectionFeedbackGenerator().selectionChanged()
-                    activityChoice = item.providerType
+                    withAnimation(motion) { activityChoice = item.providerType }
                 } label: {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(Color(hex: item.accentColorHex))
-                            .frame(width: 50, height: 50)
-                            .background(Color(hex: item.accentColorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.localizedTitle).font(PPBrandFont.bold(18, relativeTo: .headline))
-                            Text(item.localizedSubtitle).font(PPBrandFont.regular(15, relativeTo: .body)).foregroundStyle(palette.secondary)
+                    HStack(spacing: 12) {
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: item.windowSymbol)
+                                .font(.system(size: 21, weight: .medium))
+                                .foregroundStyle(item.windowTint(dark: palette.isDark))
+                                .frame(width: 46, height: 46)
+                                .background(item.windowTint(dark: palette.isDark).opacity(0.11),
+                                            in: RoundedRectangle(cornerRadius: 15))
+                                .accessibilityHidden(true)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.windowTitle)
+                                .font(PPBrandFont.bold(19, relativeTo: .headline))
+                                .foregroundStyle(selected ? palette.accentText : palette.text)
+                            Text(item.windowSubtitle)
+                                .font(PPBrandFont.medium(16, relativeTo: .body))
+                                .foregroundStyle(palette.secondary)
+                            if selected {
+                                Text(item.windowHint)
+                                    .font(PPBrandFont.bold(15, relativeTo: .footnote))
+                                    .foregroundStyle(palette.accentText)
+                                    .transition(.opacity)
+                            }
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 21))
-                            .foregroundStyle(selected ? palette.accentText : palette.secondary)
-                            .accessibilityHidden(true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        choiceMark(selected)
                     }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(selected ? palette.accentSoft : palette.surface, in: RoundedRectangle(cornerRadius: 20))
-                    .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(selected ? palette.accent : palette.hairline.opacity(0.25), lineWidth: selected ? 1.5 : 0.5) }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 13)
+                    .frame(minHeight: 84)
+                    .background(selected ? palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(selected ? palette.accent : Color.clear, lineWidth: 1.25)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PPProHomeControlStyle())
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("pro.onboarding.activity.\(item.id)")
+                if item.id != choices.last?.id {
+                    Divider().opacity(selected ? 0 : 0.55)
+                }
             }
         }
     }
 
-    // MARK: - Step 2: Plan Selection
+    private func choiceMark(_ selected: Bool) -> some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 22))
+            .foregroundStyle(selected ? palette.accent : palette.secondary)
+            .accessibilityHidden(true)
+    }
+
     private var planStepView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            stepHeading(trackText("Plans", fallback: Language.isRTL() ? "اختر الباقة المناسبة" : "Choose your plan"),
-                        Language.isRTL() ? "راجع التكلفة والمزايا قبل الاختيار." : "Compare the actual price, billing terms and included features.", symbol: "rectangle.stack")
-            if !isLoadingPlans, !availablePlans.isEmpty, selectedPlan == nil {
-                Label(Language.get("ProApply_ReselectPlan", alter: nil), systemImage: "info.circle")
-                    .font(PPBrandFont.medium(15, relativeTo: .body))
-                    .foregroundStyle(palette.secondary)
-            }
+            stepHeading(trackText("Plans", fallback: windowText("planTitle")), symbol: "tag")
             if isLoadingPlans {
-                ProgressView().frame(maxWidth: .infinity).padding(32)
-            } else if let error = plansError, availablePlans.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(error).font(PPBrandFont.regular(15, relativeTo: .body))
+                ProgressView(windowText("loading"))
+                    .font(PPBrandFont.medium(16, relativeTo: .body))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 44)
+            } else if let error = plansError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(PPBrandFont.medium(16, relativeTo: .body))
                     Button(Language.get("TryAgain", alter: nil), action: reloadPlansForSelectedType)
-                        .font(PPBrandFont.bold(16, relativeTo: .body))
+                        .font(PPBrandFont.bold(17, relativeTo: .body))
                         .frame(minHeight: 44)
                 }
-                .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
-            } else {
-                ForEach(availablePlans, id: \.planID) { plan in
-                    let selected = selectedPlan?.planID == plan.planID
-                    Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        selectedPlan = plan
-                    } label: {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(alignment: .top, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    if plan.recommended {
-                                        Label(Language.isRTL() ? "موصى بها" : "Recommended", systemImage: "star.fill")
-                                            .font(PPBrandFont.medium(12, relativeTo: .caption))
-                                            .foregroundStyle(palette.accentText)
-                                    }
-                                    Text(plan.localizedName()).font(PPBrandFont.bold(22, relativeTo: .title2))
-                                    Text(plan.localizedDescriptionText()).font(PPBrandFont.regular(14, relativeTo: .body)).foregroundStyle(palette.secondary)
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 23))
-                                    .foregroundStyle(selected ? palette.accentText : palette.secondary)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(plan.localizedPriceLine())
-                                .font(PPBrandFont.bold(24, relativeTo: .title2))
-                                .foregroundStyle(palette.accentText)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if !plan.features.isEmpty {
-                                Divider()
-                                ForEach(Array(plan.features.enumerated()), id: \.offset) { _, feature in
-                                    Label(feature, systemImage: "checkmark")
-                                        .font(PPBrandFont.regular(15, relativeTo: .body))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .padding(20)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
-                        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(selected ? palette.accent : palette.hairline.opacity(0.3), lineWidth: selected ? 1.5 : 0.5) }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .windowGroup(palette)
+            } else if !availablePlans.isEmpty {
+                if selectedPlan == nil {
+                    Label(Language.get("ProApply_ReselectPlan", alter: nil), systemImage: "info.circle")
+                        .font(PPBrandFont.medium(16, relativeTo: .body))
+                        .foregroundStyle(palette.accentText)
+                }
+                VStack(spacing: 0) {
+                    ForEach(availablePlans, id: \.planID) { plan in
+                        if plan.planID != availablePlans.first?.planID { Divider() }
+                        planRow(plan)
                     }
-                    .buttonStyle(PPProHomeControlStyle())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("pro.onboarding.plan." + plan.planID)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .windowGroup(palette)
+                if let plan = selectedPlan, hasCurrentPlan, let rate = exampleRate(plan) {
+                    PPPartnerFeeExample(rate: rate, currency: plan.currency)
+                        .id(plan.planID)
+                        .transition(.opacity)
                 }
             }
         }
     }
 
-    // MARK: - Step 3: Identity & Commercial Details
+    private func planRow(_ plan: PPProviderPlan) -> some View {
+        let selected = selectedPlan?.planID == plan.planID
+        let description = plan.localizedDescriptionText()
+        return Button {
+            guard !selected, !locked else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(motion) { selectedPlan = plan }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { planName(plan) }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 4) { planName(plan) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    choiceMark(selected)
+                }
+                Text(plan.localizedPriceLine())
+                    .font(PPBrandFont.bold(24, relativeTo: .title2))
+                    .foregroundStyle(selected ? palette.accentText : palette.text)
+                if !description.isEmpty {
+                    Text(description)
+                        .font(PPBrandFont.medium(16, relativeTo: .body))
+                        .foregroundStyle(palette.secondary)
+                }
+                ForEach(Array(plan.features.enumerated()), id: \.offset) { _, feature in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(palette.accentText)
+                            .accessibilityHidden(true)
+                        Text(feature).font(PPBrandFont.medium(16, relativeTo: .body))
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? palette.accentSoft : palette.surface)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("pro.onboarding.plan." + plan.planID)
+    }
+
+    @ViewBuilder private func planName(_ plan: PPProviderPlan) -> some View {
+        Text(plan.localizedName()).font(PPBrandFont.bold(21, relativeTo: .title3))
+        if plan.recommended {
+            Label(windowText("recommended"), systemImage: "sparkles")
+                .font(PPBrandFont.bold(15, relativeTo: .subheadline))
+                .foregroundStyle(palette.accentText)
+        }
+    }
+
+    // Use the same display rate as PPProviderPlan.localizedPriceLine(). Never modify a billing field.
+    private func exampleRate(_ plan: PPProviderPlan) -> Decimal? {
+        guard plan.costType == .percentage, ["item", "product"].contains(plan.percentageBasis),
+              !plan.currency.isEmpty else { return nil }
+        let value = plan.costValue > 0 ? plan.costValue : plan.priceAmount
+        guard value.isFinite, value > 0, value <= 100 else { return nil }
+        return Decimal(string: String(value))
+    }
+
+    // MARK: - Representative, business and coverage
+
+    private var isFleet: Bool { selectedType == .deliveryCompany }
+    private var showsCompany: Bool { isFleet || selectedType == .service }
+    private var businessLabel: String {
+        trackText("Name", fallback: windowText(selectedType == .marketplace ? "storeName" : "businessName"))
+    }
+    private var city: PPQatarCityItem? { PPQatarCityCatalog.city(for: selectedCityID) }
+    private var phone: String {
+        let local = phoneLocalNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        return local.isEmpty || local.hasPrefix("+") ? local : selectedCountryCode + local
+    }
 
     private var identityStepView: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            stepHeading(trackText("Details", fallback: Language.isRTL() ? "عرّفنا بمنشأتك" : "Tell us about your business"),
-                        Language.isRTL() ? "بيانات المسؤول والمنشأة ومناطق العمل." : "Your representative, business and service coverage.", symbol: trackSymbol)
-
-            // Section 1: Contact
-            VStack(alignment: .leading, spacing: 14) {
-                Text(Language.isRTL() ? "بيانات المسؤول المباشر" : "Authorized Person")
-                    .font(PPBrandFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.secondaryLabel))
-
-                // Full Name
-                PPStudioTextField(
-                    title: Language.isRTL() ? "الاسم الكامل *" : "Full Name *",
-                    placeholder: Language.isRTL() ? "أدخل الاسم الثلاثي" : "Enter full legal name",
-                    text: $fullName,
-                    symbol: "person.fill"
-                )
-
-                // Phone with Qatar Flag Selector
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Language.isRTL() ? "رقم الجوال *" : "Contact Phone *")
-                        .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-
-                    HStack(spacing: 8) {
-                        // Country Selector Pill
-                        Menu {
-                            ForEach(PPCountryDialCatalog.defaults) { country in
-                                Button("\(country.flag) \(country.localizedName) (\(country.code))") {
-                                    selectedCountryCode = country.code
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(selectedCountryCode)
-                                    .font(PPBrandFont.bold(14, relativeTo: .subheadline))
-                                    .foregroundStyle(Color(.label))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(Color(.secondaryLabel))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 14)
-                            .background(Color(.tertiarySystemFill))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-
-                        // Local Phone Number
-                        TextField(Language.isRTL() ? "مثال: 55123456" : "e.g. 55123456", text: $phoneLocalNumber)
-                            .keyboardType(.phonePad)
-                            .environment(\.layoutDirection, .leftToRight)
-                            .font(PPBrandFont.medium(15, relativeTo: .body))
-                            .padding(14)
-                            .background(Color(.secondarySystemGroupedBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(palette.hairline.opacity(0.3), lineWidth: 0.5)
-                            )
-                    }
-                }
-
-                // Email
-                PPStudioTextField(
-                    title: Language.isRTL() ? "البريد الإلكتروني" : "Email Address",
-                    placeholder: "contact@purepets.qa",
-                    text: $email,
-                    symbol: "envelope.fill",
-                    keyboardType: .emailAddress
-                )
+        VStack(alignment: .leading, spacing: 18) {
+            stepHeading(trackText("Details", fallback: windowText("identityTitle")), symbol: trackSymbol)
+            fieldGroup(windowText("contact")) {
+                PPStudioTextField(title: windowText("name"), placeholder: windowText("nameHint"),
+                                  text: $fullName, required: true, content: .name)
+                Divider()
+                phoneField
+                Divider()
+                PPStudioTextField(title: windowText("email"), placeholder: windowText("emailHint"),
+                                  text: $email, content: .emailAddress, keyboard: .emailAddress)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
-
-            // Section 2: Business & Legal Entity
-            VStack(alignment: .leading, spacing: 14) {
-                Text(trackText("Details", fallback: Language.isRTL() ? "الكيان التجاري والمنشأة" : "Business & Entity"))
-                    .font(PPBrandFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.secondaryLabel))
-
-                PPStudioTextField(
-                    title: trackText("Name", fallback: Language.isRTL() ? "اسم النشاط التجاري *" : "Business Trade Name *"),
-                    placeholder: trackText("NameHint", fallback: Language.get("ProApply_BusinessNameHint", alter: nil)),
-                    text: $businessName,
-                    symbol: selectedType == .pharmacy || selectedType == .vet ? trackSymbol : "storefront.fill"
-                )
-
-                if selectedType == .deliveryCompany || selectedType == .service {
-                    PPStudioTextField(
-                        title: Language.isRTL() ? "اسم الشركة المسجل" : "Registered Company Name",
-                        placeholder: Language.isRTL() ? "اسم الشركة المسجل في وزارة التجارة" : "Company legal name",
-                        text: $companyName,
-                        symbol: "building.2.fill"
-                    )
-
-                    PPStudioTextField(
-                        title: Language.isRTL() ? "الاسم القانوني للكيان" : "Legal Entity Name",
-                        placeholder: Language.isRTL() ? "الكيان القانوني ذ.م.م" : "e.g. Pure Pets W.L.L",
-                        text: $legalName,
-                        symbol: "doc.text.fill"
-                    )
+            fieldGroup(windowText("businessSection")) {
+                PPStudioTextField(title: businessLabel,
+                                  placeholder: trackText("NameHint", fallback: Language.get("ProApply_BusinessNameHint", alter: nil)),
+                                  text: $businessName, required: selectedType == .service, content: .organizationName)
+                if showsCompany {
+                    Divider()
+                    PPStudioTextField(title: windowText("company"), placeholder: windowText("companyHint"),
+                                      text: $companyName, required: isFleet, content: .organizationName)
+                    Divider()
+                    PPStudioTextField(title: windowText("legalName"), placeholder: windowText("legalHint"),
+                                      text: $legalName, required: isFleet)
                 }
-
-                PPStudioTextField(
-                    title: Language.isRTL() ? "العنوان والموقع الجغرافي" : "Physical Address / Location",
-                    placeholder: Language.isRTL() ? "الشارع، المنطقة، رقم المبنى" : "Street, Zone, Building No.",
-                    text: $address,
-                    symbol: "mappin.circle.fill"
-                )
+                Divider()
+                PPStudioTextField(title: windowText("address"), placeholder: windowText("addressHint"),
+                                  text: $address, required: isFleet, content: .fullStreetAddress)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
-
-            // Section 3: Qatar City & Coverage
-            VStack(alignment: .leading, spacing: 14) {
-                Text(Language.isRTL() ? "المدينة ومناطق التغطية في قطر" : "Qatar Municipality & Coverage")
-                    .font(PPBrandFont.bold(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.secondaryLabel))
-
-                // Municipality Selector
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Language.isRTL() ? "البلدية / المدينة *" : "Municipality / City *")
-                        .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-
-                    Menu {
-                        ForEach(PPQatarCityCatalog.cities) { city in
-                            Button(city.localizedName) {
-                                selectedCityID = city.id
-                                selectedAreas.removeAll()
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Image(systemName: "building.columns.fill")
-                                .foregroundStyle(Color.accentColor)
-                            Text(PPQatarCityCatalog.city(for: selectedCityID)?.localizedName ?? (Language.isRTL() ? "اختر المدينة" : "Select City"))
-                                .font(PPBrandFont.bold(15, relativeTo: .body))
-                                .foregroundStyle(Color(.label))
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Color(.secondaryLabel))
-                        }
-                        .padding(14)
-                        .background(Color(.secondarySystemGroupedBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(palette.hairline.opacity(0.3), lineWidth: 0.5)
-                        )
-                    }
-                }
-
-                // Coverage Areas Chips
-                if let activeCity = PPQatarCityCatalog.city(for: selectedCityID), !activeCity.areas.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(Language.isRTL() ? "المناطق المشمولة بالخدمة" : "Service Coverage Areas")
-                                .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                                .foregroundStyle(Color(.secondaryLabel))
-                            Spacer()
-                            Button(Language.isRTL() ? "تحديد الكل" : "Select All") {
-                                selectedAreas = Set(activeCity.areas)
-                            }
-                            .font(PPBrandFont.bold(11.5, relativeTo: .caption2))
-                        }
-
-                        // Flow chips
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
-                            ForEach(activeCity.areas, id: \.self) { area in
-                                let isIncluded = selectedAreas.contains(area)
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    if isIncluded {
-                                        selectedAreas.remove(area)
-                                    } else {
-                                        selectedAreas.insert(area)
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: isIncluded ? "checkmark" : "plus")
-                                            .font(.system(size: 10, weight: .bold))
-                                        Text(area)
-                                            .font(isIncluded ? PPBrandFont.bold(12, relativeTo: .caption) : PPBrandFont.medium(12, relativeTo: .caption))
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(isIncluded ? Color.accentColor : Color(.tertiarySystemFill))
-                                    .foregroundStyle(isIncluded ? Color.white : Color(.label))
-                                    .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 22))
+            fieldGroup(windowText("serviceArea")) { serviceArea }
+            Text(windowText("requiredHint"))
+                .font(PPBrandFont.medium(15, relativeTo: .footnote))
+                .foregroundStyle(palette.secondary)
+                .accessibilityHidden(true)
         }
     }
 
-    // MARK: - Step 4: Licenses & Credentials
+    private func fieldGroup<Fields: View>(_ title: String, @ViewBuilder fields: () -> Fields) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title)
+                .font(PPBrandFont.bold(19, relativeTo: .headline))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 3)
+            VStack(alignment: .leading, spacing: 0, content: fields)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .windowGroup(palette)
+        }
+    }
+
+    private var phoneField: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return VStack(alignment: .leading, spacing: 4) {
+            PPPartnerFieldCaption(title: windowText("phone"), required: true)
+            layout {
+                Menu {
+                    ForEach(PPCountryDialCatalog.defaults) { country in
+                        Button("\(country.flag) \(country.localizedName) (\(country.code))") {
+                            selectedCountryCode = country.code
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(selectedCountryCode)
+                            .font(PPBrandFont.bold(17, relativeTo: .body))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(palette.text)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .accessibilityLabel(windowText("prefix"))
+                .accessibilityValue(selectedCountryCode)
+                TextField(windowText("phoneHint"), text: $phoneLocalNumber)
+                    .font(PPBrandFont.medium(18, relativeTo: .body))
+                    .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel(windowText("phone") + ", " + windowText("required"))
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .padding(.vertical, 10)
+    }
+
+    private var serviceArea: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            PPPartnerFieldCaption(title: windowText("municipality"), required: true)
+            Menu {
+                ForEach(PPQatarCityCatalog.cities) { location in
+                    Button(location.localizedName) {
+                        guard selectedCityID != location.id else { return }
+                        selectedCityID = location.id
+                        selectedAreas.removeAll()
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(city?.localizedName ?? windowText("chooseCity"))
+                        .font(PPBrandFont.bold(18, relativeTo: .body))
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.secondary)
+                }
+                .foregroundStyle(palette.text)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(windowText("municipality") + ", " + windowText("required"))
+            .accessibilityValue(city?.localizedName ?? windowText("chooseCity"))
+            if !selectedAreas.isEmpty {
+                Text(windowText("cityChange"))
+                    .font(PPBrandFont.medium(15, relativeTo: .footnote))
+                    .foregroundStyle(palette.secondary)
+            }
+            if let city, !city.areas.isEmpty {
+                areaList(city)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    private func areaList(_ city: PPQatarCityItem) -> some View {
+        let all = Set(city.areas)
+        let checked = all.isSubset(of: selectedAreas)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 6))
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .leading),
+                            count: typeSize >= .xxLarge ? 1 : 2)
+        return VStack(alignment: .leading, spacing: 4) {
+            layout {
+                Text(windowText("areas") + " · \(selectedAreas.count)")
+                    .font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    if checked { selectedAreas.subtract(all) } else { selectedAreas.formUnion(all) }
+                } label: {
+                    Text(windowText(checked ? "clearAll" : "selectAll"))
+                        .font(PPBrandFont.bold(16, relativeTo: .body))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .foregroundStyle(palette.accentText)
+            }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 2) {
+                ForEach(city.areas, id: \.self) { area in
+                    let included = selectedAreas.contains(area)
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        if included { selectedAreas.remove(area) } else { selectedAreas.insert(area) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: included ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 20))
+                                .foregroundStyle(included ? palette.accent : palette.secondary)
+                                .accessibilityHidden(true)
+                            Text(city.displayName(for: area))
+                                .font(included ? PPBrandFont.bold(16, relativeTo: .body) : PPBrandFont.medium(16, relativeTo: .body))
+                                .foregroundStyle(included ? palette.accentText : palette.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PPProHomeControlStyle())
+                    .accessibilityAddTraits(included ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    // MARK: - Documents
+
+    private var registrationTitle: String { windowText("registration") }
+    private var licenseTitle: String { trackText("License", fallback: windowText("license")) }
+
+    // A first application may omit either document. Corrections must not reuse or
+    // silently discard a credential that the review team has returned.
+    private func needsReplacement(_ key: String, url: String, formKey: String) -> Bool {
+        guard let application = state?.application(for: selectedType),
+              application.providerType == selectedType,
+              let record = application.documents?[key] as? [String: Any] else { return false }
+        let status = record["status"] as? String ?? ""
+        var failed = ["changes_required", "expired", "rejected"].contains(status)
+        if !failed, let expiry = record["expiryDate"] as? String {
+            let parser = ISO8601DateFormatter()
+            parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let date = parser.date(from: expiry) ?? ISO8601DateFormatter().date(from: expiry)
+            failed = date.map { $0 <= Date() } ?? true
+        }
+        guard failed else { return false }
+        let previous = (record["fileUrl"] as? String) ?? (application.form[formKey] as? String)
+        guard !url.isEmpty, url != previous else { return true }
+        // A new download token for the same object is not a new credential.
+        if let path = record["storagePath"] as? String, !path.isEmpty,
+           let current = URLComponents(string: url)?.percentEncodedPath.removingPercentEncoding {
+            return current.hasSuffix("/o/" + path)
+        }
+        return false
+    }
+
+    private var replaceCR: Bool {
+        needsReplacement("commercial_registration", url: crDocURL, formKey: "commercialRegistrationDocumentURL")
+    }
+    private var replaceLicense: Bool {
+        needsReplacement(selectedType == .pharmacy ? "pharmacy_license" : "license",
+                         url: licenseDocURL, formKey: "licenseDocumentURL")
+    }
+    private var documentsReady: Bool { !replaceCR && !replaceLicense && retryImages.isEmpty }
 
     private var credentialsStepView: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            stepHeading(trackText("Documents", fallback: Language.isRTL() ? "مستندات المنشأة" : "Business documents"),
-                        Language.isRTL() ? "أرفق صوراً واضحة للسجل والترخيص. يخضع الاعتماد لمراجعة الفريق." : "Attach clear registration and license documents for the team's review.", symbol: "doc.viewfinder")
+        VStack(alignment: .leading, spacing: 16) {
+            stepHeading(trackText("Documents", fallback: windowText("documentsTitle")), symbol: "doc.text")
+            Text(windowText("documentHint"))
+                .font(PPBrandFont.medium(16, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            documentCard(200, title: registrationTitle, numberTitle: windowText("registrationNumber"),
+                         number: $commercialRegistrationNumber, url: crDocURL, image: crLocalImage,
+                         replacing: replaceCR)
+            documentCard(100, title: licenseTitle, numberTitle: windowText("licenseNumber"),
+                         number: $licenseNumber, url: licenseDocURL, image: licenseLocalImage,
+                         replacing: replaceLicense)
+            VStack(alignment: .leading, spacing: 6) {
+                PPPartnerFieldCaption(title: windowText("notes"), required: false)
+                TextField(windowText("notesHint"), text: $notes, axis: .vertical)
+                    .lineLimit(3...10)
+                    .font(PPBrandFont.medium(17, relativeTo: .body))
+                    .accessibilityLabel(windowText("notes") + ", " + windowText("optional"))
+            }
+            .padding(16)
+            .windowGroup(palette)
+        }
+    }
 
-            // CR Card
-            PPStudioDocumentUploadCard(
-                title: Language.isRTL() ? "السجل التجاري (CR)" : "Commercial Registration (CR)",
-                numberPlaceholder: Language.isRTL() ? "رقم السجل التجاري" : "Enter CR Number",
-                number: $commercialRegistrationNumber,
-                documentURL: $crDocURL,
-                localImage: crLocalImage,
-                isUploading: isUploadingCR,
-                interactionsDisabled: documentWorkInProgress,
-                documentTag: 200,
-                onScanTapped: { triggerDocumentScanner(forTag: 200) },
-                onPickPhotoTapped: { triggerDocumentPhotoPicker(forTag: 200) },
-                onDeleteTapped: {
+    // Restored draft URLs must describe this account's credential in the active bucket.
+    private func credentialURL(_ raw: String, tag: Int) -> URL? {
+        guard !raw.isEmpty, sessionIsCurrent, let uid = state?.uid,
+              let link = URLComponents(string: raw), link.scheme == "https",
+              link.host == "firebasestorage.googleapis.com", link.user == nil, link.password == nil,
+              link.port == nil, link.fragment == nil,
+              let path = link.percentEncodedPath.removingPercentEncoding,
+              let bucket = PPProSessionCoordinator.shared().activeStorage()?.reference().bucket else { return nil }
+        let prefix = "/v0/b/\(bucket)/o/provider_applications/\(uid)/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let file = path.dropFirst(prefix.count)
+        guard !file.contains("/"), file.hasSuffix(".jpg"),
+              file.hasPrefix(tag == 100 ? "license_" : "commercial_reg_") else { return nil }
+        return link.url
+    }
+
+    private func documentCard(_ tag: Int, title: String, numberTitle: String, number: Binding<String>,
+                              url: String, image: UIImage?, replacing: Bool) -> some View {
+        PPStudioDocumentUploadCard(
+            title: title, numberTitle: numberTitle, number: number, documentURL: url, localImage: image,
+            previewURL: image == nil ? credentialURL(url, tag: tag) : nil,
+            replacing: replacing, uploadError: retryErrors[tag],
+            isUploading: (tag == 100 ? isUploadingLicense : isUploadingCR) ||
+                (isPreparingDocument && documentRequest?.tag == tag),
+            interactionsDisabled: locked, documentTag: tag,
+            onScanTapped: { triggerDocumentScanner(forTag: tag) },
+            onPickPhotoTapped: { triggerDocumentPhotoPicker(forTag: tag) },
+            onRetry: {
+                guard let pending = retryImages[tag], let request = makeDocumentRequest(tag: tag) else { return }
+                uploadDocumentImage(pending, request: request)
+            },
+            onDiscard: {
+                retryImages[tag] = nil
+                retryErrors[tag] = nil
+            },
+            onDeleteTapped: {
+                guard sessionIsCurrent, !locked else { return }
+                retryImages[tag] = nil
+                retryErrors[tag] = nil
+                if tag == 100 {
+                    licenseLocalImage = nil
+                    licenseDocURL = ""
+                } else {
                     crLocalImage = nil
                     crDocURL = ""
                 }
-            )
-
-            // License Card
-            PPStudioDocumentUploadCard(
-                title: trackText("License", fallback: Language.isRTL() ? "رخصة النشاط أو المزاولة الطبية" : "Trade / Medical License"),
-                numberPlaceholder: Language.isRTL() ? "رقم الترخيص الرسمي" : "Enter License Number",
-                number: $licenseNumber,
-                documentURL: $licenseDocURL,
-                localImage: licenseLocalImage,
-                isUploading: isUploadingLicense,
-                interactionsDisabled: documentWorkInProgress,
-                documentTag: 100,
-                onScanTapped: { triggerDocumentScanner(forTag: 100) },
-                onPickPhotoTapped: { triggerDocumentPhotoPicker(forTag: 100) },
-                onDeleteTapped: {
-                    licenseLocalImage = nil
-                    licenseDocURL = ""
-                }
-            )
-
-            // Notes View
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.isRTL() ? "ملاحظات تشغيلية إضافية" : "Operational Remarks & Notes")
-                    .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                    .foregroundStyle(Color(.secondaryLabel))
-
-                TextEditor(text: $notes)
-                    .font(PPBrandFont.regular(14, relativeTo: .body))
-                    .frame(height: 90)
-                    .padding(8)
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color(.separator).opacity(0.6), lineWidth: 0.8)
-                    )
+                saveCurrentDraftLocally()
             }
-        }
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityFocused($documentFocus, equals: tag)
+        .id(tag)
     }
 
-    // MARK: - Step 5: Review & Holographic Pass
+    // MARK: - Review and confirmation
+
+    private var coverage: String {
+        selectedAreas.sorted().map { city?.displayName(for: $0) ?? $0 }
+            .joined(separator: Language.isRTL() ? "، " : ", ")
+    }
+    private var omittedFields: String {
+        var labels: [String] = []
+        if !hasText(email) { labels.append(windowText("email")) }
+        if !hasText(businessName) { labels.append(businessLabel) }
+        if showsCompany {
+            if !hasText(companyName) { labels.append(windowText("company")) }
+            if !hasText(legalName) { labels.append(windowText("legalName")) }
+        }
+        if !hasText(address) { labels.append(windowText("address")) }
+        if selectedAreas.isEmpty { labels.append(windowText("areas")) }
+        return labels.joined(separator: Language.isRTL() ? "، " : ", ")
+    }
 
     private var reviewStepView: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            stepHeading(trackText("Review", fallback: Language.isRTL() ? "راجع طلب الشراكة" : "Review your application"),
-                        Language.isRTL() ? "تأكد من بياناتك قبل إرسال الطلب للمراجعة." : "Confirm your details before submitting for review.", symbol: "checklist")
-            reviewSection(.archetype) {
-                PPReviewRow(title: currentActivityLabel, value: PPProviderArchetypeCatalog.item(for: selectedType)?.localizedTitle ?? "")
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeading(trackText("Review", fallback: windowText("reviewTitle")), symbol: "checklist")
+            if submissionUnconfirmed {
+                Label(windowText("unknown"), systemImage: "exclamationmark.circle")
+                    .font(PPBrandFont.medium(16, relativeTo: .body))
+                    .foregroundStyle(palette.accentText)
             }
-            reviewSection(.plan) {
-                PPReviewRow(title: selectedPlan?.localizedName() ?? "", value: selectedPlan?.localizedPriceLine() ?? "")
+            VStack(alignment: .leading, spacing: 0) {
+                reviewSection(.archetype) {
+                    Label(activity, systemImage: PPProviderArchetypeCatalog.item(for: selectedType)?.windowSymbol ?? "building.2")
+                        .font(PPBrandFont.bold(17, relativeTo: .body))
+                }
+                Divider()
+                reviewSection(.plan) {
+                    PPReviewRow(title: selectedPlan?.localizedName() ?? "",
+                                value: selectedPlan?.localizedPriceLine() ?? "", accent: true)
+                }
+                Divider()
+                reviewSection(.identity) { reviewDetails }
+                Divider()
+                reviewSection(.credentials) {
+                    reviewDocument(registrationTitle, status: attachmentStatus(crDocURL),
+                                   number: commercialRegistrationNumber, attached: !crDocURL.isEmpty,
+                                   replacing: replaceCR, uploadFailed: retryImages[200] != nil)
+                    reviewDocument(licenseTitle, status: attachmentStatus(licenseDocURL),
+                                   number: licenseNumber, attached: !licenseDocURL.isEmpty,
+                                   replacing: replaceLicense, uploadFailed: retryImages[100] != nil)
+                    PPReviewRow(title: windowText("notes"), value: notes)
+                }
             }
-            reviewSection(.identity) {
-                PPReviewRow(title: Language.isRTL() ? "المسؤول" : "Representative", value: fullName)
-                PPReviewRow(title: Language.isRTL() ? "الجوال" : "Phone", value: phoneLocalNumber.hasPrefix("+") ? phoneLocalNumber : selectedCountryCode + phoneLocalNumber)
-                PPReviewRow(title: Language.isRTL() ? "البريد" : "Email", value: email)
-                PPReviewRow(title: trackText("Name", fallback: Language.isRTL() ? "النشاط" : "Business"), value: businessName)
-                if !companyName.isEmpty { PPReviewRow(title: Language.isRTL() ? "الشركة" : "Company", value: companyName) }
-                if !legalName.isEmpty { PPReviewRow(title: Language.isRTL() ? "الاسم القانوني" : "Legal name", value: legalName) }
-                PPReviewRow(title: Language.isRTL() ? "العنوان" : "Address", value: address)
-                PPReviewRow(title: Language.isRTL() ? "المدينة" : "City", value: PPQatarCityCatalog.city(for: selectedCityID)?.localizedName ?? "")
-                PPReviewRow(title: Language.isRTL() ? "مناطق التغطية" : "Coverage", value: selectedAreas.sorted().joined(separator: " · "))
-            }
-            reviewSection(.credentials) {
-                PPReviewRow(title: Language.isRTL() ? "رقم السجل التجاري" : "CR number", value: commercialRegistrationNumber)
-                PPReviewRow(title: Language.isRTL() ? "مرفق السجل" : "CR attachment", value: attachmentStatus(crDocURL))
-                PPReviewRow(title: trackText("License", fallback: Language.isRTL() ? "رقم الترخيص" : "License number"), value: licenseNumber)
-                PPReviewRow(title: Language.isRTL() ? "مرفق الترخيص" : "License attachment", value: attachmentStatus(licenseDocURL))
-                if !notes.isEmpty { PPReviewRow(title: Language.isRTL() ? "ملاحظات" : "Notes", value: notes) }
-            }
-            Label(Language.isRTL() ? "إرسال الطلب لا يعني الموافقة أو تفعيل الاشتراك." : "Submitting does not mean approval or subscription activation.", systemImage: "info.circle")
-                .font(PPBrandFont.regular(15, relativeTo: .body))
-                .foregroundStyle(palette.secondary)
+            .padding(.horizontal, 16)
+            .windowGroup(palette)
         }
     }
 
-    private var currentActivityLabel: String { Language.isRTL() ? "النشاط المختار" : "Selected activity" }
-    private func attachmentStatus(_ url: String) -> String {
-        url.isEmpty ? (Language.isRTL() ? "غير مرفق" : "Not attached") : (Language.isRTL() ? "تم الرفع" : "Uploaded")
+    private var reviewDetails: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            PPReviewRow(title: windowText("name"), value: fullName)
+            PPReviewRow(title: windowText("phone"), value: phone, leftToRight: true)
+            PPReviewRow(title: windowText("email"), value: email, leftToRight: true)
+            PPReviewRow(title: businessLabel, value: businessName)
+            PPReviewRow(title: windowText("company"), value: companyName)
+            PPReviewRow(title: windowText("legalName"), value: legalName)
+            PPReviewRow(title: windowText("address"), value: address)
+            PPReviewRow(title: windowText("city"), value: city?.localizedName ?? selectedCityID)
+            PPReviewRow(title: windowText("areas"), value: coverage)
+            if !omittedFields.isEmpty {
+                Text(String(format: windowText("omitted"), omittedFields))
+                    .font(PPBrandFont.medium(15, relativeTo: .footnote))
+                    .foregroundStyle(palette.secondary)
+            }
+        }
     }
-    private func reviewSection<Content: View>(_ step: PPPartnerStudioStep, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(stepTitle(step)).font(PPBrandFont.bold(18, relativeTo: .headline))
-                Spacer()
-                if steps.contains(step) {
-                    Button(Language.isRTL() ? "تعديل" : "Edit") { go(to: step) }
-                        .font(PPBrandFont.bold(15, relativeTo: .body))
-                        .frame(minHeight: 44)
-                        .disabled(documentWorkInProgress || isSubmitting)
+
+    private func attachmentStatus(_ url: String) -> String {
+        windowText(url.isEmpty ? "missing" : "attached")
+    }
+
+    private func reviewDocument(_ title: String, status: String, number: String, attached: Bool,
+                                replacing: Bool, uploadFailed: Bool) -> some View {
+        let message = uploadFailed ? windowText("resolveUpload") : replacing ? windowText("replacement") : status
+        let detail = hasText(number) ? message + " · \u{2066}" + number + "\u{2069}" : message
+        return PPReviewRow(title: title, value: detail, verifiedUpload: attached && !replacing && !uploadFailed)
+    }
+
+    private func reviewSection<Content: View>(_ step: PPPartnerStudioStep,
+                                              @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(stepTitle(step))
+                    .font(PPBrandFont.bold(19, relativeTo: .headline))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($reviewFocus, equals: step)
+                Spacer(minLength: 0)
+                if steps.contains(step), !submissionUnconfirmed {
+                    Button {
+                        edit(step)
+                    } label: {
+                        Text(Language.get("Edit", alter: nil))
+                            .font(PPBrandFont.bold(16, relativeTo: .body))
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PPProHomeControlStyle())
+                    .foregroundStyle(palette.accentText)
+                    .accessibilityLabel(Language.get("Edit", alter: nil) + " " + stepTitle(step))
+                    .accessibilityIdentifier("pro.onboarding.edit.\(step.rawValue)")
                 }
             }
-            Divider()
+            .frame(minHeight: 44)
             content()
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.bottom, 12)
+        .id(step)
     }
 
-    // MARK: - Floating Bottom Dock
+    private var missingAttachment: String {
+        if !retryImages.isEmpty { return windowText("resolveUpload") }
+        if replaceCR || replaceLicense { return windowText("replacement") }
+        if crDocURL.isEmpty && licenseDocURL.isEmpty { return windowText("neither") }
+        if crDocURL.isEmpty { return String(format: windowText("absent"), registrationTitle) }
+        if licenseDocURL.isEmpty { return String(format: windowText("absent"), licenseTitle) }
+        return windowText("both")
+    }
+
+    private var reviewNotice: some View {
+        HStack(alignment: .center, spacing: 10) {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(palette.accentText)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(missingAttachment)
+                    .font(PPBrandFont.bold(16, relativeTo: .subheadline))
+                Text(windowText("notice"))
+                    .font(PPBrandFont.medium(15, relativeTo: .footnote))
+                    .foregroundStyle(palette.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            if crDocURL.isEmpty || licenseDocURL.isEmpty || !documentsReady {
+                Button {
+                    let tag = retryImages.keys.sorted().first ?? (replaceCR ? 200 : replaceLicense ? 100 : crDocURL.isEmpty ? 200 : 100)
+                    edit(.credentials, document: tag)
+                } label: {
+                    Text(windowText(documentsReady ? "attach" : "replace"))
+                        .font(PPBrandFont.bold(16, relativeTo: .body))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .foregroundStyle(palette.accentText)
+                .disabled(locked)
+                .accessibilityIdentifier("pro.onboarding.attachMissing")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var submittedView: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle().fill(palette.accentSoft)
+                Circle().inset(by: 6).strokeBorder(palette.accent.opacity(0.45), lineWidth: 1)
+                Circle().inset(by: 13).strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [1, 3]))
+                Image(systemName: "clock")
+                    .font(.system(size: 45, weight: .medium))
+                    .foregroundStyle(palette.accentText)
+            }
+            .frame(width: 124, height: 124)
+            .accessibilityHidden(true)
+            Text(windowText("pendingTitle"))
+                .font(PPBrandFont.bold(32, relativeTo: .largeTitle))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($headingFocused)
+            Text(windowText(receivedStatus == "resubmitted" ? "resent" : "sent"))
+                .font(PPBrandFont.medium(18, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+            Text([activity, selectedPlan?.localizedName()].compactMap { $0 }.joined(separator: " · "))
+                .font(PPBrandFont.bold(18, relativeTo: .body))
+            Label(windowText("notice"), systemImage: "info.circle")
+                .font(PPBrandFont.medium(16, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
+        .padding(.vertical, useInlineActions ? 20 : 80)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("pro.onboarding.submitted")
+    }
+
+    // MARK: - Navigation and validation
 
     private var bottomActionBar: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            if currentStep == .review, !finished, !submissionUnconfirmed { reviewNotice }
+            if let hint = validationHint {
+                Label(hint, systemImage: "info.circle")
+                    .font(PPBrandFont.medium(15, relativeTo: .footnote))
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 12) {
-                if currentStep != steps.first {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            if let prev = PPPartnerStudioStep(rawValue: currentStep.rawValue - 1) {
-                                go(to: prev)
-                            }
-                        }
-                    } label: {
+                if !finished, !submissionUnconfirmed, currentStep != steps.first || editingReview {
+                    Button(action: goBack) {
                         Image(systemName: "arrow.backward")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 52, height: 52)
-                            .background(Color(.secondarySystemGroupedBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(palette.text)
+                            .frame(width: 54, height: 54)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 17))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PPProHomeControlStyle())
                     .accessibilityLabel(Language.get("PulseCommand_Back", alter: nil))
-                    .disabled(documentWorkInProgress || isSubmitting)
+                    .disabled(locked)
                 }
-
-                // Primary Next / Submit Button
-                Button {
-                    handlePrimaryAction()
-                } label: {
-                    HStack(spacing: 8) {
-                        if isSubmitting {
-                            ProgressView()
-                                .tint(.white)
-                        } else {
-                            Text(primaryButtonTitle)
-                                .font(PPBrandFont.bold(16, relativeTo: .headline))
+                Button(action: handlePrimaryAction) {
+                    HStack(spacing: 10) {
+                        if isSubmitting { ProgressView().tint(.white) }
+                        Text(primaryButtonTitle)
+                            .font(PPBrandFont.bold(18, relativeTo: .headline))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !isSubmitting && !finished && !typeSize.isAccessibilitySize {
                             Image(systemName: primaryButtonSymbol)
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(size: 17, weight: .semibold))
+                                .accessibilityHidden(true)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 52)
-                    .background(palette.accentStrong)
-                    .foregroundStyle(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(canContinue || isSubmitting ? Color.white : palette.secondary)
+                    .background(canContinue || isSubmitting ? palette.accentStrong : Color(.tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 18))
                 }
-                .buttonStyle(.plain)
-                .disabled(isSubmitting || documentWorkInProgress || !isCurrentStepValid)
-                .opacity(isCurrentStepValid && !documentWorkInProgress ? 1.0 : 0.5)
+                .buttonStyle(PPProHomeControlStyle())
+                .accessibilityIdentifier("pro.onboarding.continue")
+                .disabled(!canContinue)
             }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .background(
-            Color(.systemGroupedBackground)
-                .ignoresSafeArea(edges: .bottom)
-                .overlay(
-                    Rectangle()
-                        .frame(height: 0.75)
-                        .foregroundStyle(Color(.separator).opacity(0.35)),
-                    alignment: .top
-                )
-                .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: -4)
-        )
+        .padding(.vertical, 12)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .background(palette.surface.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Divider() }
     }
 
+    private var correcting: Bool { state?.application(for: selectedType)?.isChangesRequested() == true }
     private var primaryButtonTitle: String {
-        if currentStep == .review {
-            return trackText("Submit", fallback: Language.isRTL() ? "إرسال طلب الاعتماد الآن" : "Submit Partner Application")
-        } else {
-            return Language.isRTL() ? "المتابعة للخطوة التالية" : "Continue"
+        if finished { return Language.get("Done", alter: nil) }
+        if isSubmitting { return windowText("sending") }
+        if submissionUnconfirmed { return windowText("check") }
+        if editingReview && (!opening || activityChoice == selectedType) { return windowText("return") }
+        switch currentStep {
+        case .archetype: return windowText("seePlans")
+        case .plan: return windowText("addDetails")
+        case .identity: return windowText("addDocuments")
+        case .credentials: return windowText(documentsReady && crDocURL.isEmpty && licenseDocURL.isEmpty ? "without" : "toReview")
+        case .review:
+            if correcting { return windowText("resubmit") }
+            return trackText("Submit", fallback: windowText("submit"))
         }
     }
 
     private var primaryButtonSymbol: String {
-        if currentStep == .review {
-            return "paperplane.fill"
-        } else {
-            return "arrow.forward"
-        }
+        if currentStep == .review && !submissionUnconfirmed { return "paperplane" }
+        return "arrow.forward"
     }
 
     private var hasCurrentPlan: Bool {
@@ -1183,45 +1739,101 @@ private struct PPPartnerApplicationFlow: View {
         return availablePlans.contains { $0 === plan }
     }
 
+    private func hasText(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var missingDetail: String? {
+        if !hasText(fullName) { return Language.get("ProviderFullNameRequired", alter: nil) }
+        if !hasText(phoneLocalNumber) { return Language.get("ProviderPhoneRequired", alter: nil) }
+        if !hasText(selectedCityID) { return Language.get("ProviderCityRequired", alter: nil) }
+        if selectedType == .service && !hasText(businessName) {
+            return Language.get("ProviderBusinessNameRequired", alter: nil)
+        }
+        if isFleet {
+            if !hasText(companyName) { return Language.get("ProviderCompanyNameRequired", alter: nil) }
+            if !hasText(legalName) { return Language.get("ProviderLegalNameRequired", alter: nil) }
+            if !hasText(address) { return Language.get("ProviderAddressRequired", alter: nil) }
+        }
+        return nil
+    }
+
+    private var validationHint: String? {
+        if finished || submissionUnconfirmed || locked { return nil }
+        if currentStep == .identity || currentStep == .review { return missingDetail }
+        if currentStep == .credentials, !documentsReady {
+            return retryImages.isEmpty ? windowText("replacement") : windowText("resolveUpload")
+        }
+        return nil
+    }
+
     private var isCurrentStepValid: Bool {
         switch currentStep {
-        case .archetype:
-            return eligibleTypes.contains(activityChoice)
-        case .plan:
-            return hasCurrentPlan
-        case .identity:
-            let hasName = !fullName.trimmingCharacters(in: .whitespaces).isEmpty
-            let hasPhone = !phoneLocalNumber.trimmingCharacters(in: .whitespaces).isEmpty
-            let hasBusinessName = selectedType != .service || !businessName.trimmingCharacters(in: .whitespaces).isEmpty
-            return hasName && hasPhone && hasBusinessName
-        case .credentials:
-            return true // licenses are strongly encouraged but draft can save partials
+        case .archetype: return eligibleTypes.contains(activityChoice)
+        case .plan: return hasCurrentPlan
+        case .identity: return missingDetail == nil
+        case .credentials: return documentsReady
         case .review:
-            return eligibleTypes.contains(selectedType) && hasCurrentPlan &&
-                !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                !phoneLocalNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return eligibleTypes.contains(selectedType) && hasCurrentPlan && missingDetail == nil && documentsReady
+        }
+    }
+    private var canContinue: Bool { !locked && (finished || submissionUnconfirmed || isCurrentStepValid) }
+
+    private func close() {
+        guard !locked else { return }
+        planRequestID = UUID()
+        if !finished && selectedType != .unspecified { saveCurrentDraftLocally() }
+        onDismiss()
+    }
+
+    private func edit(_ step: PPPartnerStudioStep, document: Int? = nil) {
+        guard steps.contains(step), !locked, !finished, !submissionUnconfirmed else { return }
+        editingReview = true
+        editingDocument = document
+        activityChoice = selectedType
+        withAnimation(motion) { formStep = step }
+    }
+
+    private func returnToReview() {
+        returnToSection = currentStep
+        activityChoice = selectedType
+        editingReview = false
+        saveCurrentDraftLocally()
+        withAnimation(motion) { go(to: .review) }
+    }
+
+    private func goBack() {
+        guard !locked, !finished, !submissionUnconfirmed else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        if editingReview {
+            returnToReview()
+        } else if let previous = PPPartnerStudioStep(rawValue: currentStep.rawValue - 1) {
+            withAnimation(motion) { go(to: previous) }
         }
     }
 
     private func handlePrimaryAction() {
-        guard !documentWorkInProgress, !isSubmitting else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        guard canContinue else { return }
+        if finished || submissionUnconfirmed { close(); return }
         guard sessionIsCurrent else {
             errorMessage = Language.get("ProviderSubmitSessionFailed", alter: nil)
             return
         }
-        if currentStep == .archetype {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if editingReview && (!opening || activityChoice == selectedType) {
+            returnToReview()
+        } else if opening {
             guard eligibleTypes.contains(activityChoice) else { return }
+            if selectedType != .unspecified {
+                planRequestID = UUID()
+                saveCurrentDraftLocally()
+            }
             onOpenType(activityChoice)
         } else if currentStep == .review {
             submitApplication()
-        } else {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                if let next = PPPartnerStudioStep(rawValue: currentStep.rawValue + 1) {
-                    go(to: next)
-                }
-            }
+        } else if let next = PPPartnerStudioStep(rawValue: currentStep.rawValue + 1) {
             saveCurrentDraftLocally()
+            withAnimation(motion) { go(to: next) }
         }
     }
 
@@ -1233,20 +1845,14 @@ private struct PPPartnerApplicationFlow: View {
         draft.selectedPlanId = selectedPlan?.planID ?? restoredPlanID
         draft.fullName = fullName.trimmingCharacters(in: .whitespaces)
 
-        let cleanPhone = phoneLocalNumber.trimmingCharacters(in: .whitespaces)
-        if cleanPhone.hasPrefix("+") {
-            draft.phone = cleanPhone
-        } else {
-            draft.phone = cleanPhone.isEmpty ? "" : "\(selectedCountryCode)\(cleanPhone)"
-        }
-
+        draft.phone = phone
         draft.email = email.trimmingCharacters(in: .whitespaces)
         draft.businessName = businessName.trimmingCharacters(in: .whitespaces)
         draft.companyName = companyName.trimmingCharacters(in: .whitespaces)
         draft.legalName = legalName.trimmingCharacters(in: .whitespaces)
         draft.address = address.trimmingCharacters(in: .whitespaces)
         draft.city = selectedCityID
-        draft.coverageAreas = Array(selectedAreas)
+        draft.coverageAreas = selectedAreas.sorted()
         draft.licenseNumber = licenseNumber.trimmingCharacters(in: .whitespaces)
         draft.commercialRegistrationNumber = commercialRegistrationNumber.trimmingCharacters(in: .whitespaces)
         draft.licenseDocumentURL = licenseDocURL
@@ -1262,46 +1868,58 @@ private struct PPPartnerApplicationFlow: View {
     }
 
     private func submitApplication() {
-        guard !documentWorkInProgress, !isSubmitting, eligibleTypes.contains(selectedType),
-              !isLoadingPlans else { return }
+        guard !locked, !finished, !submissionUnconfirmed, sessionIsCurrent,
+              eligibleTypes.contains(selectedType), !isLoadingPlans, documentsReady else { return }
         guard hasCurrentPlan, let plan = selectedPlan else {
-            errorMessage = Language.isRTL() ? "يرجى اختيار باقة قبل الإرسال." : "Please select a plan before submitting."
+            errorMessage = Language.get("ProviderPlanRequired", alter: nil)
             return
         }
-
         let draft = buildCurrentDraft()
-        let validationError = PPProviderApplicationManager.shared().validate(draft, selectedPlan: plan)
-        if let error = validationError {
+        let manager = PPProviderApplicationManager.shared()
+        if let error = manager.validate(draft, selectedPlan: plan) {
             errorMessage = error.localizedDescription
             return
         }
-
-        // Duplicate check
-        if let blocking = state?.blockingApplication(for: selectedType, planID: plan.planID) {
-            errorMessage = String(format: Language.isRTL() ? "يوجد لديك طلب سابق بحالة (%@). يرجى انتظار استكمال مراجعة الطلب الحالي." : "You already have an active application in status (%@).", blocking.status)
+        if state?.blockingApplication(for: selectedType, planID: plan.planID) != nil {
+            errorMessage = Language.get("ProviderSubmitDuplicate", alter: nil)
             return
         }
 
+        let expectedPlan = plan.planID
+        let expectedType = PPProviderTypeIdentifier(selectedType)
         isSubmitting = true
         errorMessage = nil
-
-        PPProviderApplicationManager.shared().submitDraft(draft, selectedPlan: plan) { response, error in
+        manager.save(draft, for: selectedType)
+        manager.submitDraft(draft, selectedPlan: plan) { response, error in
+            // Cross the main-queue boundary with the receipt values, never the raw response.
+            let status = response?["status"] as? String
+            let applicationID = response?["applicationId"] as? String ?? ""
+            let matches = response?["ok"] as? Bool == true && !applicationID.isEmpty &&
+                response?["planId"] as? String == expectedPlan &&
+                response?["providerType"] as? String == expectedType
+            let message = error?.localizedDescription
             DispatchQueue.main.async {
+                guard self.isSubmitting else { return }
                 self.isSubmitting = false
                 guard self.sessionIsCurrent else { self.onDismiss(); return }
-                if let error = error {
-                    self.errorMessage = error.localizedDescription
-                } else {
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    PPProviderApplicationManager.shared().clearDraft(for: self.selectedType)
-                    self.onSubmitted()
-                    self.onDismiss()
+                if let message {
+                    self.errorMessage = message
+                    self.offerStatusCheck = true
+                    return
                 }
+                guard matches, let status, ["pending", "resubmitted"].contains(status) else {
+                    self.submissionUnconfirmed = true
+                    return
+                }
+                self.receivedStatus = status
+                PPProviderApplicationManager.shared().clearDraft(for: self.selectedType)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                self.onSubmitted()
             }
         }
     }
 
-    // MARK: - NextGen V10 document capture and account-scoped upload
+    // MARK: - Document capture and account-scoped upload
 
     private var documentWorkInProgress: Bool {
         isPreparingDocument || showDocumentScanner || showPhotoPicker || isUploadingLicense || isUploadingCR
@@ -1331,6 +1949,7 @@ private struct PPPartnerApplicationFlow: View {
     private func triggerDocumentScanner(forTag tag: Int) {
         guard let request = makeDocumentRequest(tag: tag) else { return }
         guard VNDocumentCameraViewController.isSupported else {
+            documentRequest = nil
             errorMessage = Language.get("ProDocumentScanUnavailable", alter: nil)
             return
         }
@@ -1349,12 +1968,14 @@ private struct PPPartnerApplicationFlow: View {
                         scannerResult = nil
                         showDocumentScanner = true
                     } else {
-                        errorMessage = Language.get("ProDocumentCameraDenied", alter: nil)
+                        documentRequest = nil
+                        cameraFallbackTag = tag
                     }
                 }
             }
         default:
-            errorMessage = Language.get("ProDocumentCameraDenied", alter: nil)
+            documentRequest = nil
+            cameraFallbackTag = tag
         }
     }
 
@@ -1447,6 +2068,8 @@ private struct PPPartnerApplicationFlow: View {
             return
         }
         let isLicense = request.tag == 100
+        retryImages[request.tag] = image
+        retryErrors[request.tag] = nil
         if isLicense { isUploadingLicense = true } else { isUploadingCR = true }
 
         // Preserve fine print and seals: normalize to a bounded <=2400-pixel JPEG (<8 MB).
@@ -1613,7 +2236,10 @@ private struct PPPartnerApplicationFlow: View {
         isPreparingDocument = false
         if request.tag == 100 { isUploadingLicense = false } else { isUploadingCR = false }
         if current, let errorKey {
-            errorMessage = Language.get(errorKey, alter: nil)
+            retryErrors[request.tag] = Language.get(errorKey, alter: nil)
+        } else {
+            retryImages[request.tag] = nil
+            retryErrors[request.tag] = nil
         }
     }
 }
@@ -1699,266 +2325,312 @@ struct PPStudioStepBar: View {
     }
 }
 
+private struct PPPartnerFieldCaption: View {
+    let title: String
+    let required: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = PPProPalette.resolve(scheme)
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(title).font(PPBrandFont.medium(16, relativeTo: .subheadline))
+            if required {
+                Text(verbatim: "*").foregroundStyle(palette.accentText)
+            } else {
+                Text(windowText("optional")).font(PPBrandFont.regular(14, relativeTo: .footnote))
+            }
+        }
+        .foregroundStyle(palette.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct PPStudioTextField: View {
     let title: String
     let placeholder: String
     @Binding var text: String
-    var symbol: String? = nil
-    var keyboardType: UIKeyboardType = .default
+    var required = false
+    var content: UITextContentType? = nil
+    var keyboard: UIKeyboardType = .default
+    var identifier = false
+    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                .foregroundStyle(Color(.secondaryLabel))
-
-            HStack(spacing: 10) {
-                if let symbol = symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.accentColor.opacity(0.8))
-                        .frame(width: 20)
-                }
-
-                TextField(placeholder, text: $text)
-                    .font(PPBrandFont.medium(15, relativeTo: .body))
-                    .keyboardType(keyboardType)
-            }
-            .padding(14)
-            .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color(.separator).opacity(0.6), lineWidth: 0.8)
-            )
+        let literal = keyboard == .emailAddress || identifier
+        VStack(alignment: .leading, spacing: 0) {
+            PPPartnerFieldCaption(title: title, required: required)
+            TextField(placeholder, text: $text, axis: literal ? .horizontal : .vertical)
+                .font(PPBrandFont.medium(18, relativeTo: .body))
+                .textContentType(content)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(literal ? .never : .words)
+                .autocorrectionDisabled(literal)
+                .environment(\.layoutDirection, literal && !text.isEmpty ? .leftToRight : direction)
+                .frame(minHeight: 44)
+                .accessibilityLabel(title + ", " + windowText(required ? "required" : "optional"))
         }
+        .padding(.vertical, 10)
     }
 }
 
 private struct PPStudioDocumentUploadCard: View {
-    
     let title: String
-    let numberPlaceholder: String
+    let numberTitle: String
     @Binding var number: String
-    @Binding var documentURL: String
-    var localImage: UIImage? = nil
+    let documentURL: String
+    let localImage: UIImage?
+    let previewURL: URL?
+    let replacing: Bool
+    let uploadError: String?
     let isUploading: Bool
     let interactionsDisabled: Bool
     let documentTag: Int
     let onScanTapped: () -> Void
     let onPickPhotoTapped: () -> Void
+    let onRetry: () -> Void
+    let onDiscard: () -> Void
     let onDeleteTapped: () -> Void
-
-    private var hasDocument: Bool {
-        !documentURL.isEmpty
+    @State private var showingPreview = false
+    @State private var choosingReplacement = false
+    @State private var confirmingRemoval = false
+    @State private var previewID = UUID()
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var palette: PPProPalette { .resolve(scheme) }
+    private var attached: Bool { !documentURL.isEmpty }
+    private var actionsLayout: AnyLayout {
+        typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(PPBrandFont.bold(14, relativeTo: .subheadline))
-                .foregroundStyle(Color(.label))
-
-            TextField(numberPlaceholder, text: $number)
-                .font(PPBrandFont.medium(15, relativeTo: .body))
-                .padding(14)
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color(.separator).opacity(0.6), lineWidth: 0.8)
-                )
-
-            // Attachment Zone
-            if hasDocument {
-                HStack(spacing: 12) {
-                    // Preview Thumbnail
-                    ZStack(alignment: .bottomTrailing) {
-                        if let img = localImage {
-                            Image(uiImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.8), lineWidth: 1.2)
-                                )
-                                .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 2)
-                        } else if let url = URL(string: documentURL), !documentURL.isEmpty {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                case .failure(_):
-                                    Color(.tertiarySystemFill)
-                                        .overlay(Image(systemName: "doc.text.fill").font(.system(size: 20)).foregroundStyle(Color(.secondaryLabel)))
-                                case .empty:
-                                    ProgressView().scaleEffect(0.7)
-                                @unknown default:
-                                    Color(.tertiarySystemFill)
-                                }
-                            }
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.8), lineWidth: 1.2)
-                            )
-                            .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 2)
-                        }
-
-                        // Status pill badge
-                        if isUploading {
-                            Circle()
-                                .fill(Color.orange)
-                                .frame(width: 18, height: 18)
-                                .overlay(
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                        .scaleEffect(0.5)
-                                )
-                                .offset(x: 4, y: 4)
-                        } else {
-                            Circle()
-                                .fill(Color(hex: "#10B981"))
-                                .frame(width: 18, height: 18)
-                                .overlay(
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(Color.white)
-                                )
-                                .offset(x: 4, y: 4)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(Language.isRTL() ? "تم إرفاق المستند" : "Document Attached")
-                                .font(PPBrandFont.bold(13.5, relativeTo: .subheadline))
-                                .foregroundStyle(Color(.label))
-
-                            if isUploading {
-                                Text(Language.isRTL() ? "جارٍ الرفع..." : "Uploading...")
-                                    .font(PPBrandFont.medium(11, relativeTo: .caption2))
-                                    .foregroundStyle(Color.orange)
-                            } else {
-                                Text(Language.isRTL() ? "جاهز" : "Ready")
-                                    .font(PPBrandFont.bold(10.5, relativeTo: .caption2))
-                                    .foregroundStyle(Color(hex: "#10B981"))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(hex: "#10B981").opacity(0.12), in: Capsule())
-                            }
-                        }
-
-                        Text(Language.isRTL() ? "انقر على أيقونة الحذف لإعادة الاختيار" : "Tap trash icon to replace")
-                            .font(PPBrandFont.regular(11, relativeTo: .caption2))
-                            .foregroundStyle(Color(.secondaryLabel))
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button(action: onDeleteTapped) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.red.opacity(0.12))
-                                .frame(width: 44, height: 44)
-                            Image(systemName: "trash.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.red)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(interactionsDisabled)
-                    .accessibilityLabel(Language.isRTL() ? "حذف المستند" : "Delete document")
-                    .accessibilityIdentifier("pro.credentials.delete.\(documentTag)")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    thumbnail
+                        .frame(width: 46, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(hex: "#10B981").opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color(hex: "#10B981").opacity(0.25), lineWidth: 0.8)
-                )
-            } else if isUploading {
-                HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(PPBrandFont.bold(19, relativeTo: .headline))
+                        .accessibilityAddTraits(.isHeader)
+                    if replacing {
+                        Label(windowText("replacement"), systemImage: "exclamationmark.circle")
+                            .foregroundStyle(palette.accentText)
+                    } else if attached {
+                        Label(windowText("attached"), systemImage: "checkmark.circle")
+                            .foregroundStyle(palette.windowSuccess)
+                    } else {
+                        Text(windowText("missing")).foregroundStyle(palette.secondary)
+                    }
+                }
+                .font(PPBrandFont.medium(15, relativeTo: .subheadline))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, 14)
+            Divider()
+            PPStudioTextField(title: numberTitle, placeholder: windowText("numberHint"), text: $number, identifier: true)
+            if isUploading {
+                HStack(spacing: 10) {
                     ProgressView()
-                    Text(Language.isRTL() ? "جارٍ معالجة المستند..." : "Processing document...")
-                        .font(PPBrandFont.medium(13, relativeTo: .body))
-                        .foregroundStyle(Color(.secondaryLabel))
+                    Text(windowText("uploading")).font(PPBrandFont.medium(16, relativeTo: .body))
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity)
-                .background(Color(.tertiarySystemFill))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .accessibilityElement(children: .combine)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(Language.get("ProDocumentScanHint", alter: nil))
-                        .font(PPBrandFont.regular(13, relativeTo: .subheadline))
-                        .foregroundStyle(Color(.secondaryLabel))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(action: onScanTapped) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.viewfinder.fill")
-                            Text(Language.get("ProDocumentScanAction", alter: nil))
-                                .font(PPBrandFont.bold(13, relativeTo: .subheadline))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
-                        .frame(minHeight: 48)
-                        .background(Color(uiColor: .ppPrimary))
-                        .foregroundStyle(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(PPProHomeControlStyle())
-                    .disabled(interactionsDisabled)
-                    .accessibilityIdentifier("pro.credentials.scan.\(documentTag)")
-
-                    Button(action: onPickPhotoTapped) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "photo.badge.plus")
-                            Text(Language.isRTL() ? "اختيار صورة" : "Pick Photo")
-                                .font(PPBrandFont.bold(13, relativeTo: .subheadline))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
-                        .frame(minHeight: 48)
-                        .background(Color(.tertiarySystemFill))
-                        .foregroundStyle(Color(.label))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(PPProHomeControlStyle())
-                    .disabled(interactionsDisabled)
-                    .accessibilityIdentifier("pro.credentials.photo.\(documentTag)")
-                }
+                if let uploadError { retryControls(uploadError) }
+                if attached { attachedActions } else { addActions }
             }
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground).opacity(0.85))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .windowGroup(palette)
+        .sheet(isPresented: $showingPreview) { preview }
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let localImage {
+            Image(uiImage: localImage).resizable().scaledToFill()
+        } else if attached, let url = previewURL {
+            AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { fileIcon }
+        } else {
+            fileIcon
+        }
+    }
+
+    private var fileIcon: some View {
+        Image(systemName: documentTag == 100 ? "checkmark.rectangle" : "doc.text")
+            .font(.system(size: 23))
+            .foregroundStyle(palette.accentText)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.accentSoft)
+    }
+
+    private func retryControls(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(message)
+                .font(PPBrandFont.medium(16, relativeTo: .body))
+                .foregroundStyle(palette.accentText)
+            actionsLayout {
+                Button(action: onRetry) {
+                    actionLabel(Language.get("TryAgain", alter: nil), icon: "arrow.clockwise", prominent: true)
+                }
+                Button(action: onDiscard) {
+                    actionLabel(Language.get("Cancel", alter: nil), icon: "xmark")
+                }
+            }
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(interactionsDisabled)
+        }
+        .padding(.bottom, 12)
+    }
+
+    private var addActions: some View {
+        actionsLayout {
+            Button(action: onScanTapped) {
+                actionLabel(windowText("scan"), icon: "doc.viewfinder", prominent: true)
+            }
+            .accessibilityLabel(Language.get("ProDocumentScanAction", alter: nil) + ", " + title)
+            .accessibilityIdentifier("pro.credentials.scan.\(documentTag)")
+            Button(action: onPickPhotoTapped) {
+                actionLabel(windowText("photo"), icon: "photo.badge.plus")
+            }
+            .accessibilityLabel(windowText("photo") + ", " + title)
+            .accessibilityIdentifier("pro.credentials.photo.\(documentTag)")
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .disabled(interactionsDisabled)
+    }
+
+    private var attachedActions: some View {
+        actionsLayout {
+            Button { showingPreview = true } label: {
+                actionLabel(windowText("preview"), icon: "arrow.up.left.and.arrow.down.right")
+            }
+            .accessibilityLabel(windowText("preview") + ", " + title)
+            .accessibilityIdentifier("pro.credentials.preview.\(documentTag)")
+            Button { choosingReplacement = true } label: {
+                actionLabel(windowText("replace"), icon: "arrow.triangle.2.circlepath", prominent: replacing)
+            }
+            .accessibilityLabel(windowText("replace") + ", " + title)
+            .accessibilityIdentifier("pro.credentials.replace.\(documentTag)")
+            .confirmationDialog(title, isPresented: $choosingReplacement, titleVisibility: .visible) {
+                Button(Language.get("ProDocumentScanAction", alter: nil), action: onScanTapped)
+                Button(windowText("photo"), action: onPickPhotoTapped)
+                Button(Language.get("Cancel", alter: nil), role: .cancel) {}
+            }
+            Button(role: .destructive) { confirmingRemoval = true } label: {
+                actionLabel(windowText("remove"), icon: "trash", destructive: true)
+            }
+            .accessibilityLabel(windowText("remove") + ", " + title)
+            .accessibilityIdentifier("pro.credentials.delete.\(documentTag)")
+            .confirmationDialog(String(format: windowText("confirmRemoval"), title),
+                                isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                Button(windowText("remove"), role: .destructive, action: onDeleteTapped)
+                Button(Language.get("Cancel", alter: nil), role: .cancel) {}
+            }
+        }
+        .buttonStyle(PPProHomeControlStyle())
+        .disabled(interactionsDisabled)
+    }
+
+    private func actionLabel(_ text: String, icon: String, prominent: Bool = false,
+                             destructive: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium)).accessibilityHidden(true)
+            Text(text).font(PPBrandFont.bold(16, relativeTo: .subheadline))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .foregroundStyle(destructive ? (palette.isDark ? Color(hex: "#FF9F9D") : Color(hex: "#AA2133"))
+                         : prominent ? palette.accentText : palette.text)
+        .background(prominent ? palette.accentSoft : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private var preview: some View {
+        NavigationStack {
+            Group {
+                if let localImage {
+                    Image(uiImage: localImage).resizable().scaledToFit()
+                } else if let url = previewURL {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image): image.resizable().scaledToFit()
+                        case .empty: ProgressView()
+                        default: unavailablePreview
+                        }
+                    }
+                    .id(previewID)
+                } else {
+                    unavailablePreview
+                }
+            }
+            .padding()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Language.get("Done", alter: nil)) { showingPreview = false }
+                }
+            }
+        }
+        .privacySensitive()
+    }
+
+    private var unavailablePreview: some View {
+        VStack(spacing: 12) {
+            Label(windowText("previewError"), systemImage: "doc")
+            if previewURL != nil {
+                Button(Language.get("TryAgain", alter: nil)) { previewID = UUID() }
+            }
+        }
+        .font(PPBrandFont.medium(17, relativeTo: .body))
     }
 }
 
 private struct PPReviewRow: View {
     let title: String
     let value: String
+    var accent = false
+    var leftToRight = false
+    var verifiedUpload = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(PPBrandFont.medium(13, relativeTo: .subheadline)).foregroundStyle(Color(.secondaryLabel))
-            Text(value.isEmpty ? "—" : value)
-                .font(PPBrandFont.bold(16, relativeTo: .body))
-                .foregroundStyle(Color(.label))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+        if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let palette = PPProPalette.resolve(scheme)
+            let stack = typeSize >= .xxLarge || value.count > 32
+            let layout = stack ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                               : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                Text(title)
+                    .font(PPBrandFont.medium(16, relativeTo: .body))
+                    .foregroundStyle(accent ? palette.text : palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !stack { Spacer(minLength: 0) }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if verifiedUpload {
+                        Image(systemName: "checkmark.circle").font(.system(size: 14)).accessibilityHidden(true)
+                    }
+                    Text(verbatim: value)
+                        .font(PPBrandFont.bold(accent ? 19 : 17, relativeTo: .body))
+                        .multilineTextAlignment(stack ? .leading : .trailing)
+                        .environment(\.layoutDirection, leftToRight ? .leftToRight : direction)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(verifiedUpload ? palette.windowSuccess : accent ? palette.accentText : palette.text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 

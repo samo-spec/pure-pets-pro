@@ -6,6 +6,74 @@
 import SwiftUI
 import UIKit
 
+/// Owns just the pending count. A conflicting balance never replays a save automatically.
+struct PPMarketQuantitySheet: View {
+    let initial: PPMarketItemContext
+    let commit: (Int, PPInventoryItemModel) -> PPMarketItemContext?
+    @State private var revised: PPMarketItemContext?
+    @State private var conflict: Conflict?
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Conflict {
+        let latest: PPMarketItemContext
+        let proposed: Int
+    }
+
+    var body: some View {
+        let context = revised ?? initial
+        if let conflict {
+            NavigationStack {
+                PPMarketPage {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.title).foregroundStyle(PPMarketStyle.accent)
+                        .frame(width: 60, height: 60)
+                        .background(PPMarketStyle.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 18))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(marketText("MarketSheet_CheckAgain")).font(PPFont.bold(23, relativeTo: .title2))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(marketText("MarketSheet_NotSaved")).font(PPFont.medium(17)).foregroundStyle(.secondary)
+                    }
+                    PPMarketItemIdentity(context: conflict.latest)
+                    VStack(spacing: 0) {
+                        if !conflict.latest.branch.isEmpty {
+                            PPMarketFact(label: marketText("MarketSheet_Branch"), value: conflict.latest.branch)
+                            Divider()
+                        }
+                        PPMarketFact(label: marketText("MarketSheet_Previous"), value: String(context.item.stock))
+                        Divider()
+                        PPMarketFact(label: marketText("MarketSheet_Current"), value: String(conflict.latest.item.stock))
+                        Divider()
+                        PPMarketFact(label: marketText("MarketSheet_Entered"), value: String(conflict.proposed))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+                    .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 18))
+                } controls: {
+                    Button(marketText("MarketSheet_ReviewCount")) {
+                        revised = conflict.latest
+                        self.conflict = nil
+                    }.buttonStyle(PPMarketPrimaryButton())
+                }
+                .navigationTitle(marketText("MarketSheet_Updated"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(marketText("Cancel")) { dismiss() }
+                    }
+                }
+            }.tint(PPMarketStyle.accent)
+        } else {
+            PPProviderInventoryQuantityPad(title: context.title, imageURL: context.imageURL,
+                                           sku: context.item.sku, quantity: context.item.stock, market: context) { total in
+                if let latest = commit(total, context.item) {
+                    conflict = Conflict(latest: latest, proposed: total)
+                }
+            }
+        }
+    }
+}
+
+
 /// The quantity mode of Admin's inventory pad. Only the owning inventory can
 /// validate the snapshot and send a command. No cost or ledger data is needed.
 struct PPProviderInventoryQuantityPad: View {
@@ -17,6 +85,8 @@ struct PPProviderInventoryQuantityPad: View {
     let sku: String
     let reference: Int
     let onCommit: (Int) -> Void
+    let market: PPMarketItemContext?
+    @State private var replaceOnDigit = true
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.layoutDirection) private var direction
@@ -28,7 +98,9 @@ struct PPProviderInventoryQuantityPad: View {
     @State private var input: String
     @State private var submitting = false
 
-    init(title: String, imageURL: URL?, sku: String?, quantity: Int, onCommit: @escaping (Int) -> Void) {
+    init(title: String, imageURL: URL?, sku: String?, quantity: Int,
+         market: PPMarketItemContext? = nil, onCommit: @escaping (Int) -> Void) {
+        self.market = market
         self.title = title
         self.imageURL = imageURL
         self.sku = sku ?? ""
@@ -51,6 +123,164 @@ struct PPProviderInventoryQuantityPad: View {
     }
 
     var body: some View {
+        Group {
+            if let market { marketPad(market) } else { standardPad }
+        }
+        .disabled(submitting)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = UIDevice.current.userInterfaceIdiom == .pad }
+        .onKeyPress { event in
+            if event.key == .delete || event.key == .deleteForward { erase(); return .handled }
+            if event.characters.count == 1, let digit = event.characters.first?.wholeNumberValue, (0...9).contains(digit) {
+                append(digit)
+                return .handled
+            }
+            return .ignored
+        }
+    }
+
+    private func marketPad(_ context: PPMarketItemContext) -> some View {
+        NavigationStack {
+            PPMarketPage {
+                if wide {
+                    HStack(alignment: .top, spacing: 18) {
+                        VStack(spacing: 14) {
+                            PPMarketItemIdentity(context: context)
+                            comparison(context)
+                            marketPresets
+                        }
+                        .frame(maxWidth: .infinity)
+                        keypad.environment(\.layoutDirection, .leftToRight)
+                            .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        PPMarketItemIdentity(context: context)
+                        comparison(context)
+                        marketPresets
+                        keypad.environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+            } controls: {
+                Button(String(format: marketText("MarketSheet_SaveCount"), value.englishDigits)) {
+                    commit()
+                }
+                .buttonStyle(PPMarketPrimaryButton())
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("inventory.quantity.confirm")
+            }
+            .buttonStyle(QuantityPressStyle())
+            .navigationTitle(marketText("EditQuantity"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(marketText("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .tint(PPMarketStyle.accent)
+    }
+
+    private var stackCount: Bool {
+        typeSize >= .xxLarge || max(input.count, String(reference).count) > 5 || wide
+    }
+
+    private func comparison(_ context: PPMarketItemContext) -> some View {
+        let layout = stackCount ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+            AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+        return PPMarketTicket(title: context.branchStock) {
+            layout {
+                figure(marketText("MarketSheet_CurrentShort"), reference)
+                    .accessibilityElement(children: .combine)
+                if !stackCount { Spacer(minLength: 0) }
+                Image(systemName: stackCount ? "arrow.down" : "arrow.forward")
+                    .foregroundStyle(PPMarketStyle.gold).accessibilityHidden(true)
+                if !stackCount { Spacer(minLength: 0) }
+                figure(marketText("MarketSheet_New"), value)
+                    .foregroundStyle(PPMarketStyle.gold)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(marketText("MarketSheet_Entered"))
+                    .accessibilityValue(value.englishDigits)
+                    .accessibilityAdjustableAction { action in
+                        switch action {
+                        case .increment: adjust(1)
+                        case .decrement: adjust(-1)
+                        @unknown default: break
+                        }
+                    }
+            }
+            .padding(.vertical, 4).contentShape(Rectangle())
+            .simultaneousGesture(scrub)
+            .onChange(of: scrubSteps) { _, next in applyScrub(next) }
+        } footer: {
+            let sign = difference > 0 ? "+" : ""
+            Label {
+                Text(verbatim: String(format: marketText("MarketSheet_Delta"),
+                                      "\u{2066}" + sign + String(difference) + "\u{2069}"))
+            } icon: { Image(systemName: difference == 0 ? "equal.circle" : "shippingbox") }
+            .font(PPFont.bold(16, relativeTo: .headline)).monospacedDigit()
+            .accessibilityLabel(variance)
+        }
+    }
+
+    private func figure(_ label: String, _ total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: label).font(PPFont.medium(16, relativeTo: .subheadline))
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                Text(verbatim: total.englishDigits)
+                    .font(PPFont.bold(31, relativeTo: .title)).monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: total)
+                if !stackCount {
+                    Text(marketText("MarketSheet_Unit")).font(PPFont.medium(14, relativeTo: .caption))
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var marketPresets: some View {
+        let vertical = wide || typeSize >= .xxLarge || String(reference).count > 5
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 7))
+        return layout {
+            marketPreset(String(format: marketText("MarketSheet_Restore"), reference.englishDigits)) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                input = String(reference)
+                replaceOnDigit = true
+            }
+            marketPreset(marketText("MarketSheet_Zero"), action: clear)
+                .accessibilityLabel(marketText("TactilePad_A11y_Clear"))
+            marketPreset("\u{2066}+1\u{2069}") { adjust(1) }.disabled(value >= Self.limit)
+                .accessibilityLabel(marketText("MarketSheet_PlusOne"))
+        }
+    }
+
+    private func marketPreset(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title).font(PPFont.bold(15, relativeTo: .subheadline))
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(PPMarketStyle.accent)
+                .padding(.horizontal, 5).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 13))
+        }
+    }
+
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 12).updating($scrubSteps) { gesture, steps, _ in
+            guard steps == 0, abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
+            steps = Int(gesture.translation.width / 30)
+        }
+    }
+
+    private func applyScrub(_ next: Int) {
+        if next != 0 { adjust(next * (direction == .rightToLeft ? -1 : 1)) }
+    }
+
+
+    private var standardPad: some View {
         VStack(spacing: 0) {
             Capsule().fill(AdminSurface.hairline).frame(width: 36, height: 4.5)
                 .padding(.top, 10).accessibilityHidden(true)
@@ -95,19 +325,6 @@ struct PPProviderInventoryQuantityPad: View {
         .foregroundStyle(AdminSurface.primaryText)
         .background(AdminSurface.background.ignoresSafeArea())
         .buttonStyle(QuantityPressStyle())
-        .disabled(submitting)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = UIDevice.current.userInterfaceIdiom == .pad }
-        .onKeyPress { event in
-            if event.key == .delete || event.key == .deleteForward { erase(); return .handled }
-            if event.characters.count == 1, let digit = event.characters.first?.wholeNumberValue, (0...9).contains(digit) {
-                append(digit)
-                return .handled
-            }
-            return .ignored
-        }
     }
 
     private var specimen: some View {
@@ -175,14 +392,8 @@ struct PPProviderInventoryQuantityPad: View {
                 }
             }
             .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: 12).updating($scrubSteps) { gesture, steps, _ in
-                // Match the Admin pad's single adjustment per horizontal swipe.
-                guard steps == 0, abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
-                steps = Int(gesture.translation.width / 30)
-            })
-            .onChange(of: scrubSteps) { _, next in
-                if next != 0 { adjust(next * (direction == .rightToLeft ? -1 : 1)) }
-            }
+            .simultaneousGesture(scrub)
+            .onChange(of: scrubSteps) { _, next in applyScrub(next) }
             Label(variance, systemImage: difference == 0 ? "checkmark.seal.fill" :
                     (difference < 0 ? "exclamationmark.triangle.fill" : "arrow.up.right.circle.fill"))
                 .font(PPFont.bold(13, relativeTo: .caption)).foregroundStyle(tone)
@@ -237,19 +448,21 @@ struct PPProviderInventoryQuantityPad: View {
     private func key(_ index: Int) -> some View {
         let digit = index == 11 ? 0 : index
         let label: String = switch index {
-        case 10: Language.get("TactilePad_A11y_Clear", alter: nil)
+        case 10: marketText(market == nil ? "TactilePad_A11y_Clear" : "MarketSheet_MinusOne")
         case 12: Language.get("TactilePad_A11y_Backspace", alter: nil)
         default: String(format: Language.get("TactilePad_A11y_Key", alter: nil), digit.englishDigits)
         }
         return Button {
             switch index {
-            case 10: clear()
+            case 10: if market != nil { adjust(-1) } else { clear() }
             case 12: erase()
             default: append(digit)
             }
         } label: {
             Group {
-                if index == 10 {
+                if index == 10 && market != nil {
+                    Image(systemName: "minus").font(.title3.weight(.medium))
+                } else if index == 10 {
                     Text(verbatim: "C").font(AdminType.headlineBold).foregroundStyle(AdminSurface.crimson)
                 } else if index == 12 {
                     Image(systemName: "delete.left.fill").foregroundStyle(AdminSurface.secondaryText)
@@ -258,27 +471,35 @@ struct PPProviderInventoryQuantityPad: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: wide ? 56 : 48)
-            .background(index == 10 ? AdminSurface.crimson.opacity(0.08) :
-                        (index == 12 ? AdminSurface.cardElevated : AdminSurface.card), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AdminSurface.hairline, lineWidth: 0.8))
+            .background(keyBackground(index), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(market == nil ? AdminSurface.hairline : .clear, lineWidth: 0.8))
             .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
+        .disabled(market != nil && index == 10 && value == 0)
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
             if index == 12 { clear() }
         })
+    }
+
+    private func keyBackground(_ index: Int) -> Color {
+        if market != nil { return index == 10 || index == 12 ? .clear : PPMarketStyle.inset }
+        return index == 10 ? AdminSurface.crimson.opacity(0.08) :
+            (index == 12 ? AdminSurface.cardElevated : AdminSurface.card)
+    }
+
+    private func commit() {
+        guard !submitting, (0...Self.limit).contains(value) else { return }
+        submitting = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        onCommit(value)
     }
 
     private var confirmation: some View {
         let matched = difference == 0
         let title = String(format: Language.get(matched ? "TactilePad_Commit_Matched_Qty" : "TactilePad_Commit_Qty", alter: nil),
                            value.englishDigits)
-        return Button {
-            guard !submitting, (0...Self.limit).contains(value) else { return }
-            submitting = true
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            onCommit(value)
-        } label: {
+        return Button(action: commit) {
             Label(title, systemImage: matched ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                 .font(AdminType.headlineBold).foregroundStyle(.white)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -290,26 +511,31 @@ struct PPProviderInventoryQuantityPad: View {
     }
 
     private func append(_ digit: Int) {
-        guard let number = Int(input + String(digit)), number <= Self.limit else {
+        let prefix = market != nil && replaceOnDigit ? "" : input
+        guard let number = Int(prefix + String(digit)), number <= Self.limit else {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
         }
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        replaceOnDigit = false
         input = String(number)
     }
 
     private func adjust(_ delta: Int) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        replaceOnDigit = false
         input = String(min(Self.limit, max(0, value + delta)))
     }
 
     private func clear() {
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        replaceOnDigit = false
         input = ""
     }
 
     private func erase() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        replaceOnDigit = false
         if !input.isEmpty { input.removeLast() }
     }
 }

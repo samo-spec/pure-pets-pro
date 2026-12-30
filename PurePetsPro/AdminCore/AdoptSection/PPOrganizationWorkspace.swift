@@ -191,6 +191,30 @@ private struct PPOrgQueueRow: Identifiable {
     let item: [String: Any]
 }
 
+/// Keep the server's ordering position with the row ID. A reply can move that row between reads.
+private struct PPOrgPageCursor: Equatable {
+    let id: String
+    let time: String?
+
+    init?(page: [String: Any], applications: Bool, after: PPOrgPageCursor? = nil) throws {
+        guard page["hasMore"] as? Bool == true else { return nil }
+        let next = page.orgString("nextCursor")
+        guard !next.isEmpty, next != after?.id else {
+            if applications { throw PPOrgError.unavailable }
+            return nil
+        }
+        id = next
+        // Opaque string, including subsecond precision. Older servers only provide the ID.
+        let value = page["nextCursorTime"] as? String
+        time = applications && value?.isEmpty == false ? value : nil
+    }
+
+    func apply(to request: inout [String: Any]) {
+        request["cursor"] = id
+        if let time { request["cursorTime"] = time }
+    }
+}
+
 private enum PPOrgDestination: Identifiable {
     case edit(PPAdoptListingModel?), application(String), member([String: Any]), personal
     var id: String {
@@ -215,12 +239,15 @@ struct PPOrganizationWorkspace: View {
     @State private var member: PPOrgMembership?
     @State private var section = ""
     @State private var rows = [PPOrgQueueRow]()
-    @State private var cursor: String?
+    @State private var cursor: PPOrgPageCursor?
     @State private var loading = false
     @State private var error: String?
     @State private var scope = PPOrgSession()
     @State private var revision = UUID()
     @State private var destination: PPOrgDestination?
+    @State private var listingQueue: PPOrgListingScope?
+    @State private var listingsNeedRefresh = false
+    @State private var openTeamApplications = false
     @State private var archive: PPAdoptListingModel?
     @State private var archiveReason = ""
     @State private var pendingScopeID: String?
@@ -320,6 +347,27 @@ struct PPOrganizationWorkspace: View {
                 }.disabled(archiveReason.trimmingCharacters(in: .whitespacesAndNewlines).count < 5)
                 Button(orgText("cancel"), role: .cancel) {}
             }
+            .navigationDestination(item: $listingQueue) { listing in
+                PPOrgListingApplications(listing: listing, session: scope) {
+                    listingsNeedRefresh = true
+                } onShowAll: {
+                    openTeamApplications = true
+                    listingQueue = nil
+                }
+            }
+            .onChange(of: listingQueue) { previous, current in
+                guard current == nil, let previous, scope.current, previous.organizationID == member?.id else { return }
+                if openTeamApplications {
+                    openTeamApplications = false
+                    listingsNeedRefresh = false
+                    operations.run { await reload(id: previous.organizationID, tab: "applications") }
+                } else if listingsNeedRefresh || rows.isEmpty {
+                    listingsNeedRefresh = false
+                    operations.run { await reload(id: previous.organizationID, tab: "listings") }
+                } else {
+                    operations.run { await revalidate() }
+                }
+            }
             .sheet(item: $destination, onDismiss: {
                 operations.run {
                     if section == "applications", member != nil { await revalidate() }
@@ -352,10 +400,19 @@ struct PPOrganizationWorkspace: View {
             }
         }
         .onChange(of: store.organizationEpoch) { _, _ in
-            if !scope.current { destination = nil; rows = []; member = nil; memberships = [] }
+            if !scope.current {
+                clearBackgroundData()
+                listingQueue = nil
+                destination = nil
+                pendingScopeID = nil
+                member = nil
+                memberships = []
+                listingsNeedRefresh = false
+                openTeamApplications = false
+            }
         }
         .onChange(of: phase) { _, value in
-            if value == .active && destination == nil { operations.run { await reload(id: member?.id) } }
+            if value == .active && destination == nil && listingQueue == nil { operations.run { await reload(id: member?.id) } }
             if value == .background { clearBackgroundData() }
         }
     }
@@ -365,17 +422,20 @@ struct PPOrganizationWorkspace: View {
         loading = false
         rows = []
         cursor = nil
+        checkedAt = nil
+        queueStale = false
         archive = nil
+        archiveReason = ""
     }
 
     private func revalidate() async {
-        guard !loading, destination == nil, phase == .active else { return }
+        guard !loading, destination == nil, listingQueue == nil, phase == .active else { return }
         let snapshot = scope
         let token = UUID()
         revision = token
         do {
             let access = try await PPOrgAccess.load(snapshot)
-            guard token == revision, destination == nil else { return }
+            guard token == revision, destination == nil, listingQueue == nil else { return }
             if let member, !access.memberships.contains(member) {
                 archive = nil
                 archiveReason = ""
@@ -398,25 +458,25 @@ struct PPOrganizationWorkspace: View {
                 let ids = Set(first.map(\.id))
                 // Retain the paged tail only when the two windows overlap.
                 // The original cursor still points after the last loaded row.
-                let more = page["hasMore"] as? Bool == true
-                if more && rows.contains(where: { ids.contains($0.id) }) {
+                let next = try PPOrgPageCursor(page: page, applications: true)
+                if next != nil && rows.contains(where: { ids.contains($0.id) }) {
                     rows = first + rows.filter { !ids.contains($0.id) }
                 } else {
                     rows = first
-                    let next = page.orgString("nextCursor")
-                    cursor = more && !next.isEmpty ? next : nil
+                    cursor = next
                 }
                 checkedAt = Date()
                 queueStale = false
                 error = nil
             }
         } catch {
-            guard token == revision, destination == nil else { return }
+            guard token == revision, destination == nil, listingQueue == nil else { return }
             if snapshot.current, section == "applications", checkedAt != nil, orgTransient(error) {
                 queueStale = true
                 return
             }
-            rows = []; cursor = nil; memberships = []; member = nil; archive = nil
+            clearBackgroundData()
+            memberships = []; member = nil
             self.error = orgRecovery(error)
         }
     }
@@ -444,24 +504,10 @@ struct PPOrganizationWorkspace: View {
                 }.frame(minHeight: 44)
             }
             .disabled(role == "owner" || (role == "manager" && member.role != "owner") || row.id == scope.uid)
-        } else if section == "applications", let application = PPAdoptApplicationModel(dict: row.item, documentID: row.id) {
-            Button { destination = .application(row.id) } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    let title = row.item.orgString("listingTitle")
-                    Text(title.isEmpty ? application.applicantName : title)
-                        .font(PPBrandFont.bold(18, relativeTo: .headline)).foregroundStyle(palette.text)
-                    let name = row.item.orgMap("applicant").orgString("displayName")
-                    let sharedReference = row.item.orgString("caseReference")
-                    let code = orgIdentifier(sharedReference.isEmpty ? orgCaseReference(row.id) : sharedReference)
-                    Text(name.isEmpty ? orgText("reference") + " " + code : name + " · " + code)
-                        .font(PPBrandFont.regular(15, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
-                    Text(queueStep(row.item, application: application))
-                        .foregroundStyle(palette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .multilineTextAlignment(.leading)
-                    .contentShape(Rectangle())
-                    .accessibilityElement(children: .combine)
+        } else if section == "applications" {
+            PPOrgApplicationButton(row: row, scoped: false) {
+                guard member.canReview, scope.current else { return }
+                destination = .application(row.id)
             }
         } else if section == "listings", let listing = PPAdoptListingModel(dict: row.item, documentID: row.id) {
             HStack {
@@ -469,6 +515,22 @@ struct PPOrganizationWorkspace: View {
                     Text(listing.title).font(PPBrandFont.bold(18, relativeTo: .headline))
                     Label(listing.status.localizedTitle, systemImage: listing.status.symbol)
                         .foregroundStyle(palette.secondary)
+                    if member.canReview, listing.status != .draft,
+                       listing.organizationID == member.id, listing.organizationProtocol == 1 {
+                        Button {
+                            guard scope.current, !loading else { return }
+                            listingQueue = PPOrgListingScope(organizationID: member.id, listingID: listing.id, title: listing.title)
+                        } label: {
+                            Label(orgText("viewApplications"), systemImage: "chevron.forward")
+                                .font(PPBrandFont.bold(16, relativeTo: .body))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityValue(Text(verbatim: listing.title))
+                        .accessibilityIdentifier("pro.adoption.listing.applications")
+                    }
                 }
                 Spacer()
                 if ![.archived, .adopted, .matchInProgress].contains(listing.status) {
@@ -488,22 +550,9 @@ struct PPOrganizationWorkspace: View {
                         Label(orgText("actions"), systemImage: "ellipsis.circle")
                             .labelStyle(.iconOnly).frame(width: 44, height: 44)
                     }
+                    .buttonStyle(.borderless)
                 }
             }
-        }
-    }
-
-    private func queueStep(_ item: [String: Any], application: PPAdoptApplicationModel) -> String {
-        let handover = item.orgMap("handover")
-        if handover["held"] as? Bool == true || !handover.orgString("state").isEmpty {
-            return orgCaseStatus(handover, fallback: application.statusDisplay)
-        }
-        switch application.status {
-        case "submitted": return orgText("reviewNew")
-        case "under_review": return orgText(item["hasReply"] as? Bool == true ? "reviewReply" : "reviewNext")
-        case "questions": return orgText("awaitingReply")
-        case "approved": return orgText("arrangePickup")
-        default: return application.statusDisplay
         }
     }
 
@@ -511,7 +560,8 @@ struct PPOrganizationWorkspace: View {
         var seen = Set<String>()
         return page.orgRows("items").compactMap { item in
             guard item.orgString("organizationId") == selection.id, item["organizationProtocol"] as? Int == 1 else { return nil }
-            if chosen == "applications" && item.orgString("status") == "draft" { return nil }
+            if chosen == "applications" && (item.orgString("status") == "draft" ||
+                item.orgString("applicantUid") == scope.uid) { return nil }
             if chosen == "members" && item.orgString("status") != "active" { return nil }
             if chosen == "listings", PPAdoptListingStatus(rawValue: item.orgString("status")) == nil { return nil }
             let rowID = item.orgString(chosen == "members" ? "uid" : "id")
@@ -542,7 +592,7 @@ struct PPOrganizationWorkspace: View {
         if let problem { error = problem }
     }
 
-    private func reload(id: String?, tab: String? = nil, after: String? = nil) async {
+    private func reload(id: String?, tab: String? = nil, after: PPOrgPageCursor? = nil) async {
         let previous = member
         if let id, id != previous?.id {
             store.invalidateOrganizationScope()
@@ -574,24 +624,249 @@ struct PPOrganizationWorkspace: View {
             guard let chosen = selection.sections.contains(desired) ? desired : selection.sections.first else {
                 throw PPOrgError.unavailable
             }
-            let append = after != nil && chosen == section && selection == previous
+            let append = after != nil && cursor == after && chosen == section && selection == previous
             if !append { rows = []; cursor = nil; checkedAt = nil; queueStale = false }
             section = chosen
             member = selection
             var request: [String: Any] = ["action": "organization_workspace", "organizationId": selection.id,
                                           "section": chosen, "limit": 30]
-            if append { request["cursor"] = after }
+            if append, let after { after.apply(to: &request) }
             let page = try await store.organizationRequest("communityBrowse", request, session: snapshot)
             guard token == revision else { return }
             let seen = Set(rows.map(\.id))
             rows.append(contentsOf: pageRows(page, selection: selection, chosen: chosen).filter { !seen.contains($0.id) })
             if chosen == "applications" && !append { checkedAt = Date() }
-            let next = page.orgString("nextCursor")
-            cursor = !next.isEmpty && next != after && page["hasMore"] as? Bool == true ? next : nil
+            cursor = try PPOrgPageCursor(page: page, applications: chosen == "applications", after: append ? after : nil)
         } catch {
             guard token == revision else { return }
-            rows = []; cursor = nil; memberships = []; member = nil
+            clearBackgroundData()
+            memberships = []; member = nil
             self.error = orgRecovery(error)
+        }
+    }
+}
+
+private struct PPOrgListingScope: Hashable {
+    let organizationID: String
+    let listingID: String
+    let title: String
+}
+
+private struct PPOrgApplicationButton: View {
+    let row: PPOrgQueueRow
+    let scoped: Bool
+    let open: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if let application = PPAdoptApplicationModel(dict: row.item, documentID: row.id) {
+            let palette = PPProPalette.resolve(scheme)
+            let title = row.item.orgString("listingTitle")
+            let name = application.applicantName
+            let sharedReference = row.item.orgString("caseReference")
+            let code = orgIdentifier(sharedReference.isEmpty ? orgCaseReference(row.id) : sharedReference)
+            let showsPet = !scoped && !title.isEmpty
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(showsPet ? title : name)
+                        .font(PPBrandFont.bold(18, relativeTo: .headline)).foregroundStyle(palette.text)
+                    Text(showsPet && !name.isEmpty ? name + " · " + code : orgText("reference") + " " + code)
+                        .font(PPBrandFont.regular(15, relativeTo: .subheadline)).foregroundStyle(palette.secondary)
+                    Text(queueStep(row.item, application: application))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if row.item["hasUnreadMessages"] as? Bool == true {
+                        Label(orgText("unreadCaseMessages"), systemImage: "bubble.left.fill")
+                            .font(PPBrandFont.bold(15, relativeTo: .subheadline)).foregroundStyle(palette.accentText)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+            }
+            .accessibilityIdentifier("pro.adoption.application")
+        }
+    }
+
+    private func queueStep(_ item: [String: Any], application: PPAdoptApplicationModel) -> String {
+        let handover = item.orgMap("handover")
+        if handover["held"] as? Bool == true || !handover.orgString("state").isEmpty {
+            return orgCaseStatus(handover, fallback: application.statusDisplay)
+        }
+        switch application.status {
+        case "submitted": return orgText("reviewNew")
+        case "under_review": return orgText(item["hasReply"] as? Bool == true ? "reviewReply" : "reviewNext")
+        case "questions": return orgText("awaitingReply")
+        case "approved": return orgText("arrangePickup")
+        default: return application.statusDisplay
+        }
+    }
+}
+
+/// This destination owns its cursor. Back returns to the same paged list of pets.
+@MainActor
+private struct PPOrgListingApplications: View {
+    let listing: PPOrgListingScope
+    let session: PPOrgSession
+    let onListingChange: () -> Void
+    let onShowAll: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var operations = PPOrgOperations()
+    @State private var membership: PPOrgMembership?
+    @State private var rows = [PPOrgQueueRow]()
+    @State private var cursor: PPOrgPageCursor?
+    private struct CaseID: Identifiable { let id: String }
+    @State private var selection: CaseID?
+    @State private var filterUnavailable = false
+    @State private var revision = UUID()
+    @State private var loading = true
+    @State private var problem: String?
+    @State private var checkedAt: Date?
+    @State private var stale = false
+
+    var body: some View {
+        List {
+            if let problem {
+                PPOrgProblem(message: problem, retry: { operations.run { await load() } })
+                if filterUnavailable {
+                    Button(orgText("allApplications"), action: onShowAll).frame(minHeight: 44)
+                }
+            }
+            if let membership {
+                Section {
+                    ForEach(rows) { row in
+                        PPOrgApplicationButton(row: row, scoped: true) {
+                            guard session.current, !loading else { return }
+                            selection = CaseID(id: row.id)
+                        }
+                    }
+                    if let cursor {
+                        Button(orgText("more")) { operations.run { await load(after: cursor) } }
+                            .frame(minHeight: 44)
+                    } else if rows.isEmpty && !loading && problem == nil {
+                        Text(orgText("emptyPetApplications")).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(listing.title).font(PPBrandFont.bold(22, relativeTo: .title3))
+                        Text(membership.name)
+                    }
+                    .textCase(nil)
+                    .accessibilityElement(children: .combine)
+                } footer: {
+                    if stale { Text(orgText("queueStale")) }
+                    else if let checkedAt { Text(orgText("checked") + " " + checkedAt.formatted(date: .omitted, time: .shortened)) }
+                }
+            }
+            if loading { ProgressView().frame(maxWidth: .infinity) }
+        }
+        .font(PPBrandFont.medium(17, relativeTo: .body))
+        .navigationTitle(orgText("applications"))
+        .navigationBarTitleDisplayMode(.inline)
+        .privacySensitive()
+        .disabled(loading)
+        .refreshable { await load() }
+        .sheet(item: $selection, onDismiss: { operations.run { await load() } }) { row in
+            if session.current {
+                PPOrganizationCaseView(applicationID: row.id, organizationID: listing.organizationID,
+                                       expectedListingID: listing.listingID, onListingChange: onListingChange)
+            }
+        }
+        .task {
+            await load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(45)) } catch { break }
+                if !loading && selection == nil && phase == .active { await load(silent: true) }
+            }
+        }
+        .onChange(of: phase) { _, value in
+            if value == .background { clear() }
+            if value == .active && selection == nil { operations.run { await load() } }
+        }
+        .onDisappear { operations.cancel() }
+    }
+
+    private func clear() {
+        revision = UUID()
+        resetPage()
+        loading = false
+    }
+
+    private func resetPage() {
+        membership = nil
+        filterUnavailable = false
+        rows = []
+        cursor = nil
+        checkedAt = nil
+        stale = false
+        problem = nil
+    }
+
+    private func load(after: PPOrgPageCursor? = nil, silent: Bool = false) async {
+        guard phase != .background, selection == nil else { return }
+        let token = UUID()
+        revision = token
+        if !silent { loading = true }
+        defer { if token == revision { loading = false } }
+        do {
+            let access = try await PPOrgAccess.load(session)
+            guard token == revision, selection == nil else { return }
+            guard let member = access.memberships.first(where: { $0.id == listing.organizationID }),
+                  member.canReview, member.sections.contains("listings") else { throw PPOrgError.unavailable }
+            if let membership, membership != member {
+                // A failed read under a new role must never display the previous role's cached cases.
+                resetPage()
+                loading = true
+            }
+            let append = after != nil && cursor == after && member == membership
+            var request: [String: Any] = ["action": "organization_workspace", "organizationId": member.id,
+                "section": "applications", "listingId": listing.listingID, "limit": 30]
+            if append, let after { after.apply(to: &request) }
+            let page = try await PPAdoptProStore.shared.organizationRequest("communityBrowse", request, session: session)
+            guard token == revision, selection == nil, phase != .background else { return }
+            // Older servers ignore the filter. Never present their first page as this pet's cases.
+            guard page.orgString("listingId") == listing.listingID else {
+                clear()
+                filterUnavailable = true
+                problem = orgText("listingFilterUnavailable")
+                return
+            }
+            guard let items = page["items"] as? [[String: Any]],
+                  items.allSatisfy({ $0.orgString("listingId") == listing.listingID &&
+                      $0.orgString("organizationId") == member.id && $0["organizationProtocol"] as? Int == 1 })
+            else { throw PPOrgError.unavailable }
+            let next = try PPOrgPageCursor(page: page, applications: true, after: append ? after : nil)
+            var seen = Set<String>()
+            let batch: [PPOrgQueueRow] = items.compactMap { item in
+                let id = item.orgString("id")
+                guard !id.isEmpty, seen.insert(id).inserted, item.orgString("status") != "draft",
+                      item.orgString("applicantUid") != session.uid else { return nil }
+                return PPOrgQueueRow(id: id, item: item)
+            }
+            if append {
+                let existing = Set(rows.map(\.id))
+                rows.append(contentsOf: batch.filter { !existing.contains($0.id) })
+                cursor = next
+            } else {
+                let preserveTail = silent && next != nil && member == membership && rows.contains { seen.contains($0.id) }
+                rows = preserveTail ? batch + rows.filter { !seen.contains($0.id) } : batch
+                if !preserveTail { cursor = next }
+                checkedAt = Date()
+            }
+            membership = member
+            filterUnavailable = false
+            problem = nil
+            stale = false
+        } catch {
+            guard token == revision, selection == nil, !Task.isCancelled else { return }
+            if session.current && orgTransient(error) && membership != nil {
+                stale = true
+                if silent { return }
+            } else {
+                clear()
+            }
+            problem = orgRecovery(error)
         }
     }
 }

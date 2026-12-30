@@ -280,6 +280,7 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
 - (void)pp_refreshPulseAfterInvalidActionTarget;
 - (void)pp_finishCommandCenterActionNavigation;
 - (void)pp_routeCommandCenterRoute:(NSString *)route;
+- (void)pp_routeCommandCenterRoute:(NSString *)route inNavigationController:(nullable UINavigationController *)navigationController;
 - (void)pp_pushCommandCenterMenuMap;
 - (void)pp_pushCommandCenterMore;
 - (void)pp_syncDockSelectionWithTopViewController;
@@ -865,6 +866,53 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     if ([self pp_isOfficialPurePetsUser:user]) return YES;
     return [self pp_hasActiveProviderType:PPProviderTypeMarketplace] &&
            user.canAccessProviderMarketplaceFeature;
+}
+
+// Approval opens an owner-only status route, never an inventory permission.
+- (PPProviderProfile *)pp_marketplaceNeedingAttention {
+    UserModel *actor = [self pp_activeDashboardUser];
+    PPProviderOnboardingState *state = self.providerSubscriptionState;
+    if (!actor.uid.length || actor.isBlocked || state.isBlocked || !state.initialDataAuthoritative ||
+        self.providerSubscriptionError || ![state.uid isEqualToString:actor.uid]) return nil;
+    PPProviderProfile *profile = [state profileForType:PPProviderTypeMarketplace];
+    if (![profile.profileID isEqualToString:[actor.uid stringByAppendingString:@"_marketplace"]] ||
+        profile.providerType != PPProviderTypeMarketplace || profile.isRestricted || profile.isSuspended) return nil;
+    if ([profile.operationalState isEqualToString:@"setup_required"]) return profile;
+    // Keep status reachable between a confirmed activation and the final account projection.
+    if ([profile.operationalState isEqualToString:@"active"] &&
+        [profile.effectiveSubscriptionStatus isEqualToString:@"active"] &&
+        ![self pp_canManageMarketplace]) return profile;
+    return nil;
+}
+
+- (void)refreshMarketplaceAccessForOwnerUID:(NSString *)uid {
+    UserModel *actor = [self pp_activeDashboardUser];
+    if (!uid.length || ![uid isEqualToString:actor.uid] || actor.isBlocked ||
+        PPProSessionCoordinator.shared.requiresTransitionRecovery) return;
+    // The role projection and profile may arrive in either order after activation.
+    if (!actor.canAccessProviderMarketplaceFeature) [self pp_startDashboardAccessObserversForUser:actor];
+    if (self.providerSubscriptionError || !self.providerSubscriptionStateListener) {
+        [self pp_startProviderSubscriptionObserver];
+    } else {
+        self.ownedSubscriptionsError = nil;
+        [self pp_refreshOwnedSubscriptions];
+    }
+    [self pp_requestDebouncedDashboardRebuild];
+    [self pp_refreshCommandCenterSnapshot];
+}
+
+- (BOOL)openMarketplaceInventoryForOwnerUID:(NSString *)uid fromController:(UIViewController *)source {
+    UINavigationController *nav = source.navigationController;
+    if (!uid.length || ![uid isEqualToString:[self pp_activeDashboardUser].uid] ||
+        !nav || nav.topViewController != source || !source.viewIfLoaded.window ||
+        nav.presentedViewController || PPProSessionCoordinator.shared.requiresTransitionRecovery ||
+        (nav != self.navigationController && (!self.tabBarController || self.tabBarController != source.tabBarController))) return NO;
+    if (![self pp_hasActiveProviderType:PPProviderTypeMarketplace] || ![self pp_canManageMarketplace]) {
+        [self refreshMarketplaceAccessForOwnerUID:uid];
+        return NO;
+    }
+    [self pp_routeCommandCenterRoute:@"marketItems" inNavigationController:nav];
+    return [nav.topViewController isKindOfClass:PPProviderMarketItemsViewController.class];
 }
 
 - (BOOL)pp_canAccessBranches {
@@ -5116,6 +5164,12 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     }
     BOOL hasDriverWorkspace = PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace;
     PPProviderOnboardingState *state = [self.providerSubscriptionState.uid isEqualToString:user.uid] ? self.providerSubscriptionState : nil;
+    // Keep setup reachable even when the final application has left the review queue.
+    PPProviderProfile *marketplace = [self pp_marketplaceNeedingAttention];
+    if (marketplace) {
+        card.marketplaceActionTitle = kLang([marketplace.operationalState isEqualToString:@"setup_required"]
+                                            ? @"ProSubscriptions_MarketSetup" : @"ProSubscriptions_MarketStatus");
+    }
     if (self.ownedSubscriptionsError) {
         BOOL accessDenied = [PPProviderApplicationManager isSubscriptionAccessDeniedError:self.ownedSubscriptionsError];
         card.isLoading = NO;
@@ -5666,6 +5720,22 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         return;
     }
 
+    if ([route isEqualToString:@"__marketplaceSetup"]) {
+        PPProviderProfile *profile = [self pp_marketplaceNeedingAttention];
+        if (!profile) {
+            [self pp_refreshCommandCenterSnapshot];
+            return;
+        }
+        SceneDelegate *sceneDelegate = (SceneDelegate *)self.view.window.windowScene.delegate;
+        if ([sceneDelegate isKindOfClass:SceneDelegate.class]) [sceneDelegate cancelPendingProAccessRouting];
+        PPProviderApplicationStatusViewController *controller = [PPProviderApplicationStatusViewController new];
+        controller.focusedApplicationID = profile.profileID;
+        controller.prefersAutoPresentBecomeProvider = NO;
+        controller.suppressAutoDashboardTransition = YES;
+        [self pp_pushRouteViewController:controller];
+        return;
+    }
+
     if ([route isEqualToString:@"__providerApplication"]) {
         SceneDelegate *sceneDelegate = (SceneDelegate *)self.view.window.windowScene.delegate;
         if ([sceneDelegate isKindOfClass:SceneDelegate.class]) [sceneDelegate cancelPendingProAccessRouting];
@@ -5725,6 +5795,12 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     XLFormRowDescriptor *row = [self.form formRowWithTag:route];
     if (row.action.formBlock) {
         row.action.formBlock(row);
+        return;
+    }
+
+    // The verified grant can arrive before the debounced form rebuild.
+    if ([route isEqualToString:@"marketItems"]) {
+        if ([self pp_canManageMarketplace]) [self pp_pushRouteViewController:[self pp_marketItemsController]];
         return;
     }
 

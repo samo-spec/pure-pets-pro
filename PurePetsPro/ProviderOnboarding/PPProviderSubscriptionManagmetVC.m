@@ -75,6 +75,22 @@
         controller.suppressAutoDashboardTransition = YES;
         [self.navigationController pushViewController:controller animated:YES];
     };
+    self.hostingController.onMarketplaceSetup = ^(NSString *profileID) {
+        __strong typeof(weakSelf) self = weakSelf;
+        NSString *uid = PPProSessionCoordinator.shared.activeUID;
+        if (!self || !uid.length || ![uid isEqualToString:self.actorUID] ||
+            ![profileID isEqualToString:self.selectedSubscriptionProfileID] ||
+            ![profileID isEqualToString:[uid stringByAppendingString:@"_marketplace"]] ||
+            PPProSessionCoordinator.shared.requiresTransitionRecovery ||
+            self.navigationController.topViewController != self || self.presentedViewController) return;
+        SceneDelegate *scene = (SceneDelegate *)self.view.window.windowScene.delegate;
+        if ([scene isKindOfClass:SceneDelegate.class]) [scene cancelPendingProAccessRouting];
+        PPProviderApplicationStatusViewController *status = [PPProviderApplicationStatusViewController new];
+        status.focusedApplicationID = profileID;
+        status.prefersAutoPresentBecomeProvider = NO;
+        status.suppressAutoDashboardTransition = YES;
+        [self.navigationController pushViewController:status animated:!UIAccessibilityIsReduceMotionEnabled()];
+    };
     self.hostingController.onMessage = ^(NSString *title, NSString *body) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || ![self.actorUID isEqualToString:[PPProSessionCoordinator.shared activeUID]]) return;

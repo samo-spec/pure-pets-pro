@@ -943,12 +943,10 @@ public struct PPProviderMarketInventoryView: View {
     private struct InventoryMenu: Identifiable {
         let item: PPInventoryItemModel
         let scope: UUID
-        let showsDetails: Bool
         var id: String { item.id }
     }
-    private enum MenuAction {
-        case row(PPProInventoryAction), offer, transfer, visibility, archive
-    }
+    private typealias MenuAction = PPMarketItemSheet.Action
+    @State private var returnToItem: InventoryMenu?
     @State private var actionSheetItem: InventoryMenu?
     @State private var pendingAction: (MenuAction, InventoryMenu)?
     @State private var quantityScope: UUID?
@@ -1001,29 +999,27 @@ public struct PPProviderMarketInventoryView: View {
         .onChange(of: viewModel.scope) { _, _ in
             showScanner = false
             pendingAction = nil
+            returnToItem = nil
             quantityScope = nil
             quantityPadItem = nil
             actionSheetItem = nil
         }
         .sheet(item: $actionSheetItem, onDismiss: performPendingAction) { menu in
-            ScrollView { itemActionMenuSheet(menu) }
+            PPMarketItemSheet(
+                model: viewModel, context: context(for: menu.item),
+                canAdjust: canAdjust(menu.item), canTransfer: canTransfer(menu.item),
+                canManageVariants: canManageVariants(menu.item), supportsLots: supportsLots(menu.item)
+            ) { choose($0, from: menu) }
+            .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $quantityPadItem, onDismiss: finishQuantityEdit) { item in
+            PPMarketQuantitySheet(initial: context(for: item), commit: commitQuantity)
+                .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: $quantityPadItem) { item in
-            let product = viewModel.products[item.id]
-            PPProviderInventoryQuantityPad(
-                title: product?.resolvedOptionDisplayTitle ?? item.displayName(isRTL: ar),
-                imageURL: product.flatMap { PetAccessory.firstImageURL(for: $0) },
-                sku: item.sku, quantity: item.stock
-            ) { quantity in
-                commitQuantity(quantity, for: item)
-            }
-            .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
-            .presentationDetents([.height(PPProviderInventoryQuantityPad.height), .large])
-            .presentationDragIndicator(.hidden)
-        }
-
     }
 
     // MARK: Branch and catalog
@@ -1314,7 +1310,7 @@ public struct PPProviderMarketInventoryView: View {
         switch action {
         case .details, .more:
             isSearchFocused = false
-            actionSheetItem = InventoryMenu(item: current, scope: scope, showsDetails: action == .details)
+            actionSheetItem = InventoryMenu(item: current, scope: scope)
         case .edit:
             if !viewModel.isReadOnly { viewModel.edit?(current.id) }
         case .variants:
@@ -1343,20 +1339,43 @@ public struct PPProviderMarketInventoryView: View {
         quantityPadItem = item
     }
 
-    private func commitQuantity(_ quantity: Int, for item: PPInventoryItemModel) {
-        quantityPadItem = nil
-        guard quantityScope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting else { return }
-        guard (0...Self.limit).contains(quantity), let current = viewModel.items.first(where: { $0.id == item.id }),
-              canAdjust(current), current.revision == item.revision, current.stock == item.stock else {
-            viewModel.finish(false, Language.get("InventoryCell_QuantityChangedDetail", alter: nil))
-            return
-        }
-        if quantity != current.stock {
-            viewModel.execute("set_stock", ids: [current.id], quantity: quantity)
-        }
+    private func finishQuantityEdit() {
+        defer { quantityScope = nil; returnToItem = nil }
+        guard let menu = returnToItem, menu.scope == viewModel.scope, !viewModel.isSubmitting,
+              viewModel.status == "ready",
+              let item = viewModel.items.first(where: { $0.id == menu.id }) else { return }
+        actionSheetItem = InventoryMenu(item: item, scope: menu.scope)
     }
 
-    private var lotsTitle: String { Language.get("PharmacyAdmin_LotsExpiry", alter: nil) }
+    private func context(for item: PPInventoryItemModel) -> PPMarketItemContext {
+        PPMarketItemContext(item: item, product: viewModel.products[item.id], branch: viewModel.branchTitle)
+    }
+
+    // An outdated draft stays in the sheet for review. A write always requires a fresh, explicit save.
+    private func commitQuantity(_ quantity: Int, for item: PPInventoryItemModel) -> PPMarketItemContext? {
+        guard quantityScope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting,
+              quantityPadItem?.id == item.id else {
+            returnToItem = nil
+            quantityPadItem = nil
+            return nil
+        }
+        guard (0...Self.limit).contains(quantity), let current = viewModel.items.first(where: { $0.id == item.id }),
+              canAdjust(current) else {
+            returnToItem = nil
+            quantityPadItem = nil
+            viewModel.finish(false, Language.get("InventoryCell_QuantityChangedDetail", alter: nil))
+            return nil
+        }
+        guard current.revision == item.revision, current.stock == item.stock else {
+            return context(for: current)
+        }
+        quantityPadItem = nil
+        if quantity != current.stock {
+            returnToItem = nil
+            viewModel.execute("set_stock", ids: [current.id], quantity: quantity)
+        }
+        return nil
+    }
 
     private func supportsLots(_ item: PPInventoryItemModel) -> Bool {
         !item.isArchived && !item.isLiveAnimal && item.inventoryTrackingPolicy != "unit" && !item.id.isEmpty
@@ -1384,85 +1403,10 @@ public struct PPProviderMarketInventoryView: View {
             PPAccessoryVariantService.shared.canManageVariants
     }
 
-    private func productPortrait(_ item: PPInventoryItemModel, size: CGFloat) -> some View {
-        ZStack {
-            if let urlStr = item.imageURL, let url = URL(string: urlStr) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        placeholderArtwork(item, size: size)
-                    }
-                }
-            } else {
-                placeholderArtwork(item, size: size)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(alignment: .bottomTrailing) {
-            if item.imageURLs.count > 1 {
-                HStack(spacing: 2) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 9, weight: .bold))
-                    Text(verbatim: item.imageURLs.count.ppEnglishDigits)
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Color.black.opacity(0.65), in: Capsule())
-                .padding(5)
-            }
-        }
-    }
-
-    private func placeholderArtwork(_ item: PPInventoryItemModel, size: CGFloat) -> some View {
-        ZStack {
-            PPAdminPalette.control.opacity(0.65)
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PPAdminPalette.borderSubtle, lineWidth: 0.75)
-                .padding(4)
-            Image(systemName: "cube")
-                .font(.system(size: size * 0.32, weight: .light))
-                .foregroundStyle(PPAdminPalette.secondaryText)
-        }
-    }
-
-    // MARK: 8. Item Action Menu Sheet
-
-    private func productDetails(_ item: PPInventoryItemModel, product: PetAccessory) -> some View {
-        let preferred = ar ? product.desc : (product.descEn ?? "")
-        let description = preferred.isEmpty ? (ar ? (product.descEn ?? "") : product.desc) : preferred
-        return VStack(alignment: .leading, spacing: AdminSpacing.sm) {
-            if !viewModel.branchTitle.isEmpty { Label(viewModel.branchTitle, systemImage: "building.2") }
-            if let option = product.resolvedOptionDisplayTitle {
-                Label(option, systemImage: "slider.horizontal.3")
-            }
-            if !item.sku.isEmpty {
-                LabeledContent(Language.get("CatalogIntake_ReviewSKU", alter: nil)) {
-                    Text(verbatim: item.sku).environment(\.layoutDirection, .leftToRight)
-                }
-            }
-            if let barcode = item.barcode, !barcode.isEmpty {
-                LabeledContent(Language.get("CatalogIntake_ReviewBarcode", alter: nil)) {
-                    Text(verbatim: barcode).environment(\.layoutDirection, .leftToRight)
-                }
-            }
-            if item.hasActiveDiscount && item.price > item.effectivePrice {
-                LabeledContent(Language.get("InventoryCell_PreviousPrice", alter: nil), value: item.formattedOriginalPrice(isRTL: ar))
-            }
-            if !description.isEmpty { Text(verbatim: description).fixedSize(horizontal: false, vertical: true) }
-            Divider()
-        }
-        .font(AdminType.body).frame(maxWidth: .infinity, alignment: .leading)
-    }
+    // MARK: Item sheet dispatch
 
     private func choose(_ action: MenuAction, from menu: InventoryMenu) {
+        guard pendingAction == nil, actionSheetItem?.scope == menu.scope, actionSheetItem?.id == menu.id else { return }
         pendingAction = (action, menu)
         actionSheetItem = nil
     }
@@ -1470,7 +1414,8 @@ public struct PPProviderMarketInventoryView: View {
     private func currentItem(for menu: InventoryMenu) -> PPInventoryItemModel? {
         guard menu.scope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting else { return nil }
         guard let current = viewModel.items.first(where: { $0.id == menu.id }),
-              current.revision == menu.item.revision, current.stock == menu.item.stock else {
+              current.revision == menu.item.revision, current.stock == menu.item.stock,
+              current.showInAppMarket == menu.item.showInAppMarket, current.isArchived == menu.item.isArchived else {
             viewModel.finish(false, Language.get("InventoryCell_QuantityChangedDetail", alter: nil))
             return nil
         }
@@ -1485,157 +1430,20 @@ public struct PPProviderMarketInventoryView: View {
             guard case .row(.lots) = action else { return }
         }
         switch action {
+        case .row(.quantity):
+            guard canAdjust(item) else { return }
+            returnToItem = menu
+            beginQuantityEdit(item)
         case .row(let rowAction): handle(rowAction, for: item, scope: menu.scope)
         case .offer: viewModel.offer?(item.id)
         case .transfer: requestTransfer(item)
         case .visibility:
             viewModel.execute(item.showInAppMarket ? "hide" : "publish", ids: [item.id])
         case .archive:
-            PPAlertHelper.showConfirmation(
-                in: nil,
-                title: tr("تأكيد الأرشفة", "Confirm Archive"),
-                subtitle: tr("سيتم إخفاء الصنف من المخزون النشط ويمكن استعادته لاحقاً.", "This item will be hidden from active inventory and can be restored later."),
-                confirmButton: tr("أرشفة الصنف", "Archive Item"),
-                cancelButton: tr("إلغاء", "Cancel"),
-                icon: nil,
-                confirmBlock: { _, didConfirm in
-                    guard didConfirm, !viewModel.isReadOnly, let current = currentItem(for: menu) else { return }
-                    viewModel.execute("archive", ids: [current.id])
-                },
-                cancelBlock: nil
-            )
+            // This action is emitted only by the destructive button on the item review page.
+            guard !item.isArchived else { return }
+            viewModel.execute("archive", ids: [item.id])
         }
-    }
-
-    private func itemActionMenuSheet(_ menu: InventoryMenu) -> some View {
-        let item = menu.item
-        return VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                productPortrait(item, size: 56)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.displayName(isRTL: ar))
-                        .font(PPFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(PPAdminPalette.primaryText)
-                        .lineLimit(menu.showsDetails ? nil : 2)
-                    HStack(spacing: 8) {
-                        Text(verbatim: item.formattedPrice(isRTL: ar))
-                            .font(PPFont.bold(14, relativeTo: .subheadline))
-                            .foregroundStyle(PPAdminPalette.crimson)
-                        Text("•")
-                            .foregroundStyle(PPAdminPalette.tertiaryText)
-                        Text(ar ? "المخزون: \(item.stock.ppEnglishDigits)" : "Stock: \(item.stock.ppEnglishDigits)")
-                            .font(PPFont.medium(13, relativeTo: .caption))
-                            .foregroundStyle(item.stockHealth.tintColor)
-                    }
-                }
-                Spacer()
-            }
-            .padding(14)
-            .background(PPAdminPalette.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            if menu.showsDetails, let product = viewModel.products[item.id] {
-                productDetails(item, product: product)
-            }
-
-            VStack(spacing: 8) {
-                sheetActionButton(
-                    title: tr("تعديل بيانات الصنف", "Edit Product Details"),
-                    icon: "square.and.pencil",
-                    tint: PPAdminPalette.crimson
-                ) {
-                    choose(.row(.edit), from: menu)
-                }
-                .disabled(viewModel.isReadOnly || viewModel.isSubmitting)
-
-                if canManageVariants(item) {
-                    sheetActionButton(title: tr("إدارة خيارات الصنف", "Manage variants"),
-                                      icon: "square.stack.3d.up", tint: PPAdminPalette.primaryText) {
-                        choose(.row(.variants), from: menu)
-                    }
-                }
-
-                if supportsLots(item) {
-                    sheetActionButton(title: lotsTitle, icon: "calendar", tint: PPAdminPalette.primaryText) {
-                        choose(.row(.lots), from: menu)
-                    }
-                    .accessibilityIdentifier("pro.market.lots." + item.id)
-                    .disabled(viewModel.isSubmitting)
-                }
-
-                if !viewModel.isReadOnly {
-                    if canAdjust(item) {
-                        sheetActionButton(
-                            title: tr("تعديل الكمية", "Adjust Stock Quantity"),
-                            icon: "number.square",
-                            tint: PPAdminPalette.primaryText
-                        ) {
-                            choose(.row(.quantity), from: menu)
-                        }
-                        .disabled(viewModel.isSubmitting)
-                    }
-
-                    if canTransfer(item) {
-                        sheetActionButton(title: tr("نقل إلى فرع آخر", "Transfer to another branch"),
-                                          icon: "arrow.left.arrow.right", tint: PPAdminPalette.primaryText) {
-                            choose(.transfer, from: menu)
-                        }
-                        .disabled(viewModel.isSubmitting)
-                    }
-
-                    sheetActionButton(
-                        title: tr("إدارة العرض والخصم", "Manage Offer & Discount"),
-                        icon: "tag.fill",
-                        tint: PPAdminPalette.warning
-                    ) {
-                        choose(.offer, from: menu)
-                    }
-
-                    sheetActionButton(
-                        title: item.showInAppMarket
-                            ? tr("إخفاء من متجر التطبيق", "Hide from App Storefront")
-                            : tr("إظهار في متجر التطبيق", "Show in App Storefront"),
-                        icon: item.showInAppMarket ? "eye.slash" : "eye",
-                        tint: PPAdminPalette.primaryText
-                    ) {
-                        choose(.visibility, from: menu)
-                    }
-
-                    sheetActionButton(
-                        title: tr("أرشفة الصنف", "Archive Item"),
-                        icon: "archivebox",
-                        tint: PPAdminPalette.error
-                    ) {
-                        choose(.archive, from: menu)
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(18)
-        .background(PPAdminPalette.surface.ignoresSafeArea())
-    }
-
-    private func sheetActionButton(title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 28)
-                Text(title)
-                    .font(PPFont.bold(15, relativeTo: .body))
-                    .foregroundStyle(tint == PPAdminPalette.error ? PPAdminPalette.error : PPAdminPalette.primaryText)
-                Spacer()
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(PPAdminPalette.tertiaryText)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .background(PPAdminPalette.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 
     private func emptyStatePanel(icon: String, title: String, detail: String, showRetry: Bool) -> some View {
@@ -1691,6 +1499,20 @@ public final class PPProviderTransferSheet: NSObject {
     public static func present(from presenter: UIViewController, name: String, sourceID: String,
                                available: Int, branches: [PPMarketplaceBranch],
                                submit: @escaping (String, Int, String) -> Void) {
+        show(from: presenter, name: name, item: nil, sourceID: sourceID, available: available, branches: branches, submit: submit)
+    }
+
+    @objc(presentFrom:item:sourceID:available:branches:submit:)
+    public static func present(from presenter: UIViewController, item: PPProviderMarketItem, sourceID: String,
+                               available: Int, branches: [PPMarketplaceBranch],
+                               submit: @escaping (String, Int, String) -> Void) {
+        show(from: presenter, name: item.name, item: item, sourceID: sourceID, available: available,
+             branches: branches, submit: submit)
+    }
+
+    private static func show(from presenter: UIViewController, name: String, item: PPProviderMarketItem?,
+                             sourceID: String, available: Int, branches: [PPMarketplaceBranch],
+                             submit: @escaping (String, Int, String) -> Void) {
         let rtl = Language.isRTL()
         let options = branches.compactMap { branch -> TransferBranch? in
             guard branch.active, !branch.deletedBranch, let id = branch.branchID, !id.isEmpty else { return nil }
@@ -1699,7 +1521,8 @@ public final class PPProviderTransferSheet: NSObject {
         }
         let targets = options.filter { $0.id != sourceID }
         guard let source = options.first(where: { $0.id == sourceID }), !targets.isEmpty, available > 0 else { return }
-        let form = ProviderTransferForm(name: name, source: source, targets: targets,
+        let context = item.map { PPMarketItemContext(item: .from($0), product: nil, branch: source.title) }
+        let form = ProviderTransferForm(name: name, context: context, source: source, targets: targets,
                                         available: available, submit: submit)
             .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
         let host = UIHostingController(rootView: form)
@@ -1715,6 +1538,7 @@ private struct TransferBranch: Identifiable {
 
 private struct ProviderTransferForm: View {
     let name: String
+    let context: PPMarketItemContext?
     let source: TransferBranch
     let targets: [TransferBranch]
     let available: Int
@@ -1724,7 +1548,7 @@ private struct ProviderTransferForm: View {
     @State private var input = ""
     @State private var submitted = false
     @State private var commandID = UUID().uuidString
-    private var rtl: Bool { Language.isRTL() }
+    @FocusState private var enteringAmount: Bool
 
     private var amount: Int? {
         let digits = input.ppEnglishDigits
@@ -1734,55 +1558,84 @@ private struct ProviderTransferForm: View {
     }
 
     var body: some View {
-        NavigationView {
-            Form {
-                Section {
-                    Text(name).font(PPFont.bold(22, relativeTo: .title2))
-                    Text(source.title).font(PPFont.medium(17))
-                    Text(rtl ? "المتاح  \(available)" : "Available  \(available)")
-                        .monospacedDigit().foregroundStyle(.secondary)
-                } header: { Text(rtl ? "من فرع" : "From branch") }
-
-                Section {
-                    Picker(rtl ? "إلى فرع" : "To branch", selection: $destination) {
-                        Text(rtl ? "اختر الفرع" : "Choose a branch").tag("")
-                        ForEach(targets) { branch in
-                            Text(branch.title).tag(branch.id)
-                        }
-                    }
-                    TextField(rtl ? "الكمية" : "Quantity", text: $input)
-                        .keyboardType(.numberPad)
-                        .accessibilityLabel(rtl ? "الكمية المراد نقلها" : "Units to transfer")
-                } footer: {
-                    if let units = amount {
-                        Text(rtl ? "المتبقي في الفرع المرسل  \(available - units)" : "Remaining at source  \(available - units)")
-                    } else if !input.isEmpty {
-                        Text(rtl ? "أدخل عددًا صحيحًا من ١ إلى \(available)" : "Enter a whole number from 1 to \(available)")
-                            .foregroundStyle(PPAdminPalette.error)
+        NavigationStack {
+            PPMarketPage {
+                HStack(spacing: 12) {
+                    if let context {
+                        PPMarketItemIdentity(context: context)
+                    } else {
+                        Text(verbatim: name).font(PPFont.bold(21, relativeTo: .title3))
                     }
                 }
-
-                Button {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(marketText("MarketSheet_From")).font(PPFont.bold(18, relativeTo: .headline))
+                    PPMarketFact(label: source.title, value: String(format: marketText("MarketSheet_Units"), String(available)))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(marketText("MarketSheet_To")).font(PPFont.bold(16, relativeTo: .headline))
+                    Menu {
+                        Picker(marketText("MarketSheet_To"), selection: $destination) {
+                            Text(marketText("MarketSheet_Choose")).tag("")
+                            ForEach(targets) { branch in Text(verbatim: branch.title).tag(branch.id) }
+                        }
+                    } label: {
+                        HStack {
+                            Text(verbatim: targets.first(where: { $0.id == destination })?.title ?? marketText("MarketSheet_Choose"))
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "chevron.down").font(.footnote)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 50)
+                        .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .accessibilityHint(marketText("MarketSheet_To"))
+                    .foregroundStyle(Color.primary)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(marketText("MarketSheet_Amount")).font(PPFont.bold(16, relativeTo: .headline))
+                    TextField("0", text: $input)
+                        .keyboardType(.numberPad).focused($enteringAmount)
+                        .accessibilityLabel(marketText("MarketSheet_Amount"))
+                        .font(PPFont.bold(21, relativeTo: .title3)).monospacedDigit()
+                        .padding(.horizontal, 14).frame(minHeight: 50)
+                        .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(
+                            enteringAmount ? PPMarketStyle.accent : .clear, lineWidth: 1.5))
+                    if let units = amount {
+                        PPMarketFact(label: String(format: marketText("MarketSheet_Remaining"), source.title),
+                                     value: String(available - units))
+                            .padding(.horizontal, 14)
+                            .background(PPMarketStyle.available.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    } else if !input.isEmpty {
+                        Text(String(format: marketText("MarketSheet_InvalidAmount"), String(available)))
+                            .foregroundStyle(PPMarketStyle.accent)
+                    }
+                }
+            } controls: {
+                Button(marketText("MarketSheet_ConfirmTransfer")) {
                     guard !submitted, let units = amount, targets.contains(where: { $0.id == destination }) else { return }
                     submitted = true
                     dismiss()
                     submit(destination, units, commandID)
-                } label: {
-                    Text(rtl ? "تأكيد النقل" : "Confirm transfer")
-                        .font(PPFont.bold(17)).frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(PPMarketPrimaryButton())
                 .disabled(submitted || destination.isEmpty || amount == nil)
             }
-            .navigationTitle(rtl ? "نقل المخزون" : "Transfer stock")
+            .font(PPFont.medium(17))
+            .navigationTitle(marketText("MarketSheet_Transfer"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(rtl ? "إلغاء" : "Cancel") { dismiss() }
+                    Button(marketText("Cancel")) { dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button(marketText("Done")) { enteringAmount = false }
                 }
             }
         }
-        .navigationViewStyle(.stack)
-        .tint(PPAdminPalette.crimson)
+        .tint(PPMarketStyle.accent)
     }
 }
 

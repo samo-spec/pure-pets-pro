@@ -798,6 +798,9 @@ private struct PPAdoptProApplicationTimelineSheet: View {
 @objc(PPAdoptProApplicationRouteHostController)
 public final class PPAdoptProApplicationRouteHostController: UIViewController {
     private let applicationID: String
+    // A delayed push or retry may only resolve within the session that created this route.
+    private let routeSession = PPOrgSession()
+    @objc public var expectedListingID = ""
     @objc public var expectedOrganizationID = ""
     @objc public var openCaseChat = false
     private let activityIndicator = UIActivityIndicatorView(style: .large)
@@ -863,8 +866,9 @@ public final class PPAdoptProApplicationRouteHostController: UIViewController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let requestingUID = PPProSessionCoordinator.shared().activeUID ?? ""
-            let scope = PPOrgSession()
+            let scope = self.routeSession
             do {
+                try scope.check()
                 guard !requestingUID.isEmpty else { throw NSError(domain: "PPAdoptProApplicationRoute", code: 1) }
                 let response = try await PPAdoptProStore.shared.loadApplicationDetail(id: applicationID)
                 guard PPProSessionCoordinator.shared().activeUID == requestingUID else {
@@ -876,10 +880,12 @@ public final class PPAdoptProApplicationRouteHostController: UIViewController {
                     let id = application.orgString("organizationId")
                     guard application["organizationProtocol"] as? Int == 1, !id.isEmpty,
                           expectedOrganizationID.isEmpty || expectedOrganizationID == id,
+                          expectedListingID.isEmpty || expectedListingID == application.orgString("listingId"),
                           application.orgString("id") == applicationID,
                           response.orgString("accessRole") == "organization_operator" else { throw PPOrgError.unavailable }
                     PPAdoptProStore.shared.invalidateOrganizationScope()
                     let screen = PPOrganizationCaseView(applicationID: applicationID, organizationID: id,
+                        expectedListingID: expectedListingID.isEmpty ? nil : expectedListingID,
                         openChat: openCaseChat, close: { [weak self] in self?.navigationController?.popViewController(animated: true) })
                     let host = UIHostingController(rootView: screen)
                     self.isLoadingApplication = false
@@ -902,6 +908,7 @@ public final class PPAdoptProApplicationRouteHostController: UIViewController {
                     throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)
                 }
                 await PPAdoptProStore.shared.refresh()
+                try scope.check()
                 guard PPProSessionCoordinator.shared().activeUID == requestingUID,
                       PPAdoptProStore.shared.applications.contains(where: { $0.id == applicationID }) else {
                     throw NSError(domain: "PPAdoptProApplicationRoute", code: 1)

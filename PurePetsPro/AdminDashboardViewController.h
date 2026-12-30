@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)initWithDeliveryCompanyProfile:(nullable PPDeliveryCompanyProfile *)profile;
 - (BOOL)openServiceRequestWithID:(NSString *)requestID;
+- (void)refreshMarketplaceAccessForOwnerUID:(NSString *)uid;
+- (BOOL)openMarketplaceInventoryForOwnerUID:(NSString *)uid fromController:(UIViewController *)source;
 - (void)configureDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile;
 
 @end

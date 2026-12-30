@@ -14,6 +14,7 @@
 #import "PPProInAppNotificationPresenter.h"
 #import "PPProRememberedAccountStore.h"
 #import "PPNotificationsManager.h"
+#import "NotificationManager+Targets.h"
 #import "SDImageCache.h"
 #import "SDImageCacheConfig.h"
 #import <sys/utsname.h>
@@ -1669,7 +1670,9 @@ static void PPRefreshPartnerFinance(NSDictionary *payload) {
     NSString *scope = PPAdminRouteTrimmedString(payload[@"scope"]);
     NSString *notificationID = PPAdminRouteTrimmedString(payload[@"notificationId"]);
     NSString *targetUID = PPAdminRouteTrimmedString(payload[@"targetUid"]);
-    if (![@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:scope] ||
+    // Reuse the single launch-response slot and authenticated inbox lookup for managed cases.
+    BOOL managedCase = [NotificationManager isOrganizationCasePayload:payload forUID:targetUID];
+    if ((!managedCase && ![@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:scope]) ||
         !targetUID.length || targetUID.length > 128 ||
         ![self pp_notificationPayload:payload isAddressedToUID:targetUID requiresRecipient:YES] ||
         !notificationID.length || notificationID.length > 500 || [notificationID containsString:@"/"] ||
@@ -1710,7 +1713,9 @@ static void PPRefreshPartnerFinance(NSDictionary *payload) {
             return;
         }
     } else if ([[payload[@"schemaVersion"] description] isEqualToString:@"2"] &&
-               [@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:PPAdminRouteTrimmedString(payload[@"scope"])]) {
+               ([@[@"staff.orders", @"staff.delivery", @"provider.orders"] containsObject:PPAdminRouteTrimmedString(payload[@"scope"])] ||
+                ([payload[@"route"] isEqual:@"adoption/application"] &&
+                 [[payload[@"organizationProtocol"] description] isEqualToString:@"1"]))) {
         // A malformed targeted push must not fall back to broadcast handling.
         return;
     }

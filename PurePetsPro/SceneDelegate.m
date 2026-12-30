@@ -1109,6 +1109,14 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                PPSceneDriverTaskRoute(payload) != nil;
           if ([reference[@"scope"] isEqualToString:@"staff.orders"]) validTarget = kind == PPProNotificationTargetKindFulfillment;
           if ([reference[@"scope"] isEqualToString:@"staff.delivery"]) validTarget = PPSceneDriverTaskRoute(payload) != nil;
+          BOOL managedCase = [reference[@"scope"] isEqualToString:@"provider.community"] ||
+               [reference[@"scope"] isEqualToString:@"provider.chat"];
+          if (managedCase) {
+               validTarget = kind == PPProNotificationTargetKindAdoptionApplication &&
+                    !PPProSessionCoordinator.shared.isTransitionInProgress && !self.pp_requiresForegroundUnlock &&
+                    !PPProSessionCoordinator.shared.isSuspendedOrLocked &&
+                    [NotificationManager isOrganizationCasePayload:payload forUID:uid];
+          }
           if (model && validTarget && [AppDelegate pp_notificationPayload:payload isAddressedToUID:uid requiresRecipient:YES] &&
               [AppDelegate pp_isNotificationPayloadRoutable:payload]) {
                [self openNotificationsTabFromNotificationPayload:payload];
@@ -1117,7 +1125,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           if ([error.domain isEqualToString:FIRFirestoreErrorDomain] &&
               (error.code == FIRFirestoreErrorCodeUnavailable || error.code == FIRFirestoreErrorCodeDeadlineExceeded)) {
                [PPAlertHelper showConfirmationIn:self.window.rootViewController title:kLang(@"Notifications")
-                                        subtitle:kLang(@"ProFulfillment_OrderUnavailable") placeholder:nil
+                                        subtitle:(managedCase ? kLang(@"OrgAdopt_unavailable") : kLang(@"ProFulfillment_OrderUnavailable")) placeholder:nil
                                    confirmButton:kLang(@"Retry") cancelButton:kLang(@"Cancel")
                                     confirmBlock:^{
                     __strong typeof(weakSelf) scene = weakSelf;
@@ -1128,7 +1136,7 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
                } cancelBlock:nil];
           } else {
                [PPAlertHelper showErrorIn:self.window.rootViewController title:kLang(@"Notifications")
-                                 subtitle:kLang(@"ProFulfillment_OrderUnavailable")];
+                                 subtitle:(managedCase ? kLang(@"OrgAdopt_unavailable") : kLang(@"ProFulfillment_OrderUnavailable"))];
           }
      }];
 }

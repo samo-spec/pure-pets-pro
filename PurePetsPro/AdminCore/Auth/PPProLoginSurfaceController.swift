@@ -1555,6 +1555,7 @@ public final class PPProSubscriptionCardDescriptor: NSObject {
     public var pendingCount: Int = 0
     public var pendingActionTitle = ""
     public var pendingActionRoute = "__providerApplicationStatus"
+    public var marketplaceActionTitle = ""
     public var subscriptionCount = 0
     public var activeCount = 0
     public var unrecordedTermCount = 0
@@ -1789,6 +1790,7 @@ struct PPProSubscriptionSummary: Equatable {
     let pendingCount: Int
     let pendingActionTitle: String
     let pendingActionRoute: String
+    var marketplaceActionTitle = ""
     let subscriptionCount: Int
     let activeCount: Int
     let unrecordedTermCount: Int
@@ -1890,6 +1892,7 @@ private extension PPProCommandCenterSnapshotDescriptor {
                     pendingCount: $0.pendingCount,
                     pendingActionTitle: pendingTitle,
                     pendingActionRoute: $0.pendingActionRoute.isEmpty ? "__providerApplicationStatus" : $0.pendingActionRoute,
+                    marketplaceActionTitle: $0.marketplaceActionTitle,
                     subscriptionCount: $0.subscriptionCount,
                     activeCount: $0.activeCount,
                     unrecordedTermCount: $0.unrecordedTermCount,
@@ -5454,10 +5457,20 @@ private struct PPProSubscriptionHomeCard: View {
             .padding(studio ? 18 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if summary.pendingCount > 0 || !summary.additionalActionTitle.isEmpty {
+            if !summary.marketplaceActionTitle.isEmpty || summary.pendingCount > 0 || !summary.additionalActionTitle.isEmpty {
                 Rectangle().fill(palette.hairline).frame(height: 1).padding(.horizontal, 22)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    if !summary.marketplaceActionTitle.isEmpty {
+                        Button { onRoute("__marketplaceSetup") } label: {
+                            Label(summary.marketplaceActionTitle, systemImage: "checklist")
+                                .foregroundStyle(palette.accentText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("pro.home.marketplace.setup")
+                    }
                     if summary.pendingCount > 0 && !summary.pendingActionTitle.isEmpty {
                         Button { onRoute(summary.pendingActionRoute) } label: {
                             Label(summary.pendingActionTitle, systemImage: "clock")
@@ -5740,6 +5753,13 @@ struct PPProPulseView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     commandBar
                         .padding(.horizontal, 22)
+                    if let title = snapshot.subscriptionCard?.marketplaceActionTitle, !title.isEmpty {
+                        focusRow(title, symbol: "checklist") {
+                            activate("__marketplaceSetup")
+                        }
+                        .padding(.horizontal, 22)
+                        .accessibilityIdentifier("pro.home.marketplace.setup")
+                    }
 
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(sectionOrder, id: \.self) { section in

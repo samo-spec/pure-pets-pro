@@ -24,6 +24,9 @@ FOUNDATION_EXPORT NSString * _Nonnull const PPPartnerLifecycleRouteNotification;
 
 @interface NotificationManager (Targets)
 
+/// Validates a managed adoption V2 envelope. Access to the case is checked again by the server.
++ (BOOL)isOrganizationCasePayload:(NSDictionary * _Nullable)payload forUID:(NSString * _Nullable)uid;
+
 + (NSDictionary * _Nullable)routingPayloadForNotificationModel:(NotificationModel *_Nullable)model;
 + (PPProNotificationTargetKind)targetKindForPayload:(NSDictionary * _Nullable)payload;
 + (BOOL)payloadHasDirectTarget:(NSDictionary * _Nullable)payload;

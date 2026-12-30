@@ -88,7 +88,8 @@ private struct PPOrgReview {
     var primaryAction: String? {
         // Leave the applicant's turn undisturbed. Alternative actions remain in the menu.
         guard question.isEmpty, handover.orgString("state") != "proposed" else { return nil }
-        return actions.first { !["reject", "cancel_handover", "report_handover_issue"].contains($0) }
+        // A decision about a home is always an explicit choice, never the default.
+        return actions.first { ["start_review", "propose_pickup", "start_handover", "record_release"].contains($0) }
     }
 }
 
@@ -109,6 +110,8 @@ struct PPOrganizationCaseView: View {
     @StateObject private var operations = PPOrgOperations()
     let applicationID: String
     let organizationID: String
+    var expectedListingID: String? = nil
+    var onListingChange: (() -> Void)? = nil
     var openChat = false
     var close: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
@@ -155,7 +158,18 @@ struct PPOrganizationCaseView: View {
                         }
                     }
                     if !review.lastReply.isEmpty { latestReply(review.lastReply) }
-                    if !review.actions.isEmpty || review.mayReadChat { controls(review) }
+                    if !review.actions.isEmpty { controls(review) }
+                    if review.mayReadChat && selectedAction.isEmpty {
+                        Section {
+                            Button { showingChat = true } label: {
+                                Label(orgText(review.chatAvailable ? "chat" : "history"), systemImage: "bubble.left")
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("pro.adoption.case.chat")
+                        } footer: {
+                            Text(orgText(review.chatAvailable ? "chatPurpose" : "readOnly"))
+                        }
+                    }
                     if let problem { PPOrgProblem(message: problem, retry: { operations.run { await reload() } }) }
                     answers(review)
                     if !review.events.isEmpty {
@@ -235,7 +249,24 @@ struct PPOrganizationCaseView: View {
                 if let primary {
                     PPOrgPrimary(title: orgText(primary)) { choose(primary) }
                 }
-                let others = value.actions.filter { $0 != primary && $0 != "report_handover_issue" }
+                if value.actions.contains("request_questions") {
+                    Button(orgText("request_questions")) { choose("request_questions") }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("pro.adoption.case.question")
+                }
+                ForEach(value.actions.filter { ["schedule_meet_and_greet", "request_home_check"].contains($0) }, id: \.self) { step in
+                    Button(orgText(step)) { choose(step) }.frame(minHeight: 44)
+                }
+                if value.actions.contains("approve") {
+                    Button(orgText("approve")) { choose("approve") }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("pro.adoption.case.select")
+                }
+                // Keep permitted alternatives reachable while a question or time is pending.
+                let others = value.actions.filter {
+                    $0 != primary && !["request_questions", "schedule_meet_and_greet", "request_home_check",
+                                        "approve", "report_handover_issue"].contains($0)
+                }
                 if !others.isEmpty {
                     Menu(orgText("actions")) {
                         ForEach(others, id: \.self) { action in
@@ -249,13 +280,11 @@ struct PPOrganizationCaseView: View {
                     Button(orgText("report_handover_issue")) { choose("report_handover_issue") }
                         .frame(minHeight: 44)
                 }
-                if value.mayReadChat {
-                    Button { showingChat = true } label: { Label(orgText(value.chatAvailable ? "chat" : "history"), systemImage: "bubble.left").frame(minHeight: 44) }
-                }
             } else if value.actions.contains(selectedAction) {
                 Text(orgText(selectedAction)).font(PPBrandFont.bold(18, relativeTo: .headline))
                     .accessibilityAddTraits(.isHeader)
                 if selectedAction == "approve" { Text(orgText("reserveHint")) }
+                if selectedAction == "request_questions" { Text(orgText("formalQuestionHint")) }
                 if selectedAction == "record_release" {
                     Toggle(orgText("physical"), isOn: $released)
                     Text(orgText("releaseHint")).foregroundStyle(.secondary)
@@ -276,10 +305,14 @@ struct PPOrganizationCaseView: View {
                     Text(validation).font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                PPOrgPrimary(title: orgText(selectedAction), busy: busy) { operations.run { await submit(value) } }
+                PPOrgPrimary(title: orgText(selectedAction == "request_questions" ? "sendQuestion" : selectedAction),
+                             busy: busy) { operations.run { await submit(value) } }
                     .disabled(validation != nil)
+                    .accessibilityIdentifier("pro.adoption.case.confirm")
                 Button(orgText("cancel")) { choose("") }.frame(minHeight: 44)
             }
+        } header: {
+            Text(orgText(value.primaryAction == nil ? "reviewActions" : "nextStep"))
         }
     }
 
@@ -357,7 +390,7 @@ struct PPOrganizationCaseView: View {
     }
 
     private func latestReply(_ reply: [String: Any]) -> some View {
-        Section(orgText("reply")) {
+        Section(orgText(review?.question.isEmpty == false ? "previousReply" : "reply")) {
             ForEach(reply.orgRows("answers"), id: \.selfDescription) { answer in
                 VStack(alignment: .leading, spacing: 6) {
                     let prompt = answer.orgString("prompt")
@@ -369,6 +402,7 @@ struct PPOrganizationCaseView: View {
             }
             if !reply.orgString("message").isEmpty { Text(verbatim: reply.orgString("message")) }
         }
+        .accessibilityIdentifier("pro.adoption.case.reply")
     }
 
     private func eventTitle(_ event: [String: Any]) -> String {
@@ -405,7 +439,11 @@ struct PPOrganizationCaseView: View {
             if !timestamp.isEmpty { Text(timestamp).font(.footnote).foregroundStyle(.secondary) }
             if !event.orgString("message").isEmpty { Text(event.orgString("message")).foregroundStyle(.secondary) }
             ForEach(event.orgRows("answers"), id: \.selfDescription) { answer in
-                Text(answer.orgString("answer"))
+                VStack(alignment: .leading, spacing: 4) {
+                    let prompt = answer.orgString("prompt")
+                    if !prompt.isEmpty { Text(verbatim: prompt).foregroundStyle(.secondary) }
+                    Text(verbatim: answer.orgString("answer"))
+                }
             }
         }
     }
@@ -448,6 +486,7 @@ struct PPOrganizationCaseView: View {
                 ["action": "adoption_application_detail", "id": applicationID], session: session)
             let next = try PPOrgReview(result, id: applicationID, organizationID: organizationID, member: member, uid: session.uid)
             guard revision == token else { return }
+            if let expectedListingID, next.application.listingId != expectedListingID { throw PPOrgError.unavailable }
             let staleDraft = !selectedAction.isEmpty &&
                 (draftVersion != next.application.version || draftListingVersion != next.listingVersion ||
                  !next.actions.contains(selectedAction))
@@ -516,7 +555,10 @@ struct PPOrganizationCaseView: View {
         } catch { failure = orgRecovery(error) }
         guard token == revision else { return }
         busy = false
-        if failure == nil { choose("") }
+        if failure == nil {
+            if ["approve", "cancel_handover", "record_release"].contains(selectedAction) { onListingChange?() }
+            choose("")
+        }
         await reload(update: failure == nil)
         if let failure, review?.application.version == value.application.version { problem = failure }
     }

@@ -122,3 +122,56 @@ assert.deepEqual(formats.studioStep, ['%1$d', '%2$d']);
 assert.deepEqual(formats.studioEdit, ['%@']);
 assert.deepEqual(formats.studioExpiry, ['%@']);
 console.log('PASS organization studio stages, verification boundary, account cleanup and bilingual placeholders');
+
+// Organization cases have their own paged server results. Never scope a general page locally.
+const scoped = workspace.slice(workspace.indexOf('private struct PPOrgListingApplications: View'),
+    workspace.indexOf('private struct PPOrgMemberForm: View'));
+contains(workspace, 'member.canReview, listing.status != .draft', 'listing.organizationID == member.id',
+    '.navigationDestination(item: $listingQueue)', 'previous.organizationID == member?.id', 'listingQueue = nil',
+    'if openTeamApplications', 'await reload(id: previous.organizationID, tab: "applications")',
+    'row.item["hasUnreadMessages"] as? Bool == true');
+contains(scoped, 'PPOrgAccess.load(session)', 'member.canReview, member.sections.contains("listings")',
+    '"listingId": listing.listingID', 'if append, let after { after.apply(to: &request) }',
+    'guard page.orgString("listingId") == listing.listingID', 'orgText("listingFilterUnavailable")',
+    'orgText("allApplications")', 'items.allSatisfy', '$0.orgString("listingId") == listing.listingID',
+    '$0.orgString("organizationId") == member.id', 'item.orgString("status") != "draft"',
+    'item.orgString("applicantUid") != session.uid', 'applications: true, after: append ? after : nil', 'token == revision',
+    'expectedListingID: listing.listingID', 'if value == .background { clear() }');
+assert(scoped.indexOf('guard page.orgString("listingId")') < scoped.indexOf('rows.append(contentsOf:'));
+contains(review, 'next.application.listingId != expectedListingID', 'case.question', 'case.chat', 'case.select',
+    'orgText("formalQuestionHint")', '"chatPurpose"', '"previousReply"', 'orgText("request_questions")');
+assert.doesNotMatch(review.slice(review.indexOf('var primaryAction'), review.indexOf('private func orgDate')), /"approve"/);
+console.log('PASS per-pet pagination, role gates, pre-deployment fallback and distinct formal replies and messages');
+
+const delegate = read('AppDelegate.m');
+const scene = read('SceneDelegate.m');
+const inbox = read('NotificationsSection/NotificationManager.m');
+contains(delegate, 'isOrganizationCasePayload:payload forUID:targetUID',
+    'return @{@"notificationId": notificationID, @"targetUid": targetUID, @"scope": scope};',
+    'self.notificationV2LogoutBarrierActive', 'self.pp_unclaimedOrderReference = reference');
+contains(inbox, 'getDocumentWithSource:FIRFirestoreSourceServer', 'doc.metadata.isFromCache',
+    'doc.metadata.hasPendingWrites', 'model.targetUserID isEqualToString:uid',
+    'isOrganizationCasePayload:meta forUID:uid');
+contains(scene, 'kind == PPProNotificationTargetKindAdoptionApplication',
+    'isOrganizationCasePayload:payload forUID:uid', 'pp_notificationEpochIsCurrent:epoch');
+contains(route, 'targetActorKey', 'targetUid', 'organizationProtocol', 'contextId', 'contextType',
+    'provider.chat.message', 'provider.community.update', 'controller.expectedListingID');
+contains(adoption('AdoptProApplicationsView'), 'private let routeSession = PPOrgSession()', 'let scope = self.routeSession',
+    'expectedListingID == application.orgString("listingId")', 'expectedOrganizationID == id', 'organization_operator');
+console.log('PASS cold-start case envelope, server inbox ownership, session, listing and operator checks');
+
+const paging = workspace.slice(workspace.indexOf('private struct PPOrgPageCursor'),
+    workspace.indexOf('private enum PPOrgDestination'));
+contains(paging, 'next != after?.id', 'page["hasMore"] as? Bool == true',
+    'let value = page["nextCursorTime"] as? String', 'applications && value?.isEmpty == false ? value : nil',
+    'request["cursor"] = id', 'if let time { request["cursorTime"] = time }');
+assert.doesNotMatch(paging, /Double\(|Float\(|Date\(/);
+assert.equal((workspace.match(/@State private var cursor: PPOrgPageCursor\?/g) || []).length, 2);
+assert.equal((workspace.match(/if append, let after \{ after.apply\(to: &request\) \}/g) || []).length, 2);
+contains(workspace, 'applications: chosen == "applications"', 'try PPOrgPageCursor(page: page, applications: true)',
+    'cursor == after && chosen == section && selection == previous');
+contains(scoped, 'if !preserveTail { cursor = next }', 'if let membership, membership != member',
+    'resetPage()', 'cursor == after && member == membership');
+assert.match(scoped, /if let membership, membership != member \{[^}]*resetPage\(\)[^}]*\}\s+let append/);
+assert.match(scoped, /private func resetPage\(\) \{[^}]*membership = nil[^}]*rows = \[\][^}]*cursor = nil/);
+console.log('PASS paired opaque application cursors, ID-only fallback, role changes and page reset');

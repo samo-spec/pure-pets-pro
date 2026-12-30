@@ -6,6 +6,7 @@
 //
 
 #import "NotificationManager.h"
+#import "NotificationManager+Targets.h"
 #import "PPStaffAuth.h"
 
 #import "PPFirebaseCompat.h"
@@ -125,8 +126,9 @@
     NSString *notificationID = reference[@"notificationId"];
     NSString *scope = reference[@"scope"];
     BOOL staff = [scope isEqualToString:@"staff.orders"] || [scope isEqualToString:@"staff.delivery"];
+    BOOL managedCase = [scope isEqualToString:@"provider.community"] || [scope isEqualToString:@"provider.chat"];
     if (!uid.length || ![uid isEqualToString:reference[@"targetUid"]] ||
-        (!staff && ![scope isEqualToString:@"provider.orders"]) ||
+        (!staff && !managedCase && ![scope isEqualToString:@"provider.orders"]) ||
         !notificationID.length || notificationID.length > 500 || [notificationID containsString:@"/"]) {
         completion(nil, nil);
         return;
@@ -149,11 +151,19 @@
                 ([scope isEqualToString:@"staff.delivery"] ? [NSSet setWithObject:@"staff.delivery.status_changed"] :
                  [NSSet setWithArray:@[@"provider.order.created", @"provider.order.cancelled", @"provider.fulfillment.status_changed",
                                        @"provider.delivery.status_changed", @"company.delivery.requested", @"company.delivery.assigned"]]);
+            if (managedCase) {
+                allowedEvents = [NSSet setWithObject:[scope isEqualToString:@"provider.chat"]
+                                 ? @"provider.chat.message" : @"provider.community.update"];
+            }
             BOOL valid = [model.nid isEqualToString:notificationID] && [model.targetUserID isEqualToString:uid] &&
                 [meta[@"notificationId"] isEqual:notificationID] && [[meta[@"schemaVersion"] description] isEqualToString:@"2"] &&
                 [apps containsObject:@"pro_ios"] && [meta[@"eventType"] isKindOfClass:NSString.class] &&
                 [allowedEvents containsObject:meta[@"eventType"]] &&
                 (!meta[@"scope"] || [meta[@"scope"] isEqual:scope]);
+            if (managedCase) {
+                valid = valid && [meta[@"scope"] isEqual:scope] &&
+                    [NotificationManager isOrganizationCasePayload:meta forUID:uid];
+            }
             completion(valid ? model : nil, nil);
         });
     }];

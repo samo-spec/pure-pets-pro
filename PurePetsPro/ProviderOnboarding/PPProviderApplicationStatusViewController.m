@@ -52,6 +52,19 @@
     }];
 
     self.hostingController.focusedApplicationID = self.focusedApplicationID;
+    if ([self pp_marketplaceDashboard]) {
+        self.hostingController.onRefreshMarketplace = ^(NSString *uid) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (![strongSelf pp_matchesMarketplaceActor:uid]) return;
+            [[strongSelf pp_marketplaceDashboard] refreshMarketplaceAccessForOwnerUID:uid];
+        };
+        self.hostingController.onOpenMarketplace = ^BOOL(NSString *uid) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (![strongSelf pp_matchesMarketplaceActor:uid] || strongSelf.presentedViewController ||
+                strongSelf.isResolvingApplicationIntent || !strongSelf.viewIfLoaded.window) return NO;
+            return [[strongSelf pp_marketplaceDashboard] openMarketplaceInventoryForOwnerUID:uid fromController:strongSelf];
+        };
+    }
     self.hostingController.allowsAutomaticDashboardTransition = !self.suppressAutoDashboardTransition && !self.prefersAutoPresentBecomeProvider;
     self.hostingController.onAutomaticDashboardTransition = ^{
         __strong typeof(weakSelf) self = weakSelf;
@@ -249,6 +262,24 @@
     if ([sceneDelegate isKindOfClass:SceneDelegate.class]) {
         [sceneDelegate updateRootForUser:[PPProSessionCoordinator.shared currentUser] animated:YES];
     }
+}
+
+- (BOOL)pp_matchesMarketplaceActor:(NSString *)uid {
+    return uid.length && !self.isClosingStatus && [self.actorUID isEqualToString:uid] &&
+           [PPProSessionCoordinator.shared.activeUID isEqualToString:uid] &&
+           [PPProSessionCoordinator.shared.currentUser.uid isEqualToString:uid] &&
+           !PPProSessionCoordinator.shared.requiresTransitionRecovery;
+}
+
+- (AdminDashboardViewController *)pp_marketplaceDashboard {
+    UIViewController *root = self.navigationController.viewControllers.firstObject;
+    if ([root isKindOfClass:AdminDashboardViewController.class]) return (AdminDashboardViewController *)root;
+    for (UIViewController *lane in self.tabBarController.viewControllers) {
+        if (![lane isKindOfClass:UINavigationController.class]) continue;
+        root = ((UINavigationController *)lane).viewControllers.firstObject;
+        if ([root isKindOfClass:AdminDashboardViewController.class]) return (AdminDashboardViewController *)root;
+    }
+    return nil;
 }
 
 - (void)pp_openWorkspaceExplicitly {

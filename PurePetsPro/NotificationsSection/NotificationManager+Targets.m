@@ -123,6 +123,24 @@ static void PPProNotificationTargetsComplete(BOOL handled, void (^completion)(BO
 
 @implementation NotificationManager (Targets)
 
++ (BOOL)isOrganizationCasePayload:(NSDictionary *)payload forUID:(NSString *)uid
+{
+    if (![payload isKindOfClass:NSDictionary.class] || !uid.length ||
+        ![payload[@"targetUid"] isEqual:uid] || ![payload[@"targetApp"] isEqual:@"pro_ios"] ||
+        ![payload[@"targetActorKey"] isEqual:[@"provider:" stringByAppendingString:uid]] ||
+        ![[payload[@"schemaVersion"] description] isEqualToString:@"2"] ||
+        ![[payload[@"organizationProtocol"] description] isEqualToString:@"1"] ||
+        ![payload[@"route"] isEqual:@"adoption/application"] ||
+        ![payload[@"contextType"] isEqual:@"adoption_application"] ||
+        ![payload[@"contextId"] isEqual:payload[@"applicationId"]]) return NO;
+    for (NSString *key in @[@"notificationId", @"organizationId", @"applicationId", @"listingId"]) {
+        if (![payload[key] isKindOfClass:NSString.class] || !PPProNotificationDocumentIDIsValid(payload[key])) return NO;
+    }
+    BOOL chat = [[payload[@"caseChat"] description] isEqualToString:@"1"];
+    return [payload[@"scope"] isEqual:(chat ? @"provider.chat" : @"provider.community")] &&
+        [payload[@"eventType"] isEqual:(chat ? @"provider.chat.message" : @"provider.community.update")];
+}
+
 + (NSDictionary *)routingPayloadForNotificationModel:(NotificationModel *)model
 {
     if (![model isKindOfClass:NotificationModel.class]) {
@@ -483,7 +501,10 @@ fromNavigationController:(UINavigationController *)navigationController
             dispatch_async(dispatch_get_main_queue(), ^{
                 NSString *activeUID = PPProSessionCoordinator.shared.activeUID ?: @"";
                 NSString *providerID = PPProNotificationTargetsTrimmedString(safePayload[@"providerId"]);
+                BOOL managed = [[safePayload[@"organizationProtocol"] description] isEqualToString:@"1"];
                 if (![activeUID isEqualToString:routeUID] || !orderRouteIsCurrent() ||
+                    PPProSessionCoordinator.shared.isTransitionInProgress ||
+                    (managed && ![self isOrganizationCasePayload:safePayload forUID:activeUID]) ||
                     (providerID.length && ![providerID isEqualToString:routeUID])) {
                     PPProNotificationTargetsComplete(NO, completion);
                     return;
@@ -491,6 +512,7 @@ fromNavigationController:(UINavigationController *)navigationController
                 PPAdoptProApplicationRouteHostController *controller =
                     [[PPAdoptProApplicationRouteHostController alloc] initWithApplicationID:applicationID];
                 controller.expectedOrganizationID = PPProNotificationTargetsTrimmedString(safePayload[@"organizationId"]);
+                if (managed) controller.expectedListingID = PPProNotificationTargetsTrimmedString(safePayload[@"listingId"]);
                 controller.openCaseChat = [PPProNotificationTargetsTrimmedString(safePayload[@"caseChat"]) isEqualToString:@"1"];
                 controller.hidesBottomBarWhenPushed = YES;
                 [navigationController pushViewController:controller animated:YES];

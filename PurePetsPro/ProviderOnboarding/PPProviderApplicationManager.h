@@ -94,6 +94,7 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @end
 
 @interface PPProviderProfile : NSObject
+@property (nonatomic, assign, readonly) NSInteger profileVersion;
 + (instancetype)profileFromDictionary:(NSDictionary *)dictionary documentID:(NSString *)documentID;
 
 @property (nonatomic, copy) NSDictionary *subscription;
@@ -156,6 +157,7 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
 @property (nonatomic, assign) NSInteger version;
 @property (nonatomic, copy) NSArray<NSString *> *requestActions;
 @property (nonatomic, copy) NSDictionary *subscriptionRequest;
+@property (nonatomic, copy) NSDictionary *commissionRules;
 @property (nonatomic, assign) BOOL requestFlowAvailable;
 @property (nonatomic, copy) NSArray<NSDictionary *> *billingInvoices;
 @property (nonatomic, copy) NSArray<NSDictionary *> *subscriptionHistory;
@@ -270,11 +272,13 @@ FOUNDATION_EXPORT BOOL PPProviderTypeIsEnabledInProApp(PPProviderType type);
        selectedPlan:(PPProviderPlan *)selectedPlan
          completion:(void(^)(NSDictionary * _Nullable response, NSError * _Nullable error))completion;
 
-- (void)updateChecklistProgressForKey:(NSString *)key
-                            completed:(BOOL)completed
-                           completion:(void(^)(BOOL success, NSError * _Nullable error))completion;
-
-- (void)activatePartnerAccountWithCompletion:(void(^)(BOOL success, NSError * _Nullable error))completion;
+/// Only the currently observed, owner-bound profile can advance through setup.
+- (void)submitSetupForProfile:(PPProviderProfile *)profile
+                 checklistKey:(nullable NSString *)key
+                    completed:(BOOL)completed
+                    commandID:(NSString *)commandID
+                   completion:(void(^ NS_SWIFT_UI_ACTOR)(NSNumber * _Nullable profileVersion, NSError * _Nullable error))completion
+    NS_SWIFT_NAME(submitSetup(profile:key:completed:commandID:completion:));
 - (void)updateProfileDomain:(NSString *)domain
                       patch:(NSDictionary *)patch
             expectedVersion:(nullable NSNumber *)expectedVersion

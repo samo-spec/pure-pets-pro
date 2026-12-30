@@ -305,26 +305,33 @@ struct PPAccessoryOptionEditorView: View {
     // MARK: - Empty State
 
     private var emptyOptionsState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(AdminSurface.container)
-                    .frame(width: 48, height: 48)
+                    .fill(
+                        LinearGradient(
+                            colors: [AdminSurface.primary.opacity(0.16), AdminSurface.primary.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 56, height: 56)
 
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 20))
-                    .foregroundStyle(AdminSurface.secondaryText)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(AdminSurface.primary)
             }
 
-            VStack(spacing: 4) {
+            VStack(spacing: 5) {
                 Text(Language.get("Options_Empty_Title", alter: "لا توجد خيارات بعد"))
-                    .font(AdminType.subheadlineBold)
+                    .font(AdminType.headlineBold)
                     .foregroundStyle(AdminSurface.primaryText)
 
                 Text(Language.get("Options_Empty_Subtitle", alter: "أضف خيارًا كالألوان أو المقاسات لإنشاء متغيرات متعددة للمنتج."))
-                    .font(AdminType.caption1)
+                    .font(AdminType.footnote)
                     .foregroundStyle(AdminSurface.secondaryText)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if model.canManageVariants {
@@ -332,41 +339,124 @@ struct PPAccessoryOptionEditorView: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     activeSheet = .optionPalette
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 15, weight: .bold))
                         Text(Language.get("Options_Add_Option", alter: "إضافة خيار"))
-                            .font(PPBrandFont.bold(size: 13))
+                            .font(PPBrandFont.bold(size: 14))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(AdminSurface.primary.opacity(0.12), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(AdminSurface.primary.opacity(0.28), lineWidth: 1)
-                    )
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .background(AdminSurface.primary, in: Capsule())
+                    .foregroundStyle(Color.white)
+                    .shadow(color: AdminSurface.primary.opacity(0.24), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(AdminSurface.primary)
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .padding(.horizontal, 16)
-        .background(AdminSurface.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.vertical, 28)
+        .padding(.horizontal, 20)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(AdminSurface.hairline, lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.03), radius: 8, y: 3)
     }
 
     // MARK: - Options List
 
     private func optionsList(draft: PPAccessoryVariantFamily) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             ForEach(Array(draft.optionDefinitions.enumerated()), id: \.element.id) { index, option in
                 optionCard(option: option, index: index, totalCount: draft.optionDefinitions.count)
+            }
+
+            if model.canManageVariants && draft.optionDefinitions.count < PPAccessoryVariantContract.maxOptionsPerFamily {
+                addAnotherOptionCard(currentCount: draft.optionDefinitions.count)
+            }
+        }
+    }
+
+    private func addAnotherOptionCard(currentCount: Int) -> some View {
+        let maxCount = PPAccessoryVariantContract.maxOptionsPerFamily
+        let title = Language.get("Options_Add_Option", alter: "إضافة خيار")
+        let subtitle = Language.isRTL()
+            ? "مثل المقاس، الوزن، أو النكهة (\(currentCount) من \(maxCount))"
+            : "e.g. Size, Weight, or Flavor (\(currentCount) of \(maxCount))"
+
+        return Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            activeSheet = .optionPalette
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(AdminSurface.primary.opacity(0.10))
+                        .frame(width: 40, height: 40)
+
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(AdminSurface.primary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(AdminType.subheadlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+
+                    Text(subtitle)
+                        .font(AdminType.caption1)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Text("\(currentCount)/\(maxCount)")
+                    .font(AdminType.caption2Bold.monospacedDigit())
+                    .foregroundStyle(AdminSurface.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(AdminSurface.primary.opacity(0.10), in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(AdminSurface.surface.opacity(0.75))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(
+                        AdminSurface.primary.opacity(0.28),
+                        style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                    )
+            )
+        }
+        .buttonStyle(PPOptionCardPressStyle())
+        .accessibilityLabel("\(title), \(subtitle)")
+    }
+
+    // MARK: - Localized Count Formatter
+
+    private func formattedValueCount(_ count: Int) -> String {
+        if Language.isRTL() {
+            switch count {
+            case 0: return "بلا قيم"
+            case 1: return "قيمة واحدة"
+            case 2: return "قيمتان"
+            case 3...10: return "\(count) قيم"
+            default: return "\(count) قيمة"
+            }
+        } else {
+            switch count {
+            case 0: return "No values"
+            case 1: return "1 value"
+            default: return "\(count) values"
             }
         }
     }
@@ -374,158 +464,299 @@ struct PPAccessoryOptionEditorView: View {
     // MARK: - Single Option Card
 
     private func optionCard(option: PPAccessoryOptionDefinition, index: Int, totalCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Card Top Row
-            HStack(spacing: 8) {
-                // Option Icon
+        VStack(alignment: .leading, spacing: 14) {
+            // Card Header
+            HStack(alignment: .center, spacing: 12) {
                 optionIcon(for: option)
 
-                // Option Title
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(option.localizedName)
-                        .font(AdminType.subheadlineBold)
+                        .font(AdminType.headlineBold)
                         .foregroundStyle(AdminSurface.primaryText)
 
-                    Text(String(format: Language.get("Options_Values_Count", alter: "%@ قيم"), NSNumber(value: option.values.count)))
-                        .font(AdminType.caption2)
-                        .foregroundStyle(AdminSurface.secondaryText)
+                    HStack(spacing: 6) {
+                        Text(formattedValueCount(option.values.count))
+                            .font(AdminType.caption1)
+                            .foregroundStyle(AdminSurface.secondaryText)
+
+                        if option.values.count >= PPAccessoryVariantContract.maxValuesPerOption {
+                            Text("·")
+                                .foregroundStyle(AdminSurface.hairline)
+                            Text(Language.isRTL() ? "الحد الأقصى" : "Limit reached")
+                                .font(AdminType.caption2Bold)
+                                .foregroundStyle(AdminSurface.amber)
+                        }
+                    }
                 }
 
                 Spacer(minLength: 8)
 
-                // Reorder controls
+                // Reorder & Delete Controls (only when > 1 option)
                 if model.canManageVariants && totalCount > 1 {
-                    HStack(spacing: 2) {
-                        Button {
-                            model.moveOptionEarlier(id: option.id)
-                        } label: {
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 26, height: 26)
-                                .background(AdminSurface.container, in: Circle())
+                    HStack(spacing: 6) {
+                        HStack(spacing: 2) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                model.moveOptionEarlier(id: option.id)
+                            } label: {
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .frame(width: 28, height: 28)
+                                    .background(AdminSurface.control, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(index == 0)
+                            .foregroundStyle(index == 0 ? AdminSurface.secondaryText.opacity(0.28) : AdminSurface.secondaryText)
+                            .accessibilityLabel(Language.get("MoveEarlier", alter: "تحريك للأمام"))
+
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                model.moveOptionLater(id: option.id)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .frame(width: 28, height: 28)
+                                    .background(AdminSurface.control, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(index == totalCount - 1)
+                            .foregroundStyle(index == totalCount - 1 ? AdminSurface.secondaryText.opacity(0.28) : AdminSurface.secondaryText)
+                            .accessibilityLabel(Language.get("MoveLater", alter: "تحريك للخلف"))
                         }
-                        .buttonStyle(.plain)
-                        .disabled(index == 0)
-                        .foregroundStyle(index == 0 ? AdminSurface.secondaryText.opacity(0.3) : AdminSurface.secondaryText)
-                        .accessibilityLabel(Language.get("MoveEarlier", alter: "تحريك للأمام"))
 
                         Button {
-                            model.moveOptionLater(id: option.id)
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            optionToDelete = option
                         } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 26, height: 26)
-                                .background(AdminSurface.container, in: Circle())
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 30, height: 30)
+                                .background(AdminSurface.danger.opacity(0.10), in: Circle())
+                                .foregroundStyle(AdminSurface.danger)
                         }
                         .buttonStyle(.plain)
-                        .disabled(index == totalCount - 1)
-                        .foregroundStyle(index == totalCount - 1 ? AdminSurface.secondaryText.opacity(0.3) : AdminSurface.secondaryText)
-                        .accessibilityLabel(Language.get("MoveLater", alter: "تحريك للخلف"))
+                        .accessibilityLabel(Language.get("Delete", alter: "حذف"))
                     }
-                }
-
-                // Delete option button (only allowed when more than 1 option exists)
-                if model.canManageVariants && totalCount > 1 {
-                    Button {
-                        optionToDelete = option
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12))
-                            .frame(width: 26, height: 26)
-                            .background(AdminSurface.danger.opacity(0.1), in: Circle())
-                            .foregroundStyle(AdminSurface.danger)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Language.get("Delete", alter: "حذف"))
                 }
             }
 
-            Divider()
-                .background(AdminSurface.hairline)
+            Rectangle()
+                .fill(AdminSurface.hairline.opacity(0.8))
+                .frame(height: 1)
 
             // Values Shelf
             valuesShelf(for: option)
 
-            // Quick Add Presets Shelf
+            // Quick Add Presets & Actions Row
             if model.canManageVariants && option.values.count < PPAccessoryVariantContract.maxValuesPerOption {
                 presetsAndAddRow(for: option)
             }
+
+            // Existing Item Assignment Card
             if model.showsAssignments(for: option), !option.values.isEmpty {
                 optionAssignments(for: option)
             }
         }
-        .padding(14)
-        .background(AdminSurface.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(AdminSurface.hairline, lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.03), radius: 10, y: 3)
     }
 
     private func optionAssignments(for option: PPAccessoryOptionDefinition) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Language.get("Options_Assign_Existing", alter: "حدد قيمة الخيار لكل صنف موجود"))
-                .font(AdminType.caption1)
-                .foregroundStyle(AdminSurface.secondaryText)
-            ForEach(model.draft?.variants ?? [], id: \.productId) { variant in
-                let selected = option.values.first { $0.id == variant.selectedOptions[option.id] }
-                let title = assignmentTitle(for: variant, excluding: option.id)
-                Menu {
-                    ForEach(option.values, id: \.id) { value in
-                        let isSelected = (selected?.id == value.id)
-                        let valName = value.localizedName
-                        Button {
-                            model.selectOptionValue(value.id, optionId: option.id, productId: variant.productId)
-                        } label: {
-                            if isSelected {
-                                Label(valName, systemImage: "checkmark")
-                            } else {
-                                Text(valName)
+        let variants = model.draft?.variants ?? []
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "link.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AdminSurface.primary)
+
+                Text(Language.get("Options_Assign_Existing", alter: "حدد قيمة الخيار لكل صنف موجود"))
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminSurface.secondaryText)
+
+                Spacer(minLength: 0)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(variants.enumerated()), id: \.element.productId) { idx, variant in
+                    let selected = option.values.first { $0.id == variant.selectedOptions[option.id] }
+                    let title = assignmentTitle(for: variant, index: idx, total: variants.count, excluding: option.id)
+                    let subtitle = assignmentSubtitle(for: variant)
+
+                    Menu {
+                        ForEach(option.values, id: \.id) { value in
+                            let isSelected = (selected?.id == value.id)
+                            let valName = value.localizedName
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                model.selectOptionValue(value.id, optionId: option.id, productId: variant.productId)
+                            } label: {
+                                if isSelected {
+                                    Label(valName, systemImage: "checkmark")
+                                } else {
+                                    Text(valName)
+                                }
                             }
                         }
-                    }
-                } label: {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
-                            Text(title).multilineTextAlignment(.leading)
-                            Spacer(minLength: 8)
-                            assignmentValue(selected?.localizedName)
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                assignmentLeadingBadge(for: variant)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(title)
+                                        .font(AdminType.footnoteBold)
+                                        .foregroundStyle(AdminSurface.primaryText)
+                                        .lineLimit(1)
+
+                                    if let subtitle, !subtitle.isEmpty {
+                                        Text(subtitle)
+                                            .font(AdminType.caption2)
+                                            .foregroundStyle(AdminSurface.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                }
+
+                                Spacer(minLength: 8)
+
+                                assignmentValuePill(selected: selected, isColor: option.isColorOption)
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    assignmentLeadingBadge(for: variant)
+                                    Text(title)
+                                        .font(AdminType.footnoteBold)
+                                        .foregroundStyle(AdminSurface.primaryText)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                assignmentValuePill(selected: selected, isColor: option.isColorOption)
+                            }
                         }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(title).multilineTextAlignment(.leading)
-                            assignmentValue(selected?.localizedName)
-                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .font(AdminType.caption1Bold)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .disabled(!model.canManageVariants || model.isSaving)
+                    .accessibilityLabel("\(title), \(option.localizedName)")
+                    .accessibilityValue(selected?.localizedName ?? Language.get("Options_Assign_Choose", alter: "اختر قيمة"))
+                    .accessibilityIdentifier("options.assign.\(variant.productId).\(option.id)")
+
+                    if idx < variants.count - 1 {
+                        Divider()
+                            .padding(.leading, 48)
+                            .overlay(AdminSurface.hairline.opacity(0.6))
+                    }
                 }
-                .disabled(!model.canManageVariants || model.isSaving)
-                .accessibilityLabel("\(title), \(option.localizedName)")
-                .accessibilityValue(selected?.localizedName ?? Language.get("Options_Assign_Choose", alter: "اختر قيمة"))
-                .accessibilityIdentifier("options.assign.\(variant.productId).\(option.id)")
             }
+            .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AdminSurface.hairline.opacity(0.85), lineWidth: 1)
+            )
         }
-        .padding(10)
-        .background(AdminSurface.container, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(12)
+        .background(AdminSurface.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func assignmentValue(_ value: String?) -> some View {
+    private func assignmentLeadingBadge(for variant: PPAccessoryVariant) -> some View {
+        let isRoot = variant.productId == model.rootAccessory?.accessoryID || variant.isDefault
+        return ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isRoot ? AdminSurface.primary.opacity(0.10) : AdminSurface.control)
+                .frame(width: 32, height: 32)
+
+            Image(systemName: isRoot ? "shippingbox.fill" : "cube.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isRoot ? AdminSurface.primary : AdminSurface.secondaryText)
+        }
+    }
+
+    private func assignmentValuePill(selected: PPAccessoryOptionValue?, isColor: Bool) -> some View {
         HStack(spacing: 6) {
-            Text(value ?? Language.get("Options_Assign_Choose", alter: "اختر قيمة"))
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+            if isColor, let uiColor = selected?.uiColor {
+                Circle()
+                    .fill(Color(uiColor: uiColor))
+                    .frame(width: 12, height: 12)
+                    .overlay(
+                        Circle().strokeBorder(
+                            selected?.requiresContrastBorder == true
+                                ? AdminSurface.primaryText.opacity(0.28)
+                                : Color.white.opacity(0.35),
+                            lineWidth: 0.75
+                        )
+                    )
+            }
+
+            Text(selected?.localizedName ?? Language.get("Options_Assign_Choose", alter: "اختر قيمة"))
+                .font(AdminType.caption1Bold)
+                .foregroundStyle(selected == nil ? AdminSurface.amber : AdminSurface.primary)
+                .lineLimit(1)
+
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(selected == nil ? AdminSurface.amber : AdminSurface.primary.opacity(0.8))
         }
-        .foregroundStyle(AdminSurface.primary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            (selected == nil ? AdminSurface.amber : AdminSurface.primary).opacity(0.10),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                (selected == nil ? AdminSurface.amber : AdminSurface.primary).opacity(0.24),
+                lineWidth: 1
+            )
+        )
     }
 
-    private func assignmentTitle(for variant: PPAccessoryVariant, excluding optionId: String) -> String {
+    private func assignmentTitle(for variant: PPAccessoryVariant, index: Int, total: Int, excluding optionId: String) -> String {
         let names = (model.draft?.optionDefinitions ?? []).filter { $0.id != optionId }.compactMap { definition in
             definition.values.first { $0.id == variant.selectedOptions[definition.id] }?.localizedName
         }
         var parts = names
         if !variant.sku.isEmpty { parts.append(variant.sku) }
-        return parts.isEmpty ? variant.productId : parts.joined(separator: " · ")
+        if !parts.isEmpty {
+            return parts.joined(separator: " · ")
+        }
+
+        if let root = model.rootAccessory, variant.productId == root.accessoryID || total == 1 {
+            let localized = Language.isRTL()
+                ? (root.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (root.nameEn ?? "") : root.name)
+                : ((root.nameEn ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? root.name : (root.nameEn ?? ""))
+            let cleaned = localized.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                return cleaned
+            }
+            return Language.isRTL() ? "المنتج الأساسي" : "Base product"
+        }
+
+        if variant.isDefault {
+            return Language.isRTL() ? "المنتج الأساسي" : "Base product"
+        }
+        return Language.isRTL() ? "الصنف #\(index + 1)" : "Item #\(index + 1)"
+    }
+
+    private func assignmentSubtitle(for variant: PPAccessoryVariant) -> String? {
+        var meta: [String] = []
+        if variant.isDefault {
+            meta.append(Language.isRTL() ? "الأساسي" : "Default")
+        }
+        if let price = variant.retailPrice, price.doubleValue > 0 {
+            meta.append(PetAccessory.formatCurrency(price))
+        }
+        if variant.quantity > 0 {
+            let qtyLabel = Language.isRTL() ? "\(variant.quantity) بالمخزون" : "\(variant.quantity) in stock"
+            meta.append(qtyLabel)
+        }
+        return meta.isEmpty ? nil : meta.joined(separator: " · ")
     }
 
     // MARK: - Option Icon
@@ -548,12 +779,22 @@ struct PPAccessoryOptionEditorView: View {
         }()
 
         return ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(tint.opacity(0.12))
-                .frame(width: 32, height: 32)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [tint.opacity(0.18), tint.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 38, height: 38)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+                )
 
             Image(systemName: iconName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(tint)
         }
     }
@@ -563,10 +804,21 @@ struct PPAccessoryOptionEditorView: View {
     @ViewBuilder
     private func valuesShelf(for option: PPAccessoryOptionDefinition) -> some View {
         if option.values.isEmpty {
-            Text(Language.get("Options_No_Values_Yet", alter: "لم يتم إضافة أي قيمة بعد لهذا الخيار."))
-                .font(AdminType.caption1)
-                .foregroundStyle(AdminSurface.secondaryText)
-                .padding(.vertical, 4)
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AdminSurface.secondaryText.opacity(0.75))
+                Text(Language.get("Options_No_Values_Yet", alter: "لم يتم إضافة أي قيمة بعد لهذا الخيار."))
+                    .font(AdminType.caption1)
+                    .foregroundStyle(AdminSurface.secondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AdminSurface.control.opacity(0.5))
+            )
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -582,26 +834,29 @@ struct PPAccessoryOptionEditorView: View {
     // MARK: - Value Chip
 
     private func valueChip(value: PPAccessoryOptionValue, option: PPAccessoryOptionDefinition, index: Int, total: Int) -> some View {
-        HStack(spacing: 6) {
+        let inUse = model.isOptionValueInUse(valueId: value.id, optionId: option.id)
+
+        return HStack(spacing: 7) {
             // Swatch if color
             if option.isColorOption, let uiColor = value.uiColor {
                 Circle()
                     .fill(Color(uiColor: uiColor))
-                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
                     .overlay(
                         Circle()
                             .strokeBorder(
                                 value.requiresContrastBorder
-                                    ? AdminSurface.hairline
-                                    : Color.clear,
+                                    ? AdminSurface.primaryText.opacity(0.28)
+                                    : Color.white.opacity(0.35),
                                 lineWidth: 1
                             )
                     )
+                    .shadow(color: Color.black.opacity(0.10), radius: 2, y: 1)
             }
 
             // Label
             Text(value.localizedName)
-                .font(AdminType.caption1Bold)
+                .font(AdminType.footnoteBold)
                 .foregroundStyle(AdminSurface.primaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -609,7 +864,7 @@ struct PPAccessoryOptionEditorView: View {
             // Remove button
             if model.canManageVariants {
                 Button {
-                    let inUse = model.isOptionValueInUse(valueId: value.id, optionId: option.id)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     if inUse {
                         valueToDelete = (optionId: option.id, value: value)
                         showDeleteValueWarning = true
@@ -617,21 +872,20 @@ struct PPAccessoryOptionEditorView: View {
                         model.removeOptionValue(valueId: value.id, fromOptionWithId: option.id)
                     }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(AdminSurface.secondaryText)
-                        .frame(width: 18, height: 18)
-                        .background(AdminSurface.container, in: Circle())
+                    Image(systemName: inUse ? "lock.fill" : "xmark")
+                        .font(.system(size: inUse ? 8.5 : 9, weight: .bold))
+                        .foregroundStyle(inUse ? AdminSurface.secondaryText.opacity(0.7) : AdminSurface.secondaryText)
+                        .frame(width: 20, height: 20)
+                        .background(AdminSurface.surface, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Language.get("Delete", alter: "حذف"))
             }
         }
-        .padding(.leading, option.isColorOption ? 8 : 10)
+        .padding(.leading, option.isColorOption ? 8 : 12)
         .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background(AdminSurface.container)
-        .clipShape(Capsule())
+        .padding(.vertical, 6)
+        .background(AdminSurface.control, in: Capsule())
         .overlay(
             Capsule().strokeBorder(AdminSurface.hairline, lineWidth: 1)
         )
@@ -643,49 +897,53 @@ struct PPAccessoryOptionEditorView: View {
 
     @ViewBuilder
     private func presetsAndAddRow(for option: PPAccessoryOptionDefinition) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                // Quick preset pills
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 if option.isSizeOption {
                     quickSizePresets(for: option)
                 } else if option.isWeightOption {
                     quickWeightPresets(for: option)
                 } else if option.isColorOption {
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         activeSheet = .colorLibrary(optionId: option.id)
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "paintpalette")
-                                .font(.system(size: 11))
+                        HStack(spacing: 5) {
+                            Image(systemName: "paintpalette.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
                             Text(Language.get("Variant_Library", alter: "مكتبة الألوان"))
-                                .font(AdminType.caption2)
+                                .font(AdminType.caption1Bold)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(AdminSurface.container, in: Capsule())
-                        .foregroundStyle(AdminSurface.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(AdminSurface.control, in: Capsule())
+                        .overlay(Capsule().strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                        .foregroundStyle(AdminSurface.primaryText)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PPOptionCardPressStyle())
                 }
 
                 if !(pharmacy && option.values.isEmpty) {
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         activeSheet = .addCustomValue(option: option)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 10.5, weight: .bold))
                             Text(Language.get("Options_Value_Add_Custom", alter: "قيمة مخصصة..."))
-                                .font(AdminType.caption2)
+                                .font(AdminType.caption1Bold)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(AdminSurface.primary.opacity(0.08), in: Capsule())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(AdminSurface.primary.opacity(0.10), in: Capsule())
+                        .overlay(Capsule().strokeBorder(AdminSurface.primary.opacity(0.24), lineWidth: 1))
                         .foregroundStyle(AdminSurface.primary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PPOptionCardPressStyle())
                 }
             }
+
             if pharmacy && option.values.isEmpty {
                 Button {
                     activeSheet = .addCustomValue(option: option)
@@ -701,7 +959,6 @@ struct PPAccessoryOptionEditorView: View {
                 .accessibilityIdentifier("pharmacy.options.firstValue")
             }
         }
-        .padding(.top, 2)
     }
 
     // MARK: - Quick Presets (Size)

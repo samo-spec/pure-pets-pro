@@ -85,11 +85,88 @@ public enum PPAdoptSpecies: String, CaseIterable, Identifiable, Sendable {
 
     public static func from(raw: String) -> PPAdoptSpecies {
         let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lowered.contains("dog") || lowered.contains("كلب") { return .dog }
+        if lowered.contains("dog") || lowered.contains("كلب") || lowered.contains("كلاب") { return .dog }
         if lowered.contains("cat") || lowered.contains("قط") { return .cat }
-        if lowered.contains("bird") || lowered.contains("طير") { return .bird }
+        if lowered.contains("bird") || lowered.contains("طير") || lowered.contains("طيور") || lowered.contains("طائر") { return .bird }
         if lowered.isEmpty { return .all }
         return .other
+    }
+}
+
+// MARK: - Live Adoption MainKind / SubKind Options (Firestore MainKindsCollection)
+
+public struct PPAdoptSubKindOption: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let mainKindId: Int
+    public let nameAr: String
+    public let nameEn: String
+
+    public var localizedName: String {
+        let preferred = Language.isRTL() ? nameAr : nameEn
+        let fallback = Language.isRTL() ? nameEn : nameAr
+        let trimmedPreferred = preferred.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPreferred.isEmpty { return trimmedPreferred }
+        return fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public init(id: Int, mainKindId: Int, nameAr: String, nameEn: String) {
+        self.id = id
+        self.mainKindId = mainKindId
+        self.nameAr = nameAr
+        self.nameEn = nameEn
+    }
+}
+
+public struct PPAdoptMainKindOption: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let sortingKey: Int
+    public let nameAr: String
+    public let nameEn: String
+    public let iconName: String
+    public let subKinds: [PPAdoptSubKindOption]
+
+    public var localizedName: String {
+        let preferred = Language.isRTL() ? nameAr : nameEn
+        let fallback = Language.isRTL() ? nameEn : nameAr
+        let trimmedPreferred = preferred.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPreferred.isEmpty { return trimmedPreferred }
+        return fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var derivedSpecies: PPAdoptSpecies {
+        let combined = "\(nameEn) \(nameAr)".lowercased()
+        if combined.contains("dog") || combined.contains("كلب") || combined.contains("كلاب") { return .dog }
+        if combined.contains("cat") || combined.contains("قط") { return .cat }
+        if combined.contains("bird") || combined.contains("طير") || combined.contains("طيور") || combined.contains("طائر") { return .bird }
+        return .other
+    }
+
+    public var symbol: String {
+        let combined = "\(nameEn) \(nameAr)".lowercased()
+        if combined.contains("dog") || combined.contains("كلب") || combined.contains("كلاب") { return "dog.fill" }
+        if combined.contains("cat") || combined.contains("قط") { return "cat.fill" }
+        if combined.contains("bird") || combined.contains("طير") || combined.contains("طيور") || combined.contains("طائر") { return "bird.fill" }
+        if combined.contains("rabbit") || combined.contains("bunny") || combined.contains("أرنب") || combined.contains("ارانب") { return "hare.fill" }
+        if combined.contains("fish") || combined.contains("سمك") || combined.contains("أسماك") { return "fish.fill" }
+        if combined.contains("turtle") || combined.contains("tortoise") || combined.contains("سلحف") { return "tortoise.fill" }
+        if combined.contains("reptile") || combined.contains("lizard") || combined.contains("زواحف") { return "lizard.fill" }
+        return "pawprint.fill"
+    }
+
+    public init(
+        id: Int,
+        sortingKey: Int,
+        nameAr: String,
+        nameEn: String,
+        iconName: String = "",
+        subKinds: [PPAdoptSubKindOption] = []
+    ) {
+        self.id = id
+        self.sortingKey = sortingKey
+        self.nameAr = nameAr
+        self.nameEn = nameEn
+        self.iconName = iconName
+        self.subKinds = subKinds
     }
 }
 
@@ -205,7 +282,10 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
     public var status: PPAdoptListingStatus
     public var moderationStatus: String
     public var species: PPAdoptSpecies
+    public var categoryId: Int = 0
+    public var categoryName: String = ""
     public var breed: String
+    public var breedId: Int = 0
     public var gender: String // "male" or "female"
     public var age: String
     public var ageMonths: Int
@@ -288,7 +368,10 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         status: PPAdoptListingStatus = .published,
         moderationStatus: String = "",
         species: PPAdoptSpecies = .other,
+        categoryId: Int = 0,
+        categoryName: String = "",
         breed: String = "",
+        breedId: Int = 0,
         gender: String = "",
         age: String = "",
         ageMonths: Int = 0,
@@ -330,7 +413,10 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.status = status
         self.moderationStatus = moderationStatus
         self.species = species
+        self.categoryId = categoryId
+        self.categoryName = categoryName
         self.breed = breed
+        self.breedId = breedId
         self.gender = gender
         self.age = age
         self.ageMonths = ageMonths
@@ -401,10 +487,30 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             ?? (dict["kindID"] as? String)
             ?? ""
 
+        let categoryIdVal: Int = {
+            if let v = pet["categoryId"] as? Int { return v }
+            if let v = pet["categoryId"] as? NSNumber { return v.intValue }
+            if let v = dict["categoryId"] as? Int { return v }
+            if let v = dict["categoryId"] as? NSNumber { return v.intValue }
+            return 0
+        }()
+
+        let categoryNameStr = (pet["categoryName"] as? String)
+            ?? (dict["categoryName"] as? String)
+            ?? ""
+
         let breedStr = (pet["breed"] as? String)
             ?? (dict["breed"] as? String)
             ?? (dict["breedName"] as? String)
             ?? ""
+
+        let breedIdVal: Int = {
+            if let v = pet["breedId"] as? Int { return v }
+            if let v = pet["breedId"] as? NSNumber { return v.intValue }
+            if let v = dict["breedId"] as? Int { return v }
+            if let v = dict["breedId"] as? NSNumber { return v.intValue }
+            return 0
+        }()
 
         let genderStr = (pet["gender"] as? String)
             ?? (pet["sex"] as? String)
@@ -567,18 +673,18 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
         self.descriptionText = descStr
         self.status = PPAdoptListingStatus.from(raw: rawStatus)
         self.moderationStatus = modStatus
-        if managed || (profile?["categoryId"] as? Int) != nil {
-            switch pet["categoryId"] as? Int {
-            case 1: self.species = .dog
-            case 2: self.species = .cat
-            case 3: self.species = .bird
-            case 4: self.species = .other
-            default: self.species = managed ? .all : PPAdoptSpecies.from(raw: rawSpecies)
-            }
+        self.categoryId = categoryIdVal
+        self.categoryName = categoryNameStr
+        let speciesHint = rawSpecies.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? categoryNameStr : rawSpecies
+        if !speciesHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.species = PPAdoptSpecies.from(raw: speciesHint)
+        } else if managed && categoryIdVal <= 0 {
+            self.species = .all
         } else {
-            self.species = PPAdoptSpecies.from(raw: rawSpecies)
+            self.species = .other
         }
         self.breed = breedStr
+        self.breedId = breedIdVal
         self.gender = genderStr
         self.age = ageStr
         self.ageMonths = ageMonthsVal
@@ -638,7 +744,10 @@ public struct PPAdoptListingModel: Identifiable, Hashable, Sendable {
             "pet": [
                 "name": title,
                 "species": species.rawValue,
+                "categoryId": categoryId,
+                "categoryName": categoryName,
                 "breed": breed,
+                "breedId": breedId,
                 "gender": gender,
                 "age": age,
                 "ageMonths": ageMonths
@@ -829,7 +938,10 @@ public struct PPAdoptListingDraft: Sendable, Equatable {
     public var title: String = ""
     public var descriptionText: String = ""
     public var species: PPAdoptSpecies = .dog
+    public var categoryId: Int = 0
+    public var categoryName: String = ""
     public var breed: String = ""
+    public var breedId: Int = 0
     public var gender: String = "male" // "male" or "female"
     public var age: String = ""
     public var ageMonths: Int = 12
@@ -873,7 +985,10 @@ public struct PPAdoptListingDraft: Sendable, Equatable {
         self.title = listing.title
         self.descriptionText = listing.descriptionText
         self.species = listing.species
+        self.categoryId = listing.categoryId
+        self.categoryName = listing.categoryName
         self.breed = listing.breed
+        self.breedId = listing.breedId
         self.gender = listing.gender
         self.age = listing.age
         self.ageMonths = listing.ageMonths

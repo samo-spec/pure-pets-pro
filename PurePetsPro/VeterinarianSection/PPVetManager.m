@@ -998,7 +998,27 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         completion(upload.url);
         return;
     }
-    NSData *imageData = UIImagePNGRepresentation(image);
+    UIImage *uploadImage = image;
+    CGFloat maxDim = 2048.0;
+    CGSize size = image.size;
+    if (size.width > maxDim || size.height > maxDim) {
+        CGFloat scale = maxDim / MAX(size.width, size.height);
+        CGSize targetSize = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
+        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+        fmt.scale = 1.0;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:fmt];
+        uploadImage = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull ctx) {
+            [image drawInRect:(CGRect){CGPointZero, targetSize}];
+        }];
+    }
+    NSData *imageData = UIImageJPEGRepresentation(uploadImage, 0.85);
+    NSString *ext = @"jpg";
+    NSString *contentType = @"image/jpeg";
+    if (!imageData) {
+        imageData = UIImagePNGRepresentation(uploadImage);
+        ext = @"png";
+        contentType = @"image/png";
+    }
     if (!imageData) {
         if (completion) completion(@"");
         return;
@@ -1009,12 +1029,13 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         return;
     }
     // Stage a separate object so a failed revision check cannot replace the live photo.
-    NSString *path = [NSString stringWithFormat:@"petAccessories/%@.png", NSUUID.UUID.UUIDString];
+    NSString *path = [NSString stringWithFormat:@"petAccessories/%@.%@", NSUUID.UUID.UUIDString, ext];
     FIRStorageReference *ref = [[storage reference] child:path];
     FIRStorageMetadata *meta = [[FIRStorageMetadata alloc] init];
-    meta.contentType = @"image/png";
+    meta.contentType = contentType;
+    NSString *uploaderUID = [PPProSessionCoordinator.shared activeUID] ?: (medicine.userId ?: @"");
     meta.customMetadata = @{
-        @"uploaded_by": medicine.userId,
+        @"uploaded_by": uploaderUID,
         @"entity_type": @"medicine",
         @"entity_id": medicine.medicineID.length ? medicine.medicineID : medicine.creationCommandID
     };

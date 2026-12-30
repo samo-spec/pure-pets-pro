@@ -192,7 +192,13 @@ struct PPProviderInventoryFamily<Inspector: View>: View {
                         set: { selection = $0 ? (selection ?? fallback.accessoryID) : nil }
                     ),
                     selectedProductId: Binding(get: { selection ?? "" }, set: { selection = $0 }),
-                    availability: { PPInventoryFamilyStockSnapshot(quantity: max(0, $0.quantity), caption: nil) },
+                    availability: { member in
+                        let valid = (0...PPProviderInventoryQuantityPad.limit).contains(member.quantity)
+                        return PPInventoryFamilyStockSnapshot(
+                            quantity: valid ? member.quantity : nil,
+                            caption: valid ? nil : Language.get("InventoryCell_Unconfirmed", alter: nil)
+                        )
+                    },
                     retailPrice: retailPrice,
                     lowStockThreshold: 3
                 )
@@ -299,12 +305,6 @@ private struct PPInventoryFamilyRow: View {
     private var heroMember: PetAccessory {
         guard isExpanded else { return defaultMember }
         return members.first { $0.accessoryID == selectedProductId } ?? defaultMember
-    }
-
-    /// A quiet brand cue distinguishes a logical family from the exact stock
-    /// inspector revealed below it without inventing new state.
-    private var familyAccent: Color {
-        AdminSurface.primary
     }
 
     private var familyDimension: PPAccessoryVariantDimensionType {

@@ -1543,59 +1543,6 @@ struct PPAccessoryBulkPricingSheet: View {
                 }
                 .padding(.top, 4)
             }
-
-            // Wholesale Price Section (Optional Wholesale Pricing)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(Language.get("Price_Wholesale", alter: "سعر الجملة (اختياري)"))
-                        .font(AdminType.footnote)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    Spacer()
-
-                    if currentAvgWholesalePrice > 0 && wholesalePriceText.isEmpty {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            wholesalePriceText = String(format: "%.2f", currentAvgWholesalePrice)
-                        } label: {
-                            Text(Language.get("Variant_Studio_Match_Base_Price", alter: "مطابقة سعر الجملة"))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(AdminSurface.primary)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text(Language.get("QAR", alter: "ر.ق"))
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    TextField("0.00", text: $wholesalePriceText)
-                        .keyboardType(.decimalPad)
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .multilineTextAlignment(.leading)
-
-                    if !wholesalePriceText.isEmpty {
-                        Button {
-                            wholesalePriceText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(AdminSurface.secondaryText)
-                        }
-                    }
-                }
-                .padding(12)
-                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-            }
-
-            if let wholesalePrice, retailPrice > 0, wholesalePrice > retailPrice {
-                Label(Language.get("Variant_Bulk_Wholesale_Warning_Title", alter: nil), systemImage: "exclamationmark.triangle")
-                    .font(AdminType.captionRegular)
-                    .foregroundStyle(AdminSurface.amber)
-            }
         }
         .padding(16)
         .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1681,7 +1628,7 @@ struct PPAccessoryBulkPricingSheet: View {
                     guard isPriceValid && !isSubmitting else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isSubmitting = true
-                    onApply(retailPrice, wholesalePrice, targetVariants.map(\.productId))
+                    onApply(retailPrice, nil, targetVariants.map(\.productId))
                 } label: {
                     HStack(spacing: 8) {
                         if isSubmitting {
@@ -2062,9 +2009,6 @@ struct PPAccessoryCreateCombinationSheet: View {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         retailPriceText = String(format: "%.2f", baseRetail)
-                        if let baseWholesale = family?.variants.first?.wholesalePrice?.doubleValue, baseWholesale > 0 {
-                            wholesalePriceText = String(format: "%.2f", baseWholesale)
-                        }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.counterclockwise")
@@ -2111,45 +2055,6 @@ struct PPAccessoryCreateCombinationSheet: View {
                 .padding(12)
                 .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-            }
-
-            // Wholesale Price Field (Optional)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Language.get("Price_Wholesale", alter: "سعر الجملة (اختياري)"))
-                    .font(AdminType.footnote)
-                    .foregroundStyle(AdminSurface.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 8) {
-                    Text(Language.get("QAR", alter: "ر.ق"))
-                        .font(AdminType.calloutBold)
-                        .foregroundStyle(AdminSurface.secondaryText)
-
-                    TextField("0.00", text: $wholesalePriceText)
-                        .keyboardType(.decimalPad)
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .foregroundStyle(AdminSurface.primaryText)
-                        .multilineTextAlignment(.leading)
-
-                    if !wholesalePriceText.isEmpty {
-                        Button {
-                            wholesalePriceText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(AdminSurface.secondaryText)
-                        }
-                    }
-                }
-                .padding(12)
-                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AdminSurface.hairline, lineWidth: 1))
-            }
-
-            if let wholesalePrice, retailPrice > 0, wholesalePrice > retailPrice {
-                Label(Language.get("Variant_Bulk_Wholesale_Warning_Title", alter: nil), systemImage: "exclamationmark.triangle")
-                    .font(AdminType.captionRegular)
-                    .foregroundStyle(AdminSurface.amber)
             }
         }
         .padding(16)
@@ -2543,7 +2448,7 @@ struct PPAccessoryCreateCombinationSheet: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isSubmitting = true
                     Task {
-                        _ = await onCreate(skuText, barcodeText, retailPrice, nil, wholesalePrice, quantity, stagedImages)
+                        _ = await onCreate(skuText, barcodeText, retailPrice, nil, nil, quantity, stagedImages)
                         isSubmitting = false
                     }
                 } label: {
@@ -2588,9 +2493,6 @@ struct PPAccessoryCreateCombinationSheet: View {
         if let first = family?.variants.first {
             if let retail = first.retailPrice?.doubleValue, retailPriceText.isEmpty {
                 retailPriceText = String(format: "%.2f", retail)
-            }
-            if let wholesale = first.wholesalePrice?.doubleValue, wholesalePriceText.isEmpty {
-                wholesalePriceText = String(format: "%.2f", wholesale)
             }
             if !first.sku.isEmpty && skuText.isEmpty {
                 let suffix = combination.optionValues.map(\.canonicalValue).joined(separator: "-")
@@ -2820,6 +2722,7 @@ private struct PPInventoryLotsScreen: View {
     let allowChanges: Bool
     let onChange: () -> Void
     let close: () -> Void
+
     @State private var snapshot: PPInventoryLotSnapshot?
     @State private var loading = true
     @State private var loadFailure = false
@@ -2831,38 +2734,82 @@ private struct PPInventoryLotsScreen: View {
     @State private var sort = PPInventoryLotSort.fefo
     @State private var busy = false
     @State private var reload = 0
+
     @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var canEdit: Bool {
+        guard let snapshot, !loading, !loadFailure else { return false }
+        return snapshot.editable && allowChanges
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+                AdminSurface.background.ignoresSafeArea()
                 if let snapshot, let action {
-                    PPInventoryLotForm(scope: scope, productName: productName, branchName: branchName,
-                                       snapshot: snapshot, action: action, existing: selected,
-                                       busy: $busy, cancel: { self.action = nil }, onChange: onChange) { saved in
-                        self.action = nil
+                    PPInventoryLotForm(
+                        scope: scope,
+                        productName: productName,
+                        branchName: branchName,
+                        snapshot: snapshot,
+                        action: action,
+                        existing: selected,
+                        busy: $busy,
+                        cancel: {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
+                                self.action = nil
+                            }
+                        },
+                        onChange: onChange
+                    ) { saved in
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
+                            self.action = nil
+                        }
                         if saved {
                             query = ""
                             filter = .all
-                            receipt = action == .delete ? lotCopy("تم حذف الدفعة", "Lot deleted") : lotCopy("تم تحديث الدفعة", "Lot updated")
-                        } else { receipt = nil }
+                            receipt = action == .delete
+                                ? lotCopy("تم حذف الدفعة بنجاح", "Lot deleted")
+                                : lotCopy("تم تحديث الدفعة بنجاح", "Lot updated")
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        } else {
+                            receipt = nil
+                        }
                         refresh()
                     }
+                    .transition(.opacity)
                 } else {
-                    listView
+                    mainContent
+                        .transition(.opacity)
                 }
             }
             .navigationTitle(action?.title ?? Language.get("PharmacyAdmin_LotsExpiry", alter: nil))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if action == nil {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(Language.get("Done", alter: nil), action: close)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            close()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(AdminSurface.primaryText)
+                                .frame(width: 32, height: 32)
+                                .background(AdminSurface.control, in: Circle())
+                                .overlay(Circle().strokeBorder(AdminSurface.hairline, lineWidth: 0.8))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Language.get("Done", alter: nil))
                     }
                 }
             }
         }
-        .tint(Color(uiColor: .ppPrimary))
+        .tint(AdminSurface.primary)
         .interactiveDismissDisabled(busy || action != nil)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .task(id: reload) { await load() }
@@ -2873,126 +2820,813 @@ private struct PPInventoryLotsScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionDidSuspendNotification"))) { _ in close() }
     }
 
-    private var listView: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(productName).font(PPFont.bold(20, relativeTo: .title3))
+    // MARK: - Main Scroll Canvas & Pinned Dock
+
+    private var mainContent: some View {
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let receipt {
+                        receiptToast(receipt)
+                    }
+
+                    heroOverviewCard
+
+                    if loading {
+                        loadingStateCard
+                    } else if loadFailure {
+                        failureStateCard
+                    } else if let snapshot {
+                        if !canEdit {
+                            readOnlyBanner(snapshot)
+                        }
+
+                        if !snapshot.lots.isEmpty, let next = nextUsableLot(snapshot.lots) {
+                            fefoSpotlightCard(next)
+                        }
+
+                        lotsSection(snapshot)
+
+                        if !snapshot.legacyBatch.isEmpty || snapshot.legacyExpiry != nil {
+                            legacyCatalogCard(snapshot)
+                        }
+                    }
+
+                    Spacer(minLength: canEdit ? 116 : 28)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+            }
+            .refreshable { if !loading { refresh() } }
+
+            if let snapshot, canEdit {
+                bottomActionDock(snapshot)
+            }
+        }
+    }
+
+    // MARK: - 1. Hero Overview Card
+
+    private var heroOverviewCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AdminSurface.primary.opacity(0.11))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(AdminSurface.primary)
+                }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(productName)
+                        .font(PPBrandFont.bold(size: 18, relativeTo: .title3))
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     if !branchName.isEmpty {
-                        Text(branchName).font(PPFont.medium(16)).foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(branchName)
+                                .font(AdminType.caption1Bold)
+                        }
+                        .foregroundStyle(AdminCommandInk.secondary)
                     }
-                }.accessibilityElement(children: .combine)
-                if let receipt {
-                    Label(receipt, systemImage: "checkmark.circle").foregroundStyle(Color(uiColor: .ppSuccess))
                 }
-                if loading {
-                    ProgressView(Language.get("Rx_LoadingLots", alter: nil))
-                } else if loadFailure {
-                    Text(lotCopy("تعذّر تحميل الدفعات. تحقق من الفرع والاتصال.", "Couldn’t load lots. Check the branch and connection."))
-                    Button(Language.get("PharmacyAdmin_Retry", alter: nil), action: refresh)
-                } else if let snapshot {
-                    LabeledContent(Language.get("Rx_CurrentUnits", alter: nil), value: snapshot.quantity.formatted())
-                    if !snapshot.official && snapshot.hasLotData {
-                        LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+
+            if let snapshot, !loading, !loadFailure {
+                Divider().overlay(AdminSurface.hairline)
+
+                let showUnassigned = !snapshot.official && snapshot.hasLotData
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 10))
+
+                layout {
+                    metricTile(
+                        title: Language.get("Rx_CurrentUnits", alter: nil),
+                        value: snapshot.quantity.formatted(),
+                        accent: snapshot.quantity > 0 ? AdminSurface.emerald : AdminCommandInk.secondary,
+                        symbol: "cube.box.fill"
+                    )
+
+                    if showUnassigned {
+                        metricTile(
+                            title: lotCopy("بدون دفعة", "Unassigned"),
+                            value: snapshot.unassigned.formatted(),
+                            accent: snapshot.unassigned > 0 ? AdminSurface.amber : AdminCommandInk.secondary,
+                            symbol: "tag.fill"
+                        )
                     }
-                    if !snapshot.lots.isEmpty { summary(snapshot.lots) }
+                }
+
+                if !snapshot.lots.isEmpty {
+                    let usableCount = snapshot.lots.filter(\.isAvailable).count
+                    let nearCount = snapshot.lots.filter { $0.isAvailable && $0.isNearExpiry }.count
+                    let expiredCount = snapshot.lots.filter(\.isExpired).count
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            telemetryChip(
+                                label: lotCopy("الدفعات النشطة", "Active"),
+                                count: usableCount,
+                                tint: AdminSurface.emerald
+                            )
+                            if nearCount > 0 {
+                                telemetryChip(
+                                    label: lotCopy("تنتهي قريبًا", "Expiring ≤30d"),
+                                    count: nearCount,
+                                    tint: AdminSurface.amber
+                                )
+                            }
+                            if expiredCount > 0 {
+                                telemetryChip(
+                                    label: lotCopy("منتهية", "Expired"),
+                                    count: expiredCount,
+                                    tint: AdminSurface.crimson
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            if let snapshot, !loading && !loadFailure {
-                if snapshot.editable && allowChanges {
-                    Section {
-                        Button { begin(.receive) } label: {
-                            Label(PPLotAction.receive.title, systemImage: "plus.circle").frame(minHeight: 44)
-                        }.accessibilityIdentifier("pro.lots.receive")
-                        if snapshot.unassigned > 0 {
-                            Button { begin(.assign) } label: {
-                                Label(PPLotAction.assign.title, systemImage: "tag").frame(minHeight: 44)
-                            }.accessibilityIdentifier("pro.lots.assign")
-                        }
-                    } footer: {
-                        Text(lotCopy("الاستلام يزيد الرصيد. التخصيص يربط الوحدات الموجودة بدفعة دون زيادة الرصيد.",
-                                     "Receive adds units. Assign labels existing units without increasing stock."))
-                    }
-                } else {
-                    Section {
-                        Label(readOnlyMessage(snapshot), systemImage: "lock").foregroundStyle(.secondary)
-                    }
+        }
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
+    }
+
+    private func metricTile(title: String, value: String, accent: Color, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(accent)
+                    Text(title)
+                        .font(AdminType.caption2Bold)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .lineLimit(1)
                 }
-                lotDirectory(snapshot)
-                if !snapshot.legacyBatch.isEmpty || snapshot.legacyExpiry != nil {
-                    Section(lotCopy("بيانات العبوة في الكتالوج", "Catalog label")) {
-                        if !snapshot.legacyBatch.isEmpty { Text(snapshot.legacyBatch) }
-                        if let date = snapshot.legacyExpiry {
-                            LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
-                        }
+                Text(value)
+                    .font(PPBrandFont.bold(size: 24, relativeTo: .title2))
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AdminSurface.control.opacity(0.75), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func telemetryChip(label: String, count: Int, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tint)
+                .frame(width: 7, height: 7)
+            Text(label)
+                .font(AdminType.caption2Bold)
+                .foregroundStyle(AdminSurface.primaryText)
+            Text(count.formatted())
+                .font(AdminType.caption2Bold)
+                .foregroundStyle(tint)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(tint.opacity(0.10), in: Capsule())
+    }
+
+    // MARK: - 2. FEFO Spotlight Card
+
+    private func nextUsableLot(_ rows: [PPInventoryLot]) -> PPInventoryLot? {
+        rows.filter(\.isAvailable).min(by: PPInventoryLotSort.fefo.precedes)
+    }
+
+    private func fefoSpotlightCard(_ lot: PPInventoryLot) -> some View {
+        let tint: Color = lot.isNearExpiry ? AdminSurface.amber : AdminSurface.emerald
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(0.14))
+                    .frame(width: 40, height: 40)
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lotCopy("الدفعة التالية للصرف (الأقرب انتهاءً)", "Next to dispense (FEFO)"))
+                    .font(AdminType.caption2Bold)
+                    .foregroundStyle(tint)
+                HStack(spacing: 6) {
+                    Text(lot.number)
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .lineLimit(1)
+                    if let date = lot.expiry {
+                        Text("·")
+                            .foregroundStyle(AdminCommandInk.tertiary)
+                        Text(date.formatted(date: .abbreviated, time: .omitted))
+                            .font(AdminType.caption1Bold)
+                            .foregroundStyle(AdminCommandInk.secondary)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(lot.quantity.formatted())
+                    .font(PPBrandFont.bold(size: 18, relativeTo: .headline))
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .monospacedDigit()
+                Text(lotCopy("متاح", "avail."))
+                    .font(AdminType.caption2)
+                    .foregroundStyle(AdminCommandInk.secondary)
+            }
         }
-        .refreshable { if !loading { refresh() } }
+        .padding(14)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
-    private func summary(_ rows: [PPInventoryLot]) -> some View {
-        let usable = rows.filter(\.isAvailable)
-        let soon = usable.filter(\.isNearExpiry).count
-        let expired = rows.filter(\.isExpired).count
-        if let next = usable.min(by: PPInventoryLotSort.fefo.precedes) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(lotCopy("الدفعة التالية للصرف", "Next to use")).font(.subheadline).foregroundStyle(.secondary)
-                Text(next.number).font(.headline)
-                if let date = next.expiry { Text(date, style: .date).font(.subheadline) }
-            }.accessibilityElement(children: .combine)
+    // MARK: - 3. Read-Only & Feedback Banners
+
+    private func readOnlyBanner(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AdminCommandInk.secondary)
+                .frame(width: 30, height: 30)
+                .background(AdminSurface.control, in: Circle())
+            Text(readOnlyMessage(snapshot))
+                .font(AdminType.footnote)
+                .foregroundStyle(AdminCommandInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-        if soon > 0 {
-            LabeledContent(PPInventoryLotFilter.nearExpiry.title, value: soon.formatted())
-        }
-        if expired > 0 {
-            LabeledContent(PPInventoryLotFilter.expired.title, value: expired.formatted())
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
     }
 
-    private func lotDirectory(_ snapshot: PPInventoryLotSnapshot) -> some View {
+    private func receiptToast(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(AdminSurface.emerald)
+            Text(text)
+                .font(AdminType.calloutBold)
+                .foregroundStyle(AdminSurface.primaryText)
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { receipt = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AdminCommandInk.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(AdminSurface.emerald.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AdminSurface.emerald.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 4. Loading & Failure States
+
+    private var loadingStateCard: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.regular)
+                .tint(AdminSurface.primary)
+            Text(Language.get("Rx_LoadingLots", alter: nil))
+                .font(AdminType.subheadline)
+                .foregroundStyle(AdminCommandInk.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+    }
+
+    private var failureStateCard: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(AdminSurface.crimson.opacity(0.10))
+                    .frame(width: 54, height: 54)
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(AdminSurface.crimson)
+            }
+            Text(lotCopy("تعذّر تحميل الدفعات", "Couldn’t load lots"))
+                .font(AdminType.headlineBold)
+                .foregroundStyle(AdminSurface.primaryText)
+            Text(lotCopy("تحقق من الفرع المحدد واتصالك بالإنترنت ثم أعد المحاولة.",
+                         "Check the selected branch and your connection, then try again."))
+                .font(AdminType.footnote)
+                .foregroundStyle(AdminCommandInk.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                refresh()
+            } label: {
+                Label(Language.get("PharmacyAdmin_Retry", alter: nil), systemImage: "arrow.clockwise")
+                    .font(AdminType.calloutBold)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 22)
+                    .frame(minHeight: 44)
+                    .background(AdminSurface.primary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+    }
+
+    // MARK: - 5. Lots Directory & Cards
+
+    private func lotsSection(_ snapshot: PPInventoryLotSnapshot) -> some View {
         let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = snapshot.lots.filter { row in
-            filter.matches(row) && (key.isEmpty || row.number.localizedStandardContains(key)
-                || row.supplier.localizedStandardContains(key) || row.notes.localizedStandardContains(key))
+            filter.matches(row) && (key.isEmpty
+                || row.number.localizedStandardContains(key)
+                || row.supplier.localizedStandardContains(key)
+                || row.notes.localizedStandardContains(key))
         }.sorted(by: sort.precedes)
-        return Section(Language.get("PharmacyAdmin_LotsExpiry", alter: nil)) {
-            if snapshot.lots.isEmpty {
-                Text(Language.get("Rx_NoLots", alter: nil)).foregroundStyle(.secondary)
-            } else {
-                directoryControls
-                if rows.isEmpty {
-                    Text(lotCopy("لا توجد دفعات مطابقة.", "No matching lots.")).foregroundStyle(.secondary)
-                    Button(lotCopy("مسح عوامل التصفية", "Clear filters")) { query = ""; filter = .all }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Language.get("PharmacyAdmin_LotsExpiry", alter: nil))
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !snapshot.lots.isEmpty {
+                    Text(rows.count.formatted())
+                        .font(AdminType.caption1Bold)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .monospacedDigit()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(AdminSurface.control, in: Capsule())
                 }
-                ForEach(rows) { lot in
-                    lotRow(lot, editable: allowChanges && snapshot.editable)
+            }
+            .padding(.horizontal, 2)
+
+            if snapshot.lots.isEmpty {
+                emptyLotsCard(snapshot)
+            } else {
+                directoryToolbar(snapshot)
+
+                if rows.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(AdminCommandInk.tertiary)
+                        Text(lotCopy("لا توجد دفعات مطابقة.", "No matching lots."))
+                            .font(AdminType.calloutBold)
+                            .foregroundStyle(AdminSurface.primaryText)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85)) {
+                                query = ""
+                                filter = .all
+                            }
+                        } label: {
+                            Text(lotCopy("مسح عوامل التصفية", "Clear filters"))
+                                .font(AdminType.caption1Bold)
+                                .foregroundStyle(AdminSurface.primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(AdminSurface.primary.opacity(0.10), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(rows) { lot in
+                            lotCard(lot, editable: allowChanges && snapshot.editable)
+                        }
+                    }
                 }
             }
         }
     }
 
-    private var directoryControls: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(lotCopy("رقم الدفعة أو المورد أو الملاحظات", "Lot, supplier or notes"), text: $query)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .accessibilityIdentifier("pro.lots.search")
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
-                        .buttonStyle(.borderless).accessibilityLabel(lotCopy("مسح البحث", "Clear search"))
-                }
-            }.frame(minHeight: 44)
-            Picker(lotCopy("الحالة", "Status"), selection: $filter) {
-                ForEach(PPInventoryLotFilter.allCases, id: \.self) { value in Text(value.title).tag(value) }
-            }.pickerStyle(.menu).frame(minHeight: 44)
-            Picker(lotCopy("الترتيب", "Sort by"), selection: $sort) {
-                ForEach(PPInventoryLotSort.allCases, id: \.self) { value in Text(value.title).tag(value) }
-            }.pickerStyle(.menu).frame(minHeight: 44)
+    private func emptyLotsCard(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(AdminSurface.control)
+                    .frame(width: 64, height: 64)
+                Image(systemName: "tray")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(AdminCommandInk.secondary)
+            }
+            .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text(lotCopy("لا توجد تشغيلات مسجّلة", "No lots recorded yet"))
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+
+                Text(Language.get("Rx_NoLots", alter: nil))
+                    .font(AdminType.footnote)
+                    .foregroundStyle(AdminCommandInk.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if canEdit {
+                Text(lotCopy("استخدم «استلام دفعة جديدة» بالأسفل لتسجيل أول تشغيلة وتاريخ صلاحيتها.",
+                             "Use “Receive stock” below to record the first lot and its expiry date."))
+                    .font(AdminType.caption2)
+                    .foregroundStyle(AdminCommandInk.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+            }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 32)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
+    }
+
+    private func directoryToolbar(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .accessibilityHidden(true)
+                    TextField(lotCopy("رقم الدفعة أو المورد أو الملاحظات", "Lot, supplier or notes"), text: $query)
+                        .font(AdminType.subheadline)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("pro.lots.search")
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(AdminCommandInk.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(lotCopy("مسح البحث", "Clear search"))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 42)
+                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+
+                Menu {
+                    ForEach(PPInventoryLotSort.allCases, id: \.self) { option in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85)) {
+                                sort = option
+                            }
+                        } label: {
+                            if sort == option {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(option.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(sort.title)
+                            .font(AdminType.caption1Bold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 42)
+                    .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                }
+                .accessibilityLabel(lotCopy("الترتيب", "Sort by") + ", " + sort.title)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PPInventoryLotFilter.allCases, id: \.self) { option in
+                        let count = snapshot.lots.filter { option.matches($0) }.count
+                        let active = filter == option
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+                                filter = option
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(option.title)
+                                    .font(active ? AdminType.caption1Bold : AdminType.captionRegular)
+                                Text(count.formatted())
+                                    .font(AdminType.caption2Bold)
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(active ? Color.white.opacity(0.22) : AdminSurface.control, in: Capsule())
+                            }
+                            .foregroundStyle(active ? .white : AdminSurface.primaryText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(active ? AdminSurface.primary : AdminSurface.surface, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(active ? Color.clear : AdminSurface.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    private func lotStatusBadge(_ lot: PPInventoryLot) -> (label: String, tint: Color, icon: String) {
+        if lot.isExpired {
+            return (PPInventoryLotFilter.expired.title, AdminSurface.crimson, "exclamationmark.triangle.fill")
+        }
+        if lot.status.lowercased() == "quarantined" {
+            return (lotCopy("محجوزة للفحص", "Quarantined"), Color.indigo, "shield.lefthalf.filled")
+        }
+        if lot.quantity == 0 {
+            return (PPInventoryLotFilter.depleted.title, AdminCommandInk.secondary, "circle.slash")
+        }
+        if lot.isNearExpiry {
+            if let expiry = lot.expiry,
+               let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: Calendar.current.startOfDay(for: expiry)).day {
+                let text = days <= 0
+                    ? lotCopy("تنتهي اليوم", "Expires today")
+                    : lotCopy("متبقي \(days.formatted()) يوم", "\(days.formatted())d left")
+                return (text, AdminSurface.amber, "clock.badge.exclamationmark")
+            }
+            return (PPInventoryLotFilter.nearExpiry.title, AdminSurface.amber, "clock.badge.exclamationmark")
+        }
+        return (lotCopy("سارية", "Active"), AdminSurface.emerald, "checkmark.seal.fill")
+    }
+
+    private func lotCard(_ lot: PPInventoryLot, editable: Bool) -> some View {
+        let badge = lotStatusBadge(lot)
+
+        return HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(badge.tint)
+                .frame(width: 4)
+                .padding(.vertical, 12)
+                .padding(.leading, 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(lot.number)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .foregroundStyle(AdminSurface.primaryText)
+                            .lineLimit(1)
+
+                        HStack(spacing: 5) {
+                            Image(systemName: badge.icon)
+                                .font(.system(size: 10, weight: .bold))
+                            Text(badge.label)
+                                .font(AdminType.caption2Bold)
+                        }
+                        .foregroundStyle(badge.tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(badge.tint.opacity(0.11), in: Capsule())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(lot.quantity.formatted())
+                            .font(PPBrandFont.bold(size: 22, relativeTo: .title3))
+                            .foregroundStyle(lot.quantity > 0 ? AdminSurface.primaryText : AdminCommandInk.secondary)
+                            .monospacedDigit()
+                            .accessibilityLabel(lotCopy("المتاح", "Available") + " " + lot.quantity.formatted())
+                        Text(lotCopy("وحدة", "units"))
+                            .font(AdminType.caption2)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                    }
+
+                    if editable && (!lot.isExpired || lot.quantity > 0 || lot.initialQuantity != nil) {
+                        actions(for: lot)
+                    }
+                }
+
+                if let initial = lot.initialQuantity, initial > 0 {
+                    let ratio = min(1.0, max(0.0, Double(lot.quantity) / Double(initial)))
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(AdminSurface.control)
+                                Capsule()
+                                    .fill(badge.tint)
+                                    .frame(width: geo.size.width * ratio)
+                            }
+                        }
+                        .frame(height: 5)
+
+                        HStack {
+                            Text(lotCopy("المتبقي من الأصل", "Remaining of initial"))
+                                .font(AdminType.caption2)
+                                .foregroundStyle(AdminCommandInk.tertiary)
+                            Spacer()
+                            Text("\(lot.quantity.formatted()) / \(initial.formatted())")
+                                .font(AdminType.caption2Bold)
+                                .foregroundStyle(AdminCommandInk.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    if let date = lot.expiry {
+                        Label(date.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
+                            .font(AdminType.caption1Bold)
+                            .foregroundStyle(lot.isExpired ? AdminSurface.crimson : AdminCommandInk.secondary)
+                    }
+                    if !lot.supplier.isEmpty {
+                        Label(lot.supplier, systemImage: "building.2")
+                            .font(AdminType.captionRegular)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                if !lot.notes.isEmpty {
+                    Text(lot.notes)
+                        .font(AdminType.footnote)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AdminSurface.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 13)
+        }
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
+    }
+
+    private func legacyCatalogCard(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AdminCommandInk.secondary)
+                Text(lotCopy("بيانات العبوة في الكتالوج", "Catalog label"))
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminCommandInk.secondary)
+            }
+
+            VStack(spacing: 8) {
+                if !snapshot.legacyBatch.isEmpty {
+                    HStack {
+                        Text(Language.get("Rx_Batch", alter: nil))
+                            .font(AdminType.footnote)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                        Spacer()
+                        Text(snapshot.legacyBatch)
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(AdminSurface.primaryText)
+                    }
+                }
+                if let date = snapshot.legacyExpiry {
+                    HStack {
+                        Text(Language.get("Rx_Expiry", alter: nil))
+                            .font(AdminType.footnote)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                        Spacer()
+                        Text(date.formatted(date: .abbreviated, time: .omitted))
+                            .font(AdminType.calloutBold)
+                            .foregroundStyle(AdminSurface.primaryText)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+    }
+
+    // MARK: - 6. Pinned Bottom Action Dock
+
+    private func bottomActionDock(_ snapshot: PPInventoryLotSnapshot) -> some View {
+        VStack(spacing: 8) {
+            Divider().overlay(AdminSurface.hairline)
+
+            HStack(spacing: 10) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    begin(.receive)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 17, weight: .bold))
+                        Text(PPLotAction.receive.title)
+                            .font(AdminType.calloutBold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 50)
+                    .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .shadow(color: AdminSurface.primary.opacity(0.24), radius: 8, y: 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pro.lots.receive")
+
+                if snapshot.unassigned > 0 {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        begin(.assign)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tag.fill")
+                                .font(.system(size: 14, weight: .bold))
+                            Text(lotCopy("تخصيص", "Assign"))
+                                .font(AdminType.calloutBold)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(AdminSurface.primary)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 50)
+                        .background(AdminSurface.primary.opacity(0.11), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(AdminSurface.primary.opacity(0.25), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(PPLotAction.assign.title)
+                    .accessibilityIdentifier("pro.lots.assign")
+                }
+            }
+            .padding(.horizontal, 16)
+
+            Text(lotCopy("الاستلام يزيد الرصيد. التخصيص يربط الوحدات الموجودة بدفعة دون زيادة الرصيد.",
+                         "Receive adds units. Assign labels existing units without increasing stock."))
+                .font(AdminType.caption2)
+                .foregroundStyle(AdminCommandInk.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+        }
+        .background(.ultraThinMaterial)
     }
 
     private func readOnlyMessage(_ snapshot: PPInventoryLotSnapshot) -> String {
@@ -3003,56 +3637,41 @@ private struct PPInventoryLotsScreen: View {
         return lotCopy("هذه الدفعات للعرض فقط.", "These lots are read-only.")
     }
 
-    private func lotRow(_ lot: PPInventoryLot, editable: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(lot.number).font(PPFont.bold(18)).frame(maxWidth: .infinity, alignment: .leading)
-                Text(lot.quantity.formatted()).font(PPFont.bold(20, relativeTo: .title3)).monospacedDigit()
-                    .accessibilityLabel(lotCopy("المتاح", "Available") + " " + lot.quantity.formatted())
-                if editable && (!lot.isExpired || lot.quantity > 0 || lot.initialQuantity != nil) {
-                    actions(for: lot)
-                }
-            }
-            if let date = lot.expiry {
-                LabeledContent(Language.get("Rx_Expiry", alter: nil), value: date.formatted(date: .abbreviated, time: .omitted))
-            }
-            if lot.isExpired {
-                Text(PPInventoryLotFilter.expired.title).foregroundStyle(Color(uiColor: .systemRed))
-            } else if lot.status.lowercased() == "quarantined" {
-                Text(lotCopy("محجوزة للفحص", "Quarantined"))
-            } else if lot.quantity == 0 {
-                Text(PPInventoryLotFilter.depleted.title).foregroundStyle(.secondary)
-            } else if lot.isNearExpiry {
-                Text(PPInventoryLotFilter.nearExpiry.title).foregroundStyle(.secondary)
-            }
-            if let initial = lot.initialQuantity, initial != lot.quantity {
-                LabeledContent(lotCopy("الكمية الأصلية", "Initial quantity"), value: initial.formatted())
-            }
-            if !lot.supplier.isEmpty { Text(lot.supplier).foregroundStyle(.secondary) }
-            if !lot.notes.isEmpty { Text(lot.notes).font(.footnote).foregroundStyle(.secondary) }
-        }
-        .font(.subheadline).padding(.vertical, 3)
-    }
-
     private func actions(for lot: PPInventoryLot) -> some View {
         Menu {
             if lot.initialQuantity != nil {
-                Button(PPLotAction.update.title) { begin(.update, lot) }
+                Button { begin(.update, lot) } label: {
+                    Label(PPLotAction.update.title, systemImage: "pencil")
+                }
             }
             if !lot.isExpired {
-                Button(PPLotAction.receive.title) { begin(.receive, lot) }
+                Button { begin(.receive, lot) } label: {
+                    Label(PPLotAction.receive.title, systemImage: "plus.circle")
+                }
                 if (snapshot?.unassigned ?? 0) > 0 {
-                    Button(PPLotAction.assign.title) { begin(.assign, lot) }
+                    Button { begin(.assign, lot) } label: {
+                        Label(PPLotAction.assign.title, systemImage: "tag")
+                    }
                 }
             }
             if lot.quantity > 0 {
-                Button(PPLotAction.remove.title, role: .destructive) { begin(.remove, lot) }
+                Button(role: .destructive) { begin(.remove, lot) } label: {
+                    Label(PPLotAction.remove.title, systemImage: "minus.circle")
+                }
             }
             if lot.canDelete {
-                Button(PPLotAction.delete.title, role: .destructive) { begin(.delete, lot) }
+                Button(role: .destructive) { begin(.delete, lot) } label: {
+                    Label(PPLotAction.delete.title, systemImage: "trash")
+                }
             }
         } label: {
-            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AdminCommandInk.secondary)
+                .frame(width: 34, height: 34)
+                .background(AdminSurface.control, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(Language.get("PharmacyAdmin_LotsExpiry", alter: nil) + ", " + lot.number)
         .accessibilityIdentifier("pro.lots.actions")
@@ -3060,7 +3679,9 @@ private struct PPInventoryLotsScreen: View {
 
     private func begin(_ next: PPLotAction, _ lot: PPInventoryLot? = nil) {
         selected = lot
-        action = next
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
+            action = next
+        }
     }
 
     private func refresh() {
@@ -3096,6 +3717,7 @@ private struct PPInventoryLotForm: View {
     let cancel: () -> Void
     let onChange: () -> Void
     let finish: (Bool) -> Void
+
     @State private var number = ""
     @State private var units = ""
     @State private var expiry = Date()
@@ -3108,6 +3730,8 @@ private struct PPInventoryLotForm: View {
     @State private var confirming = false
     @State private var failed = false
     @State private var rejection: String?
+
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private var code: String {
         existing?.number ?? number.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3132,6 +3756,24 @@ private struct PPInventoryLotForm: View {
     private var editsDetails: Bool { snapshot.supportsLotManagement && (existing == nil || action == .update) }
     private var cleanSupplier: String { supplier.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var cleanNotes: String { notes.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var actionAccent: Color {
+        switch action {
+        case .receive: return AdminSurface.emerald
+        case .assign, .update: return AdminSurface.primary
+        case .remove, .delete: return AdminSurface.crimson
+        }
+    }
+
+    private var actionSymbol: String {
+        switch action {
+        case .receive: return "plus.circle.fill"
+        case .assign: return "tag.fill"
+        case .update: return "pencil.circle.fill"
+        case .remove: return "minus.circle.fill"
+        case .delete: return "trash.fill"
+        }
+    }
 
     private var expiryMillis: Int64? {
         if let existing, !canSetExpiry || !dateSet { return existing.expiryMillis }
@@ -3162,10 +3804,18 @@ private struct PPInventoryLotForm: View {
     }
 
     private func generateNumber() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let year = Calendar(identifier: .gregorian).component(.year, from: Date())
         let alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         let suffix = String((0..<3).compactMap { _ in alphabet.randomElement() })
         number = "LOT-\(year)-\(suffix)"
+    }
+
+    private func bumpUnits(by delta: Int) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let current = quantity ?? 0
+        let next = max(1, current + delta)
+        units = String(next)
     }
 
     private var validation: String? {
@@ -3211,138 +3861,596 @@ private struct PPInventoryLotForm: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(productName).font(PPFont.bold(18))
-                    Text(branchName.isEmpty ? scope.branchID : branchName).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-            }
-            identityFields.disabled(busy || pending != nil)
-            if editsDetails {
-                detailsFields.disabled(busy || pending != nil)
-            }
-            Section {
-                if action == .assign {
-                    LabeledContent(lotCopy("بدون دفعة", "Unassigned"), value: snapshot.unassigned.formatted())
-                }
-                LabeledContent(lotCopy("رصيد الفرع الحالي", "Branch stock now"), value: snapshot.quantity.formatted())
-                if validation == nil, let quantity {
-                    let delta = lotDelta(quantity)
-                    LabeledContent(lotCopy("رصيد الدفعة بعد الحفظ", "Lot after saving"), value: ((existing?.quantity ?? 0) + delta).formatted())
-                    LabeledContent(lotCopy("رصيد الفرع بعد الحفظ", "Branch after saving"), value: (snapshot.quantity + (action == .assign ? 0 : delta)).formatted())
-                }
-            } footer: {
-                if let validation, pending == nil { Text(validation) }
-            }
-            Section {
-                if failed {
-                    Text(rejection ?? lotCopy("تعذّر تأكيد العملية. أعد المحاولة بنفس الطلب أو حدّث الرصيد للتحقق.",
-                                              "Couldn’t confirm this change. Retry the same request or reload to check the balance."))
-                    Button(lotCopy("تحديث الرصيد", "Reload balance")) { finish(false) }
-                }
-                if busy {
-                    ProgressView(lotCopy("جارٍ الحفظ", "Saving"))
-                } else if rejection == nil {
-                    Button(role: action.destructive ? .destructive : nil) {
-                        if pending == nil && (action.destructive || (action == .update && lotDelta(quantity ?? 0) < 0)) {
-                            confirming = true
-                        } else { save() }
-                    } label: {
-                        Text(failed ? Language.get("PharmacyAdmin_Retry", alter: nil) : action.title).frame(minHeight: 44)
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    contextHeaderCard
+
+                    identityCard
+                        .disabled(busy || pending != nil)
+
+                    expiryCard
+                        .disabled(busy || pending != nil)
+
+                    if editsDetails {
+                        detailsCard
+                            .disabled(busy || pending != nil)
                     }
-                    .disabled(pending == nil && validation != nil)
-                    .accessibilityIdentifier("pro.lots.save")
-                    .confirmationDialog(action.title, isPresented: $confirming, titleVisibility: .visible) {
-                        Button(action.title, role: .destructive, action: save)
-                    } message: {
-                        if action == .delete {
-                            Text(lotCopy("سيتم حذف الدفعة وخصم كامل رصيدها من الفرع.", "This deletes the lot and deducts its remaining units from the branch."))
-                        } else {
-                            Text(lotCopy("سيتم خصم الوحدات من رصيد الدفعة والفرع.", "This reduces the lot and branch balances."))
+
+                    impactProjectionCard
+
+                    if let validation, pending == nil {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(AdminSurface.amber)
+                            Text(validation)
+                                .font(AdminType.footnote)
+                                .foregroundStyle(AdminSurface.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AdminSurface.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+
+                    if failed {
+                        failureRecoveryCard
+                    }
+
+                    Spacer(minLength: 108)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
             }
+            .scrollDismissesKeyboard(.interactively)
+
+            formActionDock
         }
-        .scrollDismissesKeyboard(.interactively)
         .onAppear(perform: prepareForm)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(lotCopy("إلغاء", "Cancel")) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     if pending != nil { finish(false) } else { cancel() }
-                }.disabled(busy)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .frame(width: 32, height: 32)
+                        .background(AdminSurface.control, in: Circle())
+                        .overlay(Circle().strokeBorder(AdminSurface.hairline, lineWidth: 0.8))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel(lotCopy("إلغاء", "Cancel"))
             }
         }
     }
 
-    private var identityFields: some View {
-        Section {
-            if existing != nil {
-                LabeledContent(Language.get("Rx_Batch", alter: nil), value: code)
-            } else {
-                TextField(Language.get("Rx_Batch", alter: nil), text: $number)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .accessibilityIdentifier("pro.lots.number")
-                Button(lotCopy("توليد رقم الدفعة", "Generate lot number"), action: generateNumber)
-                    .accessibilityIdentifier("pro.lots.generate")
+    // MARK: - Form Cards
+
+    private var contextHeaderCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(actionAccent.opacity(0.13))
+                    .frame(width: 44, height: 44)
+                Image(systemName: actionSymbol)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(actionAccent)
             }
-            if action == .delete, let existing {
-                LabeledContent(lotCopy("الكمية المراد حذفها", "Units to delete"), value: existing.quantity.formatted())
-            } else {
-                TextField(action == .update ? lotCopy("الكمية الأصلية", "Initial quantity") : lotCopy("عدد الوحدات", "Number of units"), text: $units)
-                    .keyboardType(.numberPad).accessibilityIdentifier("pro.lots.units")
-                if action == .update, let existing, existing.usedUnits > 0 {
-                    LabeledContent(lotCopy("تم صرفه أو حجزه", "Used or reserved"), value: existing.usedUnits.formatted())
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(productName)
+                    .font(PPBrandFont.bold(size: 17, relativeTo: .headline))
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(branchName.isEmpty ? scope.branchID : branchName)
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminCommandInk.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var identityCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Lot Number
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Language.get("Rx_Batch", alter: nil))
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminCommandInk.secondary)
+
+                if existing != nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: "number")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AdminCommandInk.secondary)
+                        Text(code)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .foregroundStyle(AdminSurface.primaryText)
+                        Spacer()
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AdminCommandInk.tertiary)
+                    }
+                    .padding(12)
+                    .background(AdminSurface.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    HStack(spacing: 8) {
+                        TextField(Language.get("Rx_Batch", alter: nil), text: $number)
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("pro.lots.number")
+
+                        Button(action: generateNumber) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text(lotCopy("توليد", "Generate"))
+                                    .font(AdminType.caption2Bold)
+                            }
+                            .foregroundStyle(AdminSurface.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(AdminSurface.primary.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(lotCopy("توليد رقم الدفعة", "Generate lot number"))
+                        .accessibilityIdentifier("pro.lots.generate")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
                 }
             }
+
+            Divider().overlay(AdminSurface.hairline)
+
+            // Quantity
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(action == .delete
+                         ? lotCopy("الكمية المراد حذفها", "Units to delete")
+                         : (action == .update ? lotCopy("الكمية الأصلية", "Initial quantity") : lotCopy("عدد الوحدات", "Number of units")))
+                        .font(AdminType.caption1Bold)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                    Spacer()
+                    if action == .assign {
+                        Text(lotCopy("غير مخصص: \(snapshot.unassigned.formatted())", "Unassigned: \(snapshot.unassigned.formatted())"))
+                            .font(AdminType.caption2Bold)
+                            .foregroundStyle(AdminSurface.amber)
+                    } else if action == .remove, let existing {
+                        Text(lotCopy("متاح بالدفعة: \(existing.quantity.formatted())", "In lot: \(existing.quantity.formatted())"))
+                            .font(AdminType.caption2Bold)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                    }
+                }
+
+                if action == .delete, let existing {
+                    HStack {
+                        Text(existing.quantity.formatted())
+                            .font(PPBrandFont.bold(size: 26, relativeTo: .title2))
+                            .foregroundStyle(AdminSurface.crimson)
+                            .monospacedDigit()
+                        Text(lotCopy("وحدة سيتم خصمها وحذفها", "units will be removed"))
+                            .font(AdminType.footnote)
+                            .foregroundStyle(AdminCommandInk.secondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AdminSurface.crimson.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    HStack(spacing: 10) {
+                        Button { bumpUnits(by: -1) } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle((quantity ?? 0) > 1 ? AdminSurface.primaryText : AdminCommandInk.tertiary)
+                                .frame(width: 42, height: 42)
+                                .background(AdminSurface.control, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((quantity ?? 0) <= 1)
+
+                        TextField("0", text: $units)
+                            .keyboardType(.numberPad)
+                            .font(PPBrandFont.bold(size: 26, relativeTo: .title2))
+                            .multilineTextAlignment(.center)
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                            .accessibilityIdentifier("pro.lots.units")
+
+                        Button { bumpUnits(by: 1) } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(actionAccent)
+                                .frame(width: 42, height: 42)
+                                .background(actionAccent.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Quick increment chips
+                    HStack(spacing: 8) {
+                        ForEach([5, 10, 25, 50], id: \.self) { step in
+                            Button { bumpUnits(by: step) } label: {
+                                Text("+\(step.formatted())")
+                                    .font(AdminType.caption1Bold)
+                                    .foregroundStyle(AdminSurface.primaryText)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if action == .assign && snapshot.unassigned > 0 {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                units = String(snapshot.unassigned)
+                            } label: {
+                                Text(lotCopy("الكل", "All"))
+                                    .font(AdminType.caption1Bold)
+                                    .foregroundStyle(AdminSurface.primary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(AdminSurface.primary.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else if action == .remove, let existing, existing.quantity > 0 {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                units = String(existing.quantity)
+                            } label: {
+                                Text(lotCopy("الكل", "All"))
+                                    .font(AdminType.caption1Bold)
+                                    .foregroundStyle(AdminSurface.crimson)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(AdminSurface.crimson.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if action == .update, let existing, existing.usedUnits > 0 {
+                        HStack {
+                            Text(lotCopy("تم صرفه أو حجزه", "Used or reserved"))
+                                .font(AdminType.captionRegular)
+                                .foregroundStyle(AdminCommandInk.secondary)
+                            Spacer()
+                            Text(existing.usedUnits.formatted())
+                                .font(AdminType.caption1Bold)
+                                .foregroundStyle(AdminSurface.primaryText)
+                                .monospacedDigit()
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+    }
+
+    private var expiryCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AdminSurface.primary)
+                Text(Language.get("Rx_Expiry", alter: nil))
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+            }
+
             if editsDetails && existing == nil {
                 DatePicker(lotCopy("بداية الصلاحية", "Valid from"), selection: $validFrom, in: ...Date(), displayedComponents: .date)
+                    .font(AdminType.subheadline)
                     .onChange(of: validFrom) { _, _ in dateSet = false }
+                Divider().overlay(AdminSurface.hairline)
             } else if let start = existing?.validFrom {
-                LabeledContent(lotCopy("بداية الصلاحية", "Valid from"), value: start.formatted(date: .abbreviated, time: .omitted))
+                HStack {
+                    Text(lotCopy("بداية الصلاحية", "Valid from"))
+                        .font(AdminType.subheadline)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                    Spacer()
+                    Text(start.formatted(date: .abbreviated, time: .omitted))
+                        .font(AdminType.calloutBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                }
+                Divider().overlay(AdminSurface.hairline)
             }
-            expiryFields
+
+            if let current = existing?.expiry, !canSetExpiry || !dateSet {
+                HStack {
+                    Text(lotCopy("تاريخ الانتهاء الحالي", "Current expiry"))
+                        .font(AdminType.subheadline)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                    Spacer()
+                    Text(current.formatted(date: .abbreviated, time: .omitted))
+                        .font(AdminType.calloutBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                }
+            }
+
+            if canSetExpiry {
+                if !dateSet {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        expiry = max(tomorrow, expiry)
+                        dateSet = true
+                    } label: {
+                        HStack {
+                            Label(existing == nil
+                                  ? lotCopy("اختيار تاريخ الصلاحية", "Select expiry date")
+                                  : lotCopy("تغيير تاريخ الصلاحية", "Change expiry date"),
+                                  systemImage: "calendar.badge.plus")
+                                .font(AdminType.calloutBold)
+                                .foregroundStyle(AdminSurface.primary)
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(AdminSurface.primary)
+                        }
+                        .padding(12)
+                        .background(AdminSurface.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    DatePicker(Language.get("Rx_Expiry", alter: nil), selection: $expiry, in: tomorrow..., displayedComponents: .date)
+                        .font(AdminType.subheadline)
+                        .accessibilityIdentifier("pro.lots.expiry")
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(lotCopy("مدة الصلاحية السريعة", "Quick shelf life"))
+                        .font(AdminType.caption2Bold)
+                        .foregroundStyle(AdminCommandInk.secondary)
+
+                    HStack(spacing: 8) {
+                        ForEach([3, 6, 12, 24], id: \.self) { months in
+                            let candidate = Calendar.current.date(byAdding: .month, value: months, to: existing?.validFrom ?? validFrom)
+                            let enabled = (candidate ?? .distantPast) >= tomorrow
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                if let candidate, candidate >= tomorrow {
+                                    expiry = candidate
+                                    dateSet = true
+                                }
+                            } label: {
+                                Text(months.formatted() + lotCopy(" ش", "M"))
+                                    .font(AdminType.caption1Bold)
+                                    .foregroundStyle(enabled ? AdminSurface.primary : AdminCommandInk.tertiary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(enabled ? AdminSurface.primary.opacity(0.10) : AdminSurface.control, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!enabled)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("pro.lots.shelfLife")
+                }
+            } else if action == .update {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AdminCommandInk.secondary)
+                    Text(lotCopy("تاريخ الصلاحية مرتبط بحركات المخزون السابقة.", "The expiry date is locked to preserve stock history."))
+                        .font(AdminType.footnote)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AdminSurface.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
         }
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
     }
 
-    @ViewBuilder
-    private var expiryFields: some View {
-        if let current = existing?.expiry, !canSetExpiry || !dateSet {
-            LabeledContent(Language.get("Rx_Expiry", alter: nil), value: current.formatted(date: .abbreviated, time: .omitted))
-        }
-        if canSetExpiry {
-            if !dateSet {
-                Button(existing == nil ? lotCopy("اختيار تاريخ الصلاحية", "Select expiry date") : lotCopy("تغيير تاريخ الصلاحية", "Change expiry date")) {
-                    expiry = max(tomorrow, expiry)
-                    dateSet = true
-                }
-            } else {
-                DatePicker(Language.get("Rx_Expiry", alter: nil), selection: $expiry, in: tomorrow..., displayedComponents: .date)
-                    .accessibilityIdentifier("pro.lots.expiry")
+    private var detailsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AdminSurface.primary)
+                Text(lotCopy("بيانات إضافية", "Additional details"))
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
             }
-            Menu(lotCopy("مدة الصلاحية", "Shelf life")) {
-                ForEach([3, 6, 12, 24], id: \.self) { months in
-                    let date = Calendar.current.date(byAdding: .month, value: months, to: existing?.validFrom ?? validFrom)
-                    Button(months.formatted() + lotCopy(" شهر", " months")) {
-                        if let date, date >= tomorrow { expiry = date; dateSet = true }
-                    }.disabled((date ?? .distantPast) < tomorrow)
-                }
-            }.accessibilityIdentifier("pro.lots.shelfLife")
-        } else if action == .update {
-            Text(lotCopy("تاريخ الصلاحية مرتبط بحركات المخزون السابقة.", "The expiry date is locked to preserve stock history."))
-                .font(.footnote).foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(lotCopy("المورد", "Supplier"))
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminCommandInk.secondary)
+                TextField(lotCopy("اسم المورد (اختياري)", "Supplier name (optional)"), text: $supplier)
+                    .font(AdminType.subheadline)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("pro.lots.supplier")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(lotCopy("ملاحظات", "Notes"))
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminCommandInk.secondary)
+                TextField(lotCopy("ملاحظات التخزين أو الاستلام (اختياري)", "Storage or receiving notes (optional)"), text: $notes, axis: .vertical)
+                    .font(AdminType.subheadline)
+                    .lineLimit(2...5)
+                    .padding(12)
+                    .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("pro.lots.notes")
+            }
         }
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
     }
 
-    private var detailsFields: some View {
-        Section {
-            TextField(lotCopy("المورد", "Supplier"), text: $supplier)
-                .accessibilityIdentifier("pro.lots.supplier")
-            TextField(lotCopy("ملاحظات", "Notes"), text: $notes, axis: .vertical)
-                .lineLimit(2...6).accessibilityIdentifier("pro.lots.notes")
+    private var impactProjectionCard: some View {
+        let validQty = validation == nil ? quantity : nil
+        let delta = validQty.map(lotDelta)
+        let lotBefore = existing?.quantity ?? 0
+        let lotAfter = delta.map { lotBefore + $0 }
+        let branchBefore = snapshot.quantity
+        let branchAfter = delta.map { branchBefore + (action == .assign ? 0 : $0) }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.left.arrow.right.circle.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(actionAccent)
+                Text(lotCopy("أثر العملية على الرصيد", "Balance impact"))
+                    .font(AdminType.headlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+            }
+
+            HStack(spacing: 10) {
+                projectionTile(
+                    title: lotCopy("رصيد الدفعة", "Lot balance"),
+                    before: lotBefore,
+                    after: lotAfter
+                )
+                projectionTile(
+                    title: lotCopy("رصيد الفرع", "Branch stock"),
+                    before: branchBefore,
+                    after: branchAfter
+                )
+            }
         }
+        .padding(16)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AdminSurface.hairline, lineWidth: 1))
+    }
+
+    private func projectionTile(title: String, before: Int, after: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(AdminType.caption2Bold)
+                .foregroundStyle(AdminCommandInk.secondary)
+            HStack(spacing: 6) {
+                Text(before.formatted())
+                    .font(AdminType.calloutBold)
+                    .foregroundStyle(after == nil ? AdminSurface.primaryText : AdminCommandInk.secondary)
+                    .monospacedDigit()
+                if let after {
+                    Image(systemName: layoutDirection == .rightToLeft ? "arrow.backward" : "arrow.forward")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(AdminCommandInk.tertiary)
+                    Text(after.formatted())
+                        .font(PPBrandFont.bold(size: 18, relativeTo: .headline))
+                        .foregroundStyle(after > before ? AdminSurface.emerald : (after < before ? AdminSurface.crimson : AdminSurface.primaryText))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AdminSurface.control.opacity(0.75), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+
+    private var failureRecoveryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(AdminSurface.crimson)
+                Text(rejection ?? lotCopy("تعذّر تأكيد العملية. أعد المحاولة بنفس الطلب أو حدّث الرصيد للتحقق.",
+                                          "Couldn’t confirm this change. Retry the same request or reload to check the balance."))
+                    .font(AdminType.footnote)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                finish(false)
+            } label: {
+                Label(lotCopy("تحديث الرصيد", "Reload balance"), systemImage: "arrow.clockwise")
+                    .font(AdminType.caption1Bold)
+                    .foregroundStyle(AdminSurface.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AdminSurface.surface, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AdminSurface.crimson.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(AdminSurface.crimson.opacity(0.25), lineWidth: 1))
+    }
+
+    private var formActionDock: some View {
+        let disabled = busy || rejection != nil || (pending == nil && validation != nil)
+        return VStack(spacing: 0) {
+            Divider().overlay(AdminSurface.hairline)
+
+            Button {
+                guard !disabled else { return }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if pending == nil && (action.destructive || (action == .update && lotDelta(quantity ?? 0) < 0)) {
+                    confirming = true
+                } else {
+                    save()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if busy {
+                        ProgressView().tint(.white)
+                        Text(lotCopy("جارٍ الحفظ…", "Saving…"))
+                            .font(AdminType.calloutBold)
+                    } else {
+                        Image(systemName: actionSymbol)
+                            .font(.system(size: 16, weight: .bold))
+                        Text(failed ? Language.get("PharmacyAdmin_Retry", alter: nil) : action.title)
+                            .font(AdminType.calloutBold)
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 52)
+                .background(
+                    disabled ? actionAccent.opacity(0.38) : actionAccent,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .shadow(color: disabled ? .clear : actionAccent.opacity(0.25), radius: 8, y: 4)
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .accessibilityIdentifier("pro.lots.save")
+            .confirmationDialog(action.title, isPresented: $confirming, titleVisibility: .visible) {
+                Button(action.title, role: .destructive, action: save)
+            } message: {
+                if action == .delete {
+                    Text(lotCopy("سيتم حذف الدفعة وخصم كامل رصيدها من الفرع.", "This deletes the lot and deducts its remaining units from the branch."))
+                } else {
+                    Text(lotCopy("سيتم خصم الوحدات من رصيد الدفعة والفرع.", "This reduces the lot and branch balances."))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
+        }
+        .background(.ultraThinMaterial)
     }
 
     private func rejectedChange(_ error: Error) -> String? {

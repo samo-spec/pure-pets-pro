@@ -123,7 +123,7 @@
             }
             if (self.completion) self.completion(draft, image);
             if (self.navigationController.topViewController == self || !self.navigationController) {
-                if (self.editorState.variantsAfterSave && draft.medicineID.length && !draft.usesOfficialCatalog &&
+                if (self.editorState.variantsAfterSave && draft.medicineID.length &&
                     !draft.isDisabled && PPAccessoryVariantService.shared.canManageVariants && !self.presentedViewController) {
                     // A new medicine receives its ID and revision only after the manager confirms the write.
                     self.medicine = draft;
@@ -160,7 +160,7 @@
 - (void)pp_acceptVariant:(PetAccessory *)saved forMedicine:(PPVetMedicineModel *)med afterSave:(BOOL)afterSave {
     if (med != self.medicine || !med.pharmacyScopeIsCurrent || ![med.medicineID isEqualToString:saved.accessoryID] ||
         ![saved.ownerID isEqualToString:med.userId] || ![saved.branchID isEqualToString:med.inventoryBranch] ||
-        saved.revision < med.revision || med.usesOfficialCatalog || med.isDisabled) return;
+        saved.revision < med.revision || med.isDisabled) return;
     [med applyVariantAccessory:saved];
     if (med.usesBranchStock && !med.usesTrackedStock && saved.quantity >= 0 && saved.quantity <= 9007199254740991LL) {
         med.stockQuantity = saved.quantity;
@@ -175,7 +175,7 @@
         [self.editorState scopeChanged];
         return;
     }
-    if (self.presentedViewController || !PPAccessoryVariantService.shared.canManageVariants || med.usesOfficialCatalog || med.isDisabled) return;
+    if (self.presentedViewController || !PPAccessoryVariantService.shared.canManageVariants || med.isDisabled) return;
     PPAccessoryVariantStudioHostController *host = [[PPAccessoryVariantStudioHostController alloc] initWithAccessory:med.asPetAccessory];
     host.pharmacyPresentation = YES;
     host.pharmacyBranchDisplayName = self.branchDisplayName;

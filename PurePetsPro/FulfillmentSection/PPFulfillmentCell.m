@@ -7,6 +7,7 @@
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UILabel *itemsLabel;
 @property (nonatomic, strong) UIView *nextStepSeparator;
+@property (nonatomic, strong) CAGradientLayer *nextStepSeparatorGradient;
 @property (nonatomic, strong) UILabel *nextLabel;
 @property (nonatomic, strong) UILabel *moneyLabel;
 @property (nonatomic, strong) UILabel *dateLabel;
@@ -42,10 +43,15 @@
         _statusLabel = [self labelWithFont:[Styling fontBold:15] color:[UIColor ppTextSecondary]];
         _itemsLabel = [self labelWithFont:[Styling fontRegular:15] color:[UIColor ppTextSecondary]];
         _nextStepSeparator = [[UIView alloc] init];
-        _nextStepSeparator.backgroundColor = [UIColor ppSeparator];
+        _nextStepSeparator.backgroundColor = UIColor.clearColor;
         _nextStepSeparator.isAccessibilityElement = NO;
         _nextStepSeparator.accessibilityElementsHidden = YES;
         _nextStepSeparator.translatesAutoresizingMaskIntoConstraints = NO;
+        _nextStepSeparatorGradient = [CAGradientLayer layer];
+        _nextStepSeparatorGradient.startPoint = CGPointMake(0.0, 0.5);
+        _nextStepSeparatorGradient.endPoint = CGPointMake(1.0, 0.5);
+        _nextStepSeparatorGradient.locations = @[@0.0, @0.18, @0.82, @1.0];
+        [_nextStepSeparator.layer addSublayer:_nextStepSeparatorGradient];
         _nextLabel = [self labelWithFont:[Styling fontBold:17] color:[UIColor ppPrimary]];
         _moneyLabel = [self labelWithFont:[Styling fontMedium:14] color:[UIColor ppTextPrimary]];
         _dateLabel = [self labelWithFont:[Styling fontRegular:13] color:[UIColor ppTextSecondary]];
@@ -143,7 +149,25 @@
     self.surface.backgroundColor = highlighted ? [UIColor ppSecondarySurface] : [UIColor ppSurface];
 }
 
-- (void)updateBorder { self.surface.layer.borderColor = [UIColor ppSurfaceBorder].CGColor; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.nextStepSeparatorGradient.frame = self.nextStepSeparator.bounds;
+    [CATransaction commit];
+}
+
+- (void)updateBorder {
+    self.surface.layer.borderColor = [[UIColor ppSurfaceBorder] resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    UIColor *separator = [[UIColor ppSeparator] resolvedColorWithTraitCollection:self.traitCollection];
+    UIColor *clearSeparator = [separator colorWithAlphaComponent:0.0];
+    self.nextStepSeparatorGradient.colors = @[
+        (id)clearSeparator.CGColor,
+        (id)separator.CGColor,
+        (id)separator.CGColor,
+        (id)clearSeparator.CGColor,
+    ];
+}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self updateBorder];

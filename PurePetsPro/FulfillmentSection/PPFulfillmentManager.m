@@ -176,12 +176,13 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     for (NSString *flag in @[@"banned", @"deactivated", @"isDeleted", @"deleted", @"isSuspended", @"suspended", @"isDisabled", @"disabled"]) {
         if ([self.account[flag] isEqual:@YES]) active = NO;
     }
-    BOOL officialLane = [PPFulfillmentManager canObserveOfficialOrdersForUID:self.uid];
+    BOOL officialLane = [kind isEqualToString:@"staff"] &&
+        ![AppManager isProAccountBlocked:self.account] && [PPFulfillmentManager canObserveOfficialOrdersForUID:self.uid];
     if (!active && !officialLane) { [self fail:nil]; return; }
     // Drop previously authorized rows while fresh authority queries settle.
     if (self.handler) self.handler(@[], nil, YES);
-    self.authorityFromCache = self.accountFromCache || self.profilesFromCache;
-    if (!officialLane && self.authorityFromCache) return;
+    self.authorityFromCache = self.accountFromCache || (!officialLane && self.profilesFromCache);
+    if (self.authorityFromCache) return;
     NSUInteger generation = self.generation;
     __weak typeof(self) weakSelf = self;
     if (active) {
@@ -223,27 +224,19 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
     for (FIRDocumentSnapshot *profile in (active ? self.profiles : @[])) {
         NSDictionary *data = profile.data;
         NSString *type = PPSafeString(data[@"providerType"]);
-        if (![AppManager allowsProviderType:type forUserDocument:self.account]) continue;
+        if (![AppManager allowsProviderType:type forUserDocument:self.account profile:data ownerUID:self.uid]) continue;
         id pharmacyPermission = PPSafeDict(self.account[@"permissions"])[@"canManagePetMedicines"];
         if ([type isEqualToString:@"pharmacy"] && pharmacyPermission && ![pharmacyPermission isEqual:@YES]) continue;
         PPProviderProfile *owned = [PPProviderProfile profileFromDictionary:data documentID:profile.documentID];
         if (![owned.status isEqualToString:@"active"] || ![owned allowsOperationsForOwnerUID:self.uid providerType:type]) continue;
         NSString *canonical = [NSString stringWithFormat:@"%@_%@", self.uid, type];
-        if (staffSeller && (![@[@"marketplace", @"pharmacy"] containsObject:type] ||
-                            ![profile.documentID isEqualToString:canonical])) continue;
+        if (![profile.documentID isEqualToString:canonical]) continue;
         FIRQuery *base = [[[[self.db collectionWithPath:kColFulfillmentOrders]
             queryWhereField:@"ownerID" isEqualTo:self.uid]
             queryWhereField:@"ownerType" isEqualTo:@"partner"]
             queryWhereField:@"providerType" isEqualTo:type];
         listen(profile.documentID, [[[base queryWhereField:@"providerProfileID" isEqualTo:profile.documentID]
             queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit]);
-        // Pre-binding orders stored an explicit null. Rules resolve only
-        // the canonical profile for this exact owner and type.
-        if ([profile.documentID isEqualToString:canonical]) {
-            listen([@"legacy:" stringByAppendingString:profile.documentID],
-                   [[[base queryWhereField:@"providerProfileID" isEqualTo:NSNull.null]
-                       queryOrderedByField:@"createdAt" descending:YES] queryLimitedTo:self.limit]);
-        }
     }
     if (self.children.count == 0 && self.handler) self.handler(@[], nil, self.authorityFromCache);
 }
@@ -321,7 +314,7 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
         }];
     FIRQuery *profiles = [[[[self.db collectionWithPath:@"providerProfiles"]
         queryWhereField:@"userId" isEqualTo:self.uid] queryWhereField:@"status" isEqualTo:@"active"]
-        queryWhereField:@"providerType" in:@[@"marketplace", @"production", @"pharmacy"]];
+        queryWhereField:@"providerType" in:@[@"marketplace", @"pharmacy"]];
     self.profilesListener = [profiles addSnapshotListenerWithIncludeMetadataChanges:YES listener:^(FIRQuerySnapshot *snapshot, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || ![self sessionCurrent]) return;
@@ -740,9 +733,12 @@ static NSString *PPOfficialFulfillmentCommandID(NSString *uid,
 }
 
 + (BOOL)canObserveOfficialOrdersForUID:(NSString *)uid {
-    return uid.length > 0 &&
-        [[PPProSessionCoordinator.shared activeUID] isEqualToString:uid] &&
-        [uid isEqualToString:PPFulfillmentOfficialOwnerUID];
+    if (!uid.length || ![PPProSessionCoordinator.shared.activeUID isEqualToString:uid] ||
+        PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+        ![uid isEqualToString:PPFulfillmentOfficialOwnerUID]) return NO;
+    PPStaffDoc *staff = [PPStaffAuth shared].cachedCurrentStaff;
+    return [staff.uid isEqualToString:uid] && staff.isActive &&
+        [staff.permissions containsObject:kStaffPermPaymentsManage];
 }
 
 + (BOOL)isOfficialPlatformFulfillment:(PPFulfillmentModel *)fulfillment forUID:(NSString *)uid {

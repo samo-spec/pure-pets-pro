@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, assign) BOOL prefersAutoPresentBecomeProvider;
 @property (nonatomic, assign) BOOL suppressAutoDashboardTransition;
+@property (nonatomic, copy, nullable) NSString *focusedApplicationID;
 
 @end
 

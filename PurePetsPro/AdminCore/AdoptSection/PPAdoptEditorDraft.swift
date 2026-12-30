@@ -22,6 +22,9 @@ struct PPAdoptEditorDraft: Codable, Sendable {
     let history: [PPAdoptEditorPage]
     let selectedPhotoIndex: Int?
     private let species: String
+    private let categoryId: Int?
+    private let categoryName: String?
+    private let breedId: Int?
     private let age: String
     private let text: [String: String]
     private let answers: [PPAdoptCareFact: PPAdoptCareAnswer]
@@ -52,6 +55,9 @@ struct PPAdoptEditorDraft: Codable, Sendable {
         self.history = history
         selectedPhotoIndex = guide.photos.firstIndex { $0.id == selectedPhoto }
         species = guide.draft.species.rawValue
+        categoryId = guide.draft.categoryId
+        categoryName = guide.draft.categoryName
+        breedId = guide.draft.breedId
         age = guide.age
         text = Self.fields.mapValues { guide.draft[keyPath: $0] }
         answers = guide.answers
@@ -86,6 +92,9 @@ struct PPAdoptEditorDraft: Codable, Sendable {
             result.draft[keyPath: field] = value
         }
         result.draft.species = species
+        if let categoryId { result.draft.categoryId = categoryId }
+        if let categoryName { result.draft.categoryName = categoryName }
+        if let breedId { result.draft.breedId = breedId }
         result.age = age
         result.answers = answers
         result.includeAnswers = includeAnswers

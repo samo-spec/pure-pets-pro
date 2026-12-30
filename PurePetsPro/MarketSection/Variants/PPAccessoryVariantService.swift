@@ -57,13 +57,18 @@ import FirebaseFunctions
 
     // MARK: - Authorization surface
 
+    private static let officialSuperAdminUID = "PUIDPOFFICILAL20262214"
+
     @objc public var canManageVariants: Bool {
         let activeUID = PPProSessionCoordinator.shared().activeUID ?? ""
-        if activeUID.isEmpty || activeUID == "PUIDPOFFICILAL20262214" {
+        if activeUID.isEmpty {
             return false
         }
         guard let user = UserManager.shared().currentUser else { return false }
         if user.isBlocked { return false }
+        if activeUID == Self.officialSuperAdminUID {
+            return true
+        }
         let partnerStatus = user.partnerApplicationStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if partnerStatus == "blocked" || partnerStatus == "deleted" || partnerStatus == "suspended" || partnerStatus == "disabled" || partnerStatus == "rejected" {
             return false
@@ -81,8 +86,16 @@ import FirebaseFunctions
         return uid
     }
 
-    private func validateOwnerMatches(_ rawOwnerID: Any?, activeUID: String) -> Bool {
-        let owner = (rawOwnerID as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    private func validateFamilyOwnerMatches(_ data: [String: Any], activeUID: String) -> Bool {
+        let owner = (data["ownerID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if activeUID == Self.officialSuperAdminUID {
+            let ownerType = (data["ownerType"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            let source = (data["source"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            if ownerType == "partner" || source == "provider_marketplace" {
+                return false
+            }
+            return owner.isEmpty || owner == activeUID
+        }
         return !owner.isEmpty && owner == activeUID
     }
 
@@ -101,7 +114,7 @@ import FirebaseFunctions
         guard snapshot.exists, let data = snapshot.data() else {
             throw PPAccessoryVariantServiceError.familyNotFound
         }
-        guard validateOwnerMatches(data["ownerID"], activeUID: activeUID) else {
+        guard validateFamilyOwnerMatches(data, activeUID: activeUID) else {
             throw PPAccessoryVariantServiceError.familyNotFound
         }
 

@@ -6,7 +6,7 @@
 //  - Top bar: Back chevron, Title + status dot, Cube stage-overview button
 //  - Stage Progress Header Card: Step N, title/subtitle, X of 4 completed pill, 4 horizontal stage pills
 //  - Step 1 (الهوية والوسائط): Up to 9 catalog photos (primary badge + dashed add tile), video slot,
-//    Colors & Options launcher (PPAccessoryVariantStudioHostController), bilingual Name & Description
+//    Inline product options for saved items, after-save setup for drafts, bilingual Name & Description
 //    with عربي/EN pill switcher & completion dots, Barcode (scanner + PP auto-gen), SKU
 //  - Step 2 (التصنيف والمواصفات): Target Animals, Breed (optional), Accessory Category, Condition cards
 //    (جديد / مستعمل + live status pill), Physical Specs (optional: W×H, Size, Weight/Volume)
@@ -172,6 +172,122 @@ private enum PPEditorNumericParser {
         let cleaned = normalize(raw)
         guard !cleaned.isEmpty else { return nil }
         return Double(cleaned)
+    }
+}
+
+private final class PPMarketImmediateNumericTextField: UITextField {
+    func enforceLTRAppearance() {
+        semanticContentAttribute = .forceLeftToRight
+        textAlignment = .left
+        for subview in subviews {
+            subview.semanticContentAttribute = .forceLeftToRight
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        enforceLTRAppearance()
+    }
+
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        subview.semanticContentAttribute = .forceLeftToRight
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        enforceLTRAppearance()
+        let became = super.becomeFirstResponder()
+        enforceLTRAppearance()
+        if let font {
+            typingAttributes = [
+                .font: font,
+                .foregroundColor: UIColor.ppTextPrimary
+            ]
+        }
+        return became
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let lineHeight = font?.lineHeight ?? 20
+        return CGSize(width: UIView.noIntrinsicMetric, height: max(24, ceil(lineHeight + 4)))
+    }
+}
+
+private struct PPMarketNumericField: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let accessibilityName: String
+    var fontSize: CGFloat = 16
+    var bold: Bool = true
+    var onEditingChanged: ((String) -> Void)? = nil
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onEditingChanged: onEditingChanged)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = PPMarketImmediateNumericTextField(frame: .zero)
+        field.keyboardType = .decimalPad
+        field.semanticContentAttribute = .forceLeftToRight
+        field.textAlignment = .left
+        field.borderStyle = .none
+        field.backgroundColor = .clear
+        field.textColor = UIColor.ppTextPrimary
+        field.tintColor = UIColor.ppPrimary
+        let baseFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: bold ? .semibold : .medium)
+        let scaledFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: baseFont)
+        field.font = scaledFont
+        field.defaultTextAttributes = [
+            .font: scaledFont,
+            .foregroundColor: UIColor.ppTextPrimary
+        ]
+        field.typingAttributes = [
+            .font: scaledFont,
+            .foregroundColor: UIColor.ppTextPrimary
+        ]
+        field.adjustsFontForContentSizeCategory = true
+        field.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .foregroundColor: UIColor.ppTextSecondary,
+                .font: scaledFont
+            ]
+        )
+        field.accessibilityLabel = accessibilityName
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+        field.text = text
+        return field
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.onEditingChanged = onEditingChanged
+        uiView.isEnabled = isEnabled
+        uiView.accessibilityLabel = accessibilityName
+        (uiView as? PPMarketImmediateNumericTextField)?.enforceLTRAppearance()
+        if uiView.text != text, uiView.markedTextRange == nil { uiView.text = text }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var text: Binding<String>
+        var onEditingChanged: ((String) -> Void)?
+
+        init(text: Binding<String>, onEditingChanged: ((String) -> Void)?) {
+            self.text = text
+            self.onEditingChanged = onEditingChanged
+        }
+
+        @objc func textDidChange(_ sender: UITextField) {
+            let value = sender.text ?? ""
+            if text.wrappedValue != value {
+                text.wrappedValue = value
+                onEditingChanged?(value)
+            }
+        }
     }
 }
 
@@ -885,6 +1001,10 @@ public struct PPProviderMarketItemStudioScreen: View {
               root.ownerID == inventoryOwner, root.branchID == inventoryBranchID,
               root.revision >= current.revision, (try? mediaScope.check()) != nil,
               let saved = PPProviderMarketItem.fromAccessory(root) else { return }
+        // Family readback has category IDs, but no localized category name.
+        if saved.petMainCategoryID == current.petMainCategoryID {
+            saved.petMainCategoryName = current.petMainCategoryName
+        }
         confirmedItem = saved
         // Only a confirmed catalog readback may replace the editor's revision and media.
         wholesaleEnabled = false
@@ -897,7 +1017,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private var identityVariants: some View {
-        let openNow = canOpenSavedTools
+        let openNow = canOpenSavedTools || variantModel.blocksIdentityChanges
         return VStack(alignment: .leading, spacing: 10) {
             if openNow, let item = itemToEdit {
                 if item.ownerID == inventoryOwner, item.inventoryBranchID == inventoryBranchID,
@@ -1314,9 +1434,8 @@ public struct PPProviderMarketItemStudioScreen: View {
             }
         case .weight:
             HStack(spacing: 10) {
-                TextField("500", text: $weightValue)
-                    .keyboardType(.decimalPad)
-                    .font(PPFont.bold(15, relativeTo: .body))
+                PPMarketNumericField(placeholder: "500", text: $weightValue, accessibilityName: tr("الوزن أو الحجم", "Weight / Volume"), fontSize: 15)
+                    .environment(\.layoutDirection, .leftToRight)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(PPEditorPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1343,48 +1462,30 @@ public struct PPProviderMarketItemStudioScreen: View {
             symbol: "tag.fill"
         ) {
             VStack(alignment: .leading, spacing: 16) {
-                labeledNumericField(
-                    title: tr("السعر الأساسي (ر.ق)", "Base Price (QAR)"),
-                    placeholder: "0.00",
-                    text: $priceString,
-                    required: true
-                )
+                labeledNumericContainer(title: tr("السعر الأساسي (ر.ق)", "Base Price (QAR)"), required: true) {
+                    PPMarketNumericField(placeholder: "0.00", text: $priceString, accessibilityName: tr("السعر الأساسي (ر.ق)", "Base Price (QAR)"))
+                }
 
-                labeledNumericField(
-                    title: tr("سعر التكلفة (ر.ق)", "Cost Price (QAR)"),
-                    placeholder: "0.00",
-                    text: $costPriceString,
-                    required: false
-                )
+                labeledNumericContainer(title: tr("سعر التكلفة (ر.ق)", "Cost Price (QAR)"), required: false) {
+                    PPMarketNumericField(placeholder: "0.00", text: $costPriceString, accessibilityName: tr("سعر التكلفة (ر.ق)", "Cost Price (QAR)"))
+                }
 
                 HStack(spacing: 12) {
-                    labeledNumericField(
-                        title: tr("نسبة الخصم (%)", "Discount (%)"),
-                        placeholder: "0.00",
-                        text: Binding(
-                            get: { discountPercentString },
-                            set: { val in
-                                discountPercentString = val
-                                if !val.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    discountAmountString = ""
-                                }
+                    labeledNumericContainer(title: tr("نسبة الخصم (%)", "Discount (%)")) {
+                        PPMarketNumericField(placeholder: "0.00", text: $discountPercentString, accessibilityName: tr("نسبة الخصم (%)", "Discount (%)")) { val in
+                            if !val.trimmingCharacters(in: .whitespaces).isEmpty {
+                                discountAmountString = ""
                             }
-                        )
-                    )
+                        }
+                    }
 
-                    labeledNumericField(
-                        title: tr("خصم ثابت (ر.ق)", "Fixed Discount (QAR)"),
-                        placeholder: "0.00",
-                        text: Binding(
-                            get: { discountAmountString },
-                            set: { val in
-                                discountAmountString = val
-                                if !val.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    discountPercentString = ""
-                                }
+                    labeledNumericContainer(title: tr("خصم ثابت (ر.ق)", "Fixed Discount (QAR)")) {
+                        PPMarketNumericField(placeholder: "0.00", text: $discountAmountString, accessibilityName: tr("خصم ثابت (ر.ق)", "Fixed Discount (QAR)")) { val in
+                            if !val.trimmingCharacters(in: .whitespaces).isEmpty {
+                                discountPercentString = ""
                             }
-                        )
-                    )
+                        }
+                    }
                 }
 
                 // Final Price Summary Card
@@ -1409,53 +1510,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(PPEditorPalette.crimson.opacity(0.14), lineWidth: 0.75)
-                )
-
-                // Wholesale Toggle Card
-                VStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.teal.opacity(0.12))
-                                .frame(width: 40, height: 40)
-                            Image(systemName: "cube.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Color.teal)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tr("البيع بالجملة", "Wholesale Pricing"))
-                                .font(PPFont.bold(15, relativeTo: .subheadline))
-                                .foregroundStyle(PPEditorPalette.primaryText)
-                            Text(
-                                wholesaleEnabled
-                                    ? tr("مفعّل • حدد سعر الجملة للوحدة", "Enabled • Set unit wholesale price")
-                                    : tr("غير مفعل (قم بالتشغيل لتحديد سعر الجملة)", "Disabled (toggle on to set wholesale price)")
-                            )
-                            .font(PPFont.regular(12, relativeTo: .caption))
-                            .foregroundStyle(PPEditorPalette.secondaryText)
-                        }
-
-                        Spacer()
-
-                        Toggle("", isOn: $wholesaleEnabled)
-                            .labelsHidden()
-                            .tint(PPEditorPalette.crimson)
-                    }
-
-                    if wholesaleEnabled {
-                        labeledNumericField(
-                            title: tr("سعر الجملة (ر.ق)", "Wholesale Price (QAR)"),
-                            placeholder: "0.00",
-                            text: $wholesalePriceString
-                        )
-                    }
-                }
-                .padding(14)
-                .background(PPEditorPalette.control.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
                 )
 
                 if isEditing {
@@ -2581,11 +2635,10 @@ public struct PPProviderMarketItemStudioScreen: View {
         .buttonStyle(.plain)
     }
 
-    private func labeledNumericField(
+    private func labeledNumericContainer<Field: View>(
         title: String,
-        placeholder: String,
-        text: Binding<String>,
-        required: Bool = false
+        required: Bool = false,
+        @ViewBuilder field: () -> Field
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 3) {
@@ -2598,10 +2651,8 @@ public struct PPProviderMarketItemStudioScreen: View {
                         .foregroundStyle(PPEditorPalette.crimson)
                 }
             }
-            TextField(placeholder, text: text)
-                .keyboardType(.decimalPad)
-                .font(PPFont.bold(16, relativeTo: .body))
-                .monospacedDigit()
+            field()
+                .environment(\.layoutDirection, .leftToRight)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 13)
                 .background(PPEditorPalette.control.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -2609,6 +2660,17 @@ public struct PPProviderMarketItemStudioScreen: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(PPEditorPalette.hairline, lineWidth: 0.75)
                 )
+        }
+    }
+
+    private func labeledNumericField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        required: Bool = false
+    ) -> some View {
+        labeledNumericContainer(title: title, required: required) {
+            PPMarketNumericField(placeholder: placeholder, text: text, accessibilityName: title)
         }
     }
 
@@ -2852,7 +2914,10 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                     if !parsed.isEmpty {
                         self.liveSpeciesCatalog = parsed
-                        if !parsed.contains(where: { $0.id == self.selectedSpeciesID }), let first = parsed.first {
+                        // A taxonomy refresh must not turn a saved identity into an
+                        // unsaved draft or replace a previously selected species.
+                        if !(self.isEditing && self.listingEditor),
+                           !parsed.contains(where: { $0.id == self.selectedSpeciesID }), let first = parsed.first {
                             self.selectedSpeciesID = first.id
                             self.selectedSpeciesName = first.titleAr
                         }
@@ -2894,11 +2959,8 @@ public struct PPProviderMarketItemStudioScreen: View {
         } else if daVal > 0 {
             discountAmountString = String(format: "%.2f", daVal)
         }
-        let wpVal = item.wholesalePrice?.doubleValue ?? 0
-        if wpVal > 0 {
-            wholesaleEnabled = true
-            wholesalePriceString = String(format: "%.2f", wpVal)
-        }
+        wholesaleEnabled = false
+        wholesalePriceString = ""
         quantity = max(0, Int(item.quantity))
         showInAppMarket = item.showInAppMarket
     }
@@ -2972,7 +3034,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                 let dp = parsedDiscountPercent
                 let da = dp > 0 ? 0 : parsedDiscountAmount
                 let hasOffer = dp > 0 || da > 0
-                let wp = wholesaleEnabled ? (PPEditorNumericParser.parse(wholesalePriceString) ?? 0) : 0
                 let cp = PPEditorNumericParser.parse(costPriceString) ?? 0
 
                 var fields: [String: Any] = [
@@ -3006,9 +3067,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
                 if !barcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     fields["barcode"] = barcode.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                if wp > 0 {
-                    fields["wholesalePrice"] = wp
                 }
                 if cp > 0 {
                     fields["costPrice"] = cp
@@ -3044,6 +3102,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     let existingID = existing.itemID
                     savedID = existingID
                     fields.removeValue(forKey: "quantity")
+                    fields["wholesalePrice"] = NSNull()
                     fields["expectedRevision"] = existing.revision
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                         PPProviderMarketplaceManager.shared().updateMarketItem(existingID, fields: fields) { success, msg, err in

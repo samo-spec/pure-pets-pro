@@ -29,6 +29,7 @@ struct PPProviderInventoryCard: View {
     var medicineFacts: [String] = []
     var salesPaused = false
     var medicinePrice: String?
+    var trackedMedicine = false
 
     private var categoryName: String {
         let key = item.isPetMedicine ? "ProInventory_Medicines" :
@@ -41,15 +42,17 @@ struct PPProviderInventoryCard: View {
     }
 
     private var conditionText: String { Language.get(item.isNew ? "New" : "Used", alter: nil) }
-    private var quantity: Int? { item.quantity >= 0 ? item.quantity : nil }
+    private var quantity: Int? {
+        (0...PPProviderInventoryQuantityPad.limit).contains(item.quantity) ? item.quantity : nil
+    }
     private var stockState: PPInventoryCellStockState { isBusy ? .pending : (quantity == nil ? .missing : .ready) }
     private var tracksUnits: Bool { item.inventoryTrackingPolicy == "unit" }
-    private var tracksLots: Bool { item.inventoryTrackingPolicy == "lot" }
+    private var tracksLots: Bool { trackedMedicine || item.inventoryTrackingPolicy == "lot" }
     private var isInactive: Bool { item.isArchived || item.isDeleted || item.isDisabled || item.isBlocked }
     private var canAdjust: Bool {
         canManageStock && stockState == .ready && !isInactive && !item.isLivePet && !tracksLots && !tracksUnits
     }
-    private var canIncrease: Bool { canAdjust && (quantity ?? 0) < 9_007_199_254_740_991 }
+    private var canIncrease: Bool { canAdjust && (quantity ?? 0) < PPProviderInventoryQuantityPad.limit }
     private var trackingTitle: String {
         Language.get(item.isLivePet ? "LivePets" : "InventoryCell_LotTracking", alter: nil)
     }
@@ -80,7 +83,7 @@ struct PPProviderInventoryCard: View {
     }
 
     @ViewBuilder private var contextActions: some View {
-        Button(action: onTap) { Label(Language.get("ViewDetails", alter: nil), systemImage: "info.circle") }
+        Button(action: onTap) { Label(Language.get("ViewDetails", alter: nil), systemImage: "eye") }
         if canManageStock {
             Button(action: onEdit) { Label(Language.get("Edit", alter: nil), systemImage: "pencil") }
         }
@@ -91,6 +94,7 @@ struct PPProviderInventoryCard: View {
             Button { perform(.variants) } label: {
                 Label(Language.get("Variant_Studio_Title", alter: nil), systemImage: "square.stack.3d.up")
             }
+            .accessibilityIdentifier((medicinePrice != nil ? "pro.pharmacy.variants." : "pro.market.row.variants.") + item.accessoryID)
         }
         if let onManageLots {
             Button(action: onManageLots) { Label(Language.get("InventoryCell_Lots", alter: nil), systemImage: "shippingbox") }
@@ -177,7 +181,7 @@ struct PPProviderInventoryCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(identityAccessibilityLabel)
         .accessibilityHint(Language.get("InventoryCell_OpenHint", alter: nil))
-        .accessibilityIdentifier("inventory.product.details.\(item.accessoryID)")
+        .accessibilityIdentifier(medicinePrice != nil ? "pro.pharmacy.record." + item.accessoryID : "inventory.product.details." + item.accessoryID)
     }
 
     private var wideIdentity: some View {
@@ -204,7 +208,7 @@ struct PPProviderInventoryCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(identityAccessibilityLabel)
         .accessibilityHint(Language.get("InventoryCell_OpenHint", alter: nil))
-        .accessibilityIdentifier("inventory.product.details.\(item.accessoryID)")
+        .accessibilityIdentifier(medicinePrice != nil ? "pro.pharmacy.record." + item.accessoryID : "inventory.product.details." + item.accessoryID)
     }
 
     private var accessibleIdentity: some View {
@@ -228,7 +232,7 @@ struct PPProviderInventoryCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(identityAccessibilityLabel)
         .accessibilityHint(Language.get("InventoryCell_OpenHint", alter: nil))
-        .accessibilityIdentifier("inventory.product.details.\(item.accessoryID)")
+        .accessibilityIdentifier(medicinePrice != nil ? "pro.pharmacy.record." + item.accessoryID : "inventory.product.details." + item.accessoryID)
     }
 
     private var identityAccessibilityLabel: String {
@@ -358,24 +362,35 @@ struct PPProviderInventoryCard: View {
         .accessibilityHidden(true)
     }
 
+    private func metadataBadge(_ text: String, systemImage: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: systemImage)
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private var metadata: some View {
         PPInventoryMetadataLayout(spacing: 10, lineSpacing: 6, direction: layoutDirection) {
             if let group = groupName ?? item.accessoryCategoryName ?? item.category, !group.isEmpty, group != categoryName {
-                Label(group, systemImage: "square.grid.2x2")
+                metadataBadge(group, systemImage: "square.grid.2x2")
             }
             if !branchName.isEmpty {
-                Label(branchName, systemImage: "building.2")
+                metadataBadge(branchName, systemImage: "building.2")
             }
             if showCondition {
                 Text(conditionText)
             }
             if let size = item.size?.trimmingCharacters(in: .whitespacesAndNewlines), !size.isEmpty {
-                Label(size, systemImage: "ruler")
+                metadataBadge(size, systemImage: "ruler")
             }
             if let weight = item.weightText?.trimmingCharacters(in: .whitespacesAndNewlines), !weight.isEmpty {
-                Label(weight, systemImage: "scalemass")
+                metadataBadge(weight, systemImage: "scalemass")
             }
-            Label(listingTitle, systemImage: isListed ? "eye" : "eye.slash")
+            metadataBadge(listingTitle, systemImage: isListed ? "eye" : "eye.slash")
             ForEach(medicineFacts, id: \.self) { fact in Text(fact) }
             if item.hasVariantOptions {
                 if item.pos_hasRealColor, let color = item.pos_variantColor {
@@ -397,7 +412,7 @@ struct PPProviderInventoryCard: View {
                     ForEach(snapshots.indices, id: \.self) { idx in
                         let snap = snapshots[idx]
                         if let name = snap["valueName"] as? String, !name.isEmpty {
-                            Label(name, systemImage: "slider.horizontal.3")
+                            metadataBadge(name, systemImage: "slider.horizontal.3")
                         }
                     }
                 }
@@ -591,31 +606,31 @@ struct PPProviderInventoryCard: View {
                (item.isFood || item.isPetMedicine), let action = onManageLots {
                 lotAction(action: action, compact: true)
             }
-                Button(action: onMore) {
-                    Group {
-                        if dynamicTypeSize.isAccessibilitySize {
-                            Label(Language.get("MoreActions", alter: nil), systemImage: "ellipsis")
-                                .font(AdminType.footnoteBold)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, minHeight: AdminTouchTarget.minimum, alignment: .leading)
-                                .padding(.horizontal, AdminSpacing.md)
-                        } else {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 18, weight: .semibold))
-                                .frame(width: AdminTouchTarget.comfortable, height: AdminTouchTarget.comfortable)
-                        }
+            Button(action: onMore) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Label(Language.get("MoreActions", alter: nil), systemImage: "ellipsis")
+                            .font(AdminType.footnoteBold)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: AdminTouchTarget.minimum, alignment: .leading)
+                            .padding(.horizontal, AdminSpacing.md)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: AdminTouchTarget.comfortable, height: AdminTouchTarget.comfortable)
                     }
-                    .foregroundStyle(AdminSurface.primaryText)
-                    .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                            .strokeBorder(AdminSurface.borderSubtle, lineWidth: AdminStroke.hairline)
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
                 }
-                .buttonStyle(CatalogPressStyle())
-                .accessibilityLabel(Language.get("MoreActions", alter: nil))
-                .accessibilityIdentifier("inventory.product.actions.\(item.accessoryID)")
+                .foregroundStyle(AdminSurface.primaryText)
+                .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
+                        .strokeBorder(AdminSurface.borderSubtle, lineWidth: AdminStroke.hairline)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous))
+            }
+            .buttonStyle(CatalogPressStyle())
+            .accessibilityLabel(Language.get("MoreActions", alter: nil))
+            .accessibilityIdentifier("inventory.product.actions.\(item.accessoryID)")
         }
     }
 
@@ -649,7 +664,7 @@ struct PPProviderInventoryCard: View {
             .accessibilityLabel(Language.get("EditQuantity", alter: nil))
             .accessibilityValue(quantity.map { $0.englishDigits } ?? "")
             .accessibilityHint(Language.get("InventoryCell_QuantityHint", alter: nil))
-            .accessibilityIdentifier("inventory.product.quantity.\(item.accessoryID)")
+            .accessibilityIdentifier(medicinePrice != nil ? "pro.pharmacy.balance." + item.accessoryID : "inventory.product.quantity." + item.accessoryID)
             adjustmentButton(symbol: "plus", delta: 1, key: "InventoryCell_Increase")
                 .disabled(!canIncrease)
         }
@@ -705,6 +720,7 @@ struct PPProviderInventoryCard: View {
         }
         .buttonStyle(CatalogPressStyle())
         .accessibilityLabel(Language.get("Manage_Lots", alter: nil))
+        .accessibilityIdentifier((medicinePrice != nil ? "pro.pharmacy.lots." : "pro.market.row.lots.") + item.accessoryID)
     }
 
     private func railActionLabel(_ title: String, systemImage: String) -> some View {
@@ -806,7 +822,10 @@ struct PPProviderInventoryCard: View {
         case .ready:
             if isInactive || salesPaused { return item.isArchived ? "archivebox" : "pause.circle" }
             guard let quantity else { return "clock" }
-            return quantity <= 0 ? "minus.circle.fill" : (quantity <= 3 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            if isChild {
+                return quantity <= 0 ? "minus.circle.fill" : (quantity <= 3 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            }
+            return quantity <= 0 ? "minus.circle" : (quantity <= 3 ? "exclamationmark.circle" : "checkmark.circle")
         case .pending: return "clock.badge.checkmark"
         case .loading: return "arrow.triangle.2.circlepath"
         case .selectBranch: return "building.2"
@@ -1181,14 +1200,22 @@ private struct PPInventoryMetadataLayout: Layout {
     let direction: LayoutDirection
 
     private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        guard !subviews.isEmpty else { return [] }
+        let maxLineWidth = width > 0 ? width : .greatestFiniteMagnitude
         var result: [CGRect] = []
+        result.reserveCapacity(subviews.count)
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0
         for subview in subviews {
             let ideal = subview.sizeThatFits(.unspecified)
-            let size = subview.sizeThatFits(ProposedViewSize(width: min(ideal.width, width), height: nil))
-            if x > 0 && x + size.width > width {
+            let proposedWidth = min(ceil(ideal.width), maxLineWidth)
+            let measured = subview.sizeThatFits(ProposedViewSize(width: proposedWidth, height: nil))
+            let size = CGSize(
+                width: min(ceil(measured.width), maxLineWidth),
+                height: ceil(measured.height)
+            )
+            if x > 0 && x + size.width > maxLineWidth {
                 x = 0
                 y += rowHeight + lineSpacing
                 rowHeight = 0
@@ -1201,15 +1228,19 @@ private struct PPInventoryMetadataLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let idealWidth = subviews.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width }
+        guard !subviews.isEmpty else { return .zero }
+        let idealWidth = subviews.reduce(CGFloat.zero) { $0 + ceil($1.sizeThatFits(.unspecified).width) }
             + CGFloat(max(0, subviews.count - 1)) * spacing
-        let finiteWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
-        let width = max(0, finiteWidth ?? idealWidth)
+        let finiteWidth = proposal.width.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
+        let width = finiteWidth ?? idealWidth
         let frames = frames(width: width, subviews: subviews)
-        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+        let maxX = frames.map(\.maxX).max() ?? 0
+        let maxY = frames.map(\.maxY).max() ?? 0
+        return CGSize(width: finiteWidth ?? maxX, height: maxY)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty, bounds.width > 0 else { return }
         for (index, frame) in frames(width: bounds.width, subviews: subviews).enumerated() {
             let x = direction == .rightToLeft ? bounds.maxX - frame.maxX : bounds.minX + frame.minX
             subviews[index].place(
@@ -1228,5 +1259,100 @@ private struct CatalogPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+
+// MARK: - Pharmacy table adapter
+
+/// A reused table cell carries only the currently displayed medicines. Keep the
+/// original objects for the controller's identity and branch checks, and retain
+/// the displayed revision separately so a later edit cannot retarget a tap.
+@MainActor
+@objc(PPPharmacyInventoryEntry)
+public final class PPPharmacyInventoryEntry: NSObject {
+    @objc public let medicine: PPVetMedicineModel
+    @objc public let revision: Int
+    @objc public let quantity: Int
+    private let product: PetAccessory
+    private let formattedPrice: String
+    private let groupName: String
+    private let facts: [String]
+    private let canManageOptions: Bool
+
+    @objc(initWithMedicine:price:group:facts:canManageOptions:)
+    public init(medicine: PPVetMedicineModel, price: String, group: String, facts: [String], canManageOptions: Bool) {
+        self.medicine = medicine
+        revision = medicine.revision
+        quantity = medicine.stockQuantity
+        product = medicine.asPetAccessory()
+        formattedPrice = price
+        groupName = group
+        self.facts = facts
+        self.canManageOptions = canManageOptions
+        super.init()
+        product.isDisabled = medicine.isDisabled
+    }
+
+    private func card(branch: String, child: Bool, perform: @escaping (PPPharmacyInventoryEntry, PPProInventoryAction) -> Void) -> some View {
+        PPProviderInventoryCard(
+            item: product, sellingPrice: product.price.doubleValue > 0 ? product.price : nil,
+            branchName: branch, isChild: child, canManageStock: !medicine.isDisabled, isBusy: false,
+            canManageOptions: canManageOptions, supportsLots: true,
+            isListed: medicine.isPublished && !medicine.isDisabled && (!product.belongsToVariantFamily || product.isDefaultVariant),
+            perform: { action in perform(self, action) },
+            groupName: groupName, medicineFacts: facts,
+            salesPaused: medicine.stockPaused, medicinePrice: formattedPrice, trackedMedicine: medicine.usesTrackedStock
+        )
+    }
+
+    @objc(presentQuantityFrom:title:onCommit:)
+    public func presentQuantity(from presenter: UIViewController, title: String, onCommit: @escaping (Int) -> Void) {
+        guard presenter.presentedViewController == nil, !medicine.usesTrackedStock,
+              !medicine.isDisabled, medicine.pharmacyScopeIsCurrent,
+              (0...PPProviderInventoryQuantityPad.limit).contains(quantity) else { return }
+        // The pad lives on the controller, independent of a reusable table cell.
+        // Handle a commit only after this exact presentation has been dismissed.
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        host.rootView = AnyView(PPProviderInventoryQuantityPad(
+            title: title, imageURL: PetAccessory.firstImageURL(for: product), sku: product.sku, quantity: quantity
+        ) { [weak host] value in
+            guard let host, host.presentingViewController != nil else { return }
+            host.dismiss(animated: true) { onCommit(value) }
+        }.environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight))
+        host.modalPresentationStyle = .pageSheet
+        host.sheetPresentationController?.detents = [
+            .custom { min($0.maximumDetentValue, PPProviderInventoryQuantityPad.height) }, .large()
+        ]
+        presenter.present(host, animated: true)
+    }
+
+    @objc(configureCell:entries:branch:selectedID:onSelection:perform:)
+    public static func configure(cell: UITableViewCell, entries: [PPPharmacyInventoryEntry], branch: String,
+                                 selectedID: String?, onSelection: @escaping (String?) -> Void,
+                                 perform: @escaping (PPPharmacyInventoryEntry, PPProInventoryAction) -> Void) {
+        guard let first = entries.first else { cell.contentConfiguration = nil; return }
+        let byID = Dictionary(entries.map { ($0.product.accessoryID, $0) }, uniquingKeysWith: { original, _ in original })
+        cell.contentConfiguration = UIHostingConfiguration {
+            Group {
+                if entries.count > 1 {
+                    PPProviderInventoryFamily(
+                        members: entries.map(\.product), selection: selectedID,
+                        retailPrice: { $0.price.doubleValue > 0 ? $0.price.doubleValue : nil },
+                        onSelection: onSelection
+                    ) { product in
+                        if let entry = byID[product.accessoryID] {
+                            entry.card(branch: branch, child: true, perform: perform)
+                        }
+                    }
+                } else {
+                    first.card(branch: branch, child: false, perform: perform)
+                }
+            }
+            .id(ObjectIdentifier(first))
+            .padding(.horizontal, AdminSpacing.base)
+            .padding(.vertical, AdminSpacing.md / 2)
+            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        }.margins(.all, 0)
     }
 }

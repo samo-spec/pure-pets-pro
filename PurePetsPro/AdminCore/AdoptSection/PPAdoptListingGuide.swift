@@ -179,6 +179,10 @@ struct PPAdoptListingGuide: Equatable {
             }
         } else {
             self.draft.species = .all
+            self.draft.categoryId = 0
+            self.draft.categoryName = ""
+            self.draft.breedId = 0
+            self.draft.breed = ""
             self.draft.gender = ""
             self.draft.size = ""
             age = ""
@@ -200,7 +204,12 @@ struct PPAdoptListingGuide: Equatable {
     }
     var traits: String {
         var values: [String] = []
-        if draft.species != .all { values.append(draft.species.individualName) }
+        let kindLabel = clean(draft.categoryName)
+        if !kindLabel.isEmpty {
+            values.append(kindLabel)
+        } else if draft.species != .all {
+            values.append(draft.species.individualName)
+        }
         if let months {
             switch months {
             case 1: values.append(adoptText("oneMonth"))
@@ -250,7 +259,7 @@ struct PPAdoptListingGuide: Equatable {
         case .pet:
             if !(1...8).contains(photos.count) { return PPAdoptIssue(.pet, .photos, "photoRequired") }
             if !(1...80).contains(clean(draft.title).utf16.count) { return PPAdoptIssue(.pet, .title, "checkTitle") }
-            if draft.species == .all { return PPAdoptIssue(.pet, .species, "checkSpecies") }
+            if draft.categoryId <= 0 { return PPAdoptIssue(.pet, .species, "checkSpecies") }
             if clean(draft.breed).utf16.count > 100 { return PPAdoptIssue(.pet, .breed, "limit100") }
             if !["male", "female"].contains(draft.gender) { return PPAdoptIssue(.pet, .gender, "checkGender") }
             guard let months, (1...240).contains(months) else { return PPAdoptIssue(.pet, .age, "checkAge") }

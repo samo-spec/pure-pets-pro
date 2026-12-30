@@ -1215,19 +1215,15 @@ extern BOOL PP_TouchDotsEnabled;
                             [strongSelf pp_finishNotificationV2RegistrationCycle];
                             return;
                         }
-                        NSDictionary *features = [userDoc[@"features"] isKindOfClass:NSDictionary.class] ? userDoc[@"features"] : @{};
                         BOOL staffAccount = PPProUserDocIsStaffAccount(userDoc);
                         BOOL officialUID = [uid isEqualToString:PPFulfillmentOfficialOwnerUID];
                         PPStaffDoc *staff = [PPStaffAuth shared].cachedCurrentStaff;
-                        BOOL officialOrders = staffAccount && [staff.uid isEqualToString:uid] && staff.isActive &&
+                        BOOL officialOrders = staffAccount && officialUID && [staff.uid isEqualToString:uid] && staff.isActive &&
                             [staff.permissions containsObject:kStaffPermPaymentsManage] &&
                             [staff.permissions containsObject:kStaffPermNotificationsView];
-                        BOOL sellerOnly = staffAccount && !officialUID && ([features[@"production"] isEqual:@YES] ||
-                            [features[@"canAccessProviderMarketplace"] isEqual:@YES] ||
-                            [features[@"pharmacy"] isEqual:@YES] || [features[@"canPharmacy"] isEqual:@YES]);
-                        // A seller with a staff login receives only its own seller
-                        // alerts. The official account uses the staff actor.
-                        if (sellerOnly) officialOrders = NO;
+                        BOOL sellerOnly = staffAccount && !officialUID &&
+                            ([AppManager allowsMarketplaceForUserDocument:userDoc] ||
+                             [AppManager allowsPharmacyForUserDocument:userDoc]);
                         if (officialOrders || (allowed && (!staffAccount || sellerOnly))) {
                             [strongSelf pp_sendNotificationV2RegistrationForUID:uid
                                                                       token:safeToken

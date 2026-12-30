@@ -523,7 +523,11 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     @Published public var isSubmitting: Bool = false
     @Published public var bannerMessage: String = ""
     @Published public var bannerIsError: Bool = false
-    @Published public var expandedFamilies: Set<String> = []
+    // One detached presentation copy per exact SKU, discarded with the branch.
+    private(set) var products: [String: PetAccessory] = [:]
+    var selectedMembers: [String: String] = [:]
+    private(set) var submittingIDs = Set<String>()
+    private var editedOption: (family: String, id: String, owner: String, branch: String, generation: UInt)?
     @Published public var isHeroCollapsed: Bool {
         didSet {
             UserDefaults.standard.set(isHeroCollapsed, forKey: "pp_pro_inventory_hero_collapsed")
@@ -660,7 +664,6 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
                     entries.append(.single(members[0]))
                 } else {
                     let sorted = members.sorted { lhs, rhs in
-                        if lhs.isDefaultVariant != rhs.isDefaultVariant { return lhs.isDefaultVariant }
                         if lhs.variantSortOrder != rhs.variantSortOrder { return lhs.variantSortOrder < rhs.variantSortOrder }
                         return lhs.id < rhs.id
                     }
@@ -687,13 +690,14 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
         }
     }
 
-    public func toggleFamilyExpansion(_ familyId: String) {
-        if !expandedFamilies.insert(familyId).inserted { expandedFamilies.remove(familyId) }
-    }
-
     public func reset(_ newStatus: String, message: String = "") {
+        // A completed command reloads the whole branch. Keep only the selected
+        // option's identifiers until the next authoritative snapshot arrives.
+        if !isSubmitting || newStatus != "loading" { editedOption = nil }
+        submittingIDs.removeAll()
         scope = UUID()
-        expandedFamilies.removeAll()
+        selectedMembers.removeAll()
+        products.removeAll()
         canTransfer = false
         branchTitle = ""
         items = []
@@ -705,7 +709,21 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     }
 
     public func updateFromMarketItems(_ marketItems: [PPProviderMarketItem]) {
-        items = marketItems.map { PPInventoryItemModel.from($0) }
+        var catalog: [String: PetAccessory] = [:]
+        let rows = marketItems.compactMap { source -> PPInventoryItemModel? in
+            guard !source.itemID.isEmpty, catalog[source.itemID] == nil else { return nil }
+            catalog[source.itemID] = source.asPetAccessory()
+            return PPInventoryItemModel.from(source)
+        }
+        products = catalog
+        if let option = editedOption, let product = catalog[option.id],
+           PPProSessionCoordinator.shared().sessionGeneration == option.generation,
+           product.ownerID == option.owner, product.branchID == option.branch,
+           product.productFamilyId == option.family {
+            selectedMembers[option.family] = option.id
+        }
+        editedOption = nil
+        items = rows
         status = "ready"
         statusMessage = ""
     }
@@ -719,6 +737,13 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
                 return
             }
         }
+        submittingIDs = Set(ids)
+        editedOption = nil
+        if ids.count == 1, let id = ids.first, let product = products[id],
+           let family = product.productFamilyId, selectedMembers[family] == id,
+           let branch = product.branchID, !branch.isEmpty, !product.ownerID.isEmpty {
+            editedOption = (family, id, product.ownerID, branch, PPProSessionCoordinator.shared().sessionGeneration)
+        }
         isSubmitting = true
         bannerMessage = ""
         bannerIsError = false
@@ -726,6 +751,7 @@ public final class PPInventoryCockpitViewModel: ObservableObject {
     }
 
     func finish(_ success: Bool, _ detail: String) {
+        submittingIDs.removeAll()
         isSubmitting = false
         bannerIsError = !success
         bannerMessage = detail
@@ -914,13 +940,19 @@ public struct PPProviderMarketInventoryView: View {
     let onDismiss: () -> Void
 
     @State private var showScanner = false
-    @State private var actionSheetItem: PPInventoryItemModel?
-    @State private var pendingVariants: String?
-    @State private var pendingLots: String?
-    @State private var pendingQuantity: String?
-    @State private var pendingTransfer: PPInventoryItemModel?
+    private struct InventoryMenu: Identifiable {
+        let item: PPInventoryItemModel
+        let scope: UUID
+        let showsDetails: Bool
+        var id: String { item.id }
+    }
+    private enum MenuAction {
+        case row(PPProInventoryAction), offer, transfer, visibility, archive
+    }
+    @State private var actionSheetItem: InventoryMenu?
+    @State private var pendingAction: (MenuAction, InventoryMenu)?
+    @State private var quantityScope: UUID?
     @State private var quantityPadItem: PPInventoryItemModel?
-    @State private var quantityPadInput: String = ""
     @FocusState private var isSearchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -968,45 +1000,28 @@ public struct PPProviderMarketInventoryView: View {
         }
         .onChange(of: viewModel.scope) { _, _ in
             showScanner = false
-            pendingVariants = nil
-            pendingLots = nil
-            pendingQuantity = nil
-            pendingTransfer = nil
+            pendingAction = nil
+            quantityScope = nil
             quantityPadItem = nil
             actionSheetItem = nil
         }
-        .sheet(item: $actionSheetItem, onDismiss: {
-            if let id = pendingVariants {
-                pendingVariants = nil
-                guard let item = viewModel.items.first(where: { $0.id == id }), canManageVariants(item) else { return }
-                viewModel.manageVariants?(id)
-                return
-            }
-            if let id = pendingLots {
-                pendingLots = nil
-                openLots(id)
-                return
-            }
-            if let id = pendingQuantity {
-                pendingQuantity = nil
-                guard let item = viewModel.items.first(where: { $0.id == id }),
-                      !viewModel.isReadOnly, !viewModel.isSubmitting, !item.usesTrackedStock else { return }
-                quantityPadInput = item.stock.ppEnglishDigits
-                quantityPadItem = item
-                return
-            }
-            guard let pending = pendingTransfer else { return }
-            pendingTransfer = nil
-            requestTransfer(pending)
-        }) { item in
-            ScrollView { itemActionMenuSheet(item) }
+        .sheet(item: $actionSheetItem, onDismiss: performPendingAction) { menu in
+            ScrollView { itemActionMenuSheet(menu) }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $quantityPadItem) { item in
-            tactileQuantityPadSheet(item)
-                .presentationDetents([.height(340)])
-                .presentationDragIndicator(.visible)
+            let product = viewModel.products[item.id]
+            PPProviderInventoryQuantityPad(
+                title: product?.resolvedOptionDisplayTitle ?? item.displayName(isRTL: ar),
+                imageURL: product.flatMap { PetAccessory.firstImageURL(for: $0) },
+                sku: item.sku, quantity: item.stock
+            ) { quantity in
+                commitQuantity(quantity, for: item)
+            }
+            .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
+            .presentationDetents([.height(PPProviderInventoryQuantityPad.height), .large])
+            .presentationDragIndicator(.hidden)
         }
 
     }
@@ -1243,152 +1258,101 @@ public struct PPProviderMarketInventoryView: View {
                     switch entry {
                     case .single(let item):
                         flagshipInventoryCard(item)
-                    case .family(let familyId, let primary, let variants):
-                        variantFamilyCard(familyId: familyId, primary: primary, variants: variants)
+                    case .family(let familyId, _, let variants):
+                        variantFamilyCard(familyId: familyId, variants: variants)
                     }
                 }
             }
         }
     }
 
-    // MARK: Storefront identity and branch stock
+    // MARK: - Admin inventory cards, backed by the current provider snapshot
 
-    private func listingState(_ item: PPInventoryItemModel, variants: [PPInventoryItemModel]) -> String {
-        if variants.contains(where: { $0.isListedInApp != item.isListedInApp }) {
-            return tr("يختلف الظهور حسب الخيار", "Listing varies by option")
+    @ViewBuilder private func flagshipInventoryCard(_ item: PPInventoryItemModel, child: Bool = false) -> some View {
+        if let product = viewModel.products[item.id] {
+            let scope = viewModel.scope
+            PPProviderInventoryCard(
+                item: product, sellingPrice: item.effectivePrice > 0 ? NSNumber(value: item.effectivePrice) : nil,
+                branchName: viewModel.branchTitle, isChild: child, canManageStock: !viewModel.isReadOnly,
+                isBusy: viewModel.submittingIDs.contains(item.id), canManageOptions: canManageVariants(item), supportsLots: supportsLots(item),
+                isListed: item.isListedInApp && !item.isArchived,
+                perform: { action in handle(action, for: item, scope: scope) },
+                showCondition: item.hasCondition && !item.isLiveAnimal && item.kind != .medicine,
+                groupName: item.petCategoryName
+            )
+            .disabled(viewModel.isSubmitting)
+            .accessibilityIdentifier("pro.market.item." + item.id)
         }
-        return item.isListedInApp ? tr("معروض على المتجر", "Listed on storefront") :
-            tr("مخفي عن العملاء", "Hidden from customers")
     }
 
-    private func catalogIdentity(_ item: PPInventoryItemModel, variants: [PPInventoryItemModel] = []) -> some View {
-        let portraitLayout = stackRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) :
-            AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-        let name = item.displayName(isRTL: ar)
-        let alternate = (ar ? item.nameEn : item.nameAr).trimmingCharacters(in: .whitespacesAndNewlines)
-        let mixed = variants.contains { $0.isListedInApp != item.isListedInApp }
-        let details = [item.displayCategory(isRTL: ar),
-                       item.hasCondition ? (item.isNew ? tr("جديد", "New") : tr("مستعمل", "Used")) : "",
-                       item.sizeText, item.sku].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 10) {
-            portraitLayout {
-                productPortrait(item, size: stackRows ? 118 : 104)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: name)
-                        .font(PPFont.bold(23, relativeTo: .title2)).fixedSize(horizontal: false, vertical: true)
-                    if !alternate.isEmpty && alternate != name {
-                        Text(verbatim: alternate)
-                            .font(PPFont.medium(16, relativeTo: .callout))
-                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                            .environment(\.layoutDirection, ar ? .leftToRight : .rightToLeft)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !details.isEmpty {
-                        Text(verbatim: details)
-                            .font(PPFont.regular(15, relativeTo: .footnote))
-                            .foregroundStyle(Color(uiColor: .ppTextSecondary))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if variants.isEmpty && item.hasVariantOptions {
-                        Text(item.variantLabel(isRTL: ar)).font(PPFont.medium(15, relativeTo: .footnote))
-                    }
-                    if let lowest = variants.min(by: { $0.effectivePrice < $1.effectivePrice }),
-                       let highest = variants.max(by: { $0.effectivePrice < $1.effectivePrice }),
-                       lowest.formattedPrice(isRTL: ar) != highest.formattedPrice(isRTL: ar) {
-                        Text(verbatim: lowest.formattedPrice(isRTL: ar) + " – " + highest.formattedPrice(isRTL: ar))
-                            .font(PPFont.bold(24, relativeTo: .title2)).monospacedDigit()
-                    } else {
-                        summaryLayout {
-                            Text(verbatim: item.formattedPrice(isRTL: ar)).font(PPFont.bold(24, relativeTo: .title2))
-                            if variants.isEmpty && item.hasActiveDiscount {
-                                Text(verbatim: item.formattedOriginalPrice(isRTL: ar))
-                                    .font(PPFont.regular(15, relativeTo: .footnote)).strikethrough().foregroundStyle(.secondary)
-                            }
-                        }.monospacedDigit()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, stackRows ? 0 : 14)
-                .overlay(alignment: .leading) {
-                    if !stackRows {
-                        Rectangle().fill(Color(uiColor: .ppPrimary).opacity(0.16))
-                            .frame(width: 2).accessibilityHidden(true)
-                    }
-                }
+    private func variantFamilyCard(familyId: String, variants: [PPInventoryItemModel]) -> some View {
+        let byID = Dictionary(uniqueKeysWithValues: variants.map { ($0.id, $0) })
+        let members = variants.compactMap { viewModel.products[$0.id] }
+        let filtering = viewModel.activeFilter != .all || !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: AdminSpacing.xs) {
+            if filtering {
+                Text(String(format: Language.get("ProInventory_MatchingOptions", alter: nil), variants.count))
+                    .font(AdminType.footnote).foregroundStyle(AdminSurface.secondaryText)
             }
-            HStack(spacing: 8) {
-                Image(systemName: mixed ? "square.stack" : (item.isListedInApp ? "eye" : "eye.slash"))
-                    .accessibilityHidden(true)
-                Text(listingState(item, variants: variants))
-                    .font(PPFont.medium(17, relativeTo: .body))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if variants.isEmpty {
-                    Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+            PPProviderInventoryFamily(members: members, selection: viewModel.selectedMembers[familyId],
+                retailPrice: { member in
+                    guard let price = byID[member.accessoryID]?.effectivePrice, price > 0 else { return nil }
+                    return price
+                }, onSelection: { id in viewModel.selectedMembers[familyId] = id }) { member in
+                    if let option = byID[member.accessoryID] {
+                        flagshipInventoryCard(option, child: true)
+                    }
                 }
-            }
-            .foregroundStyle(Color(uiColor: .ppTextPrimary))
-            .frame(minHeight: 44)
+                .accessibilityIdentifier("pro.market.family." + familyId)
         }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 4)
-        .contentShape(Rectangle())
     }
 
-    private func flagshipInventoryCard(_ item: PPInventoryItemModel) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { viewModel.edit?(item.id) } label: { catalogIdentity(item) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("pro.market.item." + item.id)
-            Divider().padding(.horizontal, 4)
-            if !viewModel.branchTitle.isEmpty {
-                Text(viewModel.branchTitle).font(PPFont.medium(15, relativeTo: .footnote))
-                    .foregroundStyle(.secondary).padding(.horizontal, 4).padding(.top, 10)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    stockReadout(for: item).fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    stockActions(item)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    stockReadout(for: item)
-                    stockActions(item)
-                }
-            }
-            .padding(.horizontal, 4).padding(.vertical, 10)
-            if supportsLots(item) || canManageVariants(item) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) { inventoryTools(item) }.fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 0) { inventoryTools(item) }
-                }
-                .font(PPFont.medium(16, relativeTo: .callout))
-                .foregroundStyle(PPAdminPalette.crimson)
-                .buttonStyle(.plain)
-                .padding(.horizontal, 4).padding(.bottom, 6)
-                .disabled(viewModel.isSubmitting)
-            }
+    private func handle(_ action: PPProInventoryAction, for item: PPInventoryItemModel, scope: UUID) {
+        guard scope == viewModel.scope, !viewModel.isSubmitting, viewModel.status == "ready",
+              let current = viewModel.items.first(where: { $0.id == item.id }),
+              current.revision == item.revision, current.stock == item.stock else { return }
+        switch action {
+        case .details, .more:
+            isSearchFocused = false
+            actionSheetItem = InventoryMenu(item: current, scope: scope, showsDetails: action == .details)
+        case .edit:
+            if !viewModel.isReadOnly { viewModel.edit?(current.id) }
+        case .variants:
+            if canManageVariants(current) { viewModel.manageVariants?(current.id) }
+        case .lots:
+            openLots(item.id)
+        case .quantity:
+            beginQuantityEdit(current)
+        case .decrease, .increase:
+            guard canAdjust(current), (action == .increase ? current.stock < Self.limit : current.stock > 0) else { return }
+            viewModel.execute("delta", ids: [current.id], quantity: action == .increase ? 1 : -1)
         }
-        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
     }
 
-    @ViewBuilder
-    private func inventoryTools(_ item: PPInventoryItemModel) -> some View {
-        if canManageVariants(item) {
-            Button {
-                guard let current = viewModel.items.first(where: { $0.id == item.id }),
-                      current.revision == item.revision, canManageVariants(current) else { return }
-                viewModel.manageVariants?(current.id)
-            } label: {
-                Text(Language.get("Variant_Studio_Title", alter: nil)).frame(minHeight: 44).contentShape(Rectangle())
-            }.accessibilityIdentifier("pro.market.row.variants." + item.id)
+    private static let limit = PPProviderInventoryQuantityPad.limit
+
+    private func canAdjust(_ item: PPInventoryItemModel) -> Bool {
+        !viewModel.isReadOnly && !viewModel.isSubmitting && !item.isArchived && !item.isLiveAnimal &&
+            !item.usesTrackedStock && item.stock >= 0 && item.stock <= Self.limit
+    }
+
+    private func beginQuantityEdit(_ item: PPInventoryItemModel) {
+        guard canAdjust(item) else { return }
+        isSearchFocused = false
+        quantityScope = viewModel.scope
+        quantityPadItem = item
+    }
+
+    private func commitQuantity(_ quantity: Int, for item: PPInventoryItemModel) {
+        quantityPadItem = nil
+        guard quantityScope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting else { return }
+        guard (0...Self.limit).contains(quantity), let current = viewModel.items.first(where: { $0.id == item.id }),
+              canAdjust(current), current.revision == item.revision, current.stock == item.stock else {
+            viewModel.finish(false, Language.get("InventoryCell_QuantityChangedDetail", alter: nil))
+            return
         }
-        if supportsLots(item) {
-            Button { openLots(item.id) } label: {
-                Text(lotsTitle).frame(minHeight: 44).contentShape(Rectangle())
-            }.accessibilityIdentifier("pro.market.row.lots." + item.id)
+        if quantity != current.stock {
+            viewModel.execute("set_stock", ids: [current.id], quantity: quantity)
         }
     }
 
@@ -1415,154 +1379,9 @@ public struct PPProviderMarketInventoryView: View {
         viewModel.transfer?(current.id, current.revision)
     }
 
-    @ViewBuilder private func balanceControl(_ item: PPInventoryItemModel) -> some View {
-        if item.usesTrackedStock {
-            Text(Language.get("Rx_TrackedLabel", alter: nil))
-                .font(PPFont.medium(15, relativeTo: .footnote))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHint(Text(Language.get("Rx_Tracked", alter: nil)))
-        } else if !viewModel.isReadOnly {
-            unifiedStepperCapsule(for: item)
-        }
-    }
-
-    private func stockActions(_ item: PPInventoryItemModel) -> some View {
-        HStack(spacing: 8) {
-            balanceControl(item)
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                actionSheetItem = item
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tr("إجراءات إضافية", "More actions") + ", " + item.displayName(isRTL: ar))
-        }
-    }
-
     private func canManageVariants(_ item: PPInventoryItemModel) -> Bool {
         !viewModel.isReadOnly && !viewModel.isSubmitting && !item.isArchived && !item.isLiveAnimal &&
             PPAccessoryVariantService.shared.canManageVariants
-    }
-
-    private func variantFamilyCard(
-        familyId: String,
-        primary: PPInventoryItemModel,
-        variants: [PPInventoryItemModel]
-    ) -> some View {
-        let isExpanded = viewModel.expandedFamilies.contains(familyId)
-        let totalStock = variants.reduce(0) { $0 + $1.stock }
-        let filtering = viewModel.activeFilter != .all || !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                    viewModel.toggleFamilyExpansion(familyId)
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    if filtering {
-                        Text(ar ? "الخيارات المطابقة فقط (\(variants.count))" : "Matching options only (\(variants.count))")
-                            .font(PPFont.medium(15, relativeTo: .callout)).foregroundStyle(.secondary)
-                            .padding(.top, 10).padding(.horizontal, 4)
-                    }
-                    catalogIdentity(primary, variants: variants)
-                    Divider().padding(.horizontal, 4)
-                    summaryLayout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            if !viewModel.branchTitle.isEmpty {
-                                Text(viewModel.branchTitle).font(PPFont.medium(15, relativeTo: .footnote))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(filtering ? tr("رصيد الخيارات المطابقة \(totalStock)", "Matching stock \(totalStock)") :
-                                    tr("إجمالي الرصيد \(totalStock)", "Total stock \(totalStock)"))
-                                .font(PPFont.bold(17, relativeTo: .body)).monospacedDigit()
-                        }.padding(.vertical, 7)
-                        if !stackRows { Spacer(minLength: 0) }
-                        HStack(spacing: 5) {
-                            Text(isExpanded ? tr("إخفاء الخيارات", "Hide options") : tr("عرض الخيارات", "Show options"))
-                            Text("(\(variants.count))")
-                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down").font(.caption)
-                        }.font(PPFont.bold(16, relativeTo: .callout)).foregroundStyle(Color.accentColor)
-                    }
-                    .padding(.horizontal, 4).frame(minHeight: 50)
-                }.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("pro.market.family." + familyId)
-            .accessibilityValue(isExpanded ? tr("مفتوح", "Expanded") : tr("مطوي", "Collapsed"))
-            if isExpanded {
-                if canManageVariants(primary) {
-                    Divider().padding(.horizontal, 4)
-                    Button { viewModel.manageVariants?(primary.id) } label: {
-                        Label(tr("إدارة خيارات الصنف", "Manage variants"), systemImage: "square.stack.3d.up")
-                            .font(PPFont.bold(16, relativeTo: .callout)).frame(minHeight: 44)
-                    }.padding(.horizontal, 4).accessibilityIdentifier("pro.market.family.variants." + familyId)
-                }
-                ForEach(variants) { variant in
-                    Divider().padding(.horizontal, 4)
-                    variantChildRow(variant)
-                }
-            }
-        }
-        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
-    }
-
-    private func variantChildRow(_ variant: PPInventoryItemModel) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button { viewModel.edit?(variant.id) } label: {
-                HStack(spacing: 8) {
-                    if let hex = variant.variantColorHex, let color = Color(ppHex: hex) {
-                        Circle().fill(color).frame(width: 16, height: 16)
-                            .overlay(Circle().strokeBorder(PPAdminPalette.borderSubtle))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(variant.variantLabel(isRTL: ar)).font(PPFont.bold(17))
-                        Text(listingState(variant, variants: []) + " · " + variant.formattedPrice(isRTL: ar))
-                            .font(PPFont.medium(15, relativeTo: .footnote)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(minHeight: 44).multilineTextAlignment(.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    stockReadout(for: variant).fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    variantActions(variant)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    stockReadout(for: variant)
-                    variantActions(variant)
-                }
-            }
-        }.padding(.horizontal, 16).padding(.vertical, 10)
-    }
-
-    private func variantActions(_ variant: PPInventoryItemModel) -> some View {
-        HStack(spacing: 4) {
-            balanceControl(variant)
-            if supportsLots(variant) || canTransfer(variant) {
-                Menu {
-                    if supportsLots(variant) {
-                        Button { openLots(variant.id) } label: {
-                            Label(lotsTitle, systemImage: "calendar")
-                        }
-                    }
-                    if canTransfer(variant) {
-                        Button { requestTransfer(variant) } label: {
-                            Label(tr("نقل المخزون", "Transfer stock"), systemImage: "arrow.left.arrow.right")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(tr("إجراءات إضافية", "More actions") + ", " + variant.variantLabel(isRTL: ar))
-                .accessibilityIdentifier("pro.market.variant.actions." + variant.id)
-                .disabled(viewModel.isSubmitting)
-            }
-        }
     }
 
     private func productPortrait(_ item: PPInventoryItemModel, size: CGFloat) -> some View {
@@ -1614,176 +1433,90 @@ public struct PPProviderMarketInventoryView: View {
         }
     }
 
-    private func stockReadout(for item: PPInventoryItemModel) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: item.stock.ppEnglishDigits)
-                .font(PPFont.bold(20, relativeTo: .title3))
-                .monospacedDigit()
-                .foregroundStyle(PPAdminPalette.primaryText)
+    // MARK: 8. Item Action Menu Sheet
 
-            HStack(spacing: 4) {
-                Image(systemName: item.stockHealth.symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(item.stockHealth.tintColor)
-                Text(item.stockHealth.label(isRTL: ar))
-                    .font(PPFont.medium(12, relativeTo: .caption))
-                    .foregroundStyle(PPAdminPalette.primaryText)
+    private func productDetails(_ item: PPInventoryItemModel, product: PetAccessory) -> some View {
+        let preferred = ar ? product.desc : (product.descEn ?? "")
+        let description = preferred.isEmpty ? (ar ? (product.descEn ?? "") : product.desc) : preferred
+        return VStack(alignment: .leading, spacing: AdminSpacing.sm) {
+            if !viewModel.branchTitle.isEmpty { Label(viewModel.branchTitle, systemImage: "building.2") }
+            if let option = product.resolvedOptionDisplayTitle {
+                Label(option, systemImage: "slider.horizontal.3")
             }
+            if !item.sku.isEmpty {
+                LabeledContent(Language.get("CatalogIntake_ReviewSKU", alter: nil)) {
+                    Text(verbatim: item.sku).environment(\.layoutDirection, .leftToRight)
+                }
+            }
+            if let barcode = item.barcode, !barcode.isEmpty {
+                LabeledContent(Language.get("CatalogIntake_ReviewBarcode", alter: nil)) {
+                    Text(verbatim: barcode).environment(\.layoutDirection, .leftToRight)
+                }
+            }
+            if item.hasActiveDiscount && item.price > item.effectivePrice {
+                LabeledContent(Language.get("InventoryCell_PreviousPrice", alter: nil), value: item.formattedOriginalPrice(isRTL: ar))
+            }
+            if !description.isEmpty { Text(verbatim: description).fixedSize(horizontal: false, vertical: true) }
+            Divider()
         }
-        .frame(minWidth: 54, alignment: .leading)
+        .font(AdminType.body).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func unifiedStepperCapsule(for item: PPInventoryItemModel) -> some View {
-        let canDecrement = !viewModel.isSubmitting && item.stock > 0
-        let canIncrement = !viewModel.isSubmitting && item.stock < Int.max
-
-        return HStack(spacing: 0) {
-            Button {
-                guard canDecrement else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.execute("set_stock", ids: [item.id], quantity: max(0, item.stock - 1))
-            } label: {
-                Image(systemName: "minus")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(canDecrement ? PPAdminPalette.primaryText : PPAdminPalette.tertiaryText)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canDecrement)
-            .accessibilityLabel(tr("إنقاص الكمية", "Decrease quantity"))
-
-            Button {
-                guard !viewModel.isSubmitting else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                quantityPadInput = item.stock.ppEnglishDigits
-                quantityPadItem = item
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(PPAdminPalette.crimson)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(viewModel.isSubmitting)
-            .accessibilityLabel(tr("تعديل الكمية", "Edit quantity"))
-
-            Button {
-                guard canIncrement else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.execute("set_stock", ids: [item.id], quantity: item.stock + 1)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(canIncrement ? PPAdminPalette.primaryText : PPAdminPalette.tertiaryText)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canIncrement)
-            .accessibilityLabel(tr("زيادة الكمية", "Increase quantity"))
-        }
-        .environment(\.layoutDirection, .leftToRight)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(item.hasVariantOptions ? item.variantLabel(isRTL: ar) : item.displayName(isRTL: ar))
-        .background(PPAdminPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PPAdminPalette.borderSubtle, lineWidth: 0.75)
-        )
+    private func choose(_ action: MenuAction, from menu: InventoryMenu) {
+        pendingAction = (action, menu)
+        actionSheetItem = nil
     }
 
-    // MARK: 8. Tactile Quantity Pad Sheet
+    private func currentItem(for menu: InventoryMenu) -> PPInventoryItemModel? {
+        guard menu.scope == viewModel.scope, viewModel.status == "ready", !viewModel.isSubmitting else { return nil }
+        guard let current = viewModel.items.first(where: { $0.id == menu.id }),
+              current.revision == menu.item.revision, current.stock == menu.item.stock else {
+            viewModel.finish(false, Language.get("InventoryCell_QuantityChangedDetail", alter: nil))
+            return nil
+        }
+        return current
+    }
 
-    private func tactileQuantityPadSheet(_ item: PPInventoryItemModel) -> some View {
-        let parsed = Int(quantityPadInput.ppEnglishDigits.trimmingCharacters(in: .whitespacesAndNewlines))
-        return NavigationView {
-            VStack(spacing: 16) {
-                HStack(spacing: 12) {
-                    productPortrait(item, size: 52)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.displayName(isRTL: ar))
-                            .font(PPFont.bold(15, relativeTo: .headline))
-                            .lineLimit(1)
-                        Text(ar ? "الرصيد الحالي: \(item.stock.ppEnglishDigits)" : "Current stock: \(item.stock.ppEnglishDigits)")
-                            .font(PPFont.regular(13, relativeTo: .caption))
-                            .foregroundStyle(PPAdminPalette.secondaryText)
-                    }
-                    Spacer()
-                }
-                .padding(12)
-                .background(PPAdminPalette.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                TextField("0", text: $quantityPadInput)
-                    .keyboardType(.numberPad)
-                    .font(PPFont.bold(30, relativeTo: .title))
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 12)
-                    .background(PPAdminPalette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(PPAdminPalette.crimson.opacity(0.45), lineWidth: 1.2)
-                    )
-
-                HStack(spacing: 8) {
-                    ForEach([0, 5, 10, 25, 50], id: \.self) { preset in
-                        Button {
-                            quantityPadInput = preset.ppEnglishDigits
-                        } label: {
-                            Text(verbatim: preset.ppEnglishDigits)
-                                .font(PPFont.bold(13, relativeTo: .caption))
-                                .foregroundStyle(PPAdminPalette.primaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(PPAdminPalette.control, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Button {
-                    guard let qty = parsed, qty >= 0 else { return }
-                    let targetId = item.id
-                    quantityPadItem = nil
-                    if qty != item.stock {
-                        viewModel.execute("set_stock", ids: [targetId], quantity: qty)
-                    }
-                } label: {
-                    Text(tr("حفظ الكمية", "Save Quantity"))
-                        .font(PPFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(PPAdminPalette.crimson, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(parsed == nil || (parsed ?? -1) < 0)
-
-                Spacer()
-            }
-            .padding(16)
-            .navigationTitle(tr("تعديل الكمية", "Edit Quantity"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(tr("إلغاء", "Cancel")) { quantityPadItem = nil }
-                }
-            }
+    private func performPendingAction() {
+        guard let (action, menu) = pendingAction else { return }
+        pendingAction = nil
+        guard let item = currentItem(for: menu) else { return }
+        if viewModel.isReadOnly {
+            guard case .row(.lots) = action else { return }
+        }
+        switch action {
+        case .row(let rowAction): handle(rowAction, for: item, scope: menu.scope)
+        case .offer: viewModel.offer?(item.id)
+        case .transfer: requestTransfer(item)
+        case .visibility:
+            viewModel.execute(item.showInAppMarket ? "hide" : "publish", ids: [item.id])
+        case .archive:
+            PPAlertHelper.showConfirmation(
+                in: nil,
+                title: tr("تأكيد الأرشفة", "Confirm Archive"),
+                subtitle: tr("سيتم إخفاء الصنف من المخزون النشط ويمكن استعادته لاحقاً.", "This item will be hidden from active inventory and can be restored later."),
+                confirmButton: tr("أرشفة الصنف", "Archive Item"),
+                cancelButton: tr("إلغاء", "Cancel"),
+                icon: nil,
+                confirmBlock: { _, didConfirm in
+                    guard didConfirm, !viewModel.isReadOnly, let current = currentItem(for: menu) else { return }
+                    viewModel.execute("archive", ids: [current.id])
+                },
+                cancelBlock: nil
+            )
         }
     }
 
-    // MARK: 9. Item Action Menu Sheet
-
-    private func itemActionMenuSheet(_ item: PPInventoryItemModel) -> some View {
-        VStack(spacing: 14) {
+    private func itemActionMenuSheet(_ menu: InventoryMenu) -> some View {
+        let item = menu.item
+        return VStack(spacing: 14) {
             HStack(spacing: 12) {
                 productPortrait(item, size: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.displayName(isRTL: ar))
                         .font(PPFont.bold(16, relativeTo: .headline))
                         .foregroundStyle(PPAdminPalette.primaryText)
-                        .lineLimit(2)
+                        .lineLimit(menu.showsDetails ? nil : 2)
                     HStack(spacing: 8) {
                         Text(verbatim: item.formattedPrice(isRTL: ar))
                             .font(PPFont.bold(14, relativeTo: .subheadline))
@@ -1800,44 +1533,43 @@ public struct PPProviderMarketInventoryView: View {
             .padding(14)
             .background(PPAdminPalette.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
+            if menu.showsDetails, let product = viewModel.products[item.id] {
+                productDetails(item, product: product)
+            }
+
             VStack(spacing: 8) {
                 sheetActionButton(
                     title: tr("تعديل بيانات الصنف", "Edit Product Details"),
                     icon: "square.and.pencil",
                     tint: PPAdminPalette.crimson
                 ) {
-                    actionSheetItem = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        viewModel.edit?(item.id)
-                    }
+                    choose(.row(.edit), from: menu)
                 }
+                .disabled(viewModel.isReadOnly || viewModel.isSubmitting)
 
                 if canManageVariants(item) {
                     sheetActionButton(title: tr("إدارة خيارات الصنف", "Manage variants"),
                                       icon: "square.stack.3d.up", tint: PPAdminPalette.primaryText) {
-                        pendingVariants = item.id
-                        actionSheetItem = nil
+                        choose(.row(.variants), from: menu)
                     }
                 }
 
                 if supportsLots(item) {
                     sheetActionButton(title: lotsTitle, icon: "calendar", tint: PPAdminPalette.primaryText) {
-                        pendingLots = item.id
-                        actionSheetItem = nil
+                        choose(.row(.lots), from: menu)
                     }
                     .accessibilityIdentifier("pro.market.lots." + item.id)
                     .disabled(viewModel.isSubmitting)
                 }
 
                 if !viewModel.isReadOnly {
-                    if !item.usesTrackedStock {
+                    if canAdjust(item) {
                         sheetActionButton(
                             title: tr("تعديل الكمية", "Adjust Stock Quantity"),
                             icon: "number.square",
                             tint: PPAdminPalette.primaryText
                         ) {
-                            pendingQuantity = item.id
-                            actionSheetItem = nil
+                            choose(.row(.quantity), from: menu)
                         }
                         .disabled(viewModel.isSubmitting)
                     }
@@ -1845,8 +1577,7 @@ public struct PPProviderMarketInventoryView: View {
                     if canTransfer(item) {
                         sheetActionButton(title: tr("نقل إلى فرع آخر", "Transfer to another branch"),
                                           icon: "arrow.left.arrow.right", tint: PPAdminPalette.primaryText) {
-                            pendingTransfer = item
-                            actionSheetItem = nil
+                            choose(.transfer, from: menu)
                         }
                         .disabled(viewModel.isSubmitting)
                     }
@@ -1856,10 +1587,7 @@ public struct PPProviderMarketInventoryView: View {
                         icon: "tag.fill",
                         tint: PPAdminPalette.warning
                     ) {
-                        actionSheetItem = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            viewModel.offer?(item.id)
-                        }
+                        choose(.offer, from: menu)
                     }
 
                     sheetActionButton(
@@ -1869,8 +1597,7 @@ public struct PPProviderMarketInventoryView: View {
                         icon: item.showInAppMarket ? "eye.slash" : "eye",
                         tint: PPAdminPalette.primaryText
                     ) {
-                        actionSheetItem = nil
-                        viewModel.execute(item.showInAppMarket ? "hide" : "publish", ids: [item.id])
+                        choose(.visibility, from: menu)
                     }
 
                     sheetActionButton(
@@ -1878,23 +1605,7 @@ public struct PPProviderMarketInventoryView: View {
                         icon: "archivebox",
                         tint: PPAdminPalette.error
                     ) {
-                        actionSheetItem = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            PPAlertHelper.showConfirmation(
-                                in: nil,
-                                title: tr("تأكيد الأرشفة", "Confirm Archive"),
-                                subtitle: tr("سيتم إخفاء الصنف من المخزون النشط ويمكن استعادته لاحقاً.", "This item will be hidden from active inventory and can be restored later."),
-                                confirmButton: tr("أرشفة الصنف", "Archive Item"),
-                                cancelButton: tr("إلغاء", "Cancel"),
-                                icon: nil,
-                                confirmBlock: { _, didConfirm in
-                                    if didConfirm {
-                                        viewModel.execute("archive", ids: [item.id])
-                                    }
-                                },
-                                cancelBlock: nil
-                            )
-                        }
+                        choose(.archive, from: menu)
                     }
                 }
             }

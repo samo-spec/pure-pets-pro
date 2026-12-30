@@ -11,8 +11,8 @@ FOUNDATION_EXPORT NSString * const PPFulfillmentOfficialOwnerUID;
 
 + (instancetype)sharedManager;
 
-/// YES when `uid` is the official account and the fulfillment is a platform
-/// fulfillment it owns.
+/// The signed-in, unlocked official account needs an active staff grant
+/// for payments management. The server also checks each resource scope.
 + (BOOL)canObserveOfficialOrdersForUID:(NSString *)uid;
 + (BOOL)isOfficialPlatformFulfillment:(PPFulfillmentModel *)fulfillment forUID:(NSString *)uid;
 

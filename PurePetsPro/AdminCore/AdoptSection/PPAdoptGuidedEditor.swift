@@ -29,6 +29,10 @@ struct PPAdoptGuidedEditor: View {
     @State private var cleanupFailed = false
     @State private var failure: String?
     @State private var receipt: String?
+    @State private var eligibleKinds: [PPAdoptMainKindOption] = []
+    @State private var loadingKinds = false
+    @State private var kindsError: String?
+    @State private var showingBreedPicker = false
     @State private var session = PPOrgSession()
     @ObservedObject private var store = PPAdoptProStore.shared
     @FocusState private var focus: PPAdoptField?
@@ -105,6 +109,26 @@ struct PPAdoptGuidedEditor: View {
         .accessibilityAction(.escape) { requestExit() }
         .task(id: draftOperation) {
             if let draftOperation { await performDraftOperation(draftOperation) }
+        }
+        .task {
+            await loadEligibleKinds()
+        }
+        .sheet(isPresented: $showingBreedPicker) {
+            if let selectedKind {
+                PPAdoptBreedPickerSheet(
+                    kind: selectedKind,
+                    selectedBreedId: guide.draft.breedId,
+                    selectedBreedName: guide.draft.breed,
+                    onSelect: { subKind in
+                        guide.draft.breedId = subKind.id
+                        guide.draft.breed = subKind.localizedName
+                    },
+                    onClear: {
+                        guide.draft.breedId = 0
+                        guide.draft.breed = ""
+                    }
+                )
+            }
         }
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .tint(.adoptionInk)
@@ -203,6 +227,7 @@ struct PPAdoptGuidedEditor: View {
                     if let index = saved.selectedPhotoIndex, restored.photos.indices.contains(index) {
                         selectedPhoto = restored.photos[index].id
                     }
+                    syncSelectedKindFromCatalog()
                 }
                 draftOperation = nil
                 readingTitle = true
@@ -629,6 +654,70 @@ private extension PPAdoptGuidedEditor {
         }
     }
 
+    var selectedKind: PPAdoptMainKindOption? {
+        eligibleKinds.first { $0.id == guide.draft.categoryId }
+    }
+
+    func loadEligibleKinds(force: Bool = false) async {
+        guard !loadingKinds else { return }
+        loadingKinds = true
+        kindsError = nil
+        defer { loadingKinds = false }
+        do {
+            let kinds = try await store.fetchEligibleAdoptionKinds(forceRefresh: force)
+            guard !Task.isCancelled else { return }
+            eligibleKinds = kinds
+            syncSelectedKindFromCatalog()
+        } catch {
+            guard !Task.isCancelled else { return }
+            kindsError = adoptText("kindsLoadError")
+        }
+    }
+
+    func syncSelectedKindFromCatalog() {
+        guard !eligibleKinds.isEmpty else { return }
+        let untouched = !restoredDraft && guide == original
+        var updated = guide
+
+        if updated.draft.categoryId > 0,
+           let match = eligibleKinds.first(where: { $0.id == updated.draft.categoryId }) {
+            updated.draft.categoryName = match.localizedName
+            updated.draft.species = match.derivedSpecies
+            if updated.draft.breedId > 0,
+               let sub = match.subKinds.first(where: { $0.id == updated.draft.breedId }) {
+                updated.draft.breed = sub.localizedName
+            } else if updated.draft.breedId == 0 {
+                let trimmedBreed = updated.draft.breed.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedBreed.isEmpty,
+                   let sub = match.subKinds.first(where: {
+                       $0.nameAr.caseInsensitiveCompare(trimmedBreed) == .orderedSame ||
+                       $0.nameEn.caseInsensitiveCompare(trimmedBreed) == .orderedSame
+                   }) {
+                    updated.draft.breedId = sub.id
+                    updated.draft.breed = sub.localizedName
+                }
+            }
+        } else if updated.draft.categoryId <= 0 && updated.draft.species != .all,
+                  let match = eligibleKinds.first(where: { $0.derivedSpecies == updated.draft.species }) {
+            updated.draft.categoryId = match.id
+            updated.draft.categoryName = match.localizedName
+            let trimmedBreed = updated.draft.breed.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedBreed.isEmpty,
+               let sub = match.subKinds.first(where: {
+                   $0.nameAr.caseInsensitiveCompare(trimmedBreed) == .orderedSame ||
+                   $0.nameEn.caseInsensitiveCompare(trimmedBreed) == .orderedSame
+               }) {
+                updated.draft.breedId = sub.id
+                updated.draft.breed = sub.localizedName
+            }
+        }
+
+        guide = updated
+        if untouched {
+            original = updated
+        }
+    }
+
     @ViewBuilder var petFields: some View {
         input(.photos) {
             photos(expanded: false)
@@ -639,14 +728,41 @@ private extension PPAdoptGuidedEditor {
         field(.title, "name", $guide.draft.title, required: true)
         input(.species) {
             caption("species", required: true)
-            let columns = large ? 1 : (typeSize >= .xxLarge ? 2 : 4)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
-                ForEach(PPAdoptSpecies.allCases.filter { $0 != .all }) { species in
-                    speciesButton(species)
+            if loadingKinds && eligibleKinds.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView().tint(.adoptionInk)
+                    Text(adoptText("loadingKinds"))
+                        .font(PPBrandFont.medium(17, relativeTo: .callout))
+                        .foregroundStyle(AdminSurface.secondaryText)
+                }
+                .frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
+                .padding(.horizontal, 14)
+                .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 14))
+            } else if eligibleKinds.isEmpty {
+                HStack(spacing: 12) {
+                    Label(kindsError ?? adoptText("kindsEmpty"), systemImage: "exclamationmark.circle")
+                        .font(PPBrandFont.medium(16, relativeTo: .callout))
+                        .foregroundStyle(AdminSurface.secondaryText)
+                    Spacer(minLength: 8)
+                    Button(adoptText("retry")) {
+                        Task { await loadEligibleKinds(force: true) }
+                    }
+                    .font(PPBrandFont.bold(16, relativeTo: .callout))
+                    .foregroundStyle(Color.adoptionInk)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                let columns = large ? 1 : (typeSize >= .xxLarge ? 2 : 4)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                    ForEach(eligibleKinds) { kind in
+                        kindButton(kind)
+                    }
                 }
             }
         }
-        field(.breed, "breed", $guide.draft.breed)
+        breedField
         input(.gender) {
             caption("gender", required: true)
             choices(["male", "female"], selected: guide.draft.gender, title: { adoptText($0) }) {
@@ -661,15 +777,79 @@ private extension PPAdoptGuidedEditor {
         }
     }
 
-    func speciesButton(_ species: PPAdoptSpecies) -> some View {
-        let selected = species == guide.draft.species
+    @ViewBuilder var breedField: some View {
+        if let kind = selectedKind, kind.subKinds.isEmpty {
+            field(.breed, "breed", Binding(
+                get: { guide.draft.breed },
+                set: {
+                    guide.draft.breed = $0
+                    guide.draft.breedId = 0
+                }
+            ))
+        } else {
+            input(.breed) {
+                caption("breed")
+                let hasSelection = !guide.draft.breed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let placeholder = selectedKind == nil ? adoptText("selectSpeciesFirst") : adoptText("chooseBreed")
+                Button {
+                    focus = nil
+                    if selectedKind != nil {
+                        showingBreedPicker = true
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(hasSelection ? guide.draft.breed : placeholder)
+                            .font(PPBrandFont.medium(19))
+                            .foregroundStyle(hasSelection ? AdminSurface.primaryText : AdminSurface.secondaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote)
+                            .foregroundStyle(selectedKind == nil ? AdminSurface.secondaryText.opacity(0.6) : Color.adoptionInk)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(AdminSurface.hairline, lineWidth: 1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedKind == nil)
+                .accessibilityLabel(adoptText("breed"))
+                .accessibilityValue(hasSelection ? guide.draft.breed : placeholder)
+                .accessibilityIdentifier("adoption.input.breed")
+            }
+        }
+    }
+
+    func kindButton(_ kind: PPAdoptMainKindOption) -> some View {
+        let selected = kind.id == guide.draft.categoryId
         return Button {
-            guide.draft.species = species
+            let changed = guide.draft.categoryId != kind.id
+            guide.draft.categoryId = kind.id
+            guide.draft.categoryName = kind.localizedName
+            guide.draft.species = kind.derivedSpecies
+            if changed {
+                let breedStillValid = guide.draft.breedId > 0 && kind.subKinds.contains { $0.id == guide.draft.breedId }
+                if !breedStillValid {
+                    guide.draft.breedId = 0
+                    guide.draft.breed = ""
+                }
+            }
         } label: {
             VStack(spacing: 5) {
-                Image(systemName: species.symbol).font(.title3)
-                Text(species.individualName).font(PPBrandFont.bold(17, relativeTo: .callout))
+                Image(systemName: kind.symbol).font(.title3)
+                Text(kind.localizedName)
+                    .font(PPBrandFont.bold(17, relativeTo: .callout))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
             }
+            .padding(.horizontal, 4)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 70)
             .foregroundStyle(selected ? Color.adoptionInk : AdminSurface.secondaryText)
@@ -688,7 +868,7 @@ private extension PPAdoptGuidedEditor {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(species.individualName)
+        .accessibilityLabel(kind.localizedName)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -994,6 +1174,119 @@ private extension PPAdoptGuidedEditor {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PPAdoptBreedPickerSheet: View {
+    let kind: PPAdoptMainKindOption
+    let selectedBreedId: Int
+    let selectedBreedName: String
+    let onSelect: (PPAdoptSubKindOption) -> Void
+    let onClear: () -> Void
+
+    @State private var searchText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var filteredSubKinds: [PPAdoptSubKindOption] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return kind.subKinds }
+        return kind.subKinds.filter {
+            $0.nameAr.localizedCaseInsensitiveContains(query) ||
+            $0.nameEn.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var hasSelection: Bool {
+        selectedBreedId > 0 || !selectedBreedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(AdminSurface.secondaryText)
+                    TextField(adoptText("searchBreed"), text: $searchText)
+                        .font(PPBrandFont.medium(18))
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(AdminSurface.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(AdminSurface.background, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+
+                if filteredSubKinds.isEmpty {
+                    ContentUnavailableView {
+                        Label(adoptText("noMatchingBreeds"), systemImage: "pawprint")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        if hasSelection {
+                            Button(role: .destructive) {
+                                onClear()
+                                dismiss()
+                            } label: {
+                                Label(adoptText("clearBreed"), systemImage: "xmark.circle")
+                                    .font(PPBrandFont.medium(17))
+                            }
+                        }
+                        ForEach(filteredSubKinds) { subKind in
+                            let isSelected = (selectedBreedId > 0 && subKind.id == selectedBreedId)
+                                || (selectedBreedId == 0 && subKind.localizedName.caseInsensitiveCompare(selectedBreedName) == .orderedSame)
+                            Button {
+                                onSelect(subKind)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(subKind.localizedName)
+                                        .font(isSelected ? PPBrandFont.bold(18) : PPBrandFont.medium(18))
+                                        .foregroundStyle(isSelected ? Color.adoptionInk : AdminSurface.primaryText)
+                                    Spacer()
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(Color.adoptionInk)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .background(AdminSurface.surface.ignoresSafeArea())
+            .navigationTitle(adoptText("breed"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AdminSurface.primaryText)
+                    }
+                    .accessibilityLabel(adoptText("close"))
+                }
+            }
+        }
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .tint(.adoptionInk)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

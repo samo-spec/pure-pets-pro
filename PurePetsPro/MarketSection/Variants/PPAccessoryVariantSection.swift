@@ -222,8 +222,8 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
     let inventoryInvalidations = PassthroughSubject<Void, Never>()
 
     public init() {
-        onRootAccessoryUpdated = { [identityUpdates] in identityUpdates.send($0) }
-        onInventoryReloadRequired = { [inventoryInvalidations] in inventoryInvalidations.send(()) }
+        onRootAccessoryUpdated = { [updates = self.identityUpdates] in updates.send($0) }
+        onInventoryReloadRequired = { [invalidations = self.inventoryInvalidations] in invalidations.send(()) }
     }
 
     // MARK: - Load
@@ -233,14 +233,16 @@ final class PPAccessoryVariantSectionModel: ObservableObject {
         rootAccessoryRevision = max(1, accessory.revision)
         isLoading = true
         failure = nil
-        defer { isLoading = false }
+        defer { if rootAccessory === accessory { isLoading = false } }
         do {
             let family = try await PPAccessoryVariantService.shared.resolveFamily(for: accessory)
-            guard currentInventoryScope, rootAccessory === accessory, !Task.isCancelled else {
+            guard rootAccessory === accessory, !Task.isCancelled else { return }
+            guard currentInventoryScope else {
                 throw PPAccessoryVariantServiceError.notAuthenticated
             }
             apply(loaded: family)
         } catch {
+            guard rootAccessory === accessory, !Task.isCancelled else { return }
             let nsError = error as NSError
             print("[PPAccessoryVariantSection] resolveFamily failed product=\(accessory.accessoryID ?? "nil") family=\(accessory.productFamilyId ?? "<none>") error=\(nsError.localizedDescription)")
             failure = PPAccessoryVariantFailureState(error: error)
@@ -1579,7 +1581,9 @@ struct PPIdentityVariantSection: View {
             .environment(\.pharmacyVariantPresentation, medicine)
             .accessibilityIdentifier(medicine ? "pro.pharmacy.variants" : "pro.market.variants")
             .task {
-                guard model.draft == nil, !model.isLoading else { return }
+                // Re-entering Identity can overlap the cancelled task's readback.
+                // The model accepts only the most recent product instance.
+                guard model.draft == nil else { return }
                 await model.load(for: product())
             }
     }
@@ -1592,10 +1596,12 @@ struct PPAccessoryVariantSection: View {
     var onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil
     private let pharmacyBranchDisplayName: String?
     private let inline: Bool
+    private let pinsSaveDockExternally: Bool
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.pharmacyVariantPresentation) private var pharmacy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var studioTabNamespace
 
     enum VariantSectionTab: String, CaseIterable, Identifiable {
         case options
@@ -1621,8 +1627,10 @@ struct PPAccessoryVariantSection: View {
 
     init(model: PPAccessoryVariantSectionModel, onOpenVariantProduct: ((String) -> Void)? = nil,
          onDidRevertToNormal: (() -> Void)? = nil, onRootAccessoryUpdated: ((PetAccessory) -> Void)? = nil,
-         pharmacyBranchDisplayName: String? = nil, inline: Bool = false, onRequestClose: @escaping () -> Void) {
+         pharmacyBranchDisplayName: String? = nil, inline: Bool = false,
+         pinsSaveDockExternally: Bool = false, onRequestClose: @escaping () -> Void) {
         self.inline = inline
+        self.pinsSaveDockExternally = pinsSaveDockExternally
         self.onRequestClose = onRequestClose
         self.pharmacyBranchDisplayName = pharmacyBranchDisplayName
         self.model = model
@@ -1632,7 +1640,7 @@ struct PPAccessoryVariantSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             if inline {
                 let options = model.draft != nil && !model.isLegacyUngrouped && selectedTab == .options
                 let title = pharmacy ? "MedicineOptions_Title" : (options ? "Options_Section_Title" : "Variant_Section_Title")
@@ -1647,16 +1655,29 @@ struct PPAccessoryVariantSection: View {
             } else if pharmacy, let item = model.rootAccessory {
                 pharmacyProduct(item)
                 Divider()
+            } else if let item = model.rootAccessory, let draft = model.draft, !model.isLoading {
+                studioProductContext(item: item, draft: draft)
             }
+
             if !model.isLoading, model.draft != nil, !model.canManageVariants {
-                Label(Language.get("Options_ReadOnlyBody", alter: nil), systemImage: "lock")
-                    .font(AdminType.body)
-                    .foregroundStyle(AdminCommandInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AdminSurface.secondaryText)
+                    Text(Language.get("Options_ReadOnlyBody", alter: nil))
+                        .font(AdminType.footnote)
+                        .foregroundStyle(AdminCommandInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
                 if !inline && !model.hasPendingFamilySave {
                     closeOptionsButton
                 }
             }
+
             if model.isLoading {
                 loadingState
             } else if model.isLegacyUngrouped {
@@ -1693,14 +1714,16 @@ struct PPAccessoryVariantSection: View {
             if let confirmation = model.confirmation {
                 confirmationBanner(confirmation)
             }
-            if model.hasPendingFamilySave && !model.isWriting {
-                pendingFamilyRecovery
-            } else if model.isDirty {
-                saveDock
+            if !pinsSaveDockExternally {
+                if model.hasPendingFamilySave && !model.isWriting {
+                    pendingFamilyRecovery
+                } else if model.isDirty {
+                    saveDock
+                }
             }
             if model.draft != nil && !model.isLegacyUngrouped && model.canManageVariants && (inline || !pharmacy || configuringPharmacyOptions) {
                 revertToNormalButton
-                    .padding(.top, 4)
+                    .padding(.top, 8)
                     .padding(.bottom, inline ? 0 : 24)
             }
         }
@@ -1739,6 +1762,76 @@ struct PPAccessoryVariantSection: View {
     }
 
     // MARK: - Subviews
+
+    private func studioProductContext(item: PetAccessory, draft: PPAccessoryVariantFamily) -> some View {
+        let primaryName = Language.isRTL() ? item.name : (item.nameEn ?? "")
+        let fallbackName = Language.isRTL() ? (item.nameEn ?? "") : item.name
+        let resolvedName = primaryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackName : primaryName
+
+        let optionCount = draft.optionDefinitions.count
+        let variantCount = draft.variants.count
+        let telemetry: String = {
+            if draft.isLegacySingleVariant {
+                return Language.isRTL() ? "منتج عادي · بدون متغيرات" : "Standard product · No variants"
+            }
+            if Language.isRTL() {
+                let optText = optionCount == 1 ? "خيار واحد" : (optionCount == 2 ? "خياران" : "\(optionCount) خيارات")
+                let varText = variantCount == 1 ? "صنف واحد" : (variantCount == 2 ? "صنفان" : "\(variantCount) أصناف")
+                return "\(optText) · \(varText)"
+            } else {
+                let optText = optionCount == 1 ? "1 option" : "\(optionCount) options"
+                let varText = variantCount == 1 ? "1 variant" : "\(variantCount) variants"
+                return "\(optText) · \(varText)"
+            }
+        }()
+
+        return HStack(spacing: 12) {
+            AdminRemoteImage(
+                url: PetAccessory.firstImageURL(for: item),
+                contentMode: .fill,
+                targetSize: CGSize(width: 44, height: 44)
+            ) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AdminSurface.primary)
+            }
+            .frame(width: 44, height: 44)
+            .background(AdminSurface.primary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(AdminSurface.hairline, lineWidth: 0.75)
+            )
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resolvedName.isEmpty ? (Language.isRTL() ? "المنتج الأساسي" : "Base product") : resolvedName)
+                    .font(AdminType.subheadlineBold)
+                    .foregroundStyle(AdminSurface.primaryText)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(model.isDirty ? AdminSurface.amber : AdminSurface.emerald)
+                        .frame(width: 6, height: 6)
+                    Text(telemetry)
+                        .font(AdminType.caption1)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+    }
 
     private func pharmacyProduct(_ item: PetAccessory) -> some View {
         let name = Language.isRTL() ? item.name : (item.nameEn ?? "")
@@ -1796,7 +1889,7 @@ struct PPAccessoryVariantSection: View {
                 .foregroundStyle(AdminSurface.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 32)
+        .padding(.vertical, 36)
     }
 
     private func beginOptions(_ option: PPAccessoryOptionDefinition) {
@@ -1814,153 +1907,196 @@ struct PPAccessoryVariantSection: View {
     }
 
     private var conversionInvitation: some View {
-        AdminCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [AdminSurface.primary.opacity(0.18), AdminSurface.primary.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 44, height: 44)
+
                     Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(AdminSurface.primary)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Language.get("Variant_Invitation_Title", alter: "إضافة خيارات ومقاسات للمنتج"))
-                            .font(AdminType.headlineBold)
-                            .foregroundStyle(AdminSurface.primaryText)
-
-                        Text(Language.get(pharmacy ? "Rx_VariantHint" : "Variant_Invitation_Subtitle", alter: nil))
-                            .font(AdminType.caption)
-                            .foregroundStyle(AdminSurface.secondaryText)
-                    }
                 }
 
-                Divider().overlay(AdminSurface.hairline)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(Language.get("Variant_Invitation_Title", alter: "إضافة خيارات ومقاسات للمنتج"))
+                        .font(AdminType.headlineBold)
+                        .foregroundStyle(AdminSurface.primaryText)
 
-                Text(Language.get("Variant_Invitation_PresetsTitle", alter: "اختر نوع الخيار لبدء التوليد:"))
-                    .font(AdminType.footnoteBold)
-                    .foregroundStyle(AdminSurface.primaryText)
-
-                let presets = orderedPresets
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
-                    ForEach(presets) { preset in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            if preset.values.isEmpty {
-                                firstValuePreset = preset
-                            } else {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
-                                    beginOptions(preset)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: preset.systemIcon)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(AdminSurface.primary)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(preset.localizedName)
-                                        .font(AdminType.subheadlineBold)
-                                        .foregroundStyle(AdminSurface.primaryText)
-                                    Text("\(preset.values.count) \(Language.get("Variant_ValuesCount", alter: "قيم"))")
-                                        .font(AdminType.caption2)
-                                        .foregroundStyle(AdminSurface.secondaryText)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                                    .fill(AdminSurface.control)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                                    .strokeBorder(AdminSurface.hairline, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    Text(Language.get(pharmacy ? "Rx_VariantHint" : "Variant_Invitation_Subtitle", alter: nil))
+                        .font(AdminType.caption1)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(AdminSpacing.cardPadding)
+
+            Rectangle()
+                .fill(AdminSurface.hairline.opacity(0.8))
+                .frame(height: 1)
+
+            Text(Language.get("Variant_Invitation_PresetsTitle", alter: "اختر نوع الخيار لبدء التوليد:"))
+                .font(AdminType.footnoteBold)
+                .foregroundStyle(AdminSurface.secondaryText)
+
+            let presets = orderedPresets
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                ForEach(presets) { preset in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        if preset.values.isEmpty {
+                            firstValuePreset = preset
+                        } else {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
+                                beginOptions(preset)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: preset.systemIcon)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AdminSurface.primary)
+                                .frame(width: 32, height: 32)
+                                .background(AdminSurface.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preset.localizedName)
+                                    .font(AdminType.subheadlineBold)
+                                    .foregroundStyle(AdminSurface.primaryText)
+                                    .lineLimit(1)
+                                Text(formattedPresetCount(preset.values.count))
+                                    .font(AdminType.caption2)
+                                    .foregroundStyle(AdminSurface.secondaryText)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(AdminSurface.control)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PPVariantStudioPressStyle())
+                }
+            }
+        }
+        .padding(18)
+        .background(AdminSurface.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.03), radius: 10, y: 3)
+    }
+
+    private func formattedPresetCount(_ count: Int) -> String {
+        if Language.isRTL() {
+            switch count {
+            case 0: return "مخصص"
+            case 1: return "قيمة واحدة"
+            case 2: return "قيمتان"
+            case 3...10: return "\(count) قيم"
+            default: return "\(count) قيمة"
+            }
+        } else {
+            return count == 0 ? "Custom" : (count == 1 ? "1 value" : "\(count) values")
         }
     }
 
     private func studioHeaderDeck(for draft: PPAccessoryVariantFamily) -> some View {
-        let tabs = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
-        return VStack(spacing: 12) {
-            tabs {
-                ForEach(VariantSectionTab.allCases) { tab in
-                    let isSelected = (selectedTab == tab)
-                    Button {
-                        guard selectedTab != tab else { return }
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tab == .options ? "slider.horizontal.3" : "tablecells.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(isSelected ? AdminSurface.primary : AdminSurface.secondaryText)
+        let tabs = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return tabs {
+            ForEach(VariantSectionTab.allCases) { tab in
+                let isSelected = (selectedTab == tab)
+                let count = (tab == .options ? draft.optionDefinitions.count : draft.variants.count)
 
-                            Text(inline && tab == .variants ? Language.get("Options_Tab_Variants", alter: nil) : tab.localizedTitle)
-                                .font(isSelected ? AdminType.headlineBold : AdminType.headline)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .foregroundStyle(isSelected ? AdminSurface.primaryText : AdminSurface.secondaryText)
-
-                            let count = (tab == .options ? draft.optionDefinitions.count : draft.variants.count)
-                            Text("\(count)")
-                                .font(AdminType.captionBold)
-                                .foregroundStyle(isSelected ? AdminSurface.primary : AdminSurface.secondaryText)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule().fill(isSelected ? AdminSurface.primary.opacity(0.12) : AdminSurface.control)
-                                )
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 44)
-                        .background(
-                            RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                                .fill(isSelected ? AdminSurface.surface : Color.clear)
-                                .shadow(color: isSelected ? Color.black.opacity(0.06) : Color.clear, radius: 4, y: 1)
-                        )
+                Button {
+                    guard selectedTab != tab else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)) {
+                        selectedTab = tab
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: tab == .options ? "slider.horizontal.3" : "tablecells.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isSelected ? AdminSurface.primary : AdminSurface.secondaryText)
+
+                        Text(inline && tab == .variants ? Language.get("Options_Tab_Variants", alter: nil) : tab.localizedTitle)
+                            .font(isSelected ? AdminType.subheadlineBold : AdminType.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(isSelected ? AdminSurface.primaryText : AdminSurface.secondaryText)
+
+                        Text("\(count)")
+                            .font(AdminType.caption2Bold.monospacedDigit())
+                            .foregroundStyle(isSelected ? AdminSurface.primary : AdminSurface.secondaryText)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(isSelected ? AdminSurface.primary.opacity(0.12) : AdminSurface.surface.opacity(0.7))
+                            )
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 42)
+                    .padding(.horizontal, 8)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(AdminSurface.surface)
+                                .shadow(color: Color.black.opacity(0.06), radius: 5, y: 2)
+                                .matchedGeometryEffect(id: "studioActiveTab", in: studioTabNamespace)
+                        }
+                    }
                 }
+                .buttonStyle(.plain)
             }
-            .padding(4)
-            .background(
-                RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .fill(AdminSurface.control)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                    .strokeBorder(AdminSurface.hairline, lineWidth: 1)
-            )
         }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AdminSurface.control)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AdminSurface.hairline.opacity(0.85), lineWidth: 1)
+        )
     }
 
     private var validationList: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(model.validationMessages, id: \.self) { message in
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AdminSurface.amber)
+                        .padding(.top, 1)
                     Text(message)
                         .font(AdminType.footnote)
                         .foregroundStyle(AdminSurface.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(AdminSpacing.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                .fill(AdminSurface.amber.opacity(0.08))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AdminSurface.amber.opacity(0.10))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: AdminRadius.medium, style: .continuous)
-                .strokeBorder(AdminSurface.amber.opacity(0.25), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AdminSurface.amber.opacity(0.28), lineWidth: 1)
         )
     }
 
@@ -1974,9 +2110,10 @@ struct PPAccessoryVariantSection: View {
                 Text(failure.message)
                     .font(AdminType.footnoteBold)
                     .foregroundStyle(AdminSurface.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             let retryLoad = model.draft == nil && failure.recovery == .retrySameCommand
             if model.hasPendingVariantCreation && model.canManageVariants {
@@ -2000,10 +2137,14 @@ struct PPAccessoryVariantSection: View {
                 .disabled(model.isLoading || model.isWriting)
             }
         }
-        .padding(12)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                .fill(failure.tint.opacity(0.1))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(failure.tint.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(failure.tint.opacity(0.25), lineWidth: 1)
         )
     }
 
@@ -2016,13 +2157,18 @@ struct PPAccessoryVariantSection: View {
             Text(message)
                 .font(AdminType.footnoteBold)
                 .foregroundStyle(AdminSurface.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
 
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                .fill(AdminSurface.emerald.opacity(0.1))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AdminSurface.emerald.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AdminSurface.emerald.opacity(0.25), lineWidth: 1)
         )
     }
 
@@ -2037,7 +2183,7 @@ struct PPAccessoryVariantSection: View {
     }
 
     private var pendingFamilyRecovery: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(Language.get("Options_SaveUnconfirmed", alter: nil))
                 .font(AdminType.bodyBold)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2047,7 +2193,7 @@ struct PPAccessoryVariantSection: View {
                 } label: {
                     Text(Language.get("Variant_Recovery_Retry", alter: nil))
                         .font(AdminType.bodyBold)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("variant.options.retry")
@@ -2057,9 +2203,11 @@ struct PPAccessoryVariantSection: View {
     }
 
     private var saveDock: some View {
-        HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             Button {
-                withAnimation(pharmacy && reduceMotion ? nil : .spring()) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
                     model.discardChanges()
                     if model.isLegacyUngrouped { configuringPharmacyOptions = false }
                 }
@@ -2067,65 +2215,282 @@ struct PPAccessoryVariantSection: View {
                 Text(Language.get("Common_Discard", alter: "تراجع"))
                     .font(AdminType.subheadlineBold)
                     .foregroundStyle(AdminSurface.secondaryText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 48)
+                    .padding(.horizontal, 18)
                     .background(
-                        RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(AdminSurface.control)
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+                    )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PPVariantStudioPressStyle())
             .disabled(model.isEditingLocked)
             .accessibilityIdentifier("variant.options.discard")
 
             Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 Task {
                     await model.submitOptions(retry: false)
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if model.isSaving {
                         ProgressView()
                             .tint(.white)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
                     }
-                    Text(Language.get(inline ? "Options_Save_Changes" : "Common_Save", alter: nil))
+                    Text(Language.get("Options_Save_Changes", alter: Language.isRTL() ? "حفظ الخيارات والمتغيرات" : "Save Options & Variants"))
                         .font(AdminType.subheadlineBold)
                         .foregroundStyle(Color.white)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.horizontal, 16)
                 .background(
-                    RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                        .fill(AdminSurface.primary)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            (!model.canManageVariants || model.isEditingLocked || !model.validationMessages.isEmpty)
+                                ? AdminSurface.primary.opacity(0.42)
+                                : AdminSurface.primary
+                        )
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PPVariantStudioPressStyle())
             .disabled(!model.canManageVariants || model.isEditingLocked || !model.validationMessages.isEmpty)
             .accessibilityIdentifier("variant.options.save")
         }
-        .padding(.top, 8)
+        .padding(.top, 6)
     }
 
     private var revertToNormalButton: some View {
-        Button {
+        let subtitle = Language.isRTL()
+            ? "الاحتفاظ بالمنتج الأساسي فقط وإزالة باقي المتغيرات"
+            : "Keep only the base item and remove other variants"
+
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             isPresentingRevertConfirmation = true
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.uturn.backward.circle")
-                    .foregroundStyle(AdminSurface.crimson)
-                Text(Language.get("Variant_RevertToNormal_Action", alter: "إلغاء المتغيرات والتحويل لمنتج عادي"))
-                    .font(AdminType.subheadlineBold)
-                    .foregroundStyle(AdminSurface.crimson)
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(AdminSurface.crimson.opacity(0.10))
+                        .frame(width: 36, height: 36)
+
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AdminSurface.crimson)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Language.get("Variant_RevertToNormal_Action", alter: "إلغاء المتغيرات والتحويل لمنتج عادي"))
+                        .font(AdminType.footnoteBold)
+                        .foregroundStyle(AdminSurface.crimson)
+                        .multilineTextAlignment(.leading)
+
+                    Text(subtitle)
+                        .font(AdminType.caption2)
+                        .foregroundStyle(AdminSurface.secondaryText)
+                        .multilineTextAlignment(.leading)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: Language.isRTL() ? "chevron.backward" : "chevron.forward")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AdminSurface.crimson.opacity(0.6))
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: AdminRadius.small, style: .continuous)
-                    .fill(AdminSurface.crimson.opacity(0.08))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(AdminSurface.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(AdminSurface.crimson.opacity(0.22), lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PPVariantStudioPressStyle())
         .disabled(model.isEditingLocked)
+    }
+}
+
+// MARK: - Standalone Studio Canvas (Pinned Bottom Save Dock)
+
+private struct PPAccessoryVariantStudioCanvas: View {
+    @ObservedObject var model: PPAccessoryVariantSectionModel
+    let pharmacyPresentation: Bool
+    let pharmacyBranchDisplayName: String?
+    let onDidRevertToNormal: () -> Void
+    let onRootAccessoryUpdated: (PetAccessory) -> Void
+    let onRequestClose: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsPinnedDock: Bool {
+        !pharmacyPresentation && ((model.hasPendingFamilySave && !model.isWriting) || model.isDirty)
+    }
+
+    var body: some View {
+        ScrollView {
+            PPAccessoryVariantSection(
+                model: model,
+                onDidRevertToNormal: onDidRevertToNormal,
+                onRootAccessoryUpdated: onRootAccessoryUpdated,
+                pharmacyBranchDisplayName: pharmacyBranchDisplayName,
+                pinsSaveDockExternally: !pharmacyPresentation,
+                onRequestClose: onRequestClose
+            )
+            .padding(.horizontal, AdminSpacing.screenMargin)
+            .padding(.vertical, 16)
+        }
+        .background((pharmacyPresentation ? AdminSurface.surface : AdminSurface.background).ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showsPinnedDock {
+                pinnedBottomDock
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: showsPinnedDock)
+        .environment(\.pharmacyVariantPresentation, pharmacyPresentation)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+    }
+
+    private var pinnedBottomDock: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(AdminSurface.hairline)
+                .frame(height: 1)
+
+            if model.hasPendingFamilySave && !model.isWriting {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(Language.get("Options_SaveUnconfirmed", alter: nil))
+                        .font(AdminType.footnoteBold)
+                        .foregroundStyle(AdminSurface.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        Button(action: onRequestClose) {
+                            Text(Language.get("Common_Close", alter: "إغلاق"))
+                                .font(AdminType.subheadlineBold)
+                                .foregroundStyle(AdminSurface.secondaryText)
+                                .frame(minHeight: 48)
+                                .padding(.horizontal, 16)
+                                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(PPVariantStudioPressStyle())
+                        .accessibilityIdentifier("variant.options.close")
+
+                        if model.canManageVariants {
+                            Button {
+                                Task { await model.submitOptions(retry: true) }
+                            } label: {
+                                Text(Language.get("Variant_Recovery_Retry", alter: "إعادة المحاولة"))
+                                    .font(AdminType.subheadlineBold)
+                                    .foregroundStyle(Color.white)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(AdminSurface.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(PPVariantStudioPressStyle())
+                            .accessibilityIdentifier("variant.options.retry")
+                        }
+                    }
+                }
+                .padding(.horizontal, AdminSpacing.screenMargin)
+                .padding(.vertical, 12)
+            } else {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                let saveDisabled = !model.canManageVariants || model.isEditingLocked || !model.validationMessages.isEmpty
+
+                VStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(AdminSurface.amber)
+                            .frame(width: 6, height: 6)
+                        Text(Language.isRTL() ? "تغييرات غير محفوظة" : "Unsaved changes")
+                            .font(AdminType.caption1Bold)
+                            .foregroundStyle(AdminSurface.secondaryText)
+                        Spacer(minLength: 0)
+                    }
+
+                    layout {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
+                                model.discardChanges()
+                            }
+                        } label: {
+                            Text(Language.get("Common_Discard", alter: "تراجع"))
+                                .font(AdminType.subheadlineBold)
+                                .foregroundStyle(AdminSurface.secondaryText)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 48)
+                                .padding(.horizontal, 18)
+                                .background(AdminSurface.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(AdminSurface.hairline, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(PPVariantStudioPressStyle())
+                        .disabled(model.isEditingLocked)
+                        .accessibilityIdentifier("variant.options.discard")
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Task { await model.submitOptions(retry: false) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if model.isSaving {
+                                    ProgressView()
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .bold))
+                                }
+                                Text(Language.get("Options_Save_Changes", alter: Language.isRTL() ? "حفظ الخيارات والمتغيرات" : "Save Options & Variants"))
+                                    .font(AdminType.subheadlineBold)
+                                    .foregroundStyle(Color.white)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .padding(.horizontal, 16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(saveDisabled ? AdminSurface.primary.opacity(0.42) : AdminSurface.primary)
+                            )
+                            .shadow(color: saveDisabled ? Color.clear : AdminSurface.primary.opacity(0.25), radius: 8, y: 3)
+                        }
+                        .buttonStyle(PPVariantStudioPressStyle())
+                        .disabled(saveDisabled)
+                        .accessibilityIdentifier("variant.options.save")
+                    }
+                }
+                .padding(.horizontal, AdminSpacing.screenMargin)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+            }
+        }
+        .background(
+            AdminSurface.surface.opacity(0.95)
+                .background(.ultraThinMaterial)
+                .ignoresSafeArea(edges: .bottom)
+        )
     }
 }
 
@@ -2199,48 +2564,29 @@ struct PPAccessoryVariantSection: View {
         super.viewDidLoad()
         isModalInPresentation = !pharmacyPresentation
         navigationController?.isModalInPresentation = !pharmacyPresentation
+        navigationController?.sheetPresentationController?.prefersGrabberVisible = true
         view.backgroundColor = pharmacyPresentation ? .ppSurface : .ppBackground
         title = Language.get("Variant_Studio_Title", alter: "خيارات المنتج والمصفوفة")
 
-        let closeItem: UIBarButtonItem
-        if pharmacyPresentation {
-            closeItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(handleDone))
-        } else {
-            closeItem = UIBarButtonItem(
-                title: Language.get("Common_Done", alter: "تم"),
-                style: .done,
-                target: self,
-                action: #selector(handleDone)
-            )
-        }
+        let closeItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(handleDone))
         closeItem.tintColor = .ppPrimary
         navigationItem.rightBarButtonItem = closeItem
 
-        let sectionView = PPAccessoryVariantSection(
+        let canvas = PPAccessoryVariantStudioCanvas(
             model: model,
+            pharmacyPresentation: pharmacyPresentation,
+            pharmacyBranchDisplayName: pharmacyBranchDisplayName,
             onDidRevertToNormal: { [weak self] in
                 self?.dismiss(animated: true, completion: nil)
             },
             onRootAccessoryUpdated: { [weak self] acc in
                 self?.onSavedHandler?(acc)
             },
-            pharmacyBranchDisplayName: pharmacyBranchDisplayName,
             onRequestClose: { [weak self] in self?.handleDone() }
         )
 
-        let scrollWrapper = ScrollView {
-            sectionView
-                .padding(.horizontal, AdminSpacing.screenMargin)
-                .padding(.vertical, 16)
-        }
-
-        let host = UIHostingController(rootView: scrollWrapper
-            .environment(\.pharmacyVariantPresentation, pharmacyPresentation)
-            .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight))
-        if pharmacyPresentation {
-            host.view.backgroundColor = .ppSurface
-            navigationController?.sheetPresentationController?.prefersGrabberVisible = true
-        }
+        let host = UIHostingController(rootView: canvas)
+        host.view.backgroundColor = pharmacyPresentation ? .ppSurface : .ppBackground
         hostingController = host
         addChild(host)
         view.addSubview(host.view)
@@ -2470,9 +2816,8 @@ struct PPAccessoryVariantStudioSheet: View {
             _retailPriceText = State(initialValue: retailVal > 0 ? String(format: "%.2f", retailVal).replacingOccurrences(of: ".00", with: "") : "")
             let costVal = canViewCosts ? variant.costPrice?.doubleValue : nil
             _costPriceText = State(initialValue: costVal.map { String(format: "%.2f", $0).replacingOccurrences(of: ".00", with: "") } ?? "")
-            let wholesaleVal = variant.wholesalePrice?.doubleValue ?? 0
-            _wholesaleEnabled = State(initialValue: wholesaleVal > 0)
-            _wholesalePriceText = State(initialValue: wholesaleVal > 0 ? String(format: "%.2f", wholesaleVal).replacingOccurrences(of: ".00", with: "") : "")
+            _wholesaleEnabled = State(initialValue: false)
+            _wholesalePriceText = State(initialValue: "")
             _quantity = State(initialValue: max(0, variant.quantity))
             _stagedImages = State(initialValue: existingStagedImages)
             let urls = existingRetainedURLs ?? variant.media.map(\.remoteURL).filter { !$0.isEmpty }
@@ -2503,7 +2848,7 @@ struct PPAccessoryVariantStudioSheet: View {
     }
     private var retailPrice: Double? { parsedAmount(retailPriceText) }
     private var costPrice: Double? { canViewCosts ? parsedAmount(costPriceText) : nil }
-    private var wholesalePrice: Double? { wholesaleEnabled ? parsedAmount(wholesalePriceText) : nil }
+    private var wholesalePrice: Double? { nil }
 
     private var hasGenericOptions: Bool {
         !optionDefinitions.filter { !$0.isColorOption && !$0.values.isEmpty }.isEmpty
@@ -2821,10 +3166,6 @@ struct PPAccessoryVariantStudioSheet: View {
         if canViewCosts, let cost = first.costPrice {
             costPriceText = String(format: "%.2f", cost.doubleValue)
         }
-        if let wholesale = first.wholesalePrice, wholesale.doubleValue > 0 {
-            wholesaleEnabled = true
-            wholesalePriceText = String(format: "%.2f", wholesale.doubleValue)
-        }
     }
 
     private var pharmacyIdentity: some View {
@@ -3070,11 +3411,6 @@ struct PPAccessoryVariantStudioSheet: View {
             if case .edit = mode {
                 variantStockHint
             } else if showsPharmacyQuantity { stockQuantityDialCard }
-            Toggle(Language.get("Variant_Add_Wholesale", alter: nil), isOn: $wholesaleEnabled.animation(studioMotion))
-                .font(AdminType.body).frame(minHeight: 44)
-            if wholesaleEnabled {
-                pharmacyAmount("Rx_Wholesale", text: $wholesalePriceText, field: .wholesale)
-            }
             if canViewCosts {
                 pharmacyAmount("Price_Cost", text: $costPriceText, field: .cost)
                 if let retail = retailPrice, let cost = costPrice, retail > 0 {
@@ -3517,14 +3853,6 @@ struct PPAccessoryVariantStudioSheet: View {
                 if let retail = retailPrice, let cost = costPrice, retail > 0 {
                     marginNote(amount: retail - cost, percentage: ((retail - cost) / retail) * 100)
                 }
-            }
-            Toggle(isOn: $wholesaleEnabled.animation(studioMotion)) {
-                Text(Language.get("Variant_Add_Wholesale", alter: "سعر جملة مستقل")).font(AdminType.bodyBold)
-                    .foregroundStyle(AdminSurface.primaryText)
-            }
-            .frame(minHeight: 44)
-            if wholesaleEnabled {
-                priceInputField(title: Language.get("Variant_WholesalePrice", alter: "سعر الجملة"), text: $wholesalePriceText, field: .wholesale)
             }
         }
     }

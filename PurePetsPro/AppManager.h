@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Account-side grant and subscription checks. Workspace access also requires its owned profile.
 + (BOOL)allowsProviderType:(NSString *)type forUserDocument:(NSDictionary *)root;
+/// Commercial operations require the same agreement in the account and owned profile.
++ (BOOL)allowsProviderType:(NSString *)type forUserDocument:(NSDictionary *)root
+                   profile:(nullable NSDictionary *)profile ownerUID:(NSString *)uid;
 + (BOOL)allowsMarketplaceForUserDocument:(NSDictionary *)root;
 + (BOOL)allowsPharmacyForUserDocument:(NSDictionary *)root;
 /// Re-evaluate live grants when a term ends, even without a Firestore write.

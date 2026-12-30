@@ -980,6 +980,46 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      BOOL settlement = [route isEqualToString:@"provider/accounting"] && [scope isEqualToString:@"provider.settlements"];
      BOOL subscription = [scope isEqualToString:@"provider.account"] &&
         PPSceneTrimmed(safePayload[@"subscriptionEvent"] ?: meta[@"subscriptionEvent"]).length;
+     BOOL application = [route isEqualToString:@"onboarding"] && [scope isEqualToString:@"provider.onboarding"];
+     if (application || settlement || subscription) {
+          NSString *owner = PPProSessionCoordinator.shared.activeUID;
+          if (![AppDelegate pp_notificationPayload:safePayload isAddressedToUID:owner requiresRecipient:YES] ||
+              ![PPProSessionCoordinator.shared.currentUser.uid isEqualToString:owner] ||
+              PPProSessionCoordinator.shared.isTransitionInProgress) return;
+          if (self.pp_waitingForLaunchSession || self.pp_requiresForegroundUnlock ||
+              PPProSessionCoordinator.shared.isSuspendedOrLocked ||
+              (self.currentRoot != AppRootDashboard && self.currentRoot != AppRootProviderStatus) ||
+              !self.window.rootViewController) {
+               NSUUID *epoch = [self pp_captureNotificationEpoch];
+               if (epoch && [self pp_notificationEpochIsCurrent:epoch]) {
+                    self.pp_pendingNotificationRoutePayload = safePayload.copy;
+                    self.pp_pendingNotificationEpoch = epoch;
+               }
+               return;
+          }
+     }
+     if (application) {
+          NSString *identifier = PPSceneTrimmed(safePayload[@"applicationId"] ?: meta[@"applicationId"]);
+          NSString *contextID = PPSceneTrimmed(safePayload[@"contextId"] ?: meta[@"contextId"]);
+          NSString *contextType = PPSceneTrimmed(safePayload[@"contextType"] ?: meta[@"contextType"]);
+          if (!identifier.length || identifier.length > 200 || [identifier containsString:@"/"] ||
+              ![contextType isEqual:@"partner_application"] || ![contextID isEqual:identifier] ||
+              ![@[@"partner.under_review", @"partner.changes_requested", @"partner.approved", @"partner.rejected"]
+                containsObject:lifecycleEvent]) return;
+          UINavigationController *navigation = [self pp_notificationsNavigationController];
+          if (!navigation) return;
+          PPProviderApplicationStatusViewController *current =
+              [navigation.topViewController isKindOfClass:PPProviderApplicationStatusViewController.class]
+              ? (PPProviderApplicationStatusViewController *)navigation.topViewController : nil;
+          if ([current.focusedApplicationID isEqual:identifier]) return;
+          // The owner-scoped snapshot resolves the outcome. A push never grants access.
+          PPProviderApplicationStatusViewController *detail = [PPProviderApplicationStatusViewController new];
+          detail.focusedApplicationID = identifier;
+          detail.suppressAutoDashboardTransition = YES;
+          [navigation pushViewController:detail animated:!UIAccessibilityIsReduceMotionEnabled()];
+          return;
+     }
+     if ([route isEqual:@"onboarding"]) return;
      if (settlement || subscription) {
           NSString *profile = PPSceneTrimmed(safePayload[@"profileId"] ?: meta[@"profileId"]);
           NSString *uid = PPProSessionCoordinator.shared.activeUID;
@@ -1020,7 +1060,6 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           return;
      }
      if ([route isEqualToString:@"dashboard"] ||
-         [lifecycleEvent isEqualToString:@"partner.approved"] ||
          [PPSceneTrimmed(safePayload[@"kind"] ?: meta[@"kind"]).uppercaseString isEqualToString:@"ACTIVE"]) {
           [self pp_applyAdminRoutingForAuthUser:currentUser animated:YES];
           return;
@@ -1134,6 +1173,13 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
           return;
      }
 
+     if ([NotificationManager targetKindForPayload:self.pp_pendingNotificationRoutePayload] == PPProNotificationTargetKindPartnerLifecycle) {
+          NSDictionary *pendingPartner = self.pp_pendingNotificationRoutePayload;
+          self.pp_pendingNotificationRoutePayload = nil;
+          self.pp_pendingNotificationEpoch = nil;
+          [self pp_handlePartnerLifecyclePayload:pendingPartner];
+          return;
+     }
      if (self.currentRoot != AppRootDashboard || !self.window.rootViewController) {
           NSLog(@"[NotificationRoute] Dashboard root is not ready yet. Deferring notification route.");
           return;
@@ -1566,6 +1612,8 @@ static void PPProApplyThemeToWindow(UIWindow *window) {
      }
      if (target == AppRootLogin) {
           [self pp_reconcileTransitionPrivacyCurtainForCurrentState];
+     } else if (target == AppRootProviderStatus) {
+          [self pp_consumePendingNotificationRouteIfPossible];
      }
      
      if (animated && old) {

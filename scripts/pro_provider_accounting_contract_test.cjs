@@ -68,7 +68,7 @@ check('Plan comparison, owner-safe feedback, immutable cancellation requests and
   requireAll(studio, ['PPProviderBalanceLink(profile: record.profile.profileID, owner: record.userID)', 'record.billingInvoices',
     'record.subscriptionHistory', 'snapshot["localizedFeatures"]', 'request["partnerMessage"]', 'record.requestActions.contains("cancel")',
     'notes.utf16.count <= 500', 'notes.count >= 3', 'guard let payload = reviewedPayload', '$0.planHash == plan.planHash']);
-  assert.match(studio, /if intent\.action != "cancel" \{\s*payload\["planId"\] = intent.planID\s*payload\["expectedPlanHash"\] = intent.planHash\s*\}/);
+  assert.match(studio, /if intent\.action == "change_plan" \{\s*payload\["planId"\] = intent.planID\s*payload\["expectedPlanHash"\] = intent.planHash\s*\}/);
   assert(!/request\["(?:reason|internalNotes|rejectionReason)"\]/.test(studio));
 });
 
@@ -88,4 +88,16 @@ check('English and Arabic have equal, unique keys and matching format arguments'
   for (const [, key] of studio.matchAll(/\bformat\("(\w+)"\)/g)) required.push(key);
   for (const key of required) assert(Object.hasOwn(en, key), 'Missing localized label ' + key);
   requireAll(hub, ['.rightToLeft', 'size.isAccessibilitySize', '.accessibilityLabel(', '.accessibilityElement(children: .combine)']);
+});
+
+check('Commission agreement and request are bound to a server revision', () => {
+  requireAll(studio, ['PPPartnerCommissionSchedule', 'CFBooleanGetTypeID()', 'maximum: 10_000', 'list("products")',
+    'list("services")', 'raw["defaultBps"] is NSNull', 'Double(row.basisPoints) / 100', 'rules.version == intent.agreementVersion',
+    'payload["expectedCommissionVersion"] = version', 'current.requestActions.contains(intent.action)']);
+  requireAll(manager, ['owned.commissionRules = PPSafeDict(record[@"commissionRules"])']);
+  const localized = lang => Object.fromEntries([...app(lang + '.lproj/Localizable.strings')
+    .matchAll(/^"(Partner(?:Terms|Flow)_\w+)"\s*=\s*"(.+)";/gm)].map(([,key, value]) => [key, value.match(/%ld/g) || []]));
+  const en = localized('en');
+  assert.deepEqual(en, localized('ar'));
+  for (const key of ['PartnerTerms_planRate', 'PartnerTerms_services', 'PartnerTerms_products', 'PartnerFlow_payout_account']) assert(key in en);
 });

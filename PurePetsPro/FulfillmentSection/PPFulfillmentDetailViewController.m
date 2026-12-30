@@ -2471,8 +2471,7 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
             if (self.hasLiveFulfillmentState &&
                 self.pendingAction.length > 0 &&
                 self.pendingTargetStatus.length > 0 &&
-                [self observedPendingTarget:model] &&
-                (!self.pendingDriverUID.length || [self.pendingDriverUID isEqualToString:model.deliveryUserId])) {
+                [self observedPendingTarget:model]) {
                 self.submitting = NO;
                 self.operationGeneration += 1;
                 [self finishObservedFulfillmentAction];
@@ -3102,6 +3101,12 @@ pickupSelectionResolved:(BOOL)pickupSelectionResolved;
 }
 
 - (BOOL)observedPendingTarget:(PPFulfillmentModel *)model {
+    // An updated order can arrive before the callable receipt. Never turn
+    // another operator’s handover, or a reassignment, into our confirmation.
+    if ([self.pendingAction isEqualToString:@"confirm_handover"]) {
+        return self.commandAccepted && [model.status isEqualToString:self.pendingTargetStatus] &&
+            self.pendingDriverUID.length > 0 && [model.deliveryUserId isEqualToString:self.pendingDriverUID];
+    }
     if ([model.status isEqualToString:self.pendingTargetStatus]) return YES;
     // A fast driver can accept before the seller sees the requested snapshot.
     return self.pendingDeliveryChoice && model.deliveryUserId.length &&

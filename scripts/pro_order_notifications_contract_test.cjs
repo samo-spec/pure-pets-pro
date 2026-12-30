@@ -43,8 +43,13 @@ test('F14 · readiness, driver pickup and cancellation remain separate', () => {
 
 test('F14 · slide, retry, callable and readback stay pinned to one driver', () => {
   ordered(detail, 'displayedDriverUID isEqualToString:strongSelf.model.deliveryUserId', 'self.pendingDriverUID = [action isEqualToString:@"confirm_handover"]',
-    'DRIVER_ASSIGNMENT_CHANGED', 'model.deliveryUserId isEqualToString:self.pendingDriverUID', 'self.commandAccepted && [model.status', 'BOOL driverChanged =',
+    'DRIVER_ASSIGNMENT_CHANGED', 'model.deliveryUserId isEqualToString:self.pendingDriverUID', '[self observedPendingTarget:model]', 'BOOL driverChanged =',
     '!self.pendingDriverUID.length', 'self.model.deliveryUserId isEqualToString:self.pendingDriverUID');
+  const observed = section(detail, '- (BOOL)observedPendingTarget:(PPFulfillmentModel *)model {', '- (void)finishObservedFulfillmentAction {');
+  ordered(observed, 'self.pendingAction isEqualToString:@"confirm_handover"',
+    'self.commandAccepted && [model.status isEqualToString:self.pendingTargetStatus]',
+    'self.pendingDriverUID.length > 0 && [model.deliveryUserId isEqualToString:self.pendingDriverUID]');
+  assert.equal((detail.match(/\[self observedPendingTarget:model\]/g) || []).length, 2);
   assert.equal((detail.match(/expectedDriverUID:self\.pendingDriverUID/g) || []).length, 2);
   ordered(manager, 'confirmsReadiness != (driverUID.length > 0)', 'if (confirmsReadiness) {',
     '@[resolvedCommandID, driverUID]', 'payload[@"expectedDriverUid"] = driverUID;');
@@ -105,6 +110,8 @@ test('F25 · exact active staff grants control order visibility and registration
   const visibility = section(manager, '+ (BOOL)canObserveOfficialOrdersForUID:', '+ (BOOL)isOfficialPlatformFulfillment:');
   ordered(visibility, 'activeUID', 'PPFulfillmentOfficialOwnerUID', 'staff.uid isEqualToString:uid', 'staff.isActive', 'staff.permissions containsObject:kStaffPermPaymentsManage');
   assert.doesNotMatch(visibility, /\bisAdmin\b|\bisOwner\b|\bisSuperAdmin\b|\[staff hasPermission:|hasPermissionNamed:/);
+  assert.doesNotMatch(manager, /@"legacy:"|@"providerProfileID" isEqualTo:NSNull\.null/);
+  assert.match(manager, /@"providerProfileID" isEqualTo:profile\.documentID/);
   const registration = section(app, 'BOOL officialOrders = staffAccount', 'BOOL sellerOnly =');
   ordered(registration, 'staff.isActive', 'permissions containsObject:kStaffPermPaymentsManage', 'permissions containsObject:kStaffPermNotificationsView');
   assert.doesNotMatch(registration, /canObserveOfficialOrdersForUID:|\|\|/);

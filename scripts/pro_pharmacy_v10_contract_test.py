@@ -140,8 +140,16 @@ class PharmacyOptions(unittest.TestCase):
         inventory = (r / "MarketSection/PPProviderMarketInventoryReinventionView.swift").read_text()
         rx_host = (r / "PharmacySection/PPPharmacyMedicineEditorViewController.m").read_text()
         for form in (editor, s):
+            self.assertIn("PPIdentityVariantSection(model: variantModel", form)
+            self.assertIn("variantModel.blocksIdentityChanges", form)
+            self.assertIn("variantModel.identityUpdates", form)
             self.assertIn("PPInventoryVariantEntry(", form)
             self.assertIn("afterSave: $variantsAfterSave", form)
+        self.assertIn("inline: true", self.section)
+        self.assertIn("await model.load(for: product())", self.section)
+        self.assertIn("PPAccessoryOptionEditorView(model: model, showHeader: false)", self.section)
+        self.assertIn("root.revision >= current.revision", editor)
+        self.assertIn("pp_acceptVariant:", rx_host)
         saved = editor.split("private func finishSave(productID:", 1)[1].split("private func uploadImages", 1)[0]
         self.assertLess(saved.index("mediaScope.confirms"), saved.index("loadProduct(productId: productID)"))
         self.assertGreaterEqual(saved.count("try mediaScope.check()"), 2)
@@ -155,8 +163,9 @@ class PharmacyOptions(unittest.TestCase):
         self.assertIn("saved.branchID isEqualToString:med.inventoryBranch", rx_host)
         self.assertIn("result.branchID", v)
         self.assertIn("manageVariantsForMedicine:medicine", v)
-        self.assertIn("viewModel.manageVariants?(primary.id)", inventory)
-        self.assertIn("viewModel.manageVariants?(id)", inventory)
+        self.assertIn("viewModel.manageVariants?(current.id)", inventory)
+        self.assertIn("choose(.row(.variants), from: menu)", inventory)
+        self.assertIn("handle(rowAction, for: item, scope: menu.scope)", inventory)
         self.assertIn("closingStudio = isBeingDismissed", self.host)
         self.assertIn("onStudioClosed = nil", self.host)
 
@@ -179,13 +188,33 @@ class PharmacyOptions(unittest.TestCase):
     def test_both_inventory_rows_reach_the_saved_sku_tools(self):
         product = (r / "MarketSection/PPProviderMarketInventoryReinventionView.swift").read_text()
         editor = (r / "MarketSection/PPItemEditorHeroView.swift").read_text()
-        for anchor in ("inventoryTools(item)", "viewModel.manageVariants?(current.id)",
-                       "openLots(item.id)", "current.revision == item.revision"):
+        card = (r / "MarketSection/PPProviderInventoryCard.swift").read_text()
+        for anchor in ("PPProviderInventoryCard(", "PPProviderInventoryFamily("):
             self.assertIn(anchor, product)
-        for action, handler in (("openBalance", "openBalanceForMedicine"),
-                                ("openLots", "openLotsForMedicine"), ("openVariants", "manageVariantsForMedicine")):
-            self.assertIn("cell." + action + " = ^{ [ws " + handler + ":medicine]; };", v)
-            self.assertIn("self." + action + " = nil;", v)
+            self.assertIn(anchor, card)
+        for anchor in ("viewModel.manageVariants?(current.id)", "openLots(item.id)",
+                       "current.revision == item.revision", "current.stock == item.stock",
+                       "quantityScope == viewModel.scope"):
+            self.assertIn(anchor, product)
+        for anchor in ("cell.contentConfiguration = nil", "PPPharmacyInventoryEntry configureCell:cell",
+                       "[self.medicineGroups containsObject:group]", "[self canActOn:medicine stock:NO]",
+                       "entry.revision != medicine.revision", "entry.quantity != medicine.stockQuantity"):
+            self.assertIn(anchor, v)
+        for action, handler in (("Quantity", "openBalanceForEntry:entry"),
+                                ("Lots", "openLotsForMedicine:medicine"),
+                                ("Variants", "manageVariantsForMedicine:medicine"),
+                                ("Increase", "quickAdjustStockForMedicine:medicine delta:1"),
+                                ("Decrease", "quickAdjustStockForMedicine:medicine delta:-1")):
+            self.assertIn("case PPProInventoryAction" + action + ": [self " + handler + "];", v)
+        self.assertIn("!item.isLivePet && !tracksLots && !tracksUnits", card)
+        self.assertIn("if let entry = byID[product.accessoryID]", card)
+        self.assertNotIn("item.costPrice", card)
+        for surface in (card, product):
+            self.assertIn("PPProviderInventoryQuantityPad(", surface)
+        quantity = v.split("- (void)openBalanceForEntry:", 1)[1].split("- (void)openLotsForMedicine:", 1)[0]
+        for guard in ("generation != self.inventoryRequestGeneration", "medicine.revision != entry.revision",
+                      "medicine.stockQuantity != entry.quantity", "PPPharmacySetBalance(medicine, quantity, done)"):
+            self.assertIn(guard, quantity)
         for anchor in ("isEditing && !variantsAfterSave && !lotsAfterSave",
                        "presentLots(saved, true)", "presentLots(product, false)",
                        "controller.onClose", "studio.onInventoryReloadRequired",

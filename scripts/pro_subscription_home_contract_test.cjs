@@ -23,10 +23,11 @@ const check = (name, body) => { body(); passed++; console.log(`PASS ${name}`); }
 check('Pro access remains feature/subscription based and separate from staff claims', () => {
   const gate = section(read('PurePetsPro/AppManager.m'), 'static BOOL PPUserDocAllowsProAccess', 'typedef void (^PPUsersColRootCompletion)');
   for (const feature of ['serviceProvider', 'production', 'veterinarians', 'pharmacy', 'delivery']) {
-    assert(gate.includes(`@"${feature}"`));
+    const featureMap = section(read('PurePetsPro/AppManager.m'), '+ (BOOL)allowsProviderType:', '+ (NSDate *)nextProviderExpirationForUserDocument:');
+    assert(featureMap.includes('@"' + feature + '"'));
   }
   assert(gate.includes('PPProAccountIsBlocked(root)'));
-  assert(gate.includes('PPProSubscriptionIsActive'));
+  assert(gate.includes('[AppManager allowsProviderType:activity forUserDocument:root]'));
   assert(!/isAdmin|isOwner|customClaims/.test(gate));
 });
 
@@ -233,10 +234,21 @@ check('subscription chrome is semi-square and refresh events are not lost', () =
   assert(studio.includes('drainQueuedRefresh()'));
 });
 
-check('managed terms require active status while legacy terms retain compatibility', () => {
+check('commercial grants require live schema 1 terms and a matching profile', () => {
   const gate = section(read('PurePetsPro/AppManager.m'), 'static BOOL PPProSubscriptionIsActive', 'static BOOL PPUserDocAllowsProAccess');
-  assert(gate.includes('if (schemaVersion) return [status isKindOfClass:NSString.class] && [status isEqualToString:@"active"]'));
-  assert(gate.includes('@"approved", @"trial"'));
+  for (const token of ['CFBooleanGetTypeID()', '[schemaVersion doubleValue] != 1', 'isEqual:@"active"',
+      'end.timeIntervalSinceNow > 0', '!PPProStrictTrue(features[canonical])', '!PPProSubscriptionIsActive(terms[activity])', '!PPProStrictTrue(features[capability])',
+      '!PPProSameTerm(terms[activity], terms[canonical])', '![profileID isEqual:terms[canonical][@"profileId"]]']) {
+    assert(gate.includes(token), token);
+  }
+  assert(!gate.includes('@"trial"'));
+  const source = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationManager.m');
+  const profile = section(source, '- (BOOL)allowsOperationsForOwnerUID:', '- (NSString *)companyName');
+  assert(profile.includes('self.effectiveSubscriptionStatus isEqualToString:@"active"'));
+  assert(!profile.includes('setup_required'));
+  assert(!/legacy:|legacyFlow|legacyApplicationKey/.test(source));
+  const detail = section(source, '- (void)fetchSubscriptionOptionsForProfileID:', '- (void)readProviderFinance:');
+  assert(!detail.includes('fetchOwnedSubscriptionsWithCompletion:'));
 });
 check('subscription service rejects outdated sessions and malformed successful reads', () => {
   const service = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationManager.m');

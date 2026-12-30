@@ -2,10 +2,7 @@
 //  PPProviderApplicationStatusViewController.m
 //  PurePetsPro
 //
-//  First-Principles Category-Defining Reinvention: SwiftyMax NextGen V10.
-//  Hosts the sovereign SwiftUI Provider Onboarding Cockpit (PPProviderApplicationStatusStudioView).
-//  Preserves 100% binary and API compatibility for existing UIKit callers.
-//
+//  Owns partner application navigation and typed correction presentation.
 
 #import "PPProviderApplicationStatusViewController.h"
 #import "PPBecomeProviderBottomSheetViewController.h"
@@ -54,6 +51,7 @@
         [strongSelf pp_closeStatusExplicitly];
     }];
 
+    self.hostingController.focusedApplicationID = self.focusedApplicationID;
     self.hostingController.allowsAutomaticDashboardTransition = !self.suppressAutoDashboardTransition && !self.prefersAutoPresentBecomeProvider;
     self.hostingController.onAutomaticDashboardTransition = ^{
         __strong typeof(weakSelf) self = weakSelf;
@@ -123,7 +121,7 @@
     // A staged login checks membership without populating the active session.
     // Resolve both sources before freezing the activity list for this sheet.
     NSUInteger sessionGeneration = PPProSessionCoordinator.shared.sessionGeneration;
-    __block BOOL checkingOrganization = type != PPProviderTypePharmacy && type != PPProviderTypeVet;
+    __block BOOL checkingOrganization = type == PPProviderTypeOrganization || type == PPProviderTypeUnspecified;
     __block PPProviderOnboardingState *latestState = nil;
     void (^resolveIntent)(NSError *) = ^(NSError *error) {
         // The asynchronous hop also lets the returned registration be assigned
@@ -158,9 +156,7 @@
                 return;
             }
             // A typed application or correction must stay on the requested track.
-            if (type == PPProviderTypeOrganization) {
-                eligibleTypes = @[@(PPProviderTypeOrganization)];
-            } else if (type == PPProviderTypePharmacy || type == PPProviderTypeVet) {
+            if (type != PPProviderTypeUnspecified) {
                 eligibleTypes = @[@(type)];
             }
             PPProviderType preferredType = type == PPProviderTypeUnspecified ? eligibleTypes.firstObject.integerValue : type;

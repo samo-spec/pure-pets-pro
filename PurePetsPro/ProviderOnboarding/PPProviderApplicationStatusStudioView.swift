@@ -1,39 +1,34 @@
-//
-//  PPProviderApplicationStatusStudioView.swift
-//  PurePetsPro
-//
-//  First-Principles Category-Defining Invention: SwiftyMax NextGen V10.
-//  The Authoritative Provider Onboarding Cockpit & Application Lifecycle Studio.
-//  Living state radar, real-time review milestone timeline, guided setup checklist,
-//  and seamless partner activation engine.
-//
-
+// Profile-scoped onboarding. Access comes from the observed server projection.
 import SwiftUI
 import UIKit
 import FirebaseAuth
 import FirebaseFunctions
 import CoreFoundation
 
-// MARK: - Review Milestone Token
-
-public struct PPReviewMilestoneItem: Identifiable, Hashable, Sendable {
-    public let id: Int
-    public let titleAr: String
-    public let titleEn: String
-    public let subtitleAr: String
-    public let subtitleEn: String
-    public let symbol: String
-    public let status: PPReviewMilestoneStatus
-
-    public var localizedTitle: String { Language.isRTL() ? titleAr : titleEn }
-    public var localizedSubtitle: String { Language.isRTL() ? subtitleAr : subtitleEn }
+private struct PPPartnerAgreement: Identifiable {
+    let id: String
+    let uid: String
 }
 
-public enum PPReviewMilestoneStatus: Hashable, Sendable {
-    case completed
-    case inProgress
-    case pending
-    case warning
+private struct PPPartnerProgress {
+    let id: String
+    let version: Int
+    let key: String?
+    let commandID: String
+    var confirmedVersion: Int?
+}
+
+private enum PPPartnerDeclaration: String, CaseIterable {
+    case profile = "profile_setup"
+    case hours = "operating_hours"
+    case settlement = "payout_account"
+
+    func completed(in profile: PPProviderProfile) -> Bool {
+        guard let item = profile.activationChecklist?[rawValue] as? [String: Any],
+              let flag = item["completed"] as? NSNumber,
+              CFGetTypeID(flag) == CFBooleanGetTypeID() else { return false }
+        return flag.boolValue
+    }
 }
 
 // MARK: - Main SwiftUI Status Studio View
@@ -44,12 +39,22 @@ public struct PPProviderApplicationStatusStudioView: View {
     private let onTransitionToDashboard: () -> Void
     private let onClose: () -> Void
     private let onAutomaticDashboardTransition: (() -> Void)?
+    private let focusedApplicationID: String?
 
     // Observed State
     @State private var state: PPProviderOnboardingState? = nil
     @State private var isLoading: Bool = true
     @State private var errorMessage: String? = nil
-    @State private var isActivating: Bool = false
+    @State private var change: PPPartnerProgress?
+    @State private var agreement: PPPartnerAgreement?
+    @State private var teamPresented = false
+    @State private var setupErrorID: String?
+    @State private var reviewMessage: String?
+    @State private var completedProfileID: String?
+    @State private var retryActivation: PPPartnerProgress?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var isActivating: Bool { change != nil }
+    private func flow(_ key: String) -> String { text("PartnerFlow_" + key) }
 
     // UI Feedback
     @State private var cancelObservation: (() -> Void)?
@@ -66,8 +71,10 @@ public struct PPProviderApplicationStatusStudioView: View {
         onPresentApply: @escaping (PPProviderType) -> Void,
         onTransitionToDashboard: @escaping () -> Void,
         onClose: @escaping () -> Void,
-        onAutomaticDashboardTransition: (() -> Void)? = nil
+        onAutomaticDashboardTransition: (() -> Void)? = nil,
+        focusedApplicationID: String? = nil
     ) {
+        self.focusedApplicationID = focusedApplicationID
         self.onPresentApply = onPresentApply
         self.onTransitionToDashboard = onTransitionToDashboard
         self.onClose = onClose
@@ -85,20 +92,24 @@ public struct PPProviderApplicationStatusStudioView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             errorCockpitView(error: error)
-                            if !boundUID.isEmpty {
-                                applicationGateway(providerReady: false)
-                            }
+                            teamEntry
+                            supportActionPill
                         }
                         .padding(20)
                         .frame(maxWidth: 680)
                         .frame(maxWidth: .infinity)
                     }
                 } else {
-                    mainContentScrollView
+                    if let focusedApplicationID, let state, !state.isBlocked {
+                        applicationDetail(focusedApplicationID, state: state)
+                    } else {
+                        mainContentScrollView
+                    }
                 }
             }
         }
         .background(palette.canvas.ignoresSafeArea())
+        .tint(palette.accentText)
         .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
         .onAppear {
             PPBrandFont.registerIfNeeded()
@@ -110,7 +121,45 @@ public struct PPProviderApplicationStatusStudioView: View {
             didAutoTransition = false
             startObservingState()
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in
+            stopObservingState()
+            boundUID = ""
+            teamPresented = false
+            state = nil
+            agreement = nil
+            retryActivation = nil
+            completedProfileID = nil
+            setupErrorID = nil
+            reviewMessage = nil
+            isLoading = false
+            errorMessage = text("ProSubscriptions_AccountChanged")
+        }
+        .sheet(isPresented: $teamPresented) {
+            PPPartnerTeamSheet(uid: boundUID)
+        }
+        .sheet(item: $agreement) { route in
+            if route.uid == boundUID && route.uid == PPDeliveryCompanyService.currentAccountUID() {
+                PPProviderSubscriptionStudioView(selectedProfileID: route.id, workforceOnly: false,
+                    onSelect: { _ in }, onApplications: { _ in agreement = nil },
+                    onMessage: { title, body in
+                        guard route.uid == boundUID else { return }
+                        reviewMessage = title + "\n" + body
+                        agreement = nil
+                    }, onClose: { agreement = nil })
+                .id(route.id)
+            }
+        }
         .accessibilityIdentifier("pro.partner.status")
+    }
+
+    private var teamEntry: some View {
+        Button { teamPresented = true } label: {
+            Label(text("PartnerTeam_title"), systemImage: "person.2")
+                .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 48).contentShape(Rectangle())
+        }
+        .disabled(boundUID.isEmpty || isActivating)
+        .accessibilityIdentifier("pro.partner.team.open")
     }
 
     private var navigationHeader: some View {
@@ -122,7 +171,8 @@ public struct PPProviderApplicationStatusStudioView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
-            headerControl("arrow.clockwise", title: text("ProSubscriptions_Refresh"), action: refreshData)
+            headerControl("arrow.clockwise", title: flow("refresh"), action: refreshData)
+                .disabled(isActivating || isLoading)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
@@ -144,9 +194,16 @@ public struct PPProviderApplicationStatusStudioView: View {
     private func startObservingState() {
         stopObservingState()
         let uid = PPDeliveryCompanyService.currentAccountUID()
-        if boundUID != uid { state = nil; didAutoTransition = false }
+        if boundUID != uid {
+            didAutoTransition = false
+            retryActivation = nil
+            agreement = nil
+            completedProfileID = nil
+            reviewMessage = nil
+        }
         boundUID = uid
-        isActivating = false
+        setupErrorID = nil
+        state = nil
         isLoading = true
         errorMessage = nil
         guard !uid.isEmpty else {
@@ -159,16 +216,22 @@ public struct PPProviderApplicationStatusStudioView: View {
             DispatchQueue.main.async {
                 guard generation == observationGeneration, uid == boundUID,
                       uid == PPDeliveryCompanyService.currentAccountUID() else { return }
-                if let error {
+                if error != nil {
+                    state = nil
+                    change = nil
+                    agreement = nil
                     isLoading = false
-                    errorMessage = error.localizedDescription
+                    errorMessage = text("ProSubscription_LoadFailed")
                     return
                 }
                 guard let newState, newState.uid == uid else { return }
-                isLoading = !newState.initialDataAuthoritative
+                if !newState.initialDataAuthoritative && state == nil { return }
+                isLoading = false
                 state = newState
                 errorMessage = nil
-                if !didAutoTransition, let onAutomaticDashboardTransition,
+                if newState.isBlocked { agreement = nil; change = nil; return }
+                reconcileChange(using: newState)
+                if !didAutoTransition, !teamPresented, !isActivating, agreement == nil, let onAutomaticDashboardTransition,
                    isFullyActiveAndReady(newState) {
                     didAutoTransition = true
                     onAutomaticDashboardTransition()
@@ -185,6 +248,7 @@ public struct PPProviderApplicationStatusStudioView: View {
 
     private func stopObservingState() {
         observationGeneration = UUID()
+        change = nil
         cancelObservation?()
         cancelObservation = nil
     }
@@ -195,42 +259,23 @@ public struct PPProviderApplicationStatusStudioView: View {
     }
 
     private func isFullyActiveAndReady(_ state: PPProviderOnboardingState) -> Bool {
-        // Active when there's an active profile and setup is not required
-        guard state.initialDataAuthoritative, !state.isBlocked, !state.isSetupRequired(),
-              !isCurrentUnderReview else { return false }
+        guard state.initialDataAuthoritative, !state.isBlocked, !hasChangesRequested(state),
+              !isUnderReview(state), !state.profilesByType.values.contains(where: { $0.isSetupRequired() }) else { return false }
         return !state.applications.contains(where: { $0.providerType == .organization }) && hasActiveProfile(state)
     }
 
-    private var isCurrentUnderReview: Bool {
-        guard let state = state else { return false }
-        let partnerStatus = state.partnerApplicationStatus.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if partnerStatus == "pending" || partnerStatus == "under_review" || partnerStatus == "resubmitted" {
-            return true
-        }
-        for app in state.applications where app.providerType != .organization {
-            let s = app.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            if s == "pending" || s == "under_review" || s == "resubmitted" {
-                return true
-            }
-        }
-        return false
+    private func isUnderReview(_ state: PPProviderOnboardingState) -> Bool {
+        state.applications.contains { $0.providerType != .organization && $0.isUnderReview() }
     }
 
     // MARK: - Filtered Applications
 
-    private var approvedApplications: [PPProviderApplication] {
-        guard let state = state else { return [] }
-        return state.applications.filter { $0.providerType != .organization && isApplicationApproved($0) }
-    }
-
-    private var nonApprovedApplications: [PPProviderApplication] {
-        guard let state = state else { return [] }
-        return state.applications.filter { $0.providerType != .organization && !isApplicationApproved($0) }
-    }
-
-    private func isApplicationApproved(_ app: PPProviderApplication) -> Bool {
-        let s = app.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return s == "approved" || s == "active"
+    private var profiles: [PPProviderProfile] {
+        guard let state else { return [] }
+        return state.profilesByType.values.sorted { left, right in
+            if left.isSetupRequired() != right.isSetupRequired() { return left.isSetupRequired() }
+            return left.providerType.rawValue < right.providerType.rawValue
+        }
     }
 
     // MARK: - Main Scrollable Content
@@ -240,52 +285,100 @@ public struct PPProviderApplicationStatusStudioView: View {
         PPDeliveryCompanyService.shared().hasDiscoveredDriverWorkspace
     }
 
+    private func applicationDetail(_ identifier: String, state: PPProviderOnboardingState) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if !state.initialDataAuthoritative {
+                    ProgressView(text("ProStatus_VerifyingEligibility"))
+                    Button(text("TryAgain"), action: refreshData).frame(minHeight: 48)
+                } else if state.uid == boundUID,
+                          let application = state.applications.first(where: {
+                              $0.applicationID == identifier && $0.providerType != .organization
+                          }) {
+                    Text(PPProviderApplicationManager.localizedTitle(for: application.providerType))
+                        .font(PPBrandFont.bold(28, relativeTo: .title)).accessibilityAddTraits(.isHeader)
+                    Text(PPProviderApplicationManager.localizedStatusTitle(application.status))
+                        .font(PPBrandFont.medium(18, relativeTo: .body)).foregroundStyle(palette.accentText)
+                    if let reviewMessage {
+                        Text(reviewMessage).font(PPBrandFont.medium(16, relativeTo: .body))
+                    }
+                    if application.isChangesRequested() {
+                        changesRequestedCard(application)
+                    } else if application.isApproved() {
+                        if let profile = profiles.first(where: { $0.providerType == application.providerType }) {
+                            profileSection(profile, state: state)
+                            if state.isActive(for: profile.providerType) {
+                                Button(text("ProStatus_OpenWorkspace"), action: onTransitionToDashboard)
+                                    .frame(minHeight: 48).buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            Text(flow("setupError")).foregroundStyle(palette.secondary)
+                            Button(text("TryAgain"), action: refreshData).frame(minHeight: 48)
+                        }
+                    } else if application.isUnderReview() {
+                        Text(flow("reviewBody")).foregroundStyle(palette.secondary)
+                    } else if application.isRejected() && state.eligibleProviderTypes().contains(where: {
+                        $0.intValue == application.providerType.rawValue
+                    }) {
+                        Button(flow("edit")) { onPresentApply(application.providerType) }
+                            .frame(minHeight: 48).buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    Text(flow("missingApplication")).font(PPBrandFont.medium(17, relativeTo: .body))
+                    Button(text("TryAgain"), action: refreshData).frame(minHeight: 48)
+                }
+                supportActionPill
+            }
+            .frame(maxWidth: 680, alignment: .leading).padding(20).frame(maxWidth: .infinity)
+        }
+        .privacySensitive()
+        .accessibilityIdentifier("pro.partner.application")
+    }
+
     private var mainContentScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let state, !state.isBlocked {
-                    PPOrganizationStatusSection(uid: state.uid, onApply: { onPresentApply(.organization) },
-                                                onWorkspace: onTransitionToDashboard)
-                }
-                if let state, !state.isBlocked, isCurrentUnderReview {
-                    reviewTimelineCard
-                }
-                heroRadarCard
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle")
-                        .font(PPBrandFont.medium(15, relativeTo: .body))
-                        .foregroundStyle(palette.secondary)
-                }
                 if let state {
-                    if state.isBlocked {
-                        blockedStateCard
-                    } else {
-                        if hasDriverWorkspace || hasActiveProfile(state) {
-                            workspaceSection(state)
+                    statusHeading(state)
+                    if !state.isBlocked {
+                        if let reviewMessage {
+                            Text(reviewMessage).font(PPBrandFont.medium(16, relativeTo: .body))
+                                .foregroundStyle(palette.secondary)
+                                .accessibilityElement(children: .combine)
                         }
-                        if state.initialDataAuthoritative && errorMessage == nil {
-                            if !hasDriverWorkspace && !hasActiveProfile(state) {
-                                applicationGateway(providerReady: !state.eligibleProviderTypes().isEmpty)
-                            } else {
-                                eligibleTracksSection(state)
-                            }
-                        } else {
+                        if !state.initialDataAuthoritative {
                             Label(text("ProStatus_VerifyingEligibility"), systemImage: "arrow.clockwise")
                                 .font(PPBrandFont.medium(15, relativeTo: .body))
                                 .foregroundStyle(palette.secondary)
-                            if !hasDriverWorkspace && !hasActiveProfile(state) {
-                                applicationGateway(providerReady: false)
-                            }
                         }
                         ForEach(state.applications.filter { $0.providerType != .organization && $0.status.lowercased() == "changes_requested" }, id: \.applicationID) { application in
                             changesRequestedCard(application)
-                                .disabled(!state.initialDataAuthoritative || errorMessage != nil || isActivating)
+                                .disabled(!state.initialDataAuthoritative || isActivating)
                         }
-                        if state.isSetupRequired() { guidedSetupCard(state: state).disabled(!state.initialDataAuthoritative || errorMessage != nil) }
+                        if hasDriverWorkspace || hasActiveProfile(state) { workspaceSection(state) }
+                        teamEntry
+                        ForEach(profiles, id: \.profileID) { profile in
+                            profileSection(profile, state: state)
+                        }
+                        PPOrganizationStatusSection(uid: state.uid, onApply: { onPresentApply(.organization) },
+                                                    onWorkspace: onTransitionToDashboard)
+                            .disabled(!state.initialDataAuthoritative || isActivating)
+                        submittedApplications(state)
+                        if state.initialDataAuthoritative {
+                            if hasDriverWorkspace || hasActiveProfile(state) {
+                                eligibleTracksSection(state)
+                            } else if profiles.isEmpty && state.applications.isEmpty {
+                                applicationGateway(providerReady: !state.eligibleProviderTypes().isEmpty)
+                            } else {
+                                DisclosureGroup(text("ProStatus_ExpandTitle")) {
+                                    applicationGateway(providerReady: !state.eligibleProviderTypes().isEmpty)
+                                        .padding(.top, 14)
+                                }.font(PPBrandFont.bold(17, relativeTo: .headline))
+                            }
+                        }
+                        DisclosureGroup(flow("account")) { identityDossierCard.privacySensitive() }
+                            .font(PPBrandFont.medium(17, relativeTo: .body))
                     }
-                    if !approvedApplications.isEmpty { approvedSubscriptionsDeck(apps: approvedApplications) }
-                    if !nonApprovedApplications.isEmpty { applicationsHistoryDeck(apps: nonApprovedApplications) }
-                    identityDossierCard
                 }
                 supportActionPill
             }
@@ -297,29 +390,27 @@ public struct PPProviderApplicationStatusStudioView: View {
         }
     }
 
-    private var heroRadarCard: some View {
-        let info = heroStatusPresentationInfo()
-        return VStack(alignment: .leading, spacing: 10) {
-            Label(info.badgeText, systemImage: info.symbol)
-                .font(PPBrandFont.bold(15, relativeTo: .subheadline))
-                .foregroundStyle(palette.accentText)
-            Text(info.headline)
-                .font(PPBrandFont.bold(30, relativeTo: .title))
-                .foregroundStyle(palette.text)
-                .accessibilityAddTraits(.isHeader)
-            Text(info.subtitle)
-                .font(PPBrandFont.regular(17, relativeTo: .body))
-                .foregroundStyle(palette.secondary)
-            if let name = state?.displayName, !name.isEmpty {
-                Label(name, systemImage: "person.crop.circle")
-                    .font(PPBrandFont.medium(15, relativeTo: .body))
-                    .foregroundStyle(palette.secondary)
+    private func statusHeading(_ state: PPProviderOnboardingState) -> some View {
+        let key: String
+        if state.isBlocked { key = "blocked" }
+        else if hasChangesRequested(state) { key = "correction" }
+        else if profiles.contains(where: { $0.isSetupRequired() }) { key = "setup" }
+        else if hasActiveProfile(state) || hasDriverWorkspace { key = "active" }
+        else if isUnderReview(state) { key = "review" }
+        else if !profiles.isEmpty { key = "inactive" }
+        else { key = "start" }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !state.displayName.isEmpty {
+                Text(state.displayName).font(PPBrandFont.medium(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary).privacySensitive()
             }
+            Text(flow(key + "Title")).font(PPBrandFont.bold(30, relativeTo: .title))
+                .foregroundStyle(palette.text).accessibilityAddTraits(.isHeader)
+            Text(flow(key + "Body")).font(PPBrandFont.regular(17, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
         }
-        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(22)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func workspaceSection(_ state: PPProviderOnboardingState) -> some View {
@@ -488,92 +579,12 @@ public struct PPProviderApplicationStatusStudioView: View {
         .foregroundStyle(palette.text)
     }
 
-    private struct HeroPresentationInfo {
-        let badgeText: String
-        let headline: String
-        let subtitle: String
-        let symbol: String
-        let accentColor: Color
-    }
-
-    private func heroStatusPresentationInfo() -> HeroPresentationInfo {
-        guard let state = state else {
-            return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "جارٍ التحميل" : "Loading",
-                headline: Language.isRTL() ? "جارٍ تجهيز مساحتك" : "Preparing Workspace",
-                subtitle: Language.isRTL() ? "نتحقق من أهلية الحساب والاعتماد." : "Checking credentials.",
-                symbol: "clock.fill",
-                accentColor: .accentColor
-            )
-        }
-
-        if state.isBlocked {
-            return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "الحساب مقيد" : "Restricted",
-                headline: Language.isRTL() ? "التقديم غير متاح لهذا الحساب" : "Access Restricted",
-                subtitle: Language.isRTL() ? "هذا الحساب مقيد حالياً من الانضمام كشريك. تواصل مع الدعم للمساعدة." : "This account is currently restricted from applying as a provider.",
-                symbol: "hand.raised.fill",
-                accentColor: .red
-            )
-        } else if hasChangesRequested(state) {
-            return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "مطلوب تعديلات" : "Action Required",
-                headline: Language.isRTL() ? "مطلوب اتخاذ إجراء بشأن طلبك" : "Changes Requested",
-                subtitle: Language.isRTL() ? "طلب فريق المراجعة تعديلات محددة على بياناتك أو مستنداتك المرفقة." : "Our review board requested specific corrections to your application.",
-                symbol: "exclamationmark.triangle.fill",
-                accentColor: .orange
-            )
-        } else if isCurrentUnderReview {
-            return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "قيد المراجعة" : "Under Review",
-                headline: Language.isRTL() ? "طلبك قيد التدقيق والاعتماد" : "Application Under Review",
-                subtitle: Language.isRTL() ? "فريق بيور بيتس يراجع بيانات السجل التجاري والتراخيص حالياً." : "Our compliance team is currently verifying your credentials.",
-                symbol: "clock.badge.checkmark.fill",
-                accentColor: .blue
-            )
-        } else if state.isSetupRequired() {
-            return HeroPresentationInfo(
-                badgeText: state.isReadyForActivation() ? (Language.isRTL() ? "جاهز للتفعيل" : "Ready for Launch") : (Language.isRTL() ? "إعداد الحساب" : "Setup Required"),
-                headline: state.isReadyForActivation() ? (Language.isRTL() ? "حسابك جاهز للإطلاق الرسمي!" : "Ready to Launch!") : (Language.isRTL() ? "أكمل خطوات جاهزية الشريك" : "Complete Launch Checklist"),
-                subtitle: Language.isRTL() ? "أكمل خطوات الإعداد لتفعيل المتجر واستقبال الحجوزات والطلبات." : "Complete the remaining steps to start receiving bookings and orders.",
-                symbol: state.isReadyForActivation() ? "checkmark.seal.fill" : "checklist",
-                accentColor: state.isReadyForActivation() ? .green : .accentColor
-            )
-        } else if hasDriverWorkspace {
-            return HeroPresentationInfo(
-                badgeText: text("ProStatus_DriverAccess"),
-                headline: text("ProStatus_WorkspacesTitle"),
-                subtitle: text("ProStatus_DriverSeparate"),
-                symbol: "steeringwheel",
-                accentColor: .accentColor
-            )
-        } else if hasActiveProfile(state) {
-            return HeroPresentationInfo(
-                badgeText: Language.isRTL() ? "شريك معتمد" : "Verified Partner",
-                headline: Language.isRTL() ? "مرحباً بك في بيور بيتس برو" : "Welcome to Pure Pets Pro",
-                subtitle: Language.isRTL() ? "حسابك نشط بالكامل ويمكنك إدارة أعمالك الآن." : "Your partner workspace is active and ready.",
-                symbol: "sparkles",
-                accentColor: .green
-            )
-        } else {
-            return HeroPresentationInfo(
-                badgeText: text("AccessGateway_signedIn"),
-                headline: text("AccessGateway_welcome"),
-                subtitle: text("AccessGateway_welcomeBody"),
-                symbol: "sparkles",
-                accentColor: .accentColor
-            )
-        }
-    }
-
     private func hasChangesRequested(_ state: PPProviderOnboardingState) -> Bool {
-        if state.partnerApplicationStatus.lowercased() == "changes_requested" { return true }
-        return state.applications.contains { $0.status.lowercased() == "changes_requested" }
+        state.applications.contains { $0.providerType != .organization && $0.isChangesRequested() }
     }
 
     private func hasActiveProfile(_ state: PPProviderOnboardingState) -> Bool {
-        let types: [PPProviderType] = [.marketplace, .deliveryCompany, .vet, .pharmacy, .service, .deliverySubscription]
-        return types.contains { PPProviderTypeIsEnabledInProApp($0) && state.isActive(for: $0) }
+        !activeTypes(state).isEmpty
     }
 
     // MARK: - 2. Changes Requested Banner
@@ -584,226 +595,199 @@ public struct PPProviderApplicationStatusStudioView: View {
                   systemImage: PPProviderApplicationManager.symbolName(for: app.providerType))
                 .font(PPBrandFont.bold(18, relativeTo: .headline))
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.orange)
-                Text(Language.isRTL() ? "ملاحظات فريق التدقيق" : "Reviewer Findings")
-                    .font(PPBrandFont.bold(16, relativeTo: .headline))
-                    .foregroundStyle(Color(.label))
-            }
-
-            if !app.reviewNotes.isEmpty {
-                Text(app.reviewNotes)
-                    .font(PPBrandFont.medium(13.5, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.label).opacity(0.85))
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else {
-                Text(Language.isRTL() ? "يرجى مراجعة وتحديث صور المستندات أو البيانات غير المطابقة." : "Please review and re-upload matching credentials or corrected details.")
-                    .font(PPBrandFont.regular(13.5, relativeTo: .subheadline))
-                    .foregroundStyle(Color(.secondaryLabel))
-            }
-
-            // CTA Button to re-open sheet
+            Text(app.reviewNotes.isEmpty ? flow("correctionBody") : app.reviewNotes)
+                .font(PPBrandFont.medium(16, relativeTo: .body))
+                .foregroundStyle(palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .privacySensitive()
             Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 onPresentApply(app.providerType)
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.clockwise.circle.fill")
-                    Text(Language.isRTL() ? "تعديل الطلب وإعادة الإرسال" : "Update & Resubmit")
-                        .font(PPBrandFont.bold(15, relativeTo: .body))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 48)
-                .background(Color.orange)
-                .foregroundStyle(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
+                Text(flow("edit")).font(PPBrandFont.bold(17, relativeTo: .headline))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(palette.accentStrong, in: RoundedRectangle(cornerRadius: 15))
+                    .foregroundStyle(Color.white)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PPProHomeControlStyle())
         }
         .padding(18)
-        .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
-        )
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    // MARK: - 3. Review Timeline
-
-    private var reviewTimelineCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(Language.isRTL() ? "مسار تدقيق واعتماد الشريك" : "Verification Milestones")
-                .font(PPBrandFont.bold(16, relativeTo: .headline))
-                .foregroundStyle(Color(.label))
-                .accessibilityAddTraits(.isHeader)
-
-            VStack(spacing: 12) {
-                PPMilestoneRow(
-                    step: 1,
-                    title: Language.isRTL() ? "استلام الطلب والبيانات" : "Application Received",
-                    subtitle: Language.isRTL() ? "تم تسجيل بيانات الطلب وحفظها في المنصة" : "Form & contact details saved",
-                    status: .completed
-                )
-
-                PPMilestoneRow(
-                    step: 2,
-                    title: Language.isRTL() ? "تدقيق السجل التجاري والتراخيص" : "Credential & CR Verification",
-                    subtitle: Language.isRTL() ? "جارٍ مطابقة التراخيص مع وزارة التجارة والصناعة" : "Auditing credentials with authorities",
-                    status: .inProgress
-                )
-
-                PPMilestoneRow(
-                    step: 3,
-                    title: Language.isRTL() ? "التفعيل والاعتماد الرسمي" : "Official Launch & Activation",
-                    subtitle: Language.isRTL() ? "إتاحة لوحة التحكم ومساحة استقبال الطلبات" : "Unlock orders & management cockpit",
-                    status: .pending
-                )
+    // A profile, not the user document, owns the subscription and setup revision.
+    private func profileSection(_ profile: PPProviderProfile, state: PPProviderOnboardingState) -> some View {
+        let activity = PPProviderApplicationManager.localizedTitle(for: profile.providerType)
+        let current = profile.effectiveSubscriptionStatus() == "active"
+        let restricted = profile.isRestricted() || profile.isSuspended()
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(activity).font(PPBrandFont.bold(22, relativeTo: .title3))
+                .foregroundStyle(palette.text).accessibilityAddTraits(.isHeader)
+            if !profile.companyName.isEmpty {
+                Text(profile.companyName).font(PPBrandFont.medium(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
             }
-
-        }
-        .padding(18)
-        .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    // MARK: - 4. Guided Setup Checklist
-
-    private func guidedSetupCard(state: PPProviderOnboardingState) -> some View {
-        let checklist = state.activationChecklist ?? [:]
-
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Language.isRTL() ? "خطوات الجاهزية للتشغيل" : "Launch Readiness Checklist")
-                        .font(PPBrandFont.bold(16, relativeTo: .headline))
-                        .foregroundStyle(Color(.label))
-                    Text(Language.isRTL() ? "أكمل هذه الخطوات لتفعيل المتجر وبدء استقبال العملاء." : "Complete these requirements to start receiving pet owners.")
-                        .font(PPBrandFont.regular(12.5, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-                Spacer()
+            if restricted {
+                Text(text("ProSubscriptions_Restricted")).font(PPBrandFont.regular(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
             }
-
-            VStack(spacing: 10) {
-                PPChecklistTaskRow(
-                    title: Language.isRTL() ? "إكمال الملف التجاري وصورة الغلاف" : "Complete Business Profile & Cover",
-                    isDone: checklist["profileCompleted"] as? Bool ?? false
-                ) {
-                    toggleChecklistKey("profileCompleted")
-                }
-
-                PPChecklistTaskRow(
-                    title: Language.isRTL() ? "تحديد ساعات العمل وأوقات التواجد" : "Set Operating Hours & Availability",
-                    isDone: checklist["operatingHoursSet"] as? Bool ?? false
-                ) {
-                    toggleChecklistKey("operatingHoursSet")
-                }
-
-                PPChecklistTaskRow(
-                    title: Language.isRTL() ? "إضافة الحساب البنكي والآيبان للتحويلات" : "Add Bank Account & IBAN Payout",
-                    isDone: checklist["payoutAccountLinked"] as? Bool ?? false
-                ) {
-                    toggleChecklistKey("payoutAccountLinked")
-                }
-
-                PPChecklistTaskRow(
-                    title: Language.isRTL() ? "إضافة أول خدمة أو منتج في المتجر" : "Add First Catalog Item or Service",
-                    isDone: checklist["firstItemAdded"] as? Bool ?? false
-                ) {
-                    toggleChecklistKey("firstItemAdded")
-                }
-            }
-
-            // Activate Partner Account CTA
             Button {
-                activateAccount()
+                guard boundUID == state.uid, boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
+                reviewMessage = nil
+                agreement = PPPartnerAgreement(id: profile.profileID, uid: boundUID)
             } label: {
-                HStack(spacing: 8) {
-                    if isActivating {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        Image(systemName: "checkmark.seal.fill")
-                        Text(Language.isRTL() ? "تفعيل حساب الشريك الآن" : "Activate Partner Account Now")
-                            .font(PPBrandFont.bold(15, relativeTo: .body))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 50)
-                .background(state.isReadyForActivation() ? Color.green : Color.accentColor)
-                .foregroundStyle(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(profile.localizedSubscriptionSummary()).font(PPBrandFont.medium(16, relativeTo: .body))
+                            .foregroundStyle(palette.text)
+                        Text(flow(current ? "manage" : "reviewTerm"))
+                            .font(PPBrandFont.bold(16, relativeTo: .body)).foregroundStyle(palette.accentText)
+                    }.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward").accessibilityHidden(true)
+                }.frame(minHeight: 48).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(isActivating)
+            .buttonStyle(PPProHomeControlStyle())
+            .disabled(isActivating || !state.initialDataAuthoritative)
+            .accessibilityHint(activity)
+            .accessibilityIdentifier("pro.partner.terms.\(profile.providerType.rawValue)")
+            if profile.operationalState == "setup_required" && !restricted {
+                Divider()
+                guidedSetup(profile, authoritative: state.initialDataAuthoritative)
+            } else if completedProfileID == profile.profileID && profile.operationalState == "active" {
+                Label(flow("activated"), systemImage: "checkmark.circle")
+                    .font(PPBrandFont.medium(16, relativeTo: .body)).foregroundStyle(palette.accentText)
+            }
         }
         .padding(18)
-        .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .privacySensitive()
     }
 
-    private func toggleChecklistKey(_ key: String) {
-        guard let state, state.initialDataAuthoritative, !state.isBlocked,
-              boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
-        let uid = boundUID
-        let current = state.activationChecklist?[key] as? Bool ?? false
-        PPProviderApplicationManager.shared().updateChecklistProgress(forKey: key, completed: !current) { _, error in
-            DispatchQueue.main.async {
-                guard uid == boundUID, uid == PPDeliveryCompanyService.currentAccountUID() else { return }
-                if let error { errorMessage = error.localizedDescription }
+    private func guidedSetup(_ profile: PPProviderProfile, authoritative: Bool) -> some View {
+        let steps = PPPartnerDeclaration.allCases
+        let count = steps.filter { $0.completed(in: profile) }.count
+        let current = profile.effectiveSubscriptionStatus() == "active"
+        let ready = current && count == steps.count && profile.isReadyForActivation()
+        let busy = change?.id == profile.profileID
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(flow("declare")).font(PPBrandFont.bold(18, relativeTo: .headline))
+                .accessibilityAddTraits(.isHeader)
+            Text(flow("declarationBody")).font(PPBrandFont.regular(15, relativeTo: .body))
+                .foregroundStyle(palette.secondary)
+            ProgressView(value: Double(count), total: Double(steps.count))
+                .tint(palette.accentText)
+                .accessibilityLabel(flow("declare"))
+                .accessibilityValue(String(format: flow("progress"), count, steps.count))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: count)
+            ForEach(steps, id: \.rawValue) { step in
+                let done = step.completed(in: profile)
+                Button {
+                    submit(profile, step: step)
+                } label: {
+                    HStack(spacing: 12) {
+                        Group {
+                            if busy && change?.key == step.rawValue {
+                                ProgressView()
+                            } else {
+                                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3).foregroundStyle(done ? palette.accentText : palette.secondary)
+                            }
+                        }.frame(width: 26).accessibilityHidden(true)
+                        Text(flow(step.rawValue)).font(PPBrandFont.medium(16, relativeTo: .body))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(minHeight: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .accessibilityValue(text(done ? "PartnerSetupItemDone" : "PartnerSetupItemPending"))
+                .accessibilityIdentifier("pro.partner.setup.\(step.rawValue)")
+                .disabled(!authoritative || isActivating || profile.profileVersion < 1)
+            }
+            if profile.profileVersion < 1 || setupErrorID == profile.profileID {
+                Text(flow("setupError")).foregroundStyle(palette.secondary)
+                    .font(PPBrandFont.medium(16, relativeTo: .body))
+                Button(text("TryAgain"), action: refreshData)
+                    .frame(minHeight: 44).disabled(isActivating)
+            }
+            if !current {
+                Text(flow("termNeeded")).font(PPBrandFont.regular(16, relativeTo: .body))
+                    .foregroundStyle(palette.secondary)
+            } else {
+                Button { submit(profile, step: nil) } label: {
+                    HStack {
+                        if busy && change?.key == nil { ProgressView().tint(.white) }
+                        Text(flow("activate")).font(PPBrandFont.bold(17, relativeTo: .headline))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(ready ? palette.accentStrong : palette.surfaceElevated,
+                                in: RoundedRectangle(cornerRadius: 15))
+                    .foregroundStyle(ready ? Color.white : palette.secondary)
+                }
+                .buttonStyle(PPProHomeControlStyle())
+                .disabled(!authoritative || isActivating || !ready || profile.profileVersion < 1)
+                .accessibilityIdentifier("pro.partner.activate")
             }
         }
+        .foregroundStyle(palette.text)
     }
 
-    private func activateAccount() {
+    private func submit(_ profile: PPProviderProfile, step: PPPartnerDeclaration?) {
         guard let state, state.initialDataAuthoritative, !state.isBlocked, !isActivating,
-              boundUID == PPDeliveryCompanyService.currentAccountUID() else { return }
+              state.uid == boundUID, boundUID == PPDeliveryCompanyService.currentAccountUID(),
+              state.profilesByType.values.contains(where: { $0 === profile }),
+              profile.operationalState == "setup_required", profile.profileVersion > 0 else { return }
+        if step == nil {
+            guard profile.isReadyForActivation(), profile.effectiveSubscriptionStatus() == "active",
+                  PPPartnerDeclaration.allCases.allSatisfy({ $0.completed(in: profile) }) else { return }
+        }
         let uid = boundUID
         let generation = observationGeneration
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        isActivating = true
-        PPProviderApplicationManager.shared().activatePartnerAccount { success, error in
-            DispatchQueue.main.async {
-                guard generation == observationGeneration, uid == boundUID,
-                      uid == PPDeliveryCompanyService.currentAccountUID() else { return }
-                self.isActivating = false
-                if success {
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    self.onTransitionToDashboard()
-                } else if let error = error {
-                    self.errorMessage = error.localizedDescription
-                }
+        var pending = PPPartnerProgress(id: profile.profileID, version: profile.profileVersion,
+                                        key: step?.rawValue, commandID: UUID().uuidString)
+        if step == nil {
+            if let retryActivation, retryActivation.id == pending.id, retryActivation.version == pending.version {
+                pending = retryActivation
+            }
+            retryActivation = pending
+        }
+        setupErrorID = nil
+        change = pending
+        let commandID = pending.commandID
+        let profileID = profile.profileID
+        PPProviderApplicationManager.shared().submitSetup(profile: profile, key: step?.rawValue,
+            completed: step.map { !$0.completed(in: profile) } ?? false, commandID: commandID) { version, error in
+            guard generation == observationGeneration, uid == boundUID, change?.commandID == commandID,
+                  uid == PPDeliveryCompanyService.currentAccountUID() else { return }
+            guard let version, error == nil else {
+                change = nil
+                setupErrorID = profileID
+                UIAccessibility.post(notification: .announcement, argument: flow("setupError"))
+                return
+            }
+            change?.confirmedVersion = version.intValue
+            if let latest = self.state { reconcileChange(using: latest) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                guard generation == observationGeneration, change?.commandID == commandID else { return }
+                change = nil
+                setupErrorID = profileID
             }
         }
     }
 
-    // MARK: - Blocked Card
-
-    private var blockedStateCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "hand.raised.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.red)
-                Text(Language.isRTL() ? "الحساب مقيد حالياً" : "Account Suspended")
-                    .font(PPBrandFont.bold(16, relativeTo: .headline))
-                    .foregroundStyle(Color(.label))
-            }
-            Text(Language.isRTL() ? "تم تقييد التقديم أو العمليات لهذا الحساب. يرجى التواصل مع فريق الدعم والامتثال في بيور بيتس لمعرفة التفاصيل." : "Operations and new applications are blocked. Please reach out to Pure Pets support.")
-                .font(PPBrandFont.regular(13, relativeTo: .body))
-                .foregroundStyle(Color(.secondaryLabel))
+    // Either the command receipt or the Firestore projection can arrive first.
+    private func reconcileChange(using state: PPProviderOnboardingState) {
+        guard state.initialDataAuthoritative, state.uid == boundUID,
+              let change, let version = change.confirmedVersion,
+              let profile = state.profilesByType.values.first(where: { $0.profileID == change.id }),
+              profile.profileVersion >= version else { return }
+        self.change = nil
+        if change.key == nil {
+            retryActivation = nil
+            guard profile.operationalState == "active" else { setupErrorID = profile.profileID; return }
+            completedProfileID = profile.profileID
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UIAccessibility.post(notification: .announcement, argument: flow("activated"))
         }
-        .padding(18)
-        .background(Color.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     // MARK: - Identity Dossier Card
@@ -844,130 +828,33 @@ public struct PPProviderApplicationStatusStudioView: View {
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    // MARK: - Approved Subscriptions Deck (Top of Screen)
-
-    private func approvedSubscriptionsDeck(apps: [PPProviderApplication]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Color.green)
-                Text(text("ProStatus_ApprovedApplications"))
-                    .font(PPBrandFont.bold(15, relativeTo: .headline))
-                    .foregroundStyle(Color(.label))
-                Spacer()
-                if apps.count > 1 {
-                    Text(Language.isRTL() ? "\(apps.count) معتمد" : "\(apps.count) Approved")
-                        .font(PPBrandFont.bold(11, relativeTo: .caption2))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.12))
-                        .foregroundStyle(Color.green)
-                        .clipShape(Capsule())
-                }
-            }
-
-            ForEach(apps, id: \.applicationID) { app in
-                HStack(spacing: 12) {
-                    // Type Icon
-                    ZStack {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.12))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: PPProviderApplicationManager.symbolName(for: app.providerType))
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
+    @ViewBuilder private func submittedApplications(_ state: PPProviderOnboardingState) -> some View {
+        let records = state.applications.filter { $0.providerType != .organization && !$0.isChangesRequested() }
+        if !records.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(flow("submitted")).font(PPBrandFont.bold(20, relativeTo: .title3))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(records, id: \.applicationID) { app in
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(PPProviderApplicationManager.localizedTitle(for: app.providerType))
-                            .font(PPBrandFont.bold(15, relativeTo: .body))
-                            .foregroundStyle(Color(.label))
-                        Text(app.localizedPlanName())
-                            .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                            .foregroundStyle(Color(.secondaryLabel))
-                    }
-
-                    Spacer()
-
-                    // Status Badge with checkmark
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(PPBrandFont.bold(17, relativeTo: .headline))
                         Text(PPProviderApplicationManager.localizedStatusTitle(app.status))
-                            .font(PPBrandFont.bold(11, relativeTo: .caption2))
+                            .font(PPBrandFont.medium(16, relativeTo: .body)).foregroundStyle(palette.text)
+                        if !app.localizedPlanName().isEmpty {
+                            Text(app.localizedPlanName()).font(PPBrandFont.regular(15, relativeTo: .body))
+                        }
+                        if let date = app.submittedAt {
+                            Text(date, style: .date).font(PPBrandFont.regular(15, relativeTo: .body))
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.green.opacity(0.15))
-                    .foregroundStyle(Color.green)
-                    .clipShape(Capsule())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    if app.applicationID != records.last?.applicationID { Divider() }
                 }
-                .padding(14)
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.green.opacity(0.25), lineWidth: 1)
-                )
             }
-        }
-    }
-
-    // MARK: - Applications History Deck
-
-    private func applicationsHistoryDeck(apps: [PPProviderApplication]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(Language.isRTL() ? "الطلبات والمسارات المسجلة" : "Submitted Applications")
-                .font(PPBrandFont.bold(15, relativeTo: .headline))
-                .foregroundStyle(Color(.label))
-
-            ForEach(apps, id: \.applicationID) { app in
-                HStack(spacing: 12) {
-                    // Type Icon
-                    ZStack {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.12))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: PPProviderApplicationManager.symbolName(for: app.providerType))
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(PPProviderApplicationManager.localizedTitle(for: app.providerType))
-                            .font(PPBrandFont.bold(15, relativeTo: .body))
-                            .foregroundStyle(Color(.label))
-                        Text(app.localizedPlanName())
-                            .font(PPBrandFont.medium(12.5, relativeTo: .caption))
-                            .foregroundStyle(Color(.secondaryLabel))
-                    }
-
-                    Spacer()
-
-                    // Status Badge
-                    Text(PPProviderApplicationManager.localizedStatusTitle(app.status))
-                        .font(PPBrandFont.bold(11, relativeTo: .caption2))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(statusBadgeColor(for: app.status).opacity(0.15))
-                        .foregroundStyle(statusBadgeColor(for: app.status))
-                        .clipShape(Capsule())
-                }
-                .padding(14)
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-        }
-    }
-
-    private func statusBadgeColor(for status: String) -> Color {
-        switch status.lowercased() {
-        case "active", "approved": return .green
-        case "under_review", "pending", "resubmitted": return .blue
-        case "changes_requested": return .orange
-        case "rejected", "blocked": return .red
-        default: return .secondary
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
         }
     }
 
@@ -1049,83 +936,6 @@ public struct PPProviderApplicationStatusStudioView: View {
 
 // MARK: - Subviews & Helpers
 
-private struct PPMilestoneRow: View {
-    let step: Int
-    let title: String
-    let subtitle: String
-    let status: PPReviewMilestoneStatus
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(statusFillColor)
-                    .frame(width: 32, height: 32)
-
-                if status == .completed {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color.white)
-                } else if status == .inProgress {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                        .tint(.white)
-                } else {
-                    Text("\(step)")
-                        .font(PPBrandFont.bold(12, relativeTo: .caption))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(PPBrandFont.bold(14, relativeTo: .body))
-                    .foregroundStyle(Color(.label))
-                Text(subtitle)
-                    .font(PPBrandFont.regular(12, relativeTo: .caption))
-                    .foregroundStyle(Color(.secondaryLabel))
-            }
-            Spacer()
-        }
-    }
-
-    private var statusFillColor: Color {
-        switch status {
-        case .completed: return .green
-        case .inProgress: return .blue
-        case .pending: return Color(.tertiarySystemFill)
-        case .warning: return .orange
-        }
-    }
-}
-
-private struct PPChecklistTaskRow: View {
-    let title: String
-    let isDone: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 12) {
-                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isDone ? Color.green : Color(.separator))
-
-                Text(title)
-                    .font(isDone ? PPBrandFont.bold(13.5, relativeTo: .body) : PPBrandFont.medium(13.5, relativeTo: .body))
-                    .foregroundStyle(isDone ? Color(.label) : Color(.label).opacity(0.85))
-                    .strikethrough(isDone, color: Color(.secondaryLabel))
-
-                Spacer()
-            }
-            .padding(12)
-            .background(isDone ? Color.green.opacity(0.08) : Color(.tertiarySystemFill).opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct PPStatusIdentityRow: View {
     let title: String
     let value: String
@@ -1160,6 +970,7 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
     private var onTransitionToDashboardHandler: (() -> Void)?
     private var onCloseHandler: (() -> Void)?
     @objc public var allowsAutomaticDashboardTransition = true
+    @objc public var focusedApplicationID: String?
     @objc public var onAutomaticDashboardTransition: (() -> Void)?
 
     @objc public init(
@@ -1199,7 +1010,8 @@ public final class PPProviderApplicationStatusStudioHostingController: UIViewCon
             },
             onAutomaticDashboardTransition: allowsAutomaticDashboardTransition ? { [weak self] in
                 self?.onAutomaticDashboardTransition?()
-            } : nil
+            } : nil,
+            focusedApplicationID: focusedApplicationID
         )
 
         let host = UIHostingController(rootView: studioView)
@@ -1751,5 +1563,519 @@ private struct PPDeliveryCountrySelection: View {
                 .navigationTitle(l("selectCountry")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Language.get("Cancel", alter: nil)) { dismiss() }.font(PPBrandFont.medium(16, relativeTo: .body)) } }
         }.environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+    }
+}
+
+// MARK: - Partner teams
+
+private struct PPTeamMember: Decodable, Identifiable {
+    let memberUid: String
+    let role: String
+    let branchId: String
+    let branchName: String?
+    let status: String
+    let version: Int
+    let profileId: String?
+    let providerType: String?
+    let name: String?
+    var id: String { profileId ?? memberUid }
+    var isOwner: Bool { role == "owner" }
+    static let roles = ["manager", "inventory_staff", "fulfillment_staff", "finance_viewer"]
+
+    var valid: Bool {
+        !memberUid.isEmpty && !memberUid.contains("/") &&
+        (isOwner || Self.roles.contains(role)) &&
+        ["invited", "active", "suspended", "removed"].contains(status) &&
+        (isOwner ? version == 0 && status == "active" : version > 0) &&
+        (role != "finance_viewer" || branchId.isEmpty)
+    }
+}
+
+private struct PPTeamBranch: Decodable, Identifiable {
+    let id: String
+    let name: String
+}
+
+private struct PPTeamSummary: Decodable {
+    struct Pending: Decodable {
+        let currency: String
+        let amount: Decimal
+    }
+    let products: Int?
+    let units: Int?
+    let openOrders: Int?
+    let pending: [Pending]?
+    let truncated: Bool
+}
+
+private struct PPTeamResponse: Decodable {
+    let ok: Bool
+    let contractVersion: Int
+    let owned: [PPTeamMember]?
+    let memberships: [PPTeamMember]?
+    let shop: PPTeamMember?
+    let branches: [PPTeamBranch]?
+    let members: [PPTeamMember]?
+    let summary: PPTeamSummary?
+    let member: PPTeamMember?
+    let nextCursor: String?
+    let nextBranchCursor: String?
+}
+
+private struct PPTeamChange: Identifiable {
+    let id = UUID().uuidString
+    let action: String
+    let profile: String
+    let member: String
+    let version: Int
+    let role: String
+    let branch: String
+    let scope: String
+    let business: String
+
+    var payload: [String: any Sendable] {
+        var values: [String: any Sendable] = ["action": action, "profileId": profile,
+            "commandId": id, "expectedVersion": version]
+        if !["accept", "decline"].contains(action) { values["memberUid"] = member }
+        if ["invite", "change"].contains(action) {
+            values["role"] = role
+            values["branchId"] = branch
+        }
+        return values
+    }
+
+    var result: String {
+        switch action {
+        case "accept": return "active"
+        case "remove", "decline": return "removed"
+        case "suspend": return "suspended"
+        default: return "invited"
+        }
+    }
+}
+
+@MainActor
+struct PPPartnerTeamSheet: View {
+    let uid: String
+    private let generation: UInt
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var focus: String?
+    @State private var owned: [PPTeamMember] = []
+    @State private var memberships: [PPTeamMember] = []
+    @State private var shop: PPTeamMember?
+    @State private var members: [PPTeamMember] = []
+    @State private var branches: [PPTeamBranch] = []
+    @State private var summary: PPTeamSummary?
+    @State private var cursor: String?
+    @State private var branchCursor: String?
+    @State private var memberUID = ""
+    @State private var selectedRole = "inventory_staff"
+    @State private var branchID = ""
+    @State private var editing = false
+    @State private var original: PPTeamMember?
+    @State private var confirm: PPTeamChange?
+    @State private var uncertain: PPTeamChange?
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var failure: String?
+    @State private var success: String?
+    @State private var epoch = UUID()
+
+    init(uid: String, profileID: String? = nil) {
+        self.uid = uid
+        generation = PPProSessionCoordinator.shared().sessionGeneration
+        _focus = State(initialValue: profileID)
+    }
+
+    private func t(_ key: String) -> String { Language.get("PartnerTeam_" + key, alter: nil) }
+    private func label(_ value: String) -> String { "\u{2068}\(value)\u{2069}" }
+    private func name(_ entry: PPTeamMember) -> String {
+        if let value = entry.name, !value.isEmpty { return label(value) }
+        let kind: PPProviderType = entry.providerType == "pharmacy" ? .pharmacy : .marketplace
+        let title = PPProviderApplicationManager.localizedTitle(for: kind)
+        return [title, label(entry.profileId ?? entry.memberUid)].joined(separator: " · ")
+    }
+    private func branchTitle(_ branch: PPTeamBranch) -> String {
+        label(branch.name.isEmpty ? branch.id : branch.name)
+    }
+    private func scope(_ row: PPTeamMember) -> String {
+        if row.branchId.isEmpty { return t("all") }
+        if let name = row.branchName, !name.isEmpty { return label(name) }
+        return label(row.branchId)
+    }
+    private var current: Bool {
+        let session = PPProSessionCoordinator.shared()
+        return !uid.isEmpty && session.activeUID == uid && session.currentUser()?.uid == uid &&
+            session.sessionGeneration == generation && !session.isSuspendedOrLocked && !session.isTransitionInProgress
+    }
+    private var title: String {
+        if editing { return t(original == nil ? "invite" : "edit") }
+        if let shop { return name(shop) }
+        return t("title")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let failure {
+                    Section {
+                        Text(t(failure)).fixedSize(horizontal: false, vertical: true)
+                        if let uncertain {
+                            Button(t("retry")) { submit(uncertain) }
+                        }
+                        Button(t("refresh")) { reload() }
+                        if focus != nil { Button(t("allTeams")) { focus = nil; reload() } }
+                    }
+                } else {
+                    if let success {
+                        Section { Label(t(success), systemImage: "checkmark.circle").accessibilityAddTraits(.isHeader) }
+                    }
+                    if loading { ProgressView(t("checking")) }
+                    if loaded {
+                        if let shop {
+                            if editing { editor(shop) } else { detail(shop) }
+                        } else {
+                            directory
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .disabled(loading)
+            .privacySensitive()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(Language.get(editing ? "Cancel" : "Close", alter: nil)) {
+                        if editing { editing = false; original = nil; failure = nil; uncertain = nil }
+                        else { dismiss() }
+                    }.disabled(loading && editing)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    if !editing {
+                        Button { reload() } label: { Image(systemName: "arrow.clockwise") }
+                            .accessibilityLabel(t("refresh")).disabled(loading)
+                    }
+                }
+            }
+        }
+        .tint(PPProPalette.resolve(colorScheme).accentText)
+        .environment(\.layoutDirection, Language.isRTL() ? .rightToLeft : .leftToRight)
+        .interactiveDismissDisabled(loading && uncertain != nil)
+        .confirmationDialog(confirm.map { t($0.action) } ?? t("title"),
+            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+            titleVisibility: .visible, presenting: confirm) { change in
+            Button(t(change.action), role: ["suspend", "remove", "decline"].contains(change.action) ? .destructive : nil) {
+                submit(change)
+            }
+            Button(Language.get("Cancel", alter: nil), role: .cancel) {}
+        } message: { change in
+            Text([change.business, label(change.member), t(change.role), change.scope, t(change.action + "Hint")].joined(separator: "\n"))
+        }
+        .task { if !loaded { await fetch() } }
+        .onChange(of: scene) { _, phase in
+            if phase == .active && !loading && !editing && uncertain == nil { reload() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PPProSessionTransitionWillBeginNotification"))) { _ in
+            epoch = UUID()
+            clearPage()
+            confirm = nil
+            uncertain = nil
+            dismiss()
+        }
+        .onDisappear { epoch = UUID() }
+        .accessibilityIdentifier("pro.partner.team")
+    }
+
+    @ViewBuilder private var directory: some View {
+        Section {
+            Text(t("about")).font(.body).foregroundStyle(.secondary)
+            LabeledContent(t("myID")) {
+                Text(verbatim: uid).textSelection(.enabled).font(.body.monospaced())
+                    .environment(\.layoutDirection, .leftToRight).privacySensitive()
+            }
+        }
+        if !memberships.isEmpty {
+            Section(t("inbox")) {
+                ForEach(memberships) { row in
+                    if row.status == "active" {
+                        openShop(row)
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            shopTitle(row)
+                            if row.status == "invited" {
+                                Text(t(row.role + "Hint")).font(.subheadline).foregroundStyle(.secondary)
+                                Button(t("accept")) { review("accept", row, shop: row) }
+                                    .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                Button(t("decline"), role: .destructive) { review("decline", row, shop: row) }
+                                    .buttonStyle(.borderless).frame(minHeight: 44)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !owned.isEmpty {
+            Section(t("owned")) {
+                ForEach(owned) { row in openShop(row) }
+            }
+        }
+        if owned.isEmpty && memberships.isEmpty && cursor == nil {
+            Section { Text(t("empty")).foregroundStyle(.secondary) }
+        }
+        if cursor != nil { more() }
+    }
+
+    private func shopTitle(_ row: PPTeamMember) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(name(row)).font(.headline).foregroundStyle(.primary)
+            Text([t(row.role), scope(row), t(row.status)].joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }.frame(minHeight: 44).accessibilityElement(children: .combine)
+    }
+
+    private func openShop(_ row: PPTeamMember) -> some View {
+        Button {
+            focus = row.profileId
+            reload()
+        } label: {
+            HStack { shopTitle(row); Spacer(); Image(systemName: "chevron.forward").accessibilityHidden(true) }
+        }
+    }
+
+    @ViewBuilder private func detail(_ row: PPTeamMember) -> some View {
+        Section {
+            Button(t("allTeams")) { focus = nil; reload() }
+            shopTitle(row)
+            Text(t(row.role + "Hint")).font(.subheadline).foregroundStyle(.secondary)
+        }
+        if let summary {
+            Section(t("overview")) {
+                if let count = summary.products { LabeledContent(t("products"), value: count.formatted()) }
+                if let count = summary.units { LabeledContent(t("units"), value: count.formatted()) }
+                if let count = summary.openOrders { LabeledContent(t("orders"), value: count.formatted()) }
+                if let payments = summary.pending {
+                    if payments.isEmpty { Text(t("noPending")).foregroundStyle(.secondary) }
+                    ForEach(payments, id: \.currency) { balance in
+                        LabeledContent(t("pending")) {
+                            Text(balance.amount, format: .currency(code: balance.currency)).monospacedDigit()
+                        }
+                    }
+                }
+                if summary.truncated { Text(t("partial")).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
+        if row.isOwner {
+            Section(t("members")) {
+                Button { edit(nil) } label: { Label(t("invite"), systemImage: "person.badge.plus") }
+                    .accessibilityIdentifier("pro.partner.team.invite")
+                if members.isEmpty { Text(t("emptyMembers")).foregroundStyle(.secondary) }
+                ForEach(members) { member in
+                    Button { edit(member) } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(label(member.memberUid)).font(.body.monospaced()).foregroundStyle(.primary)
+                            Text([t(member.role), scope(member), t(member.status)].joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.frame(minHeight: 44)
+                    }
+                }
+                if cursor != nil { more() }
+            }
+        }
+    }
+
+    private func more(branches: Bool = false) -> some View {
+        Button(t(branches ? "moreBranches" : "more")) {
+            Task { await fetch(page: branches ? .branches : .people) }
+        }
+    }
+
+    private func edit(_ member: PPTeamMember?) {
+        success = nil
+        original = member
+        memberUID = member?.memberUid ?? ""
+        selectedRole = member?.role ?? "inventory_staff"
+        branchID = member?.branchId ?? ""
+        editing = true
+    }
+
+    private var cleanUID: String { memberUID.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validInvite: Bool {
+        !cleanUID.isEmpty && cleanUID != uid && !cleanUID.contains("/") && cleanUID.utf16.count <= 128 &&
+            (branchID.isEmpty || branches.contains { $0.id == branchID })
+    }
+
+    @ViewBuilder private func editor(_ row: PPTeamMember) -> some View {
+        let action = original == nil || original?.status == "removed" ? "invite" : "change"
+        Section(name(row)) {
+            if let original {
+                Text(verbatim: original.memberUid).font(.body.monospaced()).textSelection(.enabled)
+                    .environment(\.layoutDirection, .leftToRight)
+                Text(t(original.status)).foregroundStyle(.secondary)
+            } else {
+                TextField(t("recipient"), text: $memberUID)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .accessibilityIdentifier("pro.partner.team.uid")
+                Text(t("uidHint")).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        Section(t("access")) {
+            Picker(t("role"), selection: $selectedRole) {
+                ForEach(PPTeamMember.roles, id: \.self) { role in Text(t(role)).tag(role) }
+            }
+            .onChange(of: selectedRole) { _, next in if next == "finance_viewer" { branchID = "" } }
+            Text(t(selectedRole + "Hint")).font(.subheadline).foregroundStyle(.secondary)
+            Picker(t("scope"), selection: $branchID) {
+                Text(t("all")).tag("")
+                if !branchID.isEmpty && !branches.contains(where: { $0.id == branchID }) {
+                    Text(original.map(scope) ?? label(branchID)).tag(branchID)
+                }
+                ForEach(branches) { branch in Text(branchTitle(branch)).tag(branch.id) }
+            }.disabled(selectedRole == "finance_viewer")
+            if branchCursor != nil && selectedRole != "finance_viewer" { more(branches: true) }
+        }
+        Section {
+            Button(t(action)) {
+                confirm = PPTeamChange(action: action, profile: row.id, member: cleanUID,
+                    version: original?.version ?? 0, role: selectedRole, branch: branchID,
+                    scope: branchID.isEmpty ? t("all") : (branches.first { $0.id == branchID }.map(branchTitle) ?? label(branchID)),
+                    business: name(row))
+            }
+            .disabled(!validInvite)
+            .accessibilityIdentifier("pro.partner.team.review")
+        } footer: { Text(t(action + "Hint")) }
+        if let original, original.status != "removed" {
+            Section {
+                if original.status == "active" {
+                    Button(t("suspend"), role: .destructive) { review("suspend", original, shop: row) }
+                }
+                Button(t("remove"), role: .destructive) { review("remove", original, shop: row) }
+            }
+        }
+    }
+
+    private func review(_ action: String, _ member: PPTeamMember, shop: PPTeamMember) {
+        confirm = PPTeamChange(action: action, profile: shop.id, member: member.memberUid,
+            version: member.version, role: member.role, branch: member.branchId,
+            scope: scope(member), business: name(shop))
+    }
+
+    private func clearPage() {
+        owned = []; memberships = []; members = []; branches = []
+        cursor = nil; branchCursor = nil; shop = nil; summary = nil
+        loaded = false; editing = false; original = nil; memberUID = ""
+    }
+
+    private enum Page { case first, people, branches }
+    private func reload() {
+        guard !loading else { return }
+        uncertain = nil; confirm = nil; success = nil
+        Task { await fetch() }
+    }
+
+    private func request(_ payload: [String: any Sendable]) async throws -> PPTeamResponse {
+        let session = PPProSessionCoordinator.shared()
+        guard current, let functions = session.activeFunctions() else { throw CancellationError() }
+        let token = epoch
+        // The command contains only immutable strings and integer versions.
+        // Its sendable values may cross the Firebase executor boundary.
+        let response = try await functions.httpsCallable("partnerTeamCommand").call(payload)
+        guard current, epoch == token, !Task.isCancelled else { throw CancellationError() }
+        guard JSONSerialization.isValidJSONObject(response.data) else { throw URLError(.cannotParseResponse) }
+        let data = try JSONSerialization.data(withJSONObject: response.data)
+        let reply = try JSONDecoder().decode(PPTeamResponse.self, from: data)
+        guard reply.ok, reply.contractVersion == 1 else { throw URLError(.cannotParseResponse) }
+        return reply
+    }
+
+    private func merge<T: Identifiable>(_ previous: [T], _ fresh: [T]) -> [T] where T.ID == String {
+        let replaced = Set(fresh.map(\.id))
+        return previous.filter { !replaced.contains($0.id) } + fresh
+    }
+
+    private func fetch(page: Page = .first) async {
+        guard !loading else { return }
+        guard current else { dismiss(); return }
+        let token = epoch
+        loading = true; failure = nil
+        if page == .first { clearPage() }
+        defer { if epoch == token { loading = false } }
+        var payload: [String: any Sendable] = ["action": focus == nil ? "list" : "detail"]
+        if let focus { payload["profileId"] = focus }
+        if page == .people, let cursor { payload["cursor"] = cursor }
+        if page == .branches, let branchCursor { payload["branchCursor"] = branchCursor }
+        do {
+            let reply = try await request(payload)
+            if let focus {
+                guard let row = reply.shop, row.valid, row.profileId == focus, row.memberUid == uid,
+                      row.status == "active", let summary = reply.summary,
+                      let team = reply.members, let locations = reply.branches,
+                      team.allSatisfy({ $0.valid && !$0.isOwner && $0.memberUid != uid }),
+                      row.isOwner || (team.isEmpty && locations.isEmpty),
+                      shop == nil || (row.version == shop?.version && row.role == shop?.role) else {
+                    throw URLError(.cannotParseResponse)
+                }
+                shop = row
+                self.summary = summary
+                if page != .branches {
+                    members = merge(members, team)
+                    cursor = reply.nextCursor
+                }
+                if page != .people {
+                    branches = merge(branches, locations)
+                    branchCursor = reply.nextBranchCursor
+                }
+            } else {
+                guard let shops = reply.owned, let inbox = reply.memberships,
+                      (shops + inbox).allSatisfy({ $0.valid && $0.memberUid == uid && $0.profileId?.isEmpty == false }),
+                      shops.allSatisfy({ $0.isOwner }), inbox.allSatisfy({ !$0.isOwner }) else {
+                    throw URLError(.cannotParseResponse)
+                }
+                owned = merge(owned, shops)
+                memberships = merge(memberships, inbox)
+                cursor = reply.nextCursor
+            }
+            loaded = true
+        } catch {
+            guard epoch == token else { return }
+            clearPage()
+            if !current { dismiss(); return }
+            failure = "failed"
+        }
+    }
+
+    private func submit(_ change: PPTeamChange) {
+        guard current, !loading, focus == nil || change.profile == focus else { return }
+        let token = epoch
+        loading = true; failure = nil; success = nil; uncertain = change
+        Task {
+            do {
+                let reply = try await request(change.payload)
+                guard let member = reply.member, member.valid, member.memberUid == change.member,
+                      member.status == change.result, member.version > change.version,
+                      member.role == change.role, member.branchId == change.branch else {
+                    throw URLError(.cannotParseResponse)
+                }
+                uncertain = nil; loading = false; success = change.result
+                UIAccessibility.post(notification: .announcement, argument: t(change.result))
+                await fetch()
+            } catch {
+                guard epoch == token else { return }
+                loading = false
+                if !current { clearPage(); dismiss(); return }
+                let ns = error as NSError
+                if ns.domain == FunctionsErrorDomain && [3, 5, 6, 7, 9, 10, 16].contains(ns.code) {
+                    uncertain = nil
+                    failure = [6, 9, 10].contains(ns.code) ? "conflict" : "denied"
+                    clearPage()
+                } else {
+                    failure = "uncertain"
+                }
+            }
+        }
     }
 }

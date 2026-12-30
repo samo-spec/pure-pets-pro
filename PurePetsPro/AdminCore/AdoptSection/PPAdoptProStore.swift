@@ -37,6 +37,7 @@ public final class PPAdoptProStore: ObservableObject {
 
     @Published public private(set) var listings: [PPAdoptListingModel] = []
     @Published public private(set) var applications: [PPAdoptApplicationModel] = []
+    @Published public private(set) var eligibleAdoptionKinds: [PPAdoptMainKindOption] = []
     @Published public private(set) var selectedApplications: [PPAdoptApplicationModel] = []
     @Published public private(set) var overviewStats: [String: Int] = [:]
     @Published public private(set) var isLoading = false
@@ -97,6 +98,7 @@ public final class PPAdoptProStore: ObservableObject {
         selectedListingID = nil
         listings = []
         applications = []
+        eligibleAdoptionKinds = []
         selectedApplications = []
         overviewStats = [:]
         searchText = ""
@@ -136,6 +138,68 @@ public final class PPAdoptProStore: ObservableObject {
     public func clearMessages() {
         errorMessage = nil
         successMessage = nil
+    }
+
+    public func fetchEligibleAdoptionKinds(forceRefresh: Bool = false) async throws -> [PPAdoptMainKindOption] {
+        if !forceRefresh, !eligibleAdoptionKinds.isEmpty {
+            return eligibleAdoptionKinds
+        }
+        let firestore = try requireFirestore()
+        let snapshot = try await firestore
+            .collection("MainKindsCollection")
+            .whereField("is_eligible_for_adoption", isEqualTo: true)
+            .getDocuments()
+
+        var parsed: [PPAdoptMainKindOption] = []
+        for doc in snapshot.documents {
+            let data = doc.data()
+            let id = (data["ID"] as? Int)
+                ?? (data["ID"] as? NSNumber)?.intValue
+                ?? Int(doc.documentID)
+                ?? 0
+            guard id > 0 else { continue }
+
+            let sortingKey = (data["sortingKey"] as? Int)
+                ?? (data["sortingKey"] as? NSNumber)?.intValue
+                ?? Int.max
+            let nameAr = (data["KindNameAr"] as? String) ?? ""
+            let nameEn = (data["KindNameEn"] as? String) ?? ""
+            let iconName = (data["KindIconName"] as? String) ?? ""
+
+            var subKinds: [PPAdoptSubKindOption] = []
+            if let rawSubs = data["SubKindsArray"] as? [[String: Any]] {
+                for sub in rawSubs {
+                    let subID = (sub["ID"] as? Int)
+                        ?? (sub["ID"] as? NSNumber)?.intValue
+                        ?? 0
+                    let mainID = (sub["MainKindID"] as? Int)
+                        ?? (sub["MainKindID"] as? NSNumber)?.intValue
+                        ?? id
+                    let subAr = (sub["SubKindNameAr"] as? String) ?? ""
+                    let subEn = (sub["SubKindNameEn"] as? String) ?? ""
+                    guard subID > 0, (!subAr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !subEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
+                        continue
+                    }
+                    subKinds.append(PPAdoptSubKindOption(id: subID, mainKindId: mainID, nameAr: subAr, nameEn: subEn))
+                }
+            }
+
+            parsed.append(PPAdoptMainKindOption(
+                id: id,
+                sortingKey: sortingKey,
+                nameAr: nameAr,
+                nameEn: nameEn,
+                iconName: iconName,
+                subKinds: subKinds
+            ))
+        }
+
+        parsed.sort {
+            if $0.sortingKey != $1.sortingKey { return $0.sortingKey < $1.sortingKey }
+            return $0.id < $1.id
+        }
+        eligibleAdoptionKinds = parsed
+        return parsed
     }
 
     public func observeApplications(for listingID: String) {
@@ -432,21 +496,25 @@ public final class PPAdoptProStore: ObservableObject {
             .filter { !$0.isEmpty }
             .prefix(10)
 
-        let categoryID: Int
-        switch draft.species {
-        case .dog: categoryID = 1
-        case .cat: categoryID = 2
-        case .bird: categoryID = 3
-        case .all, .other: categoryID = 4
-        }
+        let matchedKind: PPAdoptMainKindOption? = {
+            if draft.categoryId > 0 {
+                return eligibleAdoptionKinds.first { $0.id == draft.categoryId }
+            }
+            return eligibleAdoptionKinds.first { $0.derivedSpecies == draft.species }
+        }()
+        let categoryID = draft.categoryId > 0 ? draft.categoryId : (matchedKind?.id ?? 0)
+        let trimmedCategoryName = draft.categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let categoryName = !trimmedCategoryName.isEmpty
+            ? trimmedCategoryName
+            : (matchedKind?.localizedName ?? draft.species.localizedTitle)
 
         let profile: [String: Any] = [
             "name": (draft.organizationID.isEmpty ? draft.title : draft.petName).trimmingCharacters(in: .whitespacesAndNewlines),
             "species": draft.species.rawValue,
-            "categoryName": draft.species.localizedTitle,
+            "categoryName": categoryName,
             "categoryId": categoryID,
             "breed": draft.breed.trimmingCharacters(in: .whitespacesAndNewlines),
-            "breedId": 0,
+            "breedId": max(0, draft.breedId),
             "gender": draft.gender,
             "ageInMonths": max(0, draft.ageMonths),
             "size": draft.size,

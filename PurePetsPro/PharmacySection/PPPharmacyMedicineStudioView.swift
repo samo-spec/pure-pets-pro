@@ -245,7 +245,7 @@ public struct PPPharmacyMedicineStudioView: View {
         _selectedAnimals = State(initialValue: Set(medicine.animalTypes))
         _selectedBreeds = State(initialValue: Set(medicine.targetBreedIDs.map(\.stringValue)))
         _price = State(initialValue: Self.amount(medicine.price))
-        _wholesalePrice = State(initialValue: Self.amount(medicine.wholesalePrice?.doubleValue))
+        _wholesalePrice = State(initialValue: "")
         _stock = State(initialValue: String(max(0, medicine.stockQuantity)))
         _isAvailable = State(initialValue: medicine.isAvailable)
         _isPublished = State(initialValue: medicine.isPublished)
@@ -307,7 +307,7 @@ public struct PPPharmacyMedicineStudioView: View {
             category != item.category || dosageForm != (item.dosageForm ?? "") || strength != (item.strength ?? "") ||
             volume != (item.volume ?? "") || packSize != (item.packSize ?? "") || batchNumber != (item.batchNumber ?? "") { return true }
         if targetingChanged || (hasExpiryDate ? expiryDate : nil) != item.expiryDate ||
-            price != Self.amount(item.price) || wholesalePrice != Self.amount(item.wholesalePrice?.doubleValue) { return true }
+            price != Self.amount(item.price) { return true }
         return stock != String(max(0, item.stockQuantity)) || isAvailable != item.isAvailable || isPublished != item.isPublished
     }
 
@@ -346,7 +346,7 @@ public struct PPPharmacyMedicineStudioView: View {
             } else if selectedAnimals.isEmpty && !item.targetsAllSpecies { return rx("Rx_ChooseSpecies") }
             if [dosageForm, strength, packSize, volume, batchNumber].contains(where: { $0.utf16.count > 200 }) { return rx("Rx_SpecLength") }
         case .pricing:
-            if !validMoney(price) || (!wholesalePrice.isEmpty && !validMoney(wholesalePrice)) { return rx("Rx_PriceInvalid") }
+            if !validMoney(price) { return rx("Rx_PriceInvalid") }
             if allowsQuantity && (Int(normalizedDecimal(stock)) == nil || stockQuantity < 0 || stockQuantity > 9_007_199_254_740_991) { return rx("Rx_QuantityInvalid") }
         case .release: break
         }
@@ -405,7 +405,7 @@ public struct PPPharmacyMedicineStudioView: View {
         }
         .onChange(of: state.version) { _, _ in
             price = Self.amount(item.price)
-            wholesalePrice = Self.amount(item.wholesalePrice?.doubleValue)
+            wholesalePrice = ""
             stock = String(max(0, item.stockQuantity))
             isAvailable = item.isAvailable
             existingImageUrl = item.imageUrl
@@ -836,10 +836,10 @@ public struct PPPharmacyMedicineStudioView: View {
 
     // The branch and SKU are authoritative only after the medicine save is confirmed.
     private var stockTools: some View {
-        let canManage = !item.usesOfficialCatalog && !item.isDisabled && PPAccessoryVariantService.shared.canManageVariants
+        let canManage = !item.isDisabled && PPAccessoryVariantService.shared.canManageVariants
         let openNow = editing && !hasUnsavedChanges && !variantsAfterSave && !lotsAfterSave
         return card {
-            if canManage && openNow && item.pharmacyScopeIsCurrent {
+            if canManage && (openNow || variantModel.blocksIdentityChanges) && item.pharmacyScopeIsCurrent {
                 PPIdentityVariantSection(model: variantModel, medicine: true, branchName: state.branchDisplayName,
                                          product: { item.asPetAccessory() }, close: { showDiscardAlert = true })
             } else if canManage && !openNow {
@@ -1323,15 +1323,6 @@ public struct PPPharmacyMedicineStudioView: View {
                 }
             }
             quickValues([5, 10, 25, 50], plus: true) { price = Self.amount(parsedPrice + Double($0)) }
-            Divider()
-            layout {
-                Text(rx("Rx_BuyPrice")).font(PPFont.medium(17))
-                TextField("—", text: $wholesalePrice).font(PPFont.bold(21)).keyboardType(.decimalPad)
-                    .frame(minWidth: 80, minHeight: 44).environment(\.layoutDirection, .leftToRight)
-                    .multilineTextAlignment(rtl ? .leading : .trailing)
-                    .accessibilityLabel(rx("Rx_Wholesale")).accessibilityIdentifier("pro.pharmacy.Rx_Wholesale")
-            }
-            profit
             Divider().padding(.vertical, 4)
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1726,7 +1717,7 @@ public struct PPPharmacyMedicineStudioView: View {
         model.batchNumber = batchNumber
         model.expiryDate = hasExpiryDate ? expiryDate : nil
         model.price = parsedPrice
-        model.wholesalePrice = parsedWholesalePrice.map { NSNumber(value: $0) }
+        model.wholesalePrice = nil
         if existingImageUrl.isEmpty && selectedImage == nil && !item.imageUrl.isEmpty {
             let remaining = item.imageURLsArray.filter { $0 != item.imageUrl }
             model.imageUrl = remaining.first ?? ""

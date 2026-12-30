@@ -103,7 +103,7 @@ static BOOL PPProviderApplicationStatusAllowsReapply(NSString *status, PPProvide
         return YES;
     }
     // submitProviderApplication accepts corrections on the same uid/type record.
-    if ((type == PPProviderTypePharmacy || type == PPProviderTypeVet) &&
+    if (PPProviderTypeIsEnabledInProApp(type) && type != PPProviderTypeOrganization &&
         [normalized isEqualToString:kPPProviderStatusChangesRequested]) return YES;
     return [normalized isEqualToString:kPPProviderStatusRejected] ||
            [normalized isEqualToString:kPPProviderStatusArchived] ||
@@ -518,6 +518,7 @@ static BOOL PPProviderBool(id value) {
 @end
 
 @interface PPProviderProfile ()
+@property (nonatomic, assign, readwrite) NSInteger profileVersion;
 @property (nonatomic, assign) BOOL allowsCompanyEditing;
 @property (nonatomic, copy) NSString *ownerUID;
 @property (nonatomic, copy) NSString *activityIdentifier;
@@ -542,7 +543,8 @@ static BOOL PPProviderBool(id value) {
 - (NSString *)effectiveSubscriptionStatus {
     if (!self.hasManagedSubscription) return @"unmanaged";
     id version = self.subscription[@"schemaVersion"];
-    if (![version isKindOfClass:NSNumber.class] || [version doubleValue] != 1) return @"unavailable";
+    if (![version isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)version) == CFBooleanGetTypeID() ||
+        [version doubleValue] != 1) return @"unavailable";
     NSString *status = PPSafeString(self.subscription[@"status"]);
     if (![@[@"active", @"paused", @"expired", @"cancelled"] containsObject:status]) return @"unavailable";
     NSDate *end = self.subscriptionExpiresAt;
@@ -582,6 +584,11 @@ static BOOL PPProviderBool(id value) {
 - (void)pp_populateWithDictionary:(NSDictionary *)dictionary documentID:(NSString *)documentID {
     NSDictionary *planSnapshot = [dictionary[@"planSnapshot"] isKindOfClass:NSDictionary.class] ? dictionary[@"planSnapshot"] : @{};
     self.profileID = documentID ?: @"";
+    id version = dictionary[@"version"];
+    self.profileVersion = [version isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)version) != CFBooleanGetTypeID() &&
+        [version doubleValue] > 0 && [version doubleValue] <= 9007199254740991.0 &&
+        [version doubleValue] == [version integerValue] ? [version integerValue] : 0;
     self.ownerUID = [dictionary[@"userId"] isKindOfClass:NSString.class] ? dictionary[@"userId"] : @"";
     self.activityIdentifier = [dictionary[@"providerType"] isKindOfClass:NSString.class] ? dictionary[@"providerType"] : @"";
     self.hasMatchingPlan = [dictionary[@"planId"] isKindOfClass:NSString.class] &&
@@ -627,12 +634,8 @@ static BOOL PPProviderBool(id value) {
 - (BOOL)allowsOperationsForOwnerUID:(NSString *)uid providerType:(NSString *)type {
     if (!uid.length || ![self.ownerUID isEqualToString:uid] || ![self.activityIdentifier isEqualToString:type] ||
         !self.hasMatchingPlan || !self.allowsCompanyEditing || self.isRestricted || self.isSuspended) return NO;
-    if (self.hasManagedSubscription && (self.isSetupRequired || ![self.effectiveSubscriptionStatus isEqualToString:@"active"])) return NO;
-    if (!self.hasManagedSubscription && self.subscription[@"status"] &&
-        ![@[@"active", @"approved", @"trial"] containsObject:self.subscription[@"status"]]) return NO;
-    // Older approvals can retain setup_required without a managed term.
-    return !self.operationalState.length || [self.operationalState isEqualToString:@"active"] ||
-           (!self.hasManagedSubscription && [self.operationalState isEqualToString:@"setup_required"]);
+    return !self.isSetupRequired && [self.effectiveSubscriptionStatus isEqualToString:@"active"] &&
+           [self.operationalState isEqualToString:@"active"];
 }
 
 - (NSString *)companyName {
@@ -1007,35 +1010,15 @@ static BOOL PPProviderBool(id value) {
 }
 
 - (BOOL)isSetupRequired {
-    if ([self.operationalState isEqualToString:@"setup_required"]) {
-        return YES;
-    }
-    for (PPProviderApplication *app in self.applications) {
-        if (app.providerType != PPProviderTypeOrganization && app.isApproved && app.isSetupRequired) {
-            return YES;
-        }
-    }
     for (PPProviderProfile *profile in self.profilesByType.allValues) {
-        if (profile.isSetupRequired) {
-            return YES;
-        }
+        if (profile.isSetupRequired) return YES;
     }
     return NO;
 }
 
 - (BOOL)isReadyForActivation {
-    if ([self.setupState isEqualToString:@"ready_for_activation"]) {
-        return YES;
-    }
-    for (PPProviderApplication *app in self.applications) {
-        if (app.providerType != PPProviderTypeOrganization && app.isApproved && app.isReadyForActivation) {
-            return YES;
-        }
-    }
     for (PPProviderProfile *profile in self.profilesByType.allValues) {
-        if (profile.isReadyForActivation) {
-            return YES;
-        }
+        if (profile.isReadyForActivation && [profile.effectiveSubscriptionStatus isEqual:@"active"]) return YES;
     }
     return NO;
 }
@@ -1259,13 +1242,13 @@ static BOOL PPProviderBool(id value) {
         return [item isKindOfClass:NSString.class] && [@[@"renew", @"change_plan", @"cancel"] containsObject:item];
     }]];
     owned.subscriptionRequest = PPSafeDict(record[@"subscriptionRequest"]);
+    owned.commissionRules = PPSafeDict(record[@"commissionRules"]);
     owned.billingInvoices = @[];
     owned.subscriptionHistory = @[];
     id flowAvailable = record[@"requestFlowAvailable"];
-    BOOL legacyFlow = [record[@"requestActions"] isKindOfClass:NSArray.class];
-    owned.requestFlowAvailable = flowAvailable == nil ? legacyFlow :
-        (legacyFlow && [flowAvailable isKindOfClass:NSNumber.class] &&
-         CFGetTypeID((__bridge CFTypeRef)flowAvailable) == CFBooleanGetTypeID() && [flowAvailable boolValue]);
+    owned.requestFlowAvailable = [record[@"requestActions"] isKindOfClass:NSArray.class] &&
+        [flowAvailable isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)flowAvailable) == CFBooleanGetTypeID() && [flowAvailable boolValue];
     if (!owned.requestFlowAvailable) owned.requestActions = @[];
     return owned;
 }
@@ -1314,23 +1297,8 @@ static BOOL PPProviderBool(id value) {
     NSString *uid = [PPProSessionCoordinator.shared activeUID] ?: @"";
     [self pp_callSubscriptionFunction:@"getMyProviderSubscriptions" payload:@{@"profileId": profileID ?: @""}
                            completion:^(NSDictionary *result, NSError *error) {
-        if ([error.domain isEqualToString:FIRFunctionsErrorDomain] && error.code == FIRFunctionsErrorCodeInvalidArgument) {
-            // During a backend-first rollout, the previous owner API accepts
-            // only an inventory read. Preserve exact-ID viewing through that
-            // same authorized endpoint; never invent request availability.
-            [self fetchOwnedSubscriptionsWithCompletion:^(NSArray<PPProviderOwnedSubscription *> *records, NSError *readError) {
-                if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) {
-                    completion(nil, nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged"))); return;
-                }
-                for (PPProviderOwnedSubscription *record in records) {
-                    if ([record.userID isEqualToString:uid] && [record.profile.profileID isEqualToString:profileID]) {
-                        record.requestActions = @[]; record.requestFlowAvailable = NO;
-                        completion(record, @[], nil); return;
-                    }
-                }
-                completion(nil, nil, readError ?: PPProviderError(kLang(@"ProSubscriptions_Unavailable")));
-            }];
-            return;
+        if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) {
+            completion(nil, nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged"))); return;
         }
         PPProviderOwnedSubscription *owned = error ? nil : [self pp_ownedSubscriptionFromDictionary:PPSafeDict(result[@"partner"]) uid:uid];
         if (!owned || ![owned.profile.profileID isEqualToString:profileID]) {
@@ -1562,7 +1530,6 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     __block BOOL observationFailed = NO;
     // Resume application intent only after every required initial snapshot.
     // Managed organizations use organization_access and the typed subscription callable.
-    // Do not opt this offering into legacy client-side profile or setup listeners.
     NSMutableSet<NSString *> *awaitingInitial = [NSMutableSet setWithArray:@[@"user", @"applications"]];
     NSMutableSet<NSString *> *awaitingServer = [NSMutableSet setWithArray:@[@"user", @"applications"]];
     for (NSNumber *value in @[@(PPProviderTypeVet), @(PPProviderTypePharmacy), @(PPProviderTypeDeliverySubscription), @(PPProviderTypeDeliveryCompany), @(PPProviderTypeService), @(PPProviderTypeMarketplace)]) {
@@ -1570,7 +1537,6 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         NSString *type = PPProviderTypeIdentifier(value.integerValue);
         [awaitingInitial addObject:[@"profile:" stringByAppendingString:type]];
         [awaitingServer addObject:[@"profile:" stringByAppendingString:type]];
-        [awaitingInitial addObject:[@"legacy:" stringByAppendingString:type]];
     }
 
     __weak typeof(self) weakSelf = self;
@@ -1640,11 +1606,7 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
             emitState(error);
             return;
         }
-        for (NSString *key in applicationDocs.allKeys.copy) {
-            if (![key hasPrefix:@"legacy:"]) {
-                [applicationDocs removeObjectForKey:key];
-            }
-        }
+        [applicationDocs removeAllObjects];
         for (FIRDocumentSnapshot *document in snapshot.documents) {
             if (document.exists) {
                 applicationDocs[document.documentID ?: @""] = document.data ?: @{};
@@ -1666,27 +1628,6 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         }
         NSString *typeIdentifier = PPProviderTypeIdentifier(type);
         NSString *documentID = [NSString stringWithFormat:@"%@_%@", authUser.uid, typeIdentifier];
-        NSString *legacyApplicationKey = [NSString stringWithFormat:@"legacy:%@", documentID];
-
-        FIRDocumentReference *applicationRef = [[self.db collectionWithPath:kPPProviderApplicationsCollection] documentWithPath:documentID];
-        id<FIRListenerRegistration> applicationReg = [applicationRef addSnapshotListener:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
-            [awaitingInitial removeObject:[@"legacy:" stringByAppendingString:typeIdentifier]];
-            if (error) {
-                [applicationDocs removeObjectForKey:legacyApplicationKey];
-                emitState(nil);
-                return;
-            }
-            if (snapshot.exists) {
-                applicationDocs[legacyApplicationKey] = snapshot.data ?: @{};
-            } else {
-                [applicationDocs removeObjectForKey:legacyApplicationKey];
-            }
-            emitState(nil);
-        }];
-        if (applicationReg) {
-            [token.registrations addObject:applicationReg];
-        }
-
         FIRDocumentReference *profileRef = [[self.db collectionWithPath:kPPProviderProfilesCollection] documentWithPath:documentID];
         id<FIRListenerRegistration> profileReg = [profileRef addSnapshotListenerWithIncludeMetadataChanges:YES listener:^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
             if (error) {
@@ -2076,15 +2017,15 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         ![@[@"active", @"approved"] containsObject:safeRoot[@"status"] ?: safeRoot[@"accountStatus"] ?: @""] ||
         [restrictions[@"purchaseBlocked"] isEqual:@YES] || [restrictions[@"withdrawalBlocked"] isEqual:@YES];
     NSDictionary *permissions = PPSafeDict(safeRoot[@"permissions"]);
-    state.canOfferServices = [AppManager allowsProviderType:@"service" forUserDocument:safeRoot] &&
+    state.canOfferServices = [AppManager allowsProviderType:@"service" forUserDocument:safeRoot profile:profileDocs[@"service"] ownerUID:state.uid] &&
         (!permissions[@"canManageServiceProvider"] || [permissions[@"canManageServiceProvider"] isEqual:@YES]);
-    state.canDelivery = [AppManager allowsProviderType:@"delivery_subscription" forUserDocument:safeRoot];
-    state.canDeliveryCompany = [AppManager allowsProviderType:@"delivery_company" forUserDocument:safeRoot];
-    state.canVet = [AppManager allowsProviderType:@"vet" forUserDocument:safeRoot] &&
+    state.canDelivery = NO; // Drivers use verified fleet membership.
+    state.canDeliveryCompany = [AppManager allowsProviderType:@"delivery_company" forUserDocument:safeRoot profile:profileDocs[@"delivery_company"] ownerUID:state.uid];
+    state.canVet = [AppManager allowsProviderType:@"vet" forUserDocument:safeRoot profile:profileDocs[@"vet"] ownerUID:state.uid] &&
         (!permissions[@"canManageVet"] || [permissions[@"canManageVet"] isEqual:@YES]);
-    state.canPharmacy = [AppManager allowsPharmacyForUserDocument:safeRoot] &&
+    state.canPharmacy = [AppManager allowsProviderType:@"pharmacy" forUserDocument:safeRoot profile:profileDocs[@"pharmacy"] ownerUID:state.uid] &&
         (!permissions[@"canManagePetMedicines"] || [permissions[@"canManagePetMedicines"] isEqual:@YES]);
-    state.canAccessProviderMarketplace = [AppManager allowsMarketplaceForUserDocument:safeRoot];
+    state.canAccessProviderMarketplace = [AppManager allowsProviderType:@"marketplace" forUserDocument:safeRoot profile:profileDocs[@"marketplace"] ownerUID:state.uid];
     NSDictionary *onboarding = [safeRoot[@"onboarding"] isKindOfClass:NSDictionary.class] ? safeRoot[@"onboarding"] : @{};
     NSDictionary *partnerRoot = onboarding.count > 0 ? onboarding : safeRoot;
     state.partnerOnboardingVisible = [PPSafeNumber(partnerRoot[@"partnerOnboardingVisible"]) boolValue] || cachedUser.partnerOnboardingVisible;
@@ -2096,9 +2037,8 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
 
     NSMutableDictionary<NSString *, PPProviderApplication *> *applicationsByID = [NSMutableDictionary dictionary];
     [applicationDocs enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSDictionary *obj, __unused BOOL *stop) {
-        NSString *documentID = [key hasPrefix:@"legacy:"] ? [key substringFromIndex:@"legacy:".length] : key;
         PPProviderApplication *application = [[PPProviderApplication alloc] init];
-        [application pp_populateWithDictionary:obj documentID:documentID];
+        [application pp_populateWithDictionary:obj documentID:key];
         if (application.providerType == PPProviderTypeDeliverySubscription) {
             return;
         }
@@ -2137,37 +2077,14 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         if (profile.providerType == PPProviderTypeDeliverySubscription) {
             return;
         }
-        profilesByType[key] = profile;
+        if ([profile.ownerUID isEqualToString:authUser.uid] && [profile.activityIdentifier isEqualToString:key]) {
+            profilesByType[key] = profile;
+        }
     }];
     state.profilesByType = profilesByType.copy;
 
-    NSString *rootOpState = PPSafeString(safeRoot[@"operationalState"]);
-    NSString *rootSetupState = PPSafeString(safeRoot[@"setupState"]);
-    NSDictionary *rootChecklist = [safeRoot[@"activationChecklist"] isKindOfClass:NSDictionary.class] ? safeRoot[@"activationChecklist"] : nil;
-
-    for (PPProviderApplication *app in state.applications) {
-        if (app.providerType == PPProviderTypeOrganization) continue;
-        if (rootOpState.length == 0 && app.operationalState.length > 0) {
-            rootOpState = app.operationalState;
-        }
-        if (rootSetupState.length == 0 && app.setupState.length > 0) {
-            rootSetupState = app.setupState;
-        }
-        if (!rootChecklist && app.activationChecklist.count > 0) {
-            rootChecklist = app.activationChecklist;
-        }
-    }
-    for (PPProviderProfile *prof in state.profilesByType.allValues) {
-        if (rootOpState.length == 0 && prof.operationalState.length > 0) {
-            rootOpState = prof.operationalState;
-        }
-        if (rootSetupState.length == 0 && prof.setupState.length > 0) {
-            rootSetupState = prof.setupState;
-        }
-        if (!rootChecklist && prof.activationChecklist.count > 0) {
-            rootChecklist = prof.activationChecklist;
-        }
-    }
+    // Never merge setup, term or checklist information across activities.
+    state.operationalState = PPSafeString(safeRoot[@"operationalState"]);
     NSMutableArray *allActiveRestrictions = [NSMutableArray array];
     for (PPProviderProfile *prof in state.profilesByType.allValues) {
         if (prof.activeRestrictions.count > 0) {
@@ -2175,10 +2092,6 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
         }
     }
     state.activeRestrictions = allActiveRestrictions.copy;
-
-    state.operationalState = rootOpState.length ? rootOpState : @"";
-    state.setupState = rootSetupState.length ? rootSetupState : @"not_started";
-    state.activationChecklist = rootChecklist ?: @{};
 
     return state;
 }
@@ -2224,76 +2137,58 @@ static NSString * _Nullable PPProviderDraftStorageKey(NSString *uid, PPProviderT
     return PPProviderError(message);
 }
 
-- (void)updateChecklistProgressForKey:(NSString *)key
-                            completed:(BOOL)completed
-                           completion:(void(^)(BOOL success, NSError * _Nullable error))completion {
-    FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (authUser.uid.length == 0 || !functions) {
-        if (completion) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(NO, PPProviderError(kLang(@"ProviderSubmitSessionFailed")));
-            });
-        }
+- (void)submitSetupForProfile:(PPProviderProfile *)profile
+                 checklistKey:(nullable NSString *)key
+                    completed:(BOOL)completed
+                    commandID:(NSString *)commandID
+                   completion:(void(^)(NSNumber * _Nullable, NSError * _Nullable))completion {
+    PPProSessionCoordinator *session = PPProSessionCoordinator.shared;
+    NSString *uid = session.activeUID;
+    FIRFunctions *functions = session.activeFunctions;
+    NSUInteger generation = session.sessionGeneration;
+    NSString *profileID = profile.profileID;
+    NSInteger version = profile.profileVersion;
+    BOOL activation = key == nil;
+    BOOL validAction = activation
+        ? profile.isReadyForActivation && [profile.effectiveSubscriptionStatus isEqualToString:@"active"]
+        : [@[@"profile_setup", @"operating_hours", @"payout_account"] containsObject:key];
+    if (!uid.length || !functions || session.isSuspendedOrLocked || session.isTransitionInProgress ||
+        ![session.currentUser.uid isEqualToString:uid] || ![profile.ownerUID isEqualToString:uid] ||
+        profile.providerType == PPProviderTypeOrganization || profile.providerType == PPProviderTypeUnspecified ||
+        ![profileID isEqualToString:[NSString stringWithFormat:@"%@_%@", uid, PPProviderTypeIdentifier(profile.providerType)]] ||
+        ![profile.operationalState isEqualToString:@"setup_required"] || profile.isRestricted || profile.isSuspended ||
+        !validAction || version <= 0 || !commandID.length) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, PPProviderError(kLang(@"PartnerFlow_setupError"))); });
         return;
     }
-
-    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"updatePartnerSetupChecklist"];
-    callable.timeoutInterval = 30.0;
-
-    NSDictionary *payload = @{
-        @"partnerId": authUser.uid ?: @"",
-        @"checklistKey": key ?: @"",
-        @"completed": @(completed),
-    };
-
-    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) {
-                if (completion) {
-                    completion(NO, [self pp_friendlyFunctionsError:error]);
-                }
-                return;
-            }
-            if (completion) {
-                completion(YES, nil);
-            }
-        });
-    }];
-}
-
-- (void)activatePartnerAccountWithCompletion:(void(^)(BOOL success, NSError * _Nullable error))completion {
-    FIRUser *authUser = [PPProSessionCoordinator.shared currentUser];
-    FIRFunctions *functions = [PPProSessionCoordinator.shared activeFunctions];
-    if (authUser.uid.length == 0 || !functions) {
-        if (completion) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(NO, PPProviderError(kLang(@"ProviderSubmitSessionFailed")));
-            });
-        }
-        return;
+    NSMutableDictionary *payload = [@{@"partnerId": profileID, @"expectedVersion": @(version)} mutableCopy];
+    if (activation) {
+        payload[@"idempotencyKey"] = commandID;
+    } else {
+        payload[@"checklistKey"] = key;
+        payload[@"completed"] = @(completed);
     }
-
-    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:@"activatePartnerAccount"];
+    NSString *name = activation ? @"activatePartnerAccount" : @"updatePartnerSetupChecklist";
+    FIRHTTPSCallable *callable = [functions HTTPSCallableWithName:name];
     callable.timeoutInterval = 30.0;
-
-    NSString *idempotencyKey = [NSString stringWithFormat:@"act_%@_%@", authUser.uid, [[NSUUID UUID] UUIDString].lowercaseString];
-    NSDictionary *payload = @{
-        @"partnerId": authUser.uid ?: @"",
-        @"idempotencyKey": idempotencyKey,
-    };
-
-    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult * _Nullable result, NSError * _Nullable error) {
+    [callable callWithObject:payload completion:^(FIRHTTPSCallableResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) {
-                if (completion) {
-                    completion(NO, [self pp_friendlyFunctionsError:error]);
-                }
+            if (generation != session.sessionGeneration || ![session.activeUID isEqualToString:uid] ||
+                session.isTransitionInProgress || session.isSuspendedOrLocked) {
+                completion(nil, PPProviderError(kLang(@"ProSubscriptions_AccountChanged")));
                 return;
             }
-            if (completion) {
-                completion(YES, nil);
+            NSDictionary *data = PPSafeDict(result.data);
+            id next = data[@"profileVersion"];
+            BOOL matches = activation ? [data[@"operationalState"] isEqual:@"active"] :
+                [data[@"checklistKey"] isEqual:key] && [data[@"completed"] isEqual:@(completed)];
+            if (error || ![data[@"ok"] isEqual:@YES] || ![data[@"partnerId"] isEqual:profileID] || !matches ||
+                ![next isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)next) == CFBooleanGetTypeID() ||
+                [next doubleValue] != [next integerValue] || [next integerValue] <= version) {
+                completion(nil, error ?: PPProviderError(kLang(@"PartnerFlow_setupError")));
+                return;
             }
+            completion(next, nil);
         });
     }];
 }

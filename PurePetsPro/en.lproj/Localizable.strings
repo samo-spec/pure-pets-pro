@@ -7075,3 +7075,20 @@
 "MarketSheet_AddPhotos" = "Add photos";
 "MarketSheet_PhotoPosition" = "Photo %1$@ of %2$@";
 "MarketSheet_CoverPosition" = "Cover photo, %1$@ of %2$@";
+
+/* Catalog editor · save and photo recovery */
+"MarketPhoto_Preparing" = "Preparing your changes…";
+"MarketPhoto_Uploading" = "Uploading photo %1$@ of %2$@…";
+"MarketPhoto_Confirming" = "Checking photo %1$@ of %2$@…";
+"MarketPhoto_CheckingSession" = "Verifying your session…";
+"MarketPhoto_Saving" = "Saving item…";
+"MarketPhoto_SaveUnconfirmed" = "Save not confirmed";
+"MarketPhoto_NotSaved" = "Item not saved · Photo %1$@ of %2$@";
+"MarketPhoto_Change" = "Change photos";
+"MarketPhoto_Session" = "We couldn’t verify your session. Check your connection and try again.";
+"MarketPhoto_Denied" = "Access to photo storage was denied. Your edits are still here. Check your account’s access before retrying.";
+"MarketPhoto_Connection" = "Check your connection and retry. Your edits are still here.";
+"MarketPhoto_Quota" = "The storage limit has been reached. Keep this draft open and try again later.";
+"MarketPhoto_Missing" = "The uploaded photo is missing. Retry to send it again.";
+"MarketPhoto_LinkFailed" = "The photo uploaded. Retry to retrieve its link without uploading it again.";
+"MarketPhoto_UploadFailed" = "Your edits are still here. Retry or choose another photo.";

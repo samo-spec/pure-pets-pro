@@ -19,9 +19,10 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import ImageIO
 import AVKit
 import FirebaseFirestore
-import FirebaseStorage
+@preconcurrency import FirebaseStorage
 
 // MARK: - Species Catalog Item (Preserved Public API)
 
@@ -291,6 +292,80 @@ private struct PPMarketNumericField: UIViewRepresentable {
     }
 }
 
+// MARK: - Product photos
+
+/// The receipt belongs to the selected photo, even when the user changes the cover or order.
+private struct PPMarketDraftPhoto: Identifiable {
+    enum Transfer {
+        case pending
+        case stored
+        case ready(String)
+    }
+
+    let id = UUID()
+    let image: UIImage
+    let jpeg: Data
+    var transfer: Transfer = .pending
+
+    /// Decode at the catalog resolution, apply orientation and strip source metadata.
+    /// Only the bounded JPEG is kept for the preview and subsequent save attempts.
+    nonisolated static func prepare(_ sourceData: Data) async -> Data? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard !Task.isCancelled, !sourceData.isEmpty,
+              let source = CGImageSourceCreateWithData(sourceData as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let bytes = NSMutableData()
+        guard let encoder = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(encoder, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        guard CGImageDestinationFinalize(encoder), bytes.length > 0, bytes.length < 20 * 1024 * 1024 else { return nil }
+        return bytes as Data
+    }
+}
+
+private enum PPMarketPhotoFailure: Error {
+    case authentication, denied, connection, quota, missing, upload, link
+
+    private static func storageCode(_ failure: NSError) -> StorageErrorCode? {
+        guard failure.domain == StorageErrorDomain else { return nil }
+        return StorageErrorCode(rawValue: failure.code)
+    }
+
+    static func classify(_ error: Error, retrievingLink: Bool) -> Self {
+        let failure = error as NSError
+        let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+        let outer = storageCode(failure)
+        // The Storage fetcher can wrap a token error as an unknown transport error.
+        let code = outer == .unknown || outer == nil ? cause.flatMap(storageCode) : outer
+        switch code {
+        case .unauthenticated: return .authentication
+        case .unauthorized: return .denied
+        case .quotaExceeded: return .quota
+        case .retryLimitExceeded: return .connection
+        case .objectNotFound where retrievingLink: return .missing
+        default:
+            if failure.domain == NSURLErrorDomain || cause?.domain == NSURLErrorDomain { return .connection }
+            return retrievingLink ? .link : .upload
+        }
+    }
+
+    @MainActor var message: String {
+        switch self {
+        case .authentication: return marketText("MarketPhoto_Session")
+        case .denied: return marketText("MarketPhoto_Denied")
+        case .connection: return marketText("MarketPhoto_Connection")
+        case .quota: return marketText("MarketPhoto_Quota")
+        case .missing: return marketText("MarketPhoto_Missing")
+        case .link: return marketText("MarketPhoto_LinkFailed")
+        case .upload: return marketText("MarketPhoto_UploadFailed")
+        }
+    }
+}
+
 // MARK: - Main 4-Step Wizard Screen
 
 public struct PPProviderMarketItemStudioScreen: View {
@@ -315,11 +390,11 @@ public struct PPProviderMarketItemStudioScreen: View {
     @Environment(\.colorScheme) private var reviewScheme
     @State private var reviewingCorrection: PPEditorWizardStage?
     @State private var retryingListing = false
-    @State private var photoUploadFailed = false
+    @State private var failedPhotoTitle: String?
 
     // Step 1: Identity & Media
     @State private var cloudImageURLs: [String] = []
-    @State private var localImages: [UIImage] = []
+    @State private var localImages: [PPMarketDraftPhoto] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showListingPhotos = false
     @State private var localCover = false
@@ -500,10 +575,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                 }
             }
             .disabled(isSaving || unconfirmedProductID != nil)
-
-            if isSaving {
-                submissionOverlay
-            }
         }
         .environment(\.layoutDirection, ar ? .rightToLeft : .leftToRight)
         .interactiveDismissDisabled(isSaving || variantModel.blocksIdentityChanges)
@@ -521,9 +592,9 @@ public struct PPProviderMarketItemStudioScreen: View {
                 loadLiveSpeciesCatalog()
             }
         }
-        .onChange(of: selectedPhotoItems) { _, newItems in
-            guard !newItems.isEmpty else { return }
-            loadPickedPhotos(newItems)
+        .task(id: selectedPhotoItems) {
+            guard !selectedPhotoItems.isEmpty else { return }
+            await loadPickedPhotos(selectedPhotoItems)
         }
         .task(id: selectedVideoItem) {
             guard let selectedVideoItem else { return }
@@ -587,7 +658,10 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     private var wizard: some View {
         VStack(spacing: 0) {
-            if listingEditor { reviewHeader } else { wizardHeaderBar }
+            Group {
+                if listingEditor { reviewHeader } else { wizardHeaderBar }
+            }
+            .accessibilityHidden(isSaving)
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
@@ -614,13 +688,22 @@ public struct PPProviderMarketItemStudioScreen: View {
                     if errorMessage == nil { proxy.scrollTo("market.editor.top", anchor: .top) }
                 }
                 .onChange(of: errorMessage) { _, message in
-                    guard let message, !message.isEmpty else { return }
+                    guard let message, !message.isEmpty else {
+                        failedPhotoTitle = nil
+                        return
+                    }
                     proxy.scrollTo("market.editor.saveError", anchor: .top)
-                    UIAccessibility.post(notification: .announcement, argument: message)
+                    let announcement = [failedPhotoTitle, message].compactMap { $0 }.joined(separator: ". ")
+                    UIAccessibility.post(notification: .announcement, argument: announcement)
                 }
             }
+            .accessibilityHidden(isSaving)
 
-            if customerReview { listingAction } else {
+            if isSaving {
+                saveProgress
+            } else if customerReview {
+                listingAction
+            } else {
                 stickyBottomActionDock.disabled(variantModel.blocksIdentityChanges)
             }
         }
@@ -914,17 +997,17 @@ public struct PPProviderMarketItemStudioScreen: View {
                             cloudImageURLs.remove(at: index)
                         }
                     }
-                    ForEach(Array(localImages.enumerated()), id: \.offset) { index, image in
+                    ForEach(Array(localImages.enumerated()), id: \.element.id) { index, photo in
                         mediaPhoto(position: cloudImageURLs.count + index + 1,
                                    cover: (localCover || cloudImageURLs.isEmpty) && index == 0) {
-                            Image(uiImage: image).resizable().scaledToFit().frame(width: 86, height: 86)
+                            Image(uiImage: photo.image).resizable().scaledToFit().frame(width: 86, height: 86)
                                 .clipShape(RoundedRectangle(cornerRadius: 16)).accessibilityHidden(true)
                         } select: {
-                            guard localImages.indices.contains(index), localImages[index] === image else { return }
+                            guard localImages.indices.contains(index), localImages[index].id == photo.id else { return }
                             localImages.move(fromOffsets: IndexSet(integer: index), toOffset: 0)
                             localCover = true
                         } remove: {
-                            guard localImages.indices.contains(index), localImages[index] === image else { return }
+                            guard localImages.indices.contains(index), localImages[index].id == photo.id else { return }
                             if index == 0 { localCover = false }
                             localImages.remove(at: index)
                         }
@@ -940,11 +1023,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 15))
                         }
                     }
-                    if photoReadFailed {
-                        Label(marketText("MarketSheet_PhotoFailure"), systemImage: "exclamationmark.circle")
-                            .font(PPFont.medium(16)).foregroundStyle(PPMarketStyle.accent)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    photoReadNotice
                 }
                 .disabled(mediaLoading || variantModel.blocksIdentityChanges)
                 Divider()
@@ -1002,6 +1081,15 @@ public struct PPProviderMarketItemStudioScreen: View {
         } else {
             newListingIdentity
         }
+        photoReadNotice
+    }
+
+    @ViewBuilder private var photoReadNotice: some View {
+        if photoReadFailed {
+            Label(marketText("MarketSheet_PhotoFailure"), systemImage: "exclamationmark.circle")
+                .font(PPFont.medium(16)).foregroundStyle(reviewWarning)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var newListingIdentity: some View {
@@ -1026,6 +1114,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var photoGallery: some View {
         CatalogPhotos(ar: ar, cloudImageURLs: $cloudImageURLs,
                       localImages: $localImages, selectedPhotoItems: $selectedPhotoItems)
+            .disabled(mediaLoading)
     }
 
     private var itemNameFields: some View {
@@ -1095,8 +1184,11 @@ public struct PPProviderMarketItemStudioScreen: View {
             VStack(alignment: .leading, spacing: 18) {
                 if !listingEditor || !isEditing {
                     VStack(alignment: .leading, spacing: 10) {
-                        if !listingEditor { photoGallery }
-                        if accessKindType != 3 { videoControls }
+                        if !listingEditor {
+                            photoGallery
+                            photoReadNotice
+                        }
+                        if accessKindType != 3 { videoControls.disabled(!selectedPhotoItems.isEmpty) }
                     }
                     .disabled(variantModel.blocksIdentityChanges)
                 }
@@ -1620,7 +1712,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                 let preferred = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : name
                 let option = item.variantOptionLabel
                 reviewLayout {
-                    if (localCover || cloudImageURLs.isEmpty), let image = localImages.first {
+                    if (localCover || cloudImageURLs.isEmpty), let image = localImages.first?.image {
                         Image(uiImage: image).resizable().scaledToFit().frame(width: 54, height: 54)
                             .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
                     } else {
@@ -1901,6 +1993,7 @@ public struct PPProviderMarketItemStudioScreen: View {
         guard !mediaLoading && !isSaving && unconfirmedProductID == nil else { return }
         dismissKeyboard()
         reviewingCorrection = stage
+        failedPhotoTitle = nil
         errorMessage = nil
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { activeStage = stage }
     }
@@ -2009,10 +2102,8 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     private var customerPreview: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if errorMessage != nil {
-                Label(photoUploadFailed ? tr("لم يتم الحفظ بعد", "Not saved yet") : tr("لم يتأكد الحفظ بعد", "Save not confirmed"),
-                      systemImage: "exclamationmark.circle")
-                    .font(PPFont.bold(17)).foregroundStyle(reviewWarning).padding(.bottom, 8)
+            if let message = errorMessage, !message.isEmpty {
+                reviewFailure(message).id("market.editor.saveError").padding(.bottom, 16)
             }
             PPCustomerFirstOutcome(description: customerOutcome)
                 .padding(.bottom, 15)
@@ -2027,9 +2118,6 @@ public struct PPProviderMarketItemStudioScreen: View {
                     .font(PPFont.medium(15, relativeTo: .footnote)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 12)
-            }
-            if let message = errorMessage, !message.isEmpty {
-                reviewFailure(message).id("market.editor.saveError").padding(.vertical, 12)
             }
             DisclosureGroup(tr("تفاصيل الصنف", "Item details")) {
                 VStack(spacing: 12) {
@@ -2111,7 +2199,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var previewPhoto: some View {
         ZStack {
             PPEditorPalette.background
-            if localCover, let image = localImages.first {
+            if localCover, let image = localImages.first?.image {
                 Image(uiImage: image).resizable().scaledToFit()
             } else if let raw = cloudImageURLs.first, let url = URL(string: raw) {
                 AsyncImage(url: url) { phase in
@@ -2121,7 +2209,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     default: ProgressView()
                     }
                 }
-            } else if let image = localImages.first {
+            } else if let image = localImages.first?.image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(.secondary)
@@ -2168,28 +2256,30 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private func reviewFailure(_ message: String) -> some View {
-        reviewLayout {
-            VStack(alignment: .leading, spacing: 5) {
-                Label(photoUploadFailed ? tr("تعذّر رفع الصور", "Photo upload failed") : tr("تعذّر الحفظ", "Couldn’t save"),
-                      systemImage: photoUploadFailed ? "exclamationmark.icloud" : "exclamationmark.circle")
-                    .foregroundStyle(reviewWarning).font(PPFont.bold(17))
-                Text(photoUploadFailed ? tr("تعديلاتك باقية هنا.", "Your edits are still here.") : message)
-                    .font(PPFont.regular(16)).fixedSize(horizontal: false, vertical: true)
-            }.accessibilityElement(children: .combine)
-            if photoUploadFailed {
-                if !reviewStacked { Spacer(minLength: 0) }
+        VStack(alignment: .leading, spacing: 6) {
+            Label(failedPhotoTitle ?? marketText("MarketPhoto_SaveUnconfirmed"),
+                  systemImage: failedPhotoTitle == nil ? "exclamationmark.circle" : "exclamationmark.icloud")
+                .foregroundStyle(reviewWarning).font(PPFont.bold(18, relativeTo: .headline))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: message)
+                .font(PPFont.regular(16)).fixedSize(horizontal: false, vertical: true)
+            if failedPhotoTitle != nil {
                 Button {
                     showListingPhotos = true
                     editFromReview(.identity)
                 } label: {
-                    Text(tr("تغيير الصور", "Change photos")).font(PPFont.bold(16)).frame(minHeight: 44)
+                    Label(marketText("MarketPhoto_Change"), systemImage: "photo.on.rectangle")
+                        .font(PPFont.bold(16)).frame(minHeight: 44)
                 }
                 .buttonStyle(.plain).foregroundStyle(reviewScheme == .dark ? Color.primary : PPEditorPalette.crimson)
                 .disabled(mediaLoading)
+                .accessibilityIdentifier("pro.market.review.changePhotos")
             }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(reviewWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityIdentifier("pro.market.review.saveError")
     }
 
     private var listingActionTitle: String {
@@ -2202,8 +2292,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private var listingAction: some View {
         Button(action: handlePrimaryDockAction) {
             HStack(spacing: 8) {
-                if isSaving { ProgressView().tint(.white) }
-                else if retryingListing { Image(systemName: "arrow.clockwise").accessibilityHidden(true) }
+                if retryingListing { Image(systemName: "arrow.clockwise").accessibilityHidden(true) }
                 Text(listingActionTitle).font(PPFont.bold(19, relativeTo: .headline)).multilineTextAlignment(.center)
             }
             .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
@@ -2315,9 +2404,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     handlePrimaryDockAction()
                 } label: {
                     HStack(spacing: 8) {
-                        if isSaving {
-                            ProgressView().tint(.white)
-                        } else if activeStage == .release {
+                        if activeStage == .release {
                             Image(systemName: "checkmark.shield.fill")
                                 .font(.system(size: 16, weight: .bold))
                         }
@@ -2325,7 +2412,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                         Text(primaryButtonTitle)
                             .font(PPFont.bold(17, relativeTo: .headline))
 
-                        if !isSaving && activeStage != .release {
+                        if activeStage != .release {
                             Image(systemName: "arrow.forward")
                                 .font(.system(size: 16, weight: .bold))
                         }
@@ -2475,7 +2562,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private struct CatalogPhotos: View {
         let ar: Bool
         @Binding var cloudImageURLs: [String]
-        @Binding var localImages: [UIImage]
+        @Binding var localImages: [PPMarketDraftPhoto]
         @Binding var selectedPhotoItems: [PhotosPickerItem]
 
         private var totalImageCount: Int { cloudImageURLs.count + localImages.count }
@@ -2570,14 +2657,14 @@ public struct PPProviderMarketItemStudioScreen: View {
                                 }
                             }
 
-                            ForEach(Array(localImages.enumerated()), id: \.offset) { idx, uiImg in
+                            ForEach(Array(localImages.enumerated()), id: \.element.id) { idx, photo in
                                 let absoluteIdx = cloudImageURLs.count + idx
                                 photoThumbnailTile(isPrimary: absoluteIdx == 0) {
-                                    Image(uiImage: uiImg)
+                                    Image(uiImage: photo.image)
                                         .resizable()
                                         .scaledToFill()
                                 } onRemove: {
-                                    guard localImages.indices.contains(idx), localImages[idx] === uiImg else { return }
+                                    guard localImages.indices.contains(idx), localImages[idx].id == photo.id else { return }
                                     localImages.remove(at: idx)
                                 }
                             }
@@ -3018,20 +3105,24 @@ public struct PPProviderMarketItemStudioScreen: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PPEditorPalette.error.opacity(0.25), lineWidth: 0.75))
     }
 
-    private var submissionOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.25).ignoresSafeArea()
-            VStack(spacing: 12) {
-                ProgressView()
-                    .scaleEffect(1.2)
-                    .tint(PPEditorPalette.crimson)
-                Text(savingStatusMessage.isEmpty ? tr("جارٍ حفظ الصنف بأمان...", "Saving item safely...") : savingStatusMessage)
-                    .font(PPFont.bold(15, relativeTo: .headline))
-                    .foregroundStyle(PPEditorPalette.primaryText)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(24)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    private var saveProgress: some View {
+        let status = savingStatusMessage.isEmpty ? marketText("MarketPhoto_Saving") : savingStatusMessage
+        return reviewLayout {
+            ProgressView().tint(PPMarketStyle.accent).accessibilityHidden(true)
+            Text(verbatim: status)
+                .font(PPFont.bold(18, relativeTo: .headline))
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 22).padding(.vertical, 10).frame(maxWidth: 700)
+        .frame(maxWidth: .infinity).background(PPMarketStyle.paper)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pro.market.review.saving")
+        .onChange(of: status, initial: true) { _, value in
+            UIAccessibility.post(notification: .announcement, argument: value)
         }
     }
 
@@ -3182,22 +3273,23 @@ public struct PPProviderMarketItemStudioScreen: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    private func loadPickedPhotos(_ items: [PhotosPickerItem]) {
-        Task {
-            var added: [UIImage] = []
-            for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let img = UIImage(data: data) {
-                    added.append(img)
-                }
-            }
-            await MainActor.run {
-                let remaining = max(0, 9 - totalImageCount)
-                photoReadFailed = added.count < items.count
-                localImages.append(contentsOf: added.prefix(remaining))
-                selectedPhotoItems = []
+    private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
+        var added: [PPMarketDraftPhoto] = []
+        for item in items.prefix(max(0, 9 - totalImageCount)) {
+            guard !Task.isCancelled else { return }
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let jpeg = await PPMarketDraftPhoto.prepare(data), let image = UIImage(data: jpeg) {
+                added.append(PPMarketDraftPhoto(image: image, jpeg: jpeg))
             }
         }
+        guard !Task.isCancelled, selectedPhotoItems == items else { return }
+        selectedPhotoItems = []
+        guard (try? mediaScope.check()) != nil else {
+            errorMessage = PPMarketVideoError.scopeChanged.message
+            return
+        }
+        photoReadFailed = added.count < items.count
+        localImages.append(contentsOf: added)
     }
 
     private func loadLiveSpeciesCatalog() {
@@ -3322,34 +3414,26 @@ public struct PPProviderMarketItemStudioScreen: View {
             && localImages.isEmpty && !videoChanged
         isSaving = true
         errorMessage = nil
-        photoUploadFailed = false
-        savingStatusMessage = tr("جارٍ إعداد بيانات الصنف...", "Preparing item payload...")
+        failedPhotoTitle = nil
+        savingStatusMessage = marketText("MarketPhoto_Preparing")
 
         Task {
-            var uploadingPhotos = false
             do {
                 try mediaScope.check()
                 let videoCount = preparedVideo != nil ? 1 : videos.count
                 guard totalImageCount + videoCount <= 12 else { throw PPMarketVideoError.mediaLimit }
                 var finalURLs = cloudImageURLs
                 if !localImages.isEmpty {
-                    await MainActor.run {
-                        savingStatusMessage = tr("جارٍ رفع الصور السحابية...", "Uploading product photos...")
-                    }
-                    uploadingPhotos = true
-                    let uploaded = try await uploadImagesToFirebaseStorage(images: localImages)
-                    uploadingPhotos = false
-                    // The cover is a draft preference until the existing upload succeeds.
+                    let uploaded = try await uploadDraftPhotos()
+                    try mediaScope.check()
+                    // Compose only the outgoing payload. Keep the selected cover and preview
+                    // in the draft if video upload or the catalog command fails later.
                     if localCover, let cover = uploaded.first {
                         finalURLs.insert(cover, at: 0)
                         finalURLs.append(contentsOf: uploaded.dropFirst())
                     } else {
                         finalURLs.append(contentsOf: uploaded)
                     }
-                    localCover = false
-                    // Keep the same URLs if a later upload or command needs a retry.
-                    cloudImageURLs = finalURLs
-                    localImages = []
                 }
                 if let preparedVideo, videos.isEmpty {
                     savingStatusMessage = Language.get("MarketVideo_Uploading", alter: nil)
@@ -3418,9 +3502,7 @@ public struct PPProviderMarketItemStudioScreen: View {
                     }
                 }
 
-                await MainActor.run {
-                    savingStatusMessage = tr("جارٍ حفظ الصنف في الكتالوج...", "Saving item to catalog...")
-                }
+                savingStatusMessage = marketText("MarketPhoto_Saving")
 
                 try mediaScope.check()
                 let savedID: String
@@ -3459,16 +3541,11 @@ public struct PPProviderMarketItemStudioScreen: View {
 
                 await finishSave(productID: savedID)
             } catch {
-                if uploadingPhotos {
-                    NSLog("[PPItemEditor] photo upload failed: %@", String(describing: error))
-                }
-                let photoFailure = uploadingPhotos && !(error is PPMarketVideoError) &&
-                    (error as NSError).domain != PPProSessionCoordinatorErrorDomain
                 await MainActor.run {
                     self.isSaving = false
                     self.retryingListing = true
-                    self.photoUploadFailed = photoFailure
-                    self.errorMessage = (error as? PPMarketVideoError)?.message ?? error.localizedDescription
+                    self.errorMessage = (error as? PPMarketPhotoFailure)?.message
+                        ?? (error as? PPMarketVideoError)?.message ?? error.localizedDescription
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                 }
             }
@@ -3510,71 +3587,73 @@ public struct PPProviderMarketItemStudioScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onDismiss() }
     }
 
-    private func uploadImagesToFirebaseStorage(images: [UIImage]) async throws -> [String] {
-        guard !images.isEmpty else { return [] }
-        guard let uid = PPProSessionCoordinator.shared().activeUID,
-              !uid.isEmpty,
-              let storage = PPProSessionCoordinator.shared().activeStorage() else {
-            throw NSError(
-                domain: PPProSessionCoordinatorErrorDomain,
-                code: PPProSessionCoordinatorErrorCode.transitionRequired.rawValue,
-                userInfo: [NSLocalizedDescriptionKey: tr("انتهت الجلسة النشطة. يرجى إعادة المحاولة.", "Active session unavailable. Please sign in again.")]
-            )
-        }
-
-        let storageRef = storage.reference()
-        var uploadedURLs: [String] = []
-
-        for (idx, image) in images.enumerated() {
-            try mediaScope.check()
-            let uploadImage: UIImage
-            let maxDimension = max(image.size.width, image.size.height)
-            if maxDimension > 2048 {
-                let scale = 2048 / maxDimension
-                let targetSize = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                uploadImage = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-                    image.draw(in: CGRect(origin: .zero, size: targetSize))
+    /// Keep the draft intact until every selected image has a confirmed HTTPS URL.
+    /// Only the pending operation is retried. Catalog writes are outside this loop.
+    private func uploadDraftPhotos() async throws -> [String] {
+        var refreshedSession = false
+        var urls: [String] = []
+        for index in localImages.indices {
+            let photo = localImages[index]
+            // Use the same position as the gallery, including any existing photos.
+            let position = String(cloudImageURLs.count + index + 1)
+            let total = String(totalImageCount)
+            while true {
+                try mediaScope.check()
+                if case let .ready(url) = localImages[index].transfer {
+                    urls.append(url)
+                    break
                 }
-            } else {
-                uploadImage = image
-            }
-            guard let data = uploadImage.jpegData(compressionQuality: 0.82) else {
-                throw NSError(domain: "PPMarket", code: 422, userInfo: [
-                    NSLocalizedDescriptionKey: Language.get("Market_UploadError", alter: nil)
-                ])
-            }
-            let filename = "\(uid)_\(Int(Date().timeIntervalSince1970 * 1000))_\(idx).jpg"
-            let ref = storageRef.child("marketplace_items/\(uid)/images/\(filename)")
-
-            let metadata = StorageMetadata()
-            metadata.contentType = "image/jpeg"
-            metadata.customMetadata = [
-                "uploaded_by": uid,
-                "media_type": "marketplace_product"
-            ]
-
-            let urlString: String = try await withCheckedThrowingContinuation { continuation in
-                ref.putData(data, metadata: metadata) { _, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
+                guard let storage = PPProSessionCoordinator.shared().activeStorage() else {
+                    throw PPMarketVideoError.scopeChanged
+                }
+                let object = storage.reference().child("marketplace_items/\(inventoryOwner)/images/\(photo.id.uuidString).jpg")
+                var retrievingLink = false
+                do {
+                    if case .pending = localImages[index].transfer {
+                        savingStatusMessage = String(format: marketText("MarketPhoto_Uploading"), position, total)
+                        let metadata = StorageMetadata()
+                        metadata.contentType = "image/jpeg"
+                        metadata.customMetadata = ["uploaded_by": inventoryOwner, "media_type": "marketplace_product"]
+                        _ = try await object.putDataAsync(photo.jpeg, metadata: metadata)
+                        try mediaScope.check()
+                        localImages[index].transfer = .stored
                     }
-                    ref.downloadURL { url, urlError in
-                        if let urlError {
-                            continuation.resume(throwing: urlError)
-                        } else if let url {
-                            continuation.resume(returning: url.absoluteString)
-                        } else {
-                            continuation.resume(throwing: NSError(domain: "PPStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: Language.get("Market_UploadError", alter: nil)]))
+                    retrievingLink = true
+                    savingStatusMessage = String(format: marketText("MarketPhoto_Confirming"), position, total)
+                    let url = try await object.downloadURL()
+                    try mediaScope.check()
+                    guard url.scheme == "https", url.host?.isEmpty == false else { throw PPMarketPhotoFailure.link }
+                    localImages[index].transfer = .ready(url.absoluteString)
+                    urls.append(url.absoluteString)
+                    break
+                } catch {
+                    try mediaScope.check()
+                    let failure = PPMarketPhotoFailure.classify(error, retrievingLink: retrievingLink)
+                    #if DEBUG
+                    let stage = retrievingLink ? "link" : "upload"
+                    let code = (error as NSError).code
+                    print("[PPItemEditor] photo stage=\(stage) code=\(code) reason=\(failure) refreshed=\(refreshedSession)")
+                    #endif
+                    // Refresh Auth and App Check together on the active account only.
+                    // A second rejection ends the attempt without switching paths or users.
+                    if !refreshedSession && (failure == .authentication || failure == .denied) {
+                        refreshedSession = true
+                        savingStatusMessage = marketText("MarketPhoto_CheckingSession")
+                        let refreshed: Bool = await withCheckedContinuation { continuation in
+                            PPProviderApplicationManager.shared().refreshActiveAuthSession { success in
+                                continuation.resume(returning: success)
+                            }
                         }
+                        try mediaScope.check()
+                        if refreshed { continue }
                     }
+                    if failure == .missing { localImages[index].transfer = .pending }
+                    failedPhotoTitle = String(format: marketText("MarketPhoto_NotSaved"), position, total)
+                    throw failure
                 }
             }
-            uploadedURLs.append(urlString)
         }
-        return uploadedURLs
+        return urls
     }
 }
 

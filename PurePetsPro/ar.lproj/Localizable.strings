@@ -7104,3 +7104,20 @@
 "MarketSheet_AddPhotos" = "إضافة صور";
 "MarketSheet_PhotoPosition" = "الصورة %1$@ من %2$@";
 "MarketSheet_CoverPosition" = "الصورة الرئيسية، %1$@ من %2$@";
+
+/* Catalog editor · save and photo recovery */
+"MarketPhoto_Preparing" = "جارٍ تجهيز التعديلات…";
+"MarketPhoto_Uploading" = "جارٍ رفع الصورة %1$@ من %2$@…";
+"MarketPhoto_Confirming" = "جارٍ التحقق من الصورة %1$@ من %2$@…";
+"MarketPhoto_CheckingSession" = "جارٍ التحقق من الجلسة…";
+"MarketPhoto_Saving" = "جارٍ حفظ الصنف…";
+"MarketPhoto_SaveUnconfirmed" = "لم يتأكد الحفظ بعد";
+"MarketPhoto_NotSaved" = "لم يُحفظ الصنف · الصورة %1$@ من %2$@";
+"MarketPhoto_Change" = "تغيير الصور";
+"MarketPhoto_Session" = "تعذّر التحقق من جلستك. تحقّق من اتصالك وأعد المحاولة.";
+"MarketPhoto_Denied" = "رُفض الوصول إلى مساحة تخزين الصور. تعديلاتك باقية هنا. تحقّق من صلاحيات حسابك قبل إعادة المحاولة.";
+"MarketPhoto_Connection" = "تحقّق من اتصالك بالإنترنت وأعد المحاولة. تعديلاتك باقية هنا.";
+"MarketPhoto_Quota" = "بلغ التخزين الحد المسموح به. أبقِ المسودة مفتوحة وحاول لاحقًا.";
+"MarketPhoto_Missing" = "لم نعثر على الصورة المرفوعة. أعد المحاولة لرفعها مجددًا.";
+"MarketPhoto_LinkFailed" = "تم رفع الصورة. أعد المحاولة لجلب رابطها دون رفعها مجددًا.";
+"MarketPhoto_UploadFailed" = "تعديلاتك باقية هنا. أعد المحاولة أو اختر صورة أخرى.";

@@ -6,7 +6,16 @@ const cell = read('NotificationsSection/NotificationCell.m');
 const d = read('DeliverySection/PPDeliveryOrderDetailViewController.m');
 assert.match(c,/self.tableView.tableFooterView = self.emptyStateView/);
 assert.match(c,/pp_retryLoadingChats/);
-assert.match(c,/queryWhereField:@"supportUserId" isEqualTo:providerUID/);
+// Match the provider inbox and Home badge to the same participant-scoped index.
+const threads = c.slice(c.indexOf('- (void)pp_startObservingChats\n{'), c.indexOf('- (void)pp_startObservingUnreadMessages\n{'));
+const participantQuery = /collectionWithPath:@"Chats"\]\s*queryWhereField:@"members" arrayContains:providerUID\]\s*queryOrderedByField:@"timestamp" descending:YES/;
+assert.match(threads,/providerUID = \[PPProSessionCoordinator\.shared activeUID\]/);
+assert.match(threads,/if \(providerUID\.length == 0 \|\| !db\)/);
+assert.match(threads,participantQuery);
+assert.match(threads,/if \(!\[strongSelf pp_current:epoch\]\) return;/);
+assert.match(threads,/isEqualToString:@"user_support".*isEqualToString:@"support".*\{\s*continue;/);
+assert.match(threads,/if \(\[thread\.binnedBy containsObject:providerUID\]\) continue;/);
+assert.match(read('AdminDashboardViewController.m'),participantQuery);
 assert.match(n,/UIScrollViewContentInsetAdjustmentNever/);
 assert.match(n,/PPNotificationLensInbox/);
 assert.match(n,/pp_markNotificationReadIfNeeded/);

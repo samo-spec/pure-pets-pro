@@ -67,12 +67,20 @@ check('both cockpit sources are compiled by the app target', () => {
 
 check('cockpit transport is an allowlist of driver callables only', () => {
   const body = method(companyService, '- (void)callDriverCockpitFunction:', '- (PPDeliveryCompanyProfile *)preferredProfileFromProfiles:');
-  for (const name of ['getDriverDeliveryWorkspace', 'executeDriverDeliveryTask', 'setDriverDeliveryAvailability',
+  const allowlist = slice(body, 'allowedFunctions = [NSSet setWithArray:@[', ']];');
+  const names = [...allowlist.matchAll(/@"(\w+)"|\b(PPDCFunction\w+)\b/g)].map(match => match[1] || match[2]);
+  assert.deepEqual(names.sort(), ['getDriverDeliveryWorkspace', 'executeDriverDeliveryTask', 'setDriverDeliveryAvailability',
     'PPDCFunctionGetMyCompanies', 'PPDCFunctionListAssigned', 'PPDCFunctionGetRequest', 'PPDCFunctionUpdateStatus',
-    'setCompanyDriverAvailability']) {
-    assert(body.includes(name), `allowlist lacks ${name}`);
+    'PPDCFunctionAssign', 'deliveryTransitionFulfillment', 'setCompanyDriverAvailability'].sort());
+  const partner = slice(body, 'BOOL invalidPartnerCommand =', 'if (invalidPartnerCommand ||');
+  assert(partner.includes('[name isEqualToString:@"deliveryTransitionFulfillment"] &&'));
+  for (const key of ['driverCompanyId', 'fulfillmentID', 'commandId', 'expectedState']) {
+    assert(partner.includes('!PPSafeString(payload[@"' + key + '"]).length'), key);
   }
-  assert(body.includes('if (![allowedFunctions containsObject:name ?: @""])'));
+  assert(partner.includes('![payload[@"expectedRevision"] isKindOfClass:NSNumber.class]'));
+  assert.match(partner, /payload\[@"fulfillmentIDs"\] \|\|\s*payload\[@"parentOrderID"\] \|\| payload\[@"orderId"\]/);
+  const rejection = slice(body, 'if (invalidPartnerCommand || ![allowedFunctions containsObject:name ?: @""])', '[self callFunction:name');
+  assert.match(rejection, /FIRFunctionsErrorCodeInvalidArgument[\s\S]*return;/);
   const called = new Set([...models.matchAll(/call\("([A-Za-z]+)"/g)].map(match => match[1]));
   for (const name of called) {
     assert(['getMyDeliveryCompanies', 'getDriverDeliveryWorkspace', 'listMyAssignedCompanyDeliveries',
@@ -117,9 +125,13 @@ check('company permission changes require a current target revision and fresh re
 check('success appears only after the backend confirms the command', () => {
   const body = slice(models, 'private func send(_ command: PPDriverCommand, isRetry: Bool)', 'private func handleCommandFailure');
   const helper = slice(models, 'private func setTransientSuccessNotice(', 'private func refreshAll()');
-  const success = body.indexOf('case .success:');
+  const success = body.indexOf('case .success(true):');
   const failure = body.indexOf('case .failure(');
   assert(success > 0 && failure > success);
+  assert(body.includes('command.matchesReceipt($0, collectorUID: collectorUID)'));
+  const mismatch = slice(body, 'case .success(false):', 'case .success(true):');
+  assert(mismatch.includes('handleCommandFailure(.unknown, command: command, isRetry: isRetry)'));
+  assert(!mismatch.includes('notificationOccurred(.success)'));
   const preCall = body.slice(0, success);
   const confirmed = body.slice(success, failure);
   assert(preCall.includes('isSubmitting = true'), 'in-flight state precedes the backend call');
@@ -159,8 +171,12 @@ check('unknown server actions are never offered', () => {
 
 check('official and partner authorities stay single-writer', () => {
   const command = slice(models, 'static func task(_ action: PPDriverTaskAction', 'static func availability(');
-  assert(command.includes('functionName: partner ? (action.code == "CLAIM" ? "assignCompanyDeliveryDriver" : "updateCompanyDeliveryStatus") : "executeDriverDeliveryTask"'));
-  assert(command.includes('let partner = task.authority == .partnerCompanyRequest'));
+  const writers = slice(command, 'switch task.authority {', '\n        }');
+  assert.match(writers, /case \.partnerCompanyRequest:\s*functionName = action.code == "CLAIM" \? "assignCompanyDeliveryDriver" : "updateCompanyDeliveryStatus"/);
+  assert.match(writers, /case \.partnerFulfillmentV1:\s*functionName = "deliveryTransitionFulfillment"/);
+  assert.match(writers, /case \.fulfillmentV1, \.officialCompanyRequest:\s*functionName = "executeDriverDeliveryTask"/);
+  assert(!writers.includes('default:'));
+  assert(command.includes('functionName: functionName,'));
 });
 
 check('scene routing opens the cockpit for well-formed driver tasks only', () => {
@@ -168,7 +184,11 @@ check('scene routing opens the cockpit for well-formed driver tasks only', () =>
   assert(parser.includes('[route isEqualToString:@"driver_task"]'));
   assert(parser.includes('[authority isEqualToString:@"FULFILLMENT_V1"]'));
   assert(parser.includes('[authority isEqualToString:@"COMPANY_DELIVERY_REQUEST"]'));
-  assert(parser.includes('[route isEqualToString:@"fleet_partner"] && [authority isEqualToString:@"PARTNER_COMPANY_REQUEST"]'));
+  assert(parser.includes('BOOL partnerV1 = [authority isEqualToString:@"PARTNER_FULFILLMENT_V1"]'));
+  assert(parser.includes('[route isEqualToString:@"fleet_partner"] && (partnerV1 || [authority isEqualToString:@"PARTNER_COMPANY_REQUEST"])'));
+  assert(parser.includes('if (!officialTask && !partnerTask)'));
+  assert(parser.includes('companyID.length > 128 || [companyID containsString:@"/"]'));
+  assert(parser.includes('if (partnerV1 && !companyID.length) return nil;'));
   assert(parser.includes('taskID.length > 256 || [taskID containsString:@"/"]'));
   const consume = method(scene, '- (void)pp_consumePendingNotificationRouteIfPossible\n{', '- (UINavigationController *)pp_notificationsNavigationController');
   assert(consume.indexOf('PPSceneDriverTaskRoute(') < consume.indexOf('pp_notificationsNavigationController'),
@@ -206,7 +226,19 @@ check('dashboard and tab routes send driver-only workspaces to the cockpit', () 
   assert(dashboard.includes('? @"driverCockpit"\n            : @"deliveryCompany";'));
   const action = method(dashboard, '- (void)pp_executeCommandCenterActionTarget:', '- (void)pp_executeCommandCenterQuickActionTarget:');
   assert(/if \(profile\.prefersDriverCockpit\) \{[\s\S]*initWithFocusTaskID:target\.requestID/.test(action));
-  assert(tabBar.includes('"driverCockpit": "PPDriverCockpitHostController"'));
+  // Manage forwards the route to the dashboard, which must recheck the current
+  // membership before using any form row cached for a previous company.
+  const push = slice(tabBar, 'private func pushRoute(_ route: String', '\n    }');
+  assert(push.includes('host.pp_routeCommandCenterRoute(route, inNavigationController: nav)'));
+  assert(!/PPDriverCockpitHostController|PPDeliveryDriverDashboardHostController/.test(push));
+  const gates = method(dashboard, '- (BOOL)pp_allowsDashboardRoute:(NSString *)route {', '- (void)pp_routeCommandCenterRoute:');
+  assert(gates.includes('if ([route isEqualToString:@"driverCockpit"]) return PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace;'));
+  assert(gates.includes('if ([route isEqualToString:@"deliveryCompany"]) return PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace;'));
+  assert(gates.includes('if ([route isEqualToString:@"deliveryCompanyMembers"]) return self.deliveryCompanyContext.canViewMembers;'));
+  const routes = slice(dashboard, '- (void)pp_routeCommandCenterRoute:(NSString *)route {', 'XLFormRowDescriptor *row =');
+  assert.match(routes, /if \(!\[self pp_allowsDashboardRoute:route\]\) \{\s*return;\s*\}/);
+  assert.match(routes, /else if \(\[route isEqualToString:@"driverCockpit"\]\) \{[^}]*pp_pushRouteViewController:\[\[PPDriverCockpitHostController alloc\] init\]\];\s*return;/);
+  assert.match(routes, /else if \(\[route isEqualToString:@"deliveryCompany"\]\) \{\s*\[self pp_openDeliveryCompanyDashboard\];\s*return;/);
 });
 
 check('Pro registers workforce drivers as hosted staff, never as providers', () => {
@@ -287,7 +319,18 @@ check('partner lists separate live work from history and retain the page cursor'
   assert(models.includes('"lane": "history", "pageSize": 15'));
   assert(models.includes('nextPageToken: token.isEmpty ? nil : token'));
   assert(models.includes('"nextPageToken": cursor'));
-  assert(view.includes('store.loadMoreActive()'));
+  assert(view.includes('if store.canLoadMoreActive { loadMorePartnerButton(offers: false) }'));
+  assert(view.includes('if store.partnerOfferCursor != nil { loadMorePartnerButton(offers: true) }'));
+  assert(view.includes('store.loadMorePartnerTasks(offersOnly: offers)'));
+  const more = slice(models, 'func loadMorePartnerTasks(offersOnly: Bool)', 'private func finishRefresh');
+  for (const token of ['offersOnly ? partnerOfferCursor : partnerCursor', '!offersOnly || canSelfAcceptOrders',
+    '"companyId": context.companyID', '"lane": offersOnly ? "available" : "active"', '"nextPageToken": cursor',
+    'self.isSameAccount()', 'generation == self.listGeneration', 'self.selectedContext?.id == context.id',
+    '$0.authority != .partnerFulfillmentV1 || $0.companyID == context.companyID',
+    'self.partnerOfferCursor = self.canSelfAcceptOrders ? page.nextPageToken : nil',
+    'self.partnerCursor = page.nextPageToken', 'tasks.filter { !$0.mine }', 'tasks.filter { $0.mine }']) {
+    assert(more.includes(token), token);
+  }
 });
 check('partner recovery uses the company dispatcher contact with an honest missing-contact state', () => {
   assert(models.includes('dispatcherPhone: cpString(entry["dispatcherPhone"])'));
@@ -429,7 +472,10 @@ check('Home and cockpit share exact confirmation and proof/cash blocking', () =>
   assert(home.includes('["DELIVER", "CONFIRM_PAYMENT", "COMPLETE"].contains(action.code)'));
   const block = slice(models, 'func ppDriverActionBlockKey', 'func ppDriverActionSnapshotMatches');
   for (const token of ['task.proof.photoRequired', 'task.proof.signatureRequired', 'DriverCockpit_Blocked_Cash',
-    'DriverCockpit_Blocked_Proof', 'task.cash?.amount', 'task.authority != .fulfillmentV1']) assert(block.includes(token));
+    'DriverCockpit_Blocked_Proof', 'task.cash?.amount', '!task.authority.isFulfillment']) assert(block.includes(token));
+  assert(models.includes('var isFulfillment: Bool { self == .fulfillmentV1 || self == .partnerFulfillmentV1 }'));
+  assert(block.includes('if let key = task.dispatchRecoveryKey { return key }'));
+  assert(block.includes('task.cash?.amount?.isFinite != true || (task.cash?.amount ?? 0) <= 0'));
 });
 check('Home recovery remains actionable without a notice and dashboard navigation is independent of an uncertain mutation', () => {
   const home = slice(legacyHome, 'struct PPDriverHomeAvailabilitySection', 'private struct PPDriverHomeMissionSummary');
@@ -441,7 +487,8 @@ check('Home recovery remains actionable without a notice and dashboard navigatio
   assert(recovery.includes('.buttonStyle(PPDriverPrimaryButtonStyle'));
   const dashboard = slice(home, 'private var dashboardRow:', '// MARK: Derived state');
   assert(!dashboard.includes('canSwitchContext'), 'an unknown mutation must not disable read-only dashboard navigation');
-  assert(dashboard.includes('store.isSubmitting || store.isVerifying'));
+  assert(dashboard.includes('.disabled(store.isCommandInFlight)'));
+  assert.match(models, /var isCommandInFlight: Bool \{\s*isSubmitting \|\| isVerifying \|\| isAwaitingPostSubmitRefresh\s*\}/);
 });
 check('fresh reads reconcile an uncertain command while retaining its identity until progress is verified', () => {
   const refresh = slice(models, 'func refresh() {', 'func loadHistory()');
@@ -466,10 +513,16 @@ check('a captured Home action must still match the latest task before the only c
     'snapshot.proof == current.proof', 'snapshot.cash == current.cash', 'current.actions.contains(action)',
     '!current.isTerminal']) assert(snapshot.includes(token), token);
   const allowed = slice(models, 'func canPerformCurrentAction', 'func perform(');
-  for (const token of ['isSameAccount()', '!isStale', '!isRefreshing', '!isResolvingContexts',
-    'contextID == selectedContext?.id', 'ppDriverActionSnapshotMatches']) assert(allowed.includes(token), token);
+  for (const token of ['canSwitchContext', '!isAwaitingPostSubmitRefresh', '!isRefreshing', '!isResolvingContexts',
+    'canPresent(task, contextID: contextID ?? selectedContext?.id, action: action)']) assert(allowed.includes(token), token);
+  const present = slice(models, 'func canPresent(_ snapshot:', 'var unconfirmedKey:');
+  for (const token of ['phase == .ready', '!isStale', '!boundUID.isEmpty', 'PPDeliveryCompanyService.currentAccountUID() == boundUID',
+    'contextID == selectedContext?.id', 'task == snapshot', 'ppDriverActionSnapshotMatches(snapshot, current: task, action: action)',
+    'task.mine || action.code == "CLAIM"', 'ppDriverActionBlockKey(action, task: task, canSelfAcceptOrders: canSelfAcceptOrders) == nil']) {
+    assert(present.includes(token), token);
+  }
   const perform = slice(models, 'func perform(', 'func setOnline(');
-  assert(perform.indexOf('canPerformCurrentAction') < perform.indexOf('send(PPDriverCommand.task'));
+  assert.match(perform, /guard canPerformCurrentAction\(action, on: task, contextID: contextID\) else \{[^}]*return\s*\}\s*send\(PPDriverCommand\.task/);
 });
 check('Home progress is model-backed, accessible, direction-aware, and localized', () => {
   const summary = slice(legacyHome, 'private struct PPDriverHomeMissionSummary', '// MARK: - Reusable Tactile');
@@ -504,8 +557,13 @@ check('fleet registration retries retain command identity and localize protected
   for (const code of ['DELIVERY_DRIVER_PROVISIONING_AUTHORITY_REQUIRED','DELIVERY_WORKFORCE_GRANT_REQUIRED','DELIVERY_DRIVER_TARGET_ACCOUNT_INACTIVE','DELIVERY_DRIVER_TARGET_REGISTRATION_REQUIRED']) {
     assert(companyService.includes(code));
   }
-  assert(dashboard.includes('hasResolvedDeliveryMembership'));
-  assert(dashboard.includes('(hasReviewApplication && !hasResolvedDeliveryMembership)'));
+  const access = slice(dashboard, 'BOOL hasResolvedDeliveryMembership =', 'strongSelf.didForceLogoutForAccess = YES;');
+  assert(access.includes('PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace'));
+  assert(access.includes('strongSelf.deliveryCompanyContext.companyID.length > 0'));
+  assert(access.includes('!strongSelf.deliveryCompanyContext.isRestrictedWorkspace ||'));
+  assert(access.includes('strongSelf.deliveryCompanyContext.hasServerWorkspaceProjection'));
+  assert.match(access, /BOOL reviewOnly = hasReviewApplication && !hasProviderFeature && !hasResolvedDeliveryMembership &&\s*!AppMgr.hasOrganizationWorkspace && !AppMgr.hasOrganizationOnboarding;/);
+  assert(access.includes('blocked || !canAccessPro || reviewOnly'));
   for (const key of new Set([...view.matchAll(/"(DriverAvailability_[A-Za-z_]+)"/g),
     ...legacyHome.matchAll(/"(DriverAvailability_[A-Za-z_]+)"/g),
     ...companyService.matchAll(/@"(DriverRegistration_[A-Za-z_]+)"/g)].map(match => match[1]))) {
@@ -528,22 +586,32 @@ check('member-only drivers register for delivery pushes without provider feature
   assert(registration.includes('pp_notificationV2RegistrationIsCurrentForUID:uid epoch:registrationEpoch'));
 });
 
-check('membership-check failure is recoverable and never treated as confirmed onboarding', () => {
+check('a failed membership lookup preserves independent access without a fleet grant or automatic application', () => {
   const preflight = method(login, '- (void)pp_preflightDeliveryCompanyMembershipForUID:', '- (void)pp_gatekeepServiceProviderForUID:');
+  const scenePreflight = method(scene, '- (void)pp_routeAfterDeliveryCompanyPreflightForUID:', '- (void)pp_rememberAuthorizedIdentity');
+  for (const source of [preflight, scenePreflight]) {
+    const account = slice(source, 'NSString *activeUID =', 'BOOL requiresSelection =');
+    assert.match(account, /if \(!\[activeUID isEqualToString:uid\]\) \{[^}]*return;/);
+    const failed = source.slice(source.indexOf('if (error) {'));
+    assert.doesNotMatch(failed, /ProAccess_NotEnabledTitle|storeVerifiedProfile:|showDeliveryWorkspaceForProfile:|initWithDeliveryCompanyProfile:|AppRootDashboard/);
+  }
   const failure = slice(preflight, 'if (error) {', '[self pp_continueToProviderOnboarding];');
-  assert(failure.includes('ProAccess_CheckFailedBody'));
-  assert(!failure.includes('ProAccess_NotEnabledTitle'));
-  assert(failure.includes('secondaryBlock:'));
-  assert(failure.includes('[retrySelf pp_gatekeepServiceProviderForUID:uid]'));
-  assert(failure.includes('return;'));
-  const scenePreflight = method(scene, '- (void)pp_routeAfterDeliveryCompanyPreflightForUID:', '- (void)showDashboardWithDeliveryCompanyProfile:');
-  const sceneFailure = slice(scenePreflight, 'if (error) {', 'self.pp_autoPresentProviderStatusOnNextRoot = autoPresentOnboarding;');
-  assert(sceneFailure.includes('ProAccess_CheckFailedBody'));
-  assert(sceneFailure.includes('if (hasProviderAccess)'));
-  assert(sceneFailure.includes('setRoot:AppRootLogin'));
-  assert(sceneFailure.includes('pp_applyAdminRoutingForAuthUser:'));
-  assert(sceneFailure.includes('return;'));
-  assert(!preflight.includes('continuing onboarding:') && !scenePreflight.includes('continuing onboarding:'));
+  assert(failure.includes('self.resumePartnerApplicationAfterAuth = NO;'));
+  assert(failure.includes('[self pp_setInteractionEnabled:YES]'));
+  const status = method(login, '- (void)pp_continueToProviderOnboarding', '- (void)pp_preflightDeliveryCompanyMembershipForUID:');
+  assert(status.includes('statusController.prefersAutoPresentBecomeProvider = self.resumePartnerApplicationAfterAuth;'));
+  assert(status.includes('self.surfaceController.providerApplicationIntent = NO;'));
+  assert(scenePreflight.includes('routingGeneration != self.pp_proAccessRoutingGeneration'));
+  const sceneFailure = slice(scenePreflight, 'if (error) {', 'if (!hasProviderAccess && fallbackRoot == AppRootProviderStatus)');
+  assert(sceneFailure.includes('self.pp_autoPresentProviderStatusOnNextRoot = NO;'));
+  assert.match(sceneFailure, /if \(hasProviderAccess\) \{\s*\[self setRoot:fallbackRoot animated:animated\];\s*\} else \{\s*\[self setRoot:AppRootProviderStatus animated:animated\];\s*\}\s*return;/);
+  // The status screen must revalidate the session and eligibility before showing an application.
+  const applicant = read('PurePetsPro/ProviderOnboarding/PPProviderApplicationStatusViewController.m');
+  const intent = slice(applicant, '- (void)pp_presentBecomeProviderWithType:(PPProviderType)type {', '[self presentViewController:sheet');
+  for (const token of ['sessionGeneration != PPProSessionCoordinator.shared.sessionGeneration',
+    '![PPProSessionCoordinator.shared.activeUID isEqualToString:uid]', 'if (!error && !state.initialDataAuthoritative) return;',
+    'state.isBlocked || state.eligibleProviderTypes.count == 0', '![eligibleTypes containsObject:@(type)]']) assert(intent.includes(token), token);
+  assert.match(intent, /if \(error\) \{[^}]*return;/);
 });
 
 check('restricted drivers keep cockpit recovery without creating a Home delivery grant', () => {
@@ -573,7 +641,10 @@ check('older delivery shortcuts resolve the account-bound driver workspace befor
   assert(entry.includes('PPDeliveryDriverControlView(onDismiss:'));
   assert(entry.includes('requestedUID == PPDeliveryCompanyService.currentAccountUID()'));
   assert(entry.includes('if let error'));
-  assert(tabBar.includes('"delivery": "PPDeliveryDriverDashboardHostController"'));
+  const gateRoutes = method(dashboard, '- (BOOL)pp_allowsDashboardRoute:(NSString *)route {', '- (void)pp_routeCommandCenterRoute:');
+  assert.match(gateRoutes, /if \(\[route isEqualToString:@"delivery"\] \|\| \[route isEqualToString:@"deliveryCockpit"\]\) \{\s*return \[self pp_canManageDelivery\] \|\| PPDeliveryCompanyService.shared.hasDiscoveredDriverWorkspace;/);
+  const fallback = slice(dashboard, 'XLFormRowDescriptor *row = [self.form formRowWithTag:route];', '} else if ([route isEqualToString:@"fulfillmentOrders"])');
+  assert.match(fallback, /if \(\[route isEqualToString:@"delivery"\] \|\| \[route isEqualToString:@"deliveryCockpit"\]\) \{[^}]*\[\[PPDeliveryDriverDashboardHostController alloc\] init\];\s*\[self pp_pushRouteViewController:controller\];\s*return;/);
   assert(!dashboard.includes('PPDeliveryDashboardViewController *vc = [[PPDeliveryDashboardViewController alloc] init]'));
   const gate = method(companyService, '- (void)resolveDriverCockpitRequirementWithCompletion:', '- (void)callDriverCockpitFunction:');
   assert(gate.includes('checkIfUserWithUID:uid canAccessPro:'));
@@ -648,11 +719,9 @@ check('dossier commands require a fresh matching server action and recover befor
   assert(dock.includes('.disabled(!viewModel.canExecuteDossierCommands)'));
 });
 
-check('store handover waiting state is restricted to an assigned official task with no server action', () => {
+check('store handover waiting requires an assigned fulfillment task without server actions or recovery blocks', () => {
   const task = slice(models, 'var awaitsStoreHandover:', 'static func key(authority:');
-  for (const token of ['mine', 'authority == .fulfillmentV1', 'status == "delivery_assigned"', 'actions.isEmpty']) {
-    assert(task.includes(token), token);
-  }
+  assert.match(task, /mine && authority\.isFulfillment && status == "delivery_assigned" && actions\.isEmpty && dispatchRecoveryKey == nil/);
   const state = slice(view, 'private var dockState:', 'private var dock:');
   assert(state.includes('if task.awaitsStoreHandover { return .awaitingStoreHandover }'));
   assert(state.includes('guard let action = task.primaryAction'));

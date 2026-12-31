@@ -178,8 +178,9 @@ struct PPProviderInventoryQuantityPad: View {
                     }
                 }
             } controls: {
-                let key = value == reference ? "MarketSheet_NoChange" : "MarketSheet_SaveCount"
-                Button(String(format: marketText(key), value.englishDigits)) {
+                let title = value == reference ? marketText("MarketSheet_NoChange") :
+                    String(format: marketText("MarketSheet_SaveCount"), value.englishDigits)
+                Button(title) {
                     commit()
                 }
                 .buttonStyle(PPMarketPrimaryButton())
@@ -187,11 +188,19 @@ struct PPProviderInventoryQuantityPad: View {
                 .accessibilityIdentifier("inventory.quantity.confirm")
             }
             .buttonStyle(QuantityPressStyle())
-            .navigationTitle(marketText("EditQuantity"))
+            .navigationTitle(marketText("MarketSheet_AdjustQuantity"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(marketText("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 34, height: 34).background(PPMarketStyle.inset, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(marketText("MarketSheet_Back"))
+                    .keyboardShortcut(.cancelAction)
                 }
             }
         }
@@ -203,41 +212,48 @@ struct PPProviderInventoryQuantityPad: View {
     }
 
     private func comparison(_ context: PPMarketItemContext) -> some View {
-        let layout = stackCount ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
-            AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-        return PPMarketTicket(title: context.branchStock) {
-            layout {
-                figure(marketText("MarketSheet_CurrentShort"), reference)
-                    .accessibilityElement(children: .combine)
-                if !stackCount { Spacer(minLength: 0) }
-                Image(systemName: stackCount ? "arrow.down" : "arrow.forward")
-                    .foregroundStyle(PPMarketStyle.gold).accessibilityHidden(true)
-                if !stackCount { Spacer(minLength: 0) }
-                figure(marketText("MarketSheet_New"), value)
-                    .foregroundStyle(PPMarketStyle.gold)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(marketText("MarketSheet_Entered"))
-                    .accessibilityValue(value.englishDigits)
-                    .accessibilityAdjustableAction { action in
-                        switch action {
-                        case .increment: adjust(1)
-                        case .decrement: adjust(-1)
-                        @unknown default: break
-                        }
-                    }
+        PPMarketTicket {
+            VStack(alignment: .leading, spacing: 12) {
+                PPMarketBranchLabel(title: context.branchStock)
+                comparedCounts
             }
-            .padding(.vertical, 4).contentShape(Rectangle())
-            .simultaneousGesture(scrub)
-            .onChange(of: scrubSteps) { _, next in applyScrub(next) }
+            .padding(.vertical, 16)
         } footer: {
             let sign = difference > 0 ? "+" : ""
-            Label {
-                Text(verbatim: String(format: marketText("MarketSheet_Delta"),
-                                      "\u{2066}" + sign + String(difference) + "\u{2069}"))
-            } icon: { Image(systemName: difference == 0 ? "equal.circle" : "shippingbox") }
-            .font(PPFont.bold(16, relativeTo: .headline)).monospacedDigit()
-            .accessibilityLabel(variance)
+            let change = difference == 0 ? marketText("MarketSheet_Matched") :
+                String(format: marketText("MarketSheet_Delta"), "\u{2066}" + sign + String(difference) + "\u{2069}")
+            Label(change, systemImage: "shippingbox")
+                .font(PPFont.bold(16, relativeTo: .headline)).monospacedDigit()
+                .accessibilityLabel(difference == 0 ? change : variance)
         }
+    }
+
+    private var comparedCounts: some View {
+        let layout = stackCount ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+            AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+        return layout {
+            figure(marketText("MarketSheet_CurrentShort"), reference)
+                .accessibilityElement(children: .combine)
+            if !stackCount { Spacer(minLength: 0) }
+            Image(systemName: stackCount ? "arrow.down" : "arrow.forward")
+                .foregroundStyle(PPMarketStyle.gold).accessibilityHidden(true)
+            if !stackCount { Spacer(minLength: 0) }
+            figure(marketText("MarketSheet_New"), value)
+                .foregroundStyle(PPMarketStyle.gold)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(marketText("MarketSheet_Entered"))
+                .accessibilityValue(value.englishDigits)
+                .accessibilityAdjustableAction { action in
+                    switch action {
+                    case .increment: adjust(1)
+                    case .decrement: adjust(-1)
+                    @unknown default: break
+                    }
+                }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(scrub)
+        .onChange(of: scrubSteps) { _, next in applyScrub(next) }
     }
 
     private func figure(_ label: String, _ total: Int) -> some View {

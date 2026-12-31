@@ -144,4 +144,46 @@ check('Home tracks delivery membership as a required operational source and retr
   const configureProfile = section(dashboard, '- (void)configureDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile {', '#pragma mark - Build Form');
   assert(configureProfile.includes('[self pp_refreshCommandCenterSnapshot];'));
 });
+const management = read('PurePetsPro/Main Controllers/PPProRootTabBarController.swift');
+check('a remembered driver company cannot mask a second dispatch workspace', () => {
+  const choose = section(service, '- (PPDeliveryCompanyProfile *)preferredProfileFromProfiles:', '- (BOOL)hasDiscoveredDriverWorkspace');
+  const match = choose.indexOf('isEqualToString:configured');
+  assert(match > 0 && choose.indexOf('profile.hasDispatchWorkspace') < match);
+  assert(choose.includes('dispatch.count ? dispatch : usable'));
+  assert(choose.includes('in candidates)'));
+  assert(choose.includes('return candidates.firstObject;'));
+  assert(snapshot.includes('hasDriverDelivery && ![fleetRouteTag isEqualToString:@"driverCockpit"]'));
+  assert(snapshot.includes('routeTag:@"driverCockpit"'));
+});
+check('a one-company response never truncates the discovery cache or invents a discovery result', () => {
+  const selected = section(service, '- (void)refreshConfiguredProfileWithCompletion:', '- (void)discoverCompanyMembershipsWithCompletion:');
+  const stored = section(service, '- (void)storeVerifiedProfile:', '- (void)disconnectCompany');
+  assert(!/discoveredProfiles\s*=\s*@\[self\.verifiedProfile\]/.test(selected));
+  assert(!stored.includes('self.discoveredProfiles ='));
+  assert(discovery.includes('self.discoveredProfiles = profiles.copy;'));
+  assert(discovery.includes('session.sessionGeneration != currentGeneration'));
+});
+check('the Fleet route binds the verified fleet before consulting legacy form rows', () => {
+  const route = section(dashboard, '- (void)pp_routeCommandCenterRoute:(NSString *)route {', '\n- (');
+  const open = section(dashboard, '- (void)pp_openDeliveryCompanyDashboard {', '- (void)pp_openDeliveryCompanyMembers');
+  assert(route.indexOf('[self pp_openDeliveryCompanyDashboard]') >= 0 &&
+         route.indexOf('[self pp_openDeliveryCompanyDashboard]') < route.indexOf('formRowWithTag:route'));
+  assert(open.includes('pp_bindDashboardDispatchProfile'));
+  const bind = section(dashboard, '- (BOOL)pp_bindDashboardDispatchProfile {', '\n- (');
+  for (const token of ['hasDiscoveredDeliveryWorkspace', 'hasDispatchWorkspace', 'discoveredProfiles',
+                       'isEqualToString:self.deliveryCompanyId', 'storeVerifiedProfile:', 'setCurrentCompanyID:']) assert(bind.includes(token), token);
+});
+check('subscription changes recheck server discovery without granting a workspace from billing', () => {
+  const inventory = section(dashboard, '- (void)pp_refreshOwnedSubscriptions {', '\n- (');
+  assert(inventory.includes('PPProviderTypeDeliveryCompany'));
+  assert(inventory.includes('invalidateRecentMembershipDiscovery'));
+  assert(inventory.includes('pp_refreshDeliveryCompanyMembership'));
+  assert(!inventory.includes('pp_applyDeliveryCompanyProfile:'));
+  assert(refresh.includes('deliveryHomeRefreshPending'));
+});
+check('Management keeps the fleet shortcut when commerce and orders coexist', () => {
+  const shortcuts = section(management, 'private var shortcuts: [PPProCommandCapability]', 'private func taskLabel');
+  assert(shortcuts.indexOf('routeTag == "deliveryCompany"') >= 0);
+  assert(shortcuts.indexOf('routeTag == "deliveryCompany"') < shortcuts.indexOf('for item in capabilities where'));
+});
 console.log(`PASS ${passed} Home delivery visibility source contracts. Native runtime is UNVERIFIED.`);

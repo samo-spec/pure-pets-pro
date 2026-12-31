@@ -60,6 +60,10 @@ enum PPMarketStyle {
         trait.userInterfaceStyle == .dark ? UIColor(red: 0.35, green: 0.88, blue: 0.66, alpha: 1) :
             UIColor(red: 0.02, green: 0.44, blue: 0.28, alpha: 1)
     })
+    static let destructive = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.61, blue: 0.62, alpha: 1) :
+            UIColor(red: 0.72, green: 0.13, blue: 0.17, alpha: 1)
+    })
     static let gold = Color(red: 1, green: 0.88, blue: 0.65)
 }
 
@@ -158,13 +162,14 @@ struct PPMarketToolHeader: View {
     let branch: String
     let url: URL?
     var option: String = ""
+    var portraitSize: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
             AnyLayout(HStackLayout(spacing: 12))
         layout {
-            PPMarketPortrait(url: url, size: 56)
+            PPMarketPortrait(url: url, size: portraitSize)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: title).font(PPFont.bold(18, relativeTo: .headline))
                 if !option.isEmpty && option != title {
@@ -214,20 +219,34 @@ private struct PPMarketSeam: Shape {
     }
 }
 
+struct PPMarketBranchLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "building.2")
+                .foregroundStyle(Color(red: 0.97, green: 0.76, blue: 0.80))
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+        }
+        .font(PPFont.bold(16, relativeTo: .subheadline))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 // The seam stays attached to its contents as labels and numbers wrap.
 struct PPMarketTicket<Balance: View, Footer: View>: View {
-    let title: String
+    @Environment(\.colorScheme) private var scheme
     @ViewBuilder let balance: Balance
     @ViewBuilder let footer: Footer
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        let colors = scheme == .dark
+            ? [Color(red: 0.55, green: 0.11, blue: 0.25), Color(red: 0.65, green: 0.16, blue: 0.32)]
+            : [Color(red: 0.47, green: 0.08, blue: 0.20), Color(red: 0.62, green: 0.13, blue: 0.28)]
         VStack(alignment: .leading, spacing: 0) {
-            Label(title, systemImage: "building.2")
-                .font(PPFont.bold(16, relativeTo: .subheadline))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 18)
-            balance.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 9)
+            balance.frame(maxWidth: .infinity, minHeight: 129, alignment: .leading)
             PPMarketSeam()
                 .stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 .foregroundStyle(.white.opacity(0.34)).frame(height: 1)
@@ -240,17 +259,14 @@ struct PPMarketTicket<Balance: View, Footer: View>: View {
                     .environment(\.layoutDirection, .leftToRight)
                     .foregroundStyle(PPMarketStyle.paper).frame(height: 14).padding(.horizontal, -20)
                 }
-            footer.frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                .padding(.vertical, 2)
+            footer.frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
         }
         .padding(.horizontal, 20)
         .foregroundStyle(.white)
         .multilineTextAlignment(.leading)
-        .background(LinearGradient(colors: [Color(red: 0.49, green: 0.09, blue: 0.22),
-                                            Color(red: 0.64, green: 0.13, blue: 0.28)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(shape)
+        .contentShape(shape)
     }
 }
 
@@ -309,6 +325,27 @@ private struct PPMarketParakeet: Shape {
     }
 }
 
+private struct PPMarketSprig: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: 10, y: 127))
+        path.addQuadCurve(to: CGPoint(x: 68, y: 11), control: CGPoint(x: 72, y: 86))
+        func leaf(from base: CGPoint, to tip: CGPoint, via outer: CGPoint, _ inner: CGPoint) {
+            path.move(to: base)
+            path.addQuadCurve(to: tip, control: outer)
+            path.addQuadCurve(to: base, control: inner)
+        }
+        leaf(from: .init(x: 33, y: 105), to: .init(x: 4, y: 76), via: .init(x: 14, y: 105), .init(x: 24, y: 80))
+        leaf(from: .init(x: 52, y: 79), to: .init(x: 28, y: 38), via: .init(x: 29, y: 67), .init(x: 48, y: 47))
+        leaf(from: .init(x: 65, y: 39), to: .init(x: 53, y: 8), via: .init(x: 48, y: 31), .init(x: 67, y: 15))
+        leaf(from: .init(x: 64, y: 52), to: .init(x: 90, y: 20), via: .init(x: 69, y: 23), .init(x: 85, y: 43))
+        leaf(from: .init(x: 46, y: 90), to: .init(x: 90, y: 67), via: .init(x: 64, y: 68), .init(x: 79, y: 88))
+        leaf(from: .init(x: 16, y: 124), to: .init(x: 68, y: 112), via: .init(x: 41, y: 103), .init(x: 42, y: 130))
+        return path.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+            .scaledBy(x: rect.width / 95, y: rect.height / 130))
+    }
+}
+
 struct PPMarketBalance: View {
     let context: PPMarketItemContext
     let canAdjust: Bool
@@ -336,40 +373,65 @@ struct PPMarketBalance: View {
             .font(PPFont.bold(30, relativeTo: .title)).fixedSize(horizontal: false, vertical: true)
     }
 
-    var body: some View {
-        PPMarketTicket(title: context.branchStock) {
+    private var illustration: some View {
+        ZStack {
+            if isBird {
+                PPMarketSprig().stroke(lineWidth: 0.8)
+                    .frame(width: 50, height: 68).opacity(0.26).offset(x: 71, y: -22)
+                PPMarketParakeet()
+                    .stroke(style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
+                    .frame(width: 113, height: 129)
+                    .rotationEffect(.degrees(-5)).offset(x: 4, y: 4).opacity(0.75)
+            } else {
+                Image(systemName: "shippingbox").font(.system(size: 62, weight: .ultraLight))
+                    .opacity(0.8)
+            }
+        }
+        .frame(width: 105, height: 129)
+        .flipsForRightToLeftLayoutDirection(true)
+        .foregroundStyle(PPMarketStyle.gold)
+        .accessibilityHidden(true)
+    }
+
+    private var figures: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            PPMarketBranchLabel(title: context.branchStock)
             if size < .xxLarge {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        count.fixedSize()
-                        Spacer(minLength: 0)
-                        Group {
-                            if isBird {
-                                PPMarketParakeet()
-                                    .stroke(style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
-                                    .flipsForRightToLeftLayoutDirection(true)
-                                    .frame(width: 91, height: 104)
-                            } else {
-                                Image(systemName: "shippingbox")
-                                    .font(.system(size: 62, weight: .ultraLight))
-                            }
-                        }
-                        .frame(width: 92, height: 80)
-                        .foregroundStyle(PPMarketStyle.gold.opacity(0.8)).accessibilityHidden(true)
-                    }
                     count.fixedSize()
                     wrappedCount
                 }
             } else {
                 wrappedCount
             }
+        }
+        .padding(.vertical, 12)
+    }
+
+    var body: some View {
+        PPMarketTicket {
+            if size < .xxLarge {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        figures.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        illustration
+                    }
+                    figures
+                }
+            } else {
+                figures
+            }
         } footer: {
             if canAdjust {
                 HStack {
-                    Text(marketText("EditQuantity")).font(PPFont.bold(18, relativeTo: .headline))
+                    Text(marketText("MarketSheet_AdjustQuantity")).font(PPFont.bold(18, relativeTo: .headline))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Image(systemName: "arrow.forward").foregroundStyle(PPMarketStyle.gold)
+                    Image(systemName: "arrow.forward").foregroundStyle(PPMarketStyle.gold).accessibilityHidden(true)
                 }
+                .padding(.vertical, 10)
+                .frame(minHeight: 58)
             } else {
                 Label(marketText(readOnly ? "MarketSheet_ReadOnly" :
                                     (context.item.usesTrackedStock ? "MarketSheet_Tracked" : "MarketSheet_Fixed")),
@@ -385,7 +447,7 @@ struct PPMarketItemSheet: View {
     enum Action {
         case row(PPProInventoryAction), offer, transfer, visibility, archive
     }
-    private enum Page: Hashable { case reader, visibility, archive }
+    private enum Page: Hashable { case details, visibility, archive }
 
     @ObservedObject var model: PPInventoryCockpitViewModel
     let context: PPMarketItemContext
@@ -418,7 +480,7 @@ struct PPMarketItemSheet: View {
                         Label(marketText("MarketSheet_Changed"), systemImage: "arrow.clockwise")
                             .font(PPFont.medium(16, relativeTo: .subheadline))
                     }
-                    Button { path.append(.reader) } label: {
+                    Button { path.append(.details) } label: {
                         PPMarketItemIdentity(context: context, showsLink: true)
                     }
                     .buttonStyle(.plain)
@@ -432,7 +494,11 @@ struct PPMarketItemSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Page.self) { page in
                 Group {
-                    if page == .reader { reader } else { review(archive: page == .archive) }
+                    switch page {
+                    case .details: itemDetails
+                    case .visibility: review(archive: false)
+                    case .archive: review(archive: true)
+                    }
                 }
                 .toolbar(.visible, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
@@ -535,7 +601,7 @@ struct PPMarketItemSheet: View {
                     Image(systemName: "chevron.forward").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
             }
-            .foregroundStyle(destructive ? PPMarketStyle.accent : Color.primary)
+            .foregroundStyle(destructive ? PPMarketStyle.destructive : Color.primary)
             .padding(.vertical, 10).frame(minHeight: 60).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -565,38 +631,32 @@ struct PPMarketItemSheet: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-
-    private var reader: some View {
-        PPMarketPage {
-            VStack(spacing: 11) {
-                PPMarketPortrait(url: context.imageURL, size: 104)
-                Text(verbatim: context.title).font(PPFont.bold(24, relativeTo: .title2))
-                    .accessibilityAddTraits(.isHeader)
-                if !context.option.isEmpty {
-                    Text(verbatim: context.option).font(PPFont.medium(17)).foregroundStyle(.secondary)
-                }
-                let layout = size >= .xxLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
-                layout {
-                    price.foregroundStyle(PPMarketStyle.accent)
-                    if size < .xxLarge { Circle().fill(.secondary).frame(width: 4, height: 4) }
-                    Text(verbatim: marketCount(item.stock))
-                        .font(PPFont.bold(20, relativeTo: .title3))
-                }
-                listingStatus(listed)
-            }
-            .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+    private var itemDetails: some View {
+        PPMarketPage(showsControls: !readOnly || !isCurrent) {
+            PPMarketToolHeader(title: context.title, branch: context.branch, url: context.imageURL,
+                               portraitSize: 48)
+                .accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
                 Divider()
-                if !context.branch.isEmpty {
-                    PPMarketFact(label: marketText("MarketSheet_Branch"), value: context.branch)
-                    Divider()
-                }
                 if let barcode = item.barcode, !barcode.isEmpty {
                     PPMarketFact(label: marketText("CatalogIntake_ReviewBarcode"), value: barcode, code: true)
                     Divider()
                 }
                 if !item.sku.isEmpty {
                     PPMarketFact(label: marketText("CatalogIntake_ReviewSKU"), value: item.sku, code: true)
+                    Divider()
+                }
+                if !context.option.isEmpty {
+                    PPMarketFact(label: marketText("MarketSheet_SelectedOption"), value: context.option)
+                    Divider()
+                }
+                PPMarketFact(label: marketText("MarketSheet_Stock"), value: String(item.stock))
+                Divider()
+                PPMarketFact(label: marketText("MarketSheet_Price"), value: item.formattedPrice(isRTL: Language.isRTL()))
+                Divider()
+                if item.hasActiveDiscount && item.price > item.effectivePrice {
+                    PPMarketFact(label: marketText("InventoryCell_PreviousPrice"),
+                                 value: item.formattedOriginalPrice(isRTL: Language.isRTL()))
                     Divider()
                 }
             }
@@ -611,28 +671,14 @@ struct PPMarketItemSheet: View {
             }
         } controls: {
             if !isCurrent { changedMessage }
-            controlLayout {
-                if adjustable {
-                    Button { choose(.row(.quantity)) } label: {
-                        Label(marketText("EditQuantity"), systemImage: "shippingbox")
-                    }
-                    .buttonStyle(PPMarketPrimaryButton()).disabled(!isCurrent)
-                } else if supportsLots && item.usesTrackedStock {
-                    Button(marketText("PharmacyAdmin_LotsExpiry")) { choose(.row(.lots)) }
-                        .buttonStyle(PPMarketPrimaryButton()).disabled(!isCurrent || model.isSubmitting)
-                }
-                Button { path.removeAll() } label: {
-                    Label(marketText(readOnly ? "Back" : "MarketSheet_Manage"), systemImage: "ellipsis")
-                        .font(PPFont.bold(16, relativeTo: .headline))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .frame(maxWidth: size >= .xLarge ? .infinity : nil, minHeight: 50)
-                        .background(PPMarketStyle.inset, in: RoundedRectangle(cornerRadius: 16))
-                }.buttonStyle(.plain)
+            if !readOnly {
+                Button(marketText("MarketSheet_EditDetails")) { choose(.row(.edit)) }
+                    .buttonStyle(PPMarketPrimaryButton())
+                    .disabled(!isCurrent || model.isSubmitting)
+                    .accessibilityIdentifier("pro.market.details.edit." + item.id)
             }
         }
-        .navigationTitle(marketText("MarketSheet_Title"))
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { if !readOnly { editButton } } }
+        .navigationTitle(marketText("MarketSheet_ProductDetails"))
     }
 
     private var controlLayout: AnyLayout {
@@ -693,6 +739,7 @@ struct PPMarketItemSheet: View {
 /// The control bar joins the scroll content when large text or a keyboard leaves little vertical space.
 struct PPMarketPage<Content: View, Controls: View>: View {
     @Environment(\.dynamicTypeSize) private var size
+    var showsControls = true
     @ViewBuilder let content: Content
     @ViewBuilder let controls: Controls
 
@@ -702,14 +749,14 @@ struct PPMarketPage<Content: View, Controls: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 19) {
                     content
-                    if inline { controls }
+                    if inline && showsControls { controls }
                 }
                 .frame(maxWidth: 560, alignment: .leading)
                 .padding(20).frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !inline {
+                if !inline && showsControls {
                     VStack(spacing: 8) { controls }
                         .frame(maxWidth: 560).padding(.horizontal, 20).padding(.vertical, 12)
                         .frame(maxWidth: .infinity)

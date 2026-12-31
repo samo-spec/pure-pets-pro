@@ -6986,8 +6986,10 @@
 // Provider inventory item details and branch actions
 "MarketSheet_Title" = "Item details";
 "MarketSheet_ViewDetails" = "View details";
-"MarketSheet_EditDetails" = "Edit item details";
-"MarketSheet_Manage" = "Manage item";
+"MarketSheet_ProductDetails" = "Product details";
+"MarketSheet_EditDetails" = "Edit product";
+"MarketSheet_AdjustQuantity" = "Adjust quantity";
+"MarketSheet_Back" = "Back";
 "MarketSheet_Branch" = "Branch";
 "MarketSheet_Stock" = "Branch balance";
 "MarketSheet_BranchStock" = "%@ stock";
@@ -6997,13 +6999,13 @@
 "MarketSheet_ReadOnly" = "View only";
 "MarketSheet_Fixed" = "This quantity can’t be edited directly.";
 "MarketSheet_Changed" = "Item details changed. Close this sheet and reopen the item before editing.";
-"MarketSheet_Options" = "Item options";
+"MarketSheet_Options" = "Manage variants";
 "MarketSheet_Price" = "Selling price";
-"MarketSheet_Offer" = "Offer and discount";
-"MarketSheet_Description" = "Item description";
+"MarketSheet_Offer" = "Offer & discount";
+"MarketSheet_Description" = "Description";
 "MarketSheet_NoDescription" = "No description has been added yet.";
-"MarketSheet_Visible" = "Listing on";
-"MarketSheet_Hidden" = "Listing off";
+"MarketSheet_Visible" = "Listed in store";
+"MarketSheet_Hidden" = "Hidden from store";
 "MarketSheet_Show" = "Show in store";
 "MarketSheet_Hide" = "Hide from store";
 "MarketSheet_Archive" = "Archive item";
@@ -7017,11 +7019,11 @@
 "MarketSheet_CurrentShort" = "Current";
 "MarketSheet_New" = "New total";
 "MarketSheet_Delta" = "Change  %@";
-"MarketSheet_Restore" = "Restore %@";
-"MarketSheet_Zero" = "Zero";
+"MarketSheet_Restore" = "Reset %@";
+"MarketSheet_Zero" = "Clear";
 "MarketSheet_PlusOne" = "Add one unit";
 "MarketSheet_MinusOne" = "Subtract one unit";
-"MarketSheet_SaveCount" = "Save quantity %@";
+"MarketSheet_SaveCount" = "Set total to %@";
 "MarketSheet_Updated" = "Item changed";
 "MarketSheet_CheckAgain" = "Check the count again";
 "MarketSheet_NotSaved" = "The item changed while you were editing. Your quantity wasn’t saved.";
@@ -7061,7 +7063,8 @@
 "MarketSheet_PendingTitle" = "Save unconfirmed";
 "MarketSheet_PendingBody" = "We couldn’t confirm the change. Check the refreshed branch balance before entering another quantity.";
 "MarketSheet_SaveChanged" = "Branch balance changed";
-"MarketSheet_NoChange" = "Done · %@ unchanged";
+"MarketSheet_Matched" = "No change";
+"MarketSheet_NoChange" = "Done · No change";
 "MarketSheet_Media" = "Photos and video";
 "MarketSheet_PhotoCount" = "Photos · %@";
 "MarketSheet_Product" = "Item";

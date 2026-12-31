@@ -7015,8 +7015,10 @@
 // Provider inventory item details and branch actions
 "MarketSheet_Title" = "تفاصيل الصنف";
 "MarketSheet_ViewDetails" = "عرض التفاصيل";
+"MarketSheet_ProductDetails" = "تفاصيل الصنف";
 "MarketSheet_EditDetails" = "تعديل بيانات الصنف";
-"MarketSheet_Manage" = "إدارة الصنف";
+"MarketSheet_AdjustQuantity" = "تعديل الكمية";
+"MarketSheet_Back" = "رجوع";
 "MarketSheet_Branch" = "الفرع";
 "MarketSheet_Stock" = "رصيد الفرع";
 "MarketSheet_BranchStock" = "مخزون فرع %@";
@@ -7031,8 +7033,8 @@
 "MarketSheet_Offer" = "العرض والخصم";
 "MarketSheet_Description" = "وصف الصنف";
 "MarketSheet_NoDescription" = "لم يُضف وصف لهذا الصنف بعد.";
-"MarketSheet_Visible" = "الظهور مفعّل";
-"MarketSheet_Hidden" = "الظهور متوقف";
+"MarketSheet_Visible" = "ظاهر في المتجر";
+"MarketSheet_Hidden" = "مخفي عن المتجر";
 "MarketSheet_Show" = "إظهار في المتجر";
 "MarketSheet_Hide" = "إخفاء من المتجر";
 "MarketSheet_Archive" = "أرشفة الصنف";
@@ -7090,7 +7092,8 @@
 "MarketSheet_PendingTitle" = "لم يتأكد الحفظ";
 "MarketSheet_PendingBody" = "تعذّر تأكيد تعديلك. راجع رصيد الفرع المحدّث قبل إدخال كمية أخرى.";
 "MarketSheet_SaveChanged" = "تغيّر رصيد الفرع";
-"MarketSheet_NoChange" = "تم · الكمية %@";
+"MarketSheet_Matched" = "دون تغيير";
+"MarketSheet_NoChange" = "تمت المطابقة";
 "MarketSheet_Media" = "الصور والفيديو";
 "MarketSheet_PhotoCount" = "عدد الصور · %@";
 "MarketSheet_Product" = "الصنف";

@@ -77,18 +77,22 @@ static NSString * const PPDCConfiguredCompanyDefaultsPrefix = @"PPDeliveryCompan
     return self;
 }
 
-- (void)resetSessionState {
-    self.verifiedProfile = nil;
+- (void)clearWorkspaceDiscovery {
     self.discoveredProfiles = @[];
-    self.verifiedUID = @"";
     self.driverWorkspaceUID = @"";
     self.deliveryWorkspaceUID = @"";
+    [self invalidateRecentMembershipDiscovery];
+}
+
+- (void)resetSessionState {
+    self.verifiedProfile = nil;
+    self.verifiedUID = @"";
+    [self clearWorkspaceDiscovery];
     self.isRefreshingProfile = NO;
     self.discoveringMembershipsUID = @"";
     self.discoveringMembershipsGeneration = 0;
     [self.profileRefreshCompletions removeAllObjects];
     [self.membershipDiscoveryCompletions removeAllObjects];
-    [self invalidateRecentMembershipDiscovery];
     [self.memberInvitationCommandIDs removeAllObjects];
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
 }
@@ -308,9 +312,11 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
     if (completion) [self.profileRefreshCompletions addObject:[completion copy]];
     if (self.isRefreshingProfile) return;
     self.isRefreshingProfile = YES;
+    NSUInteger refreshGeneration = PPProSessionCoordinator.shared.sessionGeneration;
     [self callFunction:PPDCFunctionGetProfile
                payload:@{@"companyId": companyID}
             completion:^(NSDictionary * _Nullable result, NSError * _Nullable error) {
+        if (refreshGeneration != PPProSessionCoordinator.shared.sessionGeneration) return;
         self.isRefreshingProfile = NO;
         NSArray *completions = self.profileRefreshCompletions.copy;
         [self.profileRefreshCompletions removeAllObjects];
@@ -339,15 +345,15 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
         }
         if (error) {
             self.verifiedProfile = nil;
-            self.discoveredProfiles = @[];
             self.verifiedUID = @"";
-            [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
+            [self invalidateRecentMembershipDiscovery];
+            [self discoverCompanyMembershipsWithCompletion:^(__unused NSArray *profiles, __unused NSError *discoveryError) {}];
             finish(nil, error);
             return;
         }
         PPDeliveryCompanyProfile *profile = [PPDeliveryCompanyProfile modelFromResponse:result ?: @{}];
-        self.verifiedProfile = profile.companyID.length ? profile : nil;
-        self.discoveredProfiles = self.verifiedProfile ? @[self.verifiedProfile] : @[];
+        self.verifiedProfile = [profile.companyID isEqualToString:companyID] ? profile : nil;
+        // A configured-company read cannot replace the account's full workspace list.
         self.verifiedUID = self.verifiedProfile ? currentUID : @"";
         [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
         NSError *profileError = self.verifiedProfile ? nil :
@@ -426,6 +432,7 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
         if (activeUID.length == 0) {
             activeUID = [PPProSessionCoordinator.shared stagedAuthenticatedUID] ?: @"";
         }
+        if (session.sessionGeneration != currentGeneration) return;
         if (![activeUID isEqualToString:currentUID]) {
             if (completion) completion(@[], nil);
             return;
@@ -504,16 +511,7 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
     }
     [[NSUserDefaults standardUserDefaults] setObject:profile.companyID forKey:self.defaultsKey];
     self.verifiedProfile = profile;
-    BOOL containsProfile = NO;
-    for (PPDeliveryCompanyProfile *existing in self.discoveredProfiles ?: @[]) {
-        if ([existing.companyID isEqualToString:profile.companyID]) {
-            containsProfile = YES;
-            break;
-        }
-    }
-    if (!containsProfile) {
-        self.discoveredProfiles = @[profile];
-    }
+    // Selection is local. Only getMyDeliveryCompanies supplies discovery results.
     self.verifiedUID = [PPProSessionCoordinator.shared activeUID] ?: @"";
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
 }
@@ -521,9 +519,8 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
 - (void)disconnectCompany {
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:self.defaultsKey];
     self.verifiedProfile = nil;
-    self.discoveredProfiles = @[];
     self.verifiedUID = @"";
-    [self invalidateRecentMembershipDiscovery];
+    [self clearWorkspaceDiscovery];
     [[NSNotificationCenter defaultCenter] postNotificationName:PPDeliveryCompanyMembershipDidChangeNotification object:self];
 }
 
@@ -880,30 +877,34 @@ static BOOL PPDCIsTransientReadDiscoveryError(NSString *functionName, NSError *e
 - (PPDeliveryCompanyProfile *)preferredProfileFromProfiles:(NSArray<PPDeliveryCompanyProfile *> *)profiles
                                          requiresSelection:(BOOL *)requiresSelection {
     if (requiresSelection) *requiresSelection = NO;
+    // The company destination must stay distinct from the driver's cockpit.
+    // Apply the remembered selection within the eligible workspace kind only.
     NSMutableArray<PPDeliveryCompanyProfile *> *usable = [NSMutableArray array];
+    NSMutableArray<PPDeliveryCompanyProfile *> *dispatch = [NSMutableArray array];
     for (PPDeliveryCompanyProfile *profile in profiles ?: @[]) {
-        if (profile.companyID.length > 0 && !profile.isRestrictedWorkspace) [usable addObject:profile];
+        if (!profile.companyID.length || profile.isRestrictedWorkspace) continue;
+        [usable addObject:profile];
+        if (profile.hasDispatchWorkspace) [dispatch addObject:profile];
     }
+    NSArray<PPDeliveryCompanyProfile *> *candidates = dispatch.count ? dispatch : usable;
     NSString *configured = self.configuredCompanyID;
-    if (configured.length > 0) {
-        for (PPDeliveryCompanyProfile *profile in usable) {
-            if ([profile.companyID isEqualToString:configured]) return profile;
-        }
+    for (PPDeliveryCompanyProfile *profile in candidates) {
+        if ([profile.companyID isEqualToString:configured]) return profile;
     }
-    if (usable.count == 1) return usable.firstObject;
-    if (usable.count > 1) {
-        if (requiresSelection) *requiresSelection = YES;
-        // The dashboard is company-centric, so a dispatch workspace leads;
-        // driver work stays reachable through the cockpit's own chooser.
-        for (PPDeliveryCompanyProfile *profile in usable) {
-            if (profile.hasDispatchWorkspace) return profile;
-        }
-        return usable.firstObject;
+    if (candidates.count > 0) {
+        if (requiresSelection) *requiresSelection = candidates.count > 1;
+        return candidates.firstObject;
     }
     for (PPDeliveryCompanyProfile *profile in profiles ?: @[]) {
         if (profile.companyID.length > 0) return profile;
     }
     return nil;
+}
+
+- (BOOL)canViewDashboardFleetMembers {
+    if (!self.hasDiscoveredDeliveryWorkspace) return NO;
+    PPDeliveryCompanyProfile *profile = [self preferredProfileFromProfiles:self.discoveredProfiles requiresSelection:NULL];
+    return profile.hasDispatchWorkspace && profile.canViewMembers;
 }
 
 - (BOOL)hasDiscoveredDriverWorkspace {

@@ -86,14 +86,16 @@ typedef void (^PPDriverCockpitCompletion)(NSDictionary<NSString *, id> * _Nullab
                           payload:(NSDictionary<NSString *, id> *)payload
                        completion:(PPDriverCockpitCompletion)completion;
 
-/// Chooses the company profile for the dashboard shell: the configured company,
-/// else a single usable workspace. With several usable workspaces it prefers a
-/// dispatch workspace (else the first) and sets requiresSelection; driver work
-/// stays reachable through the cockpit's own workspace chooser. A profile whose
-/// only workspace is restricted is returned last so the explanation can be
-/// shown instead of unrelated provider onboarding.
+/// Prefer a server-confirmed dispatch workspace for the company destination.
+/// Honor a saved choice within that group, or among drivers when no fleet is
+/// available. Personal driver work always remains in its separate cockpit.
+/// Restricted profiles are the last fallback for the sign-in explanation.
 - (nullable PPDeliveryCompanyProfile *)preferredProfileFromProfiles:(NSArray<PPDeliveryCompanyProfile *> *)profiles
                                                   requiresSelection:(BOOL * _Nullable)requiresSelection;
+
+/// Team belongs to the same discovered fleet as the dashboard, even if the
+/// currently selected company is a different driver-only workspace.
+@property (nonatomic, assign, readonly) BOOL canViewDashboardFleetMembers;
 
 /// YES when the last membership discovery for the signed-in account found a
 /// driver workspace in any company (not only the configured one).

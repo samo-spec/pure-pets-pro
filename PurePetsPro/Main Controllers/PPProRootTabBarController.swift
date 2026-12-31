@@ -1840,7 +1840,7 @@ private struct PPProOperationsStudioView: View {
 
     private var canViewDeliveryMembers: Bool {
         snapshot.capabilities.contains(where: { $0.id == "deliveryCompany" }) &&
-        PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true
+        PPDeliveryCompanyService.shared().canViewDashboardFleetMembers
     }
 
     private func isLogistics(_ capability: PPProCommandCapability) -> Bool {
@@ -1864,6 +1864,12 @@ private struct PPProOperationsStudioView: View {
                     break
                 }
             }
+        }
+        // Fulfillment and fleet dispatch are independent jobs. Keep Fleet in
+        // the remaining slot ahead of a second catalog or a personal route.
+        if result.count < 3, let fleet = capabilities.first(where: { $0.routeTag == "deliveryCompany" }),
+           !result.contains(where: { $0.id == fleet.id }) {
+            result.append(fleet)
         }
         for item in capabilities where result.count < 3 && !result.contains(where: { $0.id == item.id }) {
             result.append(item)
@@ -2699,7 +2705,7 @@ private struct PPProBusinessHubView: View {
 
     private var canViewDeliveryMembers: Bool {
         snapshot.capabilities.contains(where: { $0.id == "deliveryCompany" }) &&
-        PPDeliveryCompanyService.shared().verifiedProfile?.canViewMembers() == true
+        PPDeliveryCompanyService.shared().canViewDashboardFleetMembers
     }
 
     private var secondary: Color { contrast == .increased ? palette.text : palette.secondary }

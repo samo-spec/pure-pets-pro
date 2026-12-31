@@ -18,6 +18,7 @@
 #import "NotificationModel.h"
 #import "PPDeliveryDashboardViewController.h"
 #import "PPDeliveryCompanyService.h"
+#import "PPDeliveryService.h"
 #import "PPDeliveryCompanySetupViewController.h"
 #import "PPDeliveryCompanyDashboardViewController.h"
 #import "PPDeliveryCompanyDetailViewController.h"
@@ -229,6 +230,8 @@ static NSString *PPAdminChatThreadIDFromMessage(FIRDocumentSnapshot *doc, NSDict
 @property (nonatomic, assign) BOOL isLoadingDeliveryCompanyDashboard;
 @property (nonatomic, copy) NSString *refreshingDeliveryHomeUID;
 @property (nonatomic, assign) NSUInteger deliveryHomeMembershipGeneration;
+@property (nonatomic, assign) BOOL deliveryHomeRefreshPending;
+@property (nonatomic, assign) NSUInteger deliverySummaryGeneration;
 @property (nonatomic, strong, nullable) PPProCommandCenterSurfaceController *commandCenterSurfaceController;
 @property (nonatomic, assign) BOOL isExecutingCommandCenterAction;
 - (void)pp_installCommandCenterSurfaceIfNeeded;
@@ -701,13 +704,17 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
 }
 
 - (void)pp_applyDeliveryCompanyProfile:(PPDeliveryCompanyProfile *)profile {
+    BOOL changedScope = ![(self.deliveryCompanyId ?: @"") isEqualToString:(profile.companyID ?: @"")] ||
+        ![(self.memberRole ?: @"") isEqualToString:(profile.role ?: @"")] ||
+        self.deliveryCompanyContext.hasDispatchWorkspace != profile.hasDispatchWorkspace;
     self.deliveryCompanyContext = profile;
     self.deliveryCompanyId = profile.companyID ?: @"";
     NSString *name = profile.name.length ? profile.name : (profile.legalName.length ? profile.legalName : profile.companyID);
     self.deliveryCompanyName = name ?: @"";
     self.memberRole = profile.role ?: @"";
     self.isDeliveryCompanyMode = profile.companyID.length > 0 && profile.role.length > 0;
-    if (!self.isDeliveryCompanyMode) {
+    if (changedScope || !self.isDeliveryCompanyMode) {
+        self.deliverySummaryGeneration += 1;
         self.deliveryCompanyDashboardRequests = @[];
         self.deliveryCompanyDashboardNextPageToken = nil;
         self.deliveryCompanyDashboardError = nil;
@@ -1151,15 +1158,21 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         BOOL profileChanged = !self.isDeliveryCompanyMode ||
             ![(self.deliveryCompanyId ?: @"") isEqualToString:(profile.companyID ?: @"")] ||
             ![(self.memberRole ?: @"") isEqualToString:(profile.role ?: @"")];
-        if (profile.companyID.length > 0 && profileChanged) {
+        if (!profile.companyID.length) {
+            [self pp_applyDeliveryCompanyProfile:nil];
+            return;
+        }
+        if (profileChanged || self.deliveryCompanyContext.hasDispatchWorkspace != profile.hasDispatchWorkspace) {
             [self pp_applyDeliveryCompanyProfile:profile];
             if (self.isViewLoaded) {
                 [self pp_refreshDeliveryCompanyDashboardSummary];
                 [self pp_refreshCommandCenterSnapshot];
                 [self pp_requestDebouncedDashboardRebuild];
             }
-        } else if (self.isViewLoaded) {
-            [self pp_refreshCommandCenterSnapshot];
+        } else {
+            // Refresh permissions even when the company and role names are unchanged.
+            [self pp_applyDeliveryCompanyProfile:profile];
+            if (self.isViewLoaded) [self pp_refreshCommandCenterSnapshot];
         }
         return;
     }
@@ -1180,6 +1193,7 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     }
     if ([self.refreshingDeliveryHomeUID isEqualToString:requestedUID]) return;
     self.refreshingDeliveryHomeUID = requestedUID;
+    self.deliveryHomeRefreshPending = NO;
     if (!self.preservesCommandDataDuringRetry && !PPDeliveryCompanyService.shared.hasDiscoveredDeliveryWorkspace) {
         [self pp_beginCommandDataSources:PPProCommandDataSourceDeliveryCompanyMembership];
     }
@@ -1194,6 +1208,11 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         if (strongSelf.deliveryHomeMembershipGeneration != generation) return;
         strongSelf.refreshingDeliveryHomeUID = nil;
         if (![[PPProSessionCoordinator.shared activeUID] isEqualToString:requestedUID]) return;
+        if (strongSelf.deliveryHomeRefreshPending) {
+            [PPDeliveryCompanyService.shared invalidateRecentMembershipDiscovery];
+            [strongSelf pp_refreshDeliveryCompanyMembership];
+            return;
+        }
         if (!strongSelf.isViewLoaded) {
             [strongSelf pp_finishCommandDataSource:PPProCommandDataSourceDeliveryCompanyMembership error:error];
             return;
@@ -1204,8 +1223,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         NSArray<PPDeliveryCompanyProfile *> *authorized = error ? @[] : [(profiles ?: @[]) filteredArrayUsingPredicate:allowed];
         PPDeliveryCompanyProfile *profile = [PPDeliveryCompanyService.shared preferredProfileFromProfiles:authorized
                                                                                          requiresSelection:NULL];
-        if (profile.companyID.length > 0 &&
-            ![(PPDeliveryCompanyService.shared.verifiedProfile.companyID ?: @"") isEqualToString:profile.companyID]) {
+        // A background refresh must not switch an open fleet or driver view.
+        if (profile.companyID.length > 0 && !PPDeliveryCompanyService.shared.verifiedProfile.companyID.length) {
             [PPDeliveryCompanyService.shared storeVerifiedProfile:profile];
         }
         [strongSelf pp_applyDeliveryCompanyProfile:profile];
@@ -1227,6 +1246,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         return;
     }
 
+    NSUInteger summaryGeneration = ++self.deliverySummaryGeneration;
+    NSString *summaryUID = PPProSessionCoordinator.shared.activeUID;
     self.isLoadingDeliveryCompanyDashboard = YES;
     self.deliveryCompanyDashboardError = nil;
     [self pp_beginCommandDataSources:PPProCommandDataSourceDeliveryCompanyRequests];
@@ -1242,6 +1263,8 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
             if (!self) {
                 return;
             }
+            if (summaryGeneration != self.deliverySummaryGeneration ||
+                ![summaryUID isEqualToString:PPProSessionCoordinator.shared.activeUID]) return;
             if (![self.deliveryCompanyId isEqualToString:profile.companyID]) {
                 self.isLoadingDeliveryCompanyDashboard = NO;
                 [self pp_clearCommandDataSources:PPProCommandDataSourceDeliveryCompanyRequests];
@@ -1284,6 +1307,21 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
     [targetNav pushViewController:controller animated:YES];
 }
 
+// Use the signed-in account's complete discovery, never a remembered driver
+// selection. The destination verifies the company again before loading work.
+- (BOOL)pp_bindDashboardDispatchProfile {
+    PPDeliveryCompanyService *service = PPDeliveryCompanyService.shared;
+    if (!service.hasDiscoveredDeliveryWorkspace || !self.deliveryCompanyId.length) return NO;
+    for (PPDeliveryCompanyProfile *profile in service.discoveredProfiles) {
+        if (!profile.hasDispatchWorkspace || ![profile.companyID isEqualToString:self.deliveryCompanyId]) continue;
+        [self pp_applyDeliveryCompanyProfile:profile];
+        [service storeVerifiedProfile:profile];
+        [PPDeliveryService.shared setCurrentCompanyID:profile.companyID];
+        return YES;
+    }
+    return NO;
+}
+
 - (void)pp_openDeliveryCompanyDashboard {
     if (!self.isDeliveryCompanyMode) {
         return;
@@ -1293,13 +1331,14 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
         return;
     }
+    if (![self pp_bindDashboardDispatchProfile]) return;
     Class hostClass = NSClassFromString(@"PurePetsPro.PPDeliveryListHostController");
     UIViewController *controller = hostClass ? [[hostClass alloc] init] : [[PPDeliveryCompanyDashboardViewController alloc] init];
     [self pp_pushRouteViewController:controller];
 }
 
 - (void)pp_openDeliveryCompanyMembers {
-    if (!self.deliveryCompanyContext.canViewMembers) {
+    if (![self pp_bindDashboardDispatchProfile] || !self.deliveryCompanyContext.canViewMembers) {
         return;
     }
     [PPFunc pp_playTapEffect];
@@ -1930,8 +1969,27 @@ if (PPAdminDashboardActivateDeliveryProviders && canManageDelivery) {
         if (!self || generation != self.ownedSubscriptionsGeneration || ![[PPProSessionCoordinator.shared activeUID] isEqualToString:uid]) return;
         self.isLoadingOwnedSubscriptions = NO;
         self.loadingOwnedSubscriptionsUID = nil;
+        // Billing can trigger discovery but only membership can grant a workspace.
+        NSString *(^fleetRevision)(NSArray<PPProviderOwnedSubscription *> *) = ^NSString *(NSArray<PPProviderOwnedSubscription *> *items) {
+            for (PPProviderOwnedSubscription *item in items) {
+                if (item.profile.providerType == PPProviderTypeDeliveryCompany && [item.userID isEqualToString:uid]) {
+                    return [NSString stringWithFormat:@"%@/%ld/%@/%@", item.profile.profileID,
+                            (long)item.version, item.subscriptionStatus, item.operationalStatus];
+                }
+            }
+            return @"";
+        };
+        NSString *previousFleet = [self.ownedSubscriptionsUID isEqualToString:uid] ? fleetRevision(self.ownedSubscriptions) : @"";
         self.ownedSubscriptionsUID = uid;
         self.ownedSubscriptions = error ? @[] : (records ?: @[]);
+        if (!error && ![previousFleet isEqualToString:fleetRevision(self.ownedSubscriptions)]) {
+            if ([self.refreshingDeliveryHomeUID isEqualToString:uid]) {
+                self.deliveryHomeRefreshPending = YES;
+            } else {
+                [PPDeliveryCompanyService.shared invalidateRecentMembershipDiscovery];
+                [self pp_refreshDeliveryCompanyMembership];
+            }
+        }
         self.ownedSubscriptionsError = error;
         if (error) DLog(@"[ProSubscriptionInventory] domain=%@ code=%ld", error.domain, (long)error.code);
         [self pp_refreshCommandCenterSnapshot];
@@ -4894,6 +4952,10 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
             [self pp_finishCommandCenterActionNavigation];
             return;
         }
+        if (![target.companyID isEqualToString:self.deliveryCompanyId] || ![self pp_bindDashboardDispatchProfile]) {
+            [self pp_refreshPulseAfterInvalidActionTarget];
+            return;
+        }
         [PPDeliveryCompanyService.shared getRequestWithID:target.requestID completion:^(PPDeliveryCompanyRequest * _Nullable request, NSError * _Nullable error) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
@@ -5022,6 +5084,10 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
     }
 
     if ([target.actionKind hasPrefix:@"deliveryCompany."] && target.requestID.length > 0) {
+        if (![target.companyID isEqualToString:self.deliveryCompanyId] || ![self pp_bindDashboardDispatchProfile]) {
+            [self pp_refreshPulseAfterInvalidActionTarget];
+            return;
+        }
         [PPDeliveryCompanyService.shared getRequestWithID:target.requestID completion:^(PPDeliveryCompanyRequest * _Nullable request, NSError * _Nullable error) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
@@ -5055,6 +5121,11 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
                                  completion:^(NSString * _Nullable reason) {
                 if (reason == nil) {
                     self.isExecutingCommandCenterAction = NO;
+                    return;
+                }
+                if (![target.companyID isEqualToString:self.deliveryCompanyId] ||
+                    ![self pp_bindDashboardDispatchProfile] || !self.deliveryCompanyContext.canDispatch) {
+                    [self pp_refreshPulseAfterInvalidActionTarget];
                     return;
                 }
                 [PPHUD showIndeterminateIn:self.view title:kLang(@"Updating") subtitle:nil];
@@ -5792,6 +5863,18 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         [self pp_markQuickActionKindSeen:PPAdminQuickActionSignalDelivery];
     }
 
+    // A form row built for a previous membership may still target the cockpit.
+    if ([route isEqualToString:@"deliveryCompanyMembers"]) {
+        [self pp_openDeliveryCompanyMembers];
+        return;
+    } else if ([route isEqualToString:@"driverCockpit"]) {
+        [PPFunc pp_playTapEffect];
+        [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
+        return;
+    } else if ([route isEqualToString:@"deliveryCompany"]) {
+        [self pp_openDeliveryCompanyDashboard];
+        return;
+    }
     XLFormRowDescriptor *row = [self.form formRowWithTag:route];
     if (row.action.formBlock) {
         row.action.formBlock(row);
@@ -5809,29 +5892,6 @@ NSArray<UIView *> *headerViews = @[self.headerCard ?: [UIView new], self.priorit
         [PPFunc pp_playTapEffect];
         PPDeliveryDriverDashboardHostController *controller = [[PPDeliveryDriverDashboardHostController alloc] init];
         [self pp_pushRouteViewController:controller];
-        return;
-    } else if ([route isEqualToString:@"driverCockpit"]) {
-        [PPFunc pp_playTapEffect];
-        [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
-        return;
-    } else if ([route isEqualToString:@"deliveryCompany"]) {
-        [PPFunc pp_playTapEffect];
-        if (self.isDeliveryCompanyMode) {
-            if (self.deliveryCompanyContext.prefersDriverCockpit) {
-                [self pp_pushRouteViewController:[[PPDriverCockpitHostController alloc] init]];
-            } else if (self.deliveryCompanyContext.isDriver) {
-                PPDeliveryDriverDashboardHostController *controller = [[PPDeliveryDriverDashboardHostController alloc] init];
-                [self pp_pushRouteViewController:controller];
-            } else {
-                [self pp_openDeliveryCompanyDashboard];
-            }
-        } else {
-            PPDeliveryCompanySetupViewController *vc = [[PPDeliveryCompanySetupViewController alloc] init];
-            [self pp_pushRouteViewController:vc];
-        }
-        return;
-    } else if ([route isEqualToString:@"deliveryCompanyMembers"]) {
-        [self pp_openDeliveryCompanyMembers];
         return;
     } else if ([route isEqualToString:@"fulfillmentOrders"]) {
         if (![self pp_canManageFulfillment]) {

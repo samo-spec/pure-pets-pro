@@ -627,19 +627,21 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private func confirmExit() {
-        guard !variantModel.isWriting else { return }
+        guard !variantModel.isWriting, !isSaving else { return }
         dismissKeyboard()
-        PPAlertHelper.showConfirmation(
+        PPAlertHelper.showThreeActionConfirmation(
             in: nil,
-            title: tr("تجاهل التغييرات؟", "Discard Changes?"),
-            subtitle: tr("لديك تعديلات غير محفوظة. هل تريد الخروج؟", "You have unsaved changes. Leave anyway?"),
-            confirmButton: tr("تجاهل والعودة", "Discard & Leave"),
-            cancelButton: tr("متابعة التعديل", "Keep Editing"),
-            icon: nil,
-            confirmBlock: { _, didConfirm in
-                if didConfirm { onDismiss() }
-            },
-            cancelBlock: nil
+            title: tr("حفظ التغييرات؟", "Save Changes?"),
+            subtitle: tr("لديك تعديلات غير محفوظة. هل تريد حفظها قبل الخروج؟", "You have unsaved changes. Would you like to save before leaving?"),
+            primaryButton: tr("حفظ قبل الخروج", "Save Before Exit"),
+            primaryStyle: .default,
+            secondaryButton: tr("تجاهل والخروج", "Discard & Leave"),
+            secondaryStyle: .destructive,
+            tertiaryButton: tr("متابعة التعديل", "Keep Editing"),
+            tertiaryStyle: .cancel,
+            primaryBlock: { saveMarketProduct() },
+            secondaryBlock: { onDismiss() },
+            tertiaryBlock: nil
         )
     }
 
@@ -3457,6 +3459,9 @@ public struct PPProviderMarketItemStudioScreen: View {
 
                 await finishSave(productID: savedID)
             } catch {
+                if uploadingPhotos {
+                    NSLog("[PPItemEditor] photo upload failed: %@", String(describing: error))
+                }
                 let photoFailure = uploadingPhotos && !(error is PPMarketVideoError) &&
                     (error as NSError).domain != PPProSessionCoordinatorErrorDomain
                 await MainActor.run {
@@ -3522,7 +3527,20 @@ public struct PPProviderMarketItemStudioScreen: View {
 
         for (idx, image) in images.enumerated() {
             try mediaScope.check()
-            guard let data = image.jpegData(compressionQuality: 0.82) else {
+            let uploadImage: UIImage
+            let maxDimension = max(image.size.width, image.size.height)
+            if maxDimension > 2048 {
+                let scale = 2048 / maxDimension
+                let targetSize = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                uploadImage = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+                    image.draw(in: CGRect(origin: .zero, size: targetSize))
+                }
+            } else {
+                uploadImage = image
+            }
+            guard let data = uploadImage.jpegData(compressionQuality: 0.82) else {
                 throw NSError(domain: "PPMarket", code: 422, userInfo: [
                     NSLocalizedDescriptionKey: Language.get("Market_UploadError", alter: nil)
                 ])

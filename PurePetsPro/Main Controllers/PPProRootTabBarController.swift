@@ -593,6 +593,11 @@ public final class PPProRootTabBarController: UITabBarController, UITabBarContro
         businessNav.tabBarItem.accessibilityLabel = businessTitle
         businessHostNav = businessNav
 
+        PPSwipe.shared.enable(on: dashNav)
+        PPSwipe.shared.enable(on: manageNav)
+        PPSwipe.shared.enable(on: connectNav)
+        PPSwipe.shared.enable(on: businessNav)
+
         viewControllers = [dashNav, manageNav, connectNav, businessNav]
 
         // Restore badges if already known

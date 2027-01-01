@@ -173,7 +173,8 @@ public struct PPProviderApplicationStatusStudioView: View {
     private var teamEntry: some View {
         Button { teamPresented = true } label: {
             Label(text("PartnerTeam_title"), systemImage: "person.2")
-                .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                .font(PPBrandFont.bold(17, relativeTo: .headline))
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(minHeight: 48).contentShape(Rectangle())
         }
         .disabled(boundUID.isEmpty || isActivating)

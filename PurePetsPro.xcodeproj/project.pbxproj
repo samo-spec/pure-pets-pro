@@ -47,6 +47,7 @@
 		B91E000430C8000100B91E04 /* PPMenuHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = B91E000230C8000100B91E02 /* PPMenuHelper.m */; };
 		B91E000530C8000100B91E05 /* PPMenuHelperSwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91E000330C8000100B91E03 /* PPMenuHelperSwiftUI.swift */; };
 		F21799B42E6D63F100AB5017 /* PPNavigationController.m in Sources */ = {isa = PBXBuildFile; fileRef = F21799B32E6D63F100AB5017 /* PPNavigationController.m */; };
+		A7CF149131D64847AF34F8E9 /* PPSwipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10CBE34847324ED387478B2D /* PPSwipe.swift */; };
 		F21799B72E6D85B300AB5017 /* PPCellWithButtons.m in Sources */ = {isa = PBXBuildFile; fileRef = F21799B62E6D859A00AB5017 /* PPCellWithButtons.m */; };
 		F22482452E57C8980018025A /* AdminCell.m in Sources */ = {isa = PBXBuildFile; fileRef = F22482442E57C8890018025A /* AdminCell.m */; };
 		F22482482E57C9210018025A /* XLAdminCell.m in Sources */ = {isa = PBXBuildFile; fileRef = F22482472E57C9120018025A /* XLAdminCell.m */; };
@@ -415,6 +416,7 @@
 		B91E000330C8000100B91E03 /* PPMenuHelperSwiftUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMenuHelperSwiftUI.swift; sourceTree = "<group>"; };
 		F21799B22E6D639300AB5017 /* PPNavigationController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPNavigationController.h; sourceTree = "<group>"; };
 		F21799B32E6D63F100AB5017 /* PPNavigationController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPNavigationController.m; sourceTree = "<group>"; };
+		10CBE34847324ED387478B2D /* PPSwipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPSwipe.swift; sourceTree = "<group>"; };
 		F21799B52E6D855700AB5017 /* PPCellWithButtons.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PPCellWithButtons.h; sourceTree = "<group>"; };
 		F21799B62E6D859A00AB5017 /* PPCellWithButtons.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PPCellWithButtons.m; sourceTree = "<group>"; };
 		F22482432E57C8820018025A /* AdminCell.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AdminCell.h; sourceTree = "<group>"; };
@@ -1679,6 +1681,7 @@
 				F2A1BB062E74AC7300B86BF9 /* PPBottomBar.m */,
 				F21799B22E6D639300AB5017 /* PPNavigationController.h */,
 				F21799B32E6D63F100AB5017 /* PPNavigationController.m */,
+				10CBE34847324ED387478B2D /* PPSwipe.swift */,
 				F28A76612E68955500D40BCF /* PPHUD.h */,
 				F28A76622E68956200D40BCF /* PPHUD.m */,
 				F28A765E2E68788800D40BCF /* PPParallax.h */,
@@ -2164,6 +2167,7 @@
 				F290F54C2FD86C28008EADEE /* PPCategoryPickerController.m in Sources */,
 				F28AE1362E569026007279F5 /* AppDelegate.m in Sources */,
 				F21799B42E6D63F100AB5017 /* PPNavigationController.m in Sources */,
+				A7CF149131D64847AF34F8E9 /* PPSwipe.swift in Sources */,
 				F2D542F92E5AABF0004F6B9F /* PPSelectOptionViewController.m in Sources */,
 				F28AE1372E569026007279F5 /* AppManager.m in Sources */,
 				F29C7B072E57EB0200E427DA /* XLFormRowDescriptor+Extras.m in Sources */,

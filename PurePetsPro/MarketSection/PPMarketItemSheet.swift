@@ -502,6 +502,7 @@ struct PPMarketItemSheet: View {
                 }
                 .toolbar(.visible, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
+                .ppSwipe()
             }
         }
         .tint(PPMarketStyle.accent)

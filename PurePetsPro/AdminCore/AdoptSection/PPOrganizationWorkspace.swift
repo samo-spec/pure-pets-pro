@@ -354,6 +354,7 @@ struct PPOrganizationWorkspace: View {
                     openTeamApplications = true
                     listingQueue = nil
                 }
+                .ppSwipe()
             }
             .onChange(of: listingQueue) { previous, current in
                 guard current == nil, let previous, scope.current, previous.organizationID == member?.id else { return }

@@ -9,6 +9,7 @@
 // In PPNavigationController.m
 #import "PPNavigationController.h"
 #import "Language.h"
+#import "PurePetsPro-Swift.h"
 
 @interface PPNavigationController () <UIGestureRecognizerDelegate>
 @end
@@ -69,9 +70,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     
-    // Enable the interactive pop gesture recognizer (swipe to pop) and set delegate
-    self.interactivePopGestureRecognizer.enabled = YES;
-    self.interactivePopGestureRecognizer.delegate = self;
+    // Enable the interactive pop gesture recognizer (swipe to pop) via PPSwipe
+    [PPSwipe.shared enableOn:self];
     
     // Configure layout and transition direction based on current app direction
     UISemanticContentAttribute attribute = [Language semanticAttributeForCurrentLanguage];
@@ -117,8 +117,7 @@
 #pragma mark - UIGestureRecognizerDelegate
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    // Only allow popping if there are view controllers to pop to
-    return self.viewControllers.count > 1;
+    return [PPSwipe.shared gestureRecognizerShouldBegin:gestureRecognizer];
 }
 
 #pragma mark - Navigation Overrides
@@ -133,14 +132,14 @@
     self.navigationBar.semanticContentAttribute = attribute;
     
     // Always re-enable the gesture recognizer in case a nested controller disabled it
-    self.interactivePopGestureRecognizer.enabled = YES;
+    [PPSwipe.shared enableOn:self];
     
     [super pushViewController:viewController animated:animated];
 }
 
 - (UIViewController *)popViewControllerAnimated:(BOOL)animated {
     // Always re-enable the gesture recognizer in case a nested controller disabled it
-    self.interactivePopGestureRecognizer.enabled = YES;
+    [PPSwipe.shared enableOn:self];
     
     UIViewController *vc = [super popViewControllerAnimated:animated];
     

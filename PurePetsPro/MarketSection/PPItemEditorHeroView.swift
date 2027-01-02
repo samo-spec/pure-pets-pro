@@ -19,10 +19,8 @@
 import SwiftUI
 import UIKit
 import PhotosUI
-import ImageIO
 import AVKit
 import FirebaseFirestore
-@preconcurrency import FirebaseStorage
 
 // MARK: - Species Catalog Item (Preserved Public API)
 
@@ -292,80 +290,6 @@ private struct PPMarketNumericField: UIViewRepresentable {
     }
 }
 
-// MARK: - Product photos
-
-/// The receipt belongs to the selected photo, even when the user changes the cover or order.
-private struct PPMarketDraftPhoto: Identifiable {
-    enum Transfer {
-        case pending
-        case stored
-        case ready(String)
-    }
-
-    let id = UUID()
-    let image: UIImage
-    let jpeg: Data
-    var transfer: Transfer = .pending
-
-    /// Decode at the catalog resolution, apply orientation and strip source metadata.
-    /// Only the bounded JPEG is kept for the preview and subsequent save attempts.
-    nonisolated static func prepare(_ sourceData: Data) async -> Data? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048,
-            kCGImageSourceShouldCacheImmediately: true
-        ]
-        guard !Task.isCancelled, !sourceData.isEmpty,
-              let source = CGImageSourceCreateWithData(sourceData as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let bytes = NSMutableData()
-        guard let encoder = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(encoder, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-        guard CGImageDestinationFinalize(encoder), bytes.length > 0, bytes.length < 20 * 1024 * 1024 else { return nil }
-        return bytes as Data
-    }
-}
-
-private enum PPMarketPhotoFailure: Error {
-    case authentication, denied, connection, quota, missing, upload, link
-
-    private static func storageCode(_ failure: NSError) -> StorageErrorCode? {
-        guard failure.domain == StorageErrorDomain else { return nil }
-        return StorageErrorCode(rawValue: failure.code)
-    }
-
-    static func classify(_ error: Error, retrievingLink: Bool) -> Self {
-        let failure = error as NSError
-        let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError
-        let outer = storageCode(failure)
-        // The Storage fetcher can wrap a token error as an unknown transport error.
-        let code = outer == .unknown || outer == nil ? cause.flatMap(storageCode) : outer
-        switch code {
-        case .unauthenticated: return .authentication
-        case .unauthorized: return .denied
-        case .quotaExceeded: return .quota
-        case .retryLimitExceeded: return .connection
-        case .objectNotFound where retrievingLink: return .missing
-        default:
-            if failure.domain == NSURLErrorDomain || cause?.domain == NSURLErrorDomain { return .connection }
-            return retrievingLink ? .link : .upload
-        }
-    }
-
-    @MainActor var message: String {
-        switch self {
-        case .authentication: return marketText("MarketPhoto_Session")
-        case .denied: return marketText("MarketPhoto_Denied")
-        case .connection: return marketText("MarketPhoto_Connection")
-        case .quota: return marketText("MarketPhoto_Quota")
-        case .missing: return marketText("MarketPhoto_Missing")
-        case .link: return marketText("MarketPhoto_LinkFailed")
-        case .upload: return marketText("MarketPhoto_UploadFailed")
-        }
-    }
-}
-
 // MARK: - Main 4-Step Wizard Screen
 
 public struct PPProviderMarketItemStudioScreen: View {
@@ -394,7 +318,7 @@ public struct PPProviderMarketItemStudioScreen: View {
 
     // Step 1: Identity & Media
     @State private var cloudImageURLs: [String] = []
-    @State private var localImages: [PPMarketDraftPhoto] = []
+    @State private var localImages: [PPMarketCatalogPhoto] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showListingPhotos = false
     @State private var localCover = false
@@ -2562,7 +2486,7 @@ public struct PPProviderMarketItemStudioScreen: View {
     private struct CatalogPhotos: View {
         let ar: Bool
         @Binding var cloudImageURLs: [String]
-        @Binding var localImages: [PPMarketDraftPhoto]
+        @Binding var localImages: [PPMarketCatalogPhoto]
         @Binding var selectedPhotoItems: [PhotosPickerItem]
 
         private var totalImageCount: Int { cloudImageURLs.count + localImages.count }
@@ -3274,12 +3198,13 @@ public struct PPProviderMarketItemStudioScreen: View {
     }
 
     private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
-        var added: [PPMarketDraftPhoto] = []
+        var added: [PPMarketCatalogPhoto] = []
         for item in items.prefix(max(0, 9 - totalImageCount)) {
             guard !Task.isCancelled else { return }
             if let data = try? await item.loadTransferable(type: Data.self),
-               let jpeg = await PPMarketDraftPhoto.prepare(data), let image = UIImage(data: jpeg) {
-                added.append(PPMarketDraftPhoto(image: image, jpeg: jpeg))
+               let payload = await PPMarketPhotoPayload.prepare(data),
+               let photo = PPMarketCatalogPhoto(payload: payload) {
+                added.append(photo)
             }
         }
         guard !Task.isCancelled, selectedPhotoItems == items else { return }
@@ -3368,22 +3293,6 @@ public struct PPProviderMarketItemStudioScreen: View {
         initialCatalogInputs = catalogInputs
     }
 
-    private func catalogMetadata(for photos: [String]) -> [[String: Any]] {
-        let originals = itemToEdit?.imageMeta ?? []
-        let images = photos.map { url -> [String: Any] in
-            var record = originals.first { $0["url"] as? String == url && $0["media_type"] as? String != "video" } ?? [:]
-            record["url"] = url
-            record["media_type"] = "image"
-            return record
-        }
-        return (images + videos).enumerated().map { index, record in
-            var metadata = record
-            metadata["order"] = index
-            metadata["is_primary"] = index == 0
-            return metadata
-        }
-    }
-
     private func saveMarketProduct() {
         guard !isSaving, !mediaLoading, !variantModel.blocksIdentityChanges, unconfirmedProductID == nil else { return }
         dismissKeyboard()
@@ -3469,7 +3378,9 @@ public struct PPProviderMarketItemStudioScreen: View {
                 // Both callables accept mixed media in imageMeta. The older
                 // imageURLsArray projection must never contain the MP4 or poster.
                 if videoChanged || !videos.isEmpty || finalURLs != (itemToEdit?.imageURLsArray ?? []) {
-                    fields["imageMeta"] = catalogMetadata(for: finalURLs)
+                    fields["imageMeta"] = PPMarketCatalogPhoto.metadata(
+                        for: finalURLs, originals: itemToEdit?.imageMeta ?? [], videos: videos, uploads: localImages
+                    )
                 }
 
                 if !sku.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -3592,65 +3503,19 @@ public struct PPProviderMarketItemStudioScreen: View {
     private func uploadDraftPhotos() async throws -> [String] {
         var refreshedSession = false
         var urls: [String] = []
-        for index in localImages.indices {
-            let photo = localImages[index]
-            // Use the same position as the gallery, including any existing photos.
+        for (index, photo) in localImages.enumerated() {
+            // Positions include the existing photos already shown in the gallery.
             let position = String(cloudImageURLs.count + index + 1)
             let total = String(totalImageCount)
-            while true {
-                try mediaScope.check()
-                if case let .ready(url) = localImages[index].transfer {
-                    urls.append(url)
-                    break
+            do {
+                let url = try await photo.upload(in: mediaScope, refreshed: &refreshedSession) { key in
+                    savingStatusMessage = key == "MarketPhoto_CheckingSession"
+                        ? marketText(key) : String(format: marketText(key), position, total)
                 }
-                guard let storage = PPProSessionCoordinator.shared().activeStorage() else {
-                    throw PPMarketVideoError.scopeChanged
-                }
-                let object = storage.reference().child("marketplace_items/\(inventoryOwner)/images/\(photo.id.uuidString).jpg")
-                var retrievingLink = false
-                do {
-                    if case .pending = localImages[index].transfer {
-                        savingStatusMessage = String(format: marketText("MarketPhoto_Uploading"), position, total)
-                        let metadata = StorageMetadata()
-                        metadata.contentType = "image/jpeg"
-                        metadata.customMetadata = ["uploaded_by": inventoryOwner, "media_type": "marketplace_product"]
-                        _ = try await object.putDataAsync(photo.jpeg, metadata: metadata)
-                        try mediaScope.check()
-                        localImages[index].transfer = .stored
-                    }
-                    retrievingLink = true
-                    savingStatusMessage = String(format: marketText("MarketPhoto_Confirming"), position, total)
-                    let url = try await object.downloadURL()
-                    try mediaScope.check()
-                    guard url.scheme == "https", url.host?.isEmpty == false else { throw PPMarketPhotoFailure.link }
-                    localImages[index].transfer = .ready(url.absoluteString)
-                    urls.append(url.absoluteString)
-                    break
-                } catch {
-                    try mediaScope.check()
-                    let failure = PPMarketPhotoFailure.classify(error, retrievingLink: retrievingLink)
-                    #if DEBUG
-                    let stage = retrievingLink ? "link" : "upload"
-                    let code = (error as NSError).code
-                    print("[PPItemEditor] photo stage=\(stage) code=\(code) reason=\(failure) refreshed=\(refreshedSession)")
-                    #endif
-                    // Refresh Auth and App Check together on the active account only.
-                    // A second rejection ends the attempt without switching paths or users.
-                    if !refreshedSession && (failure == .authentication || failure == .denied) {
-                        refreshedSession = true
-                        savingStatusMessage = marketText("MarketPhoto_CheckingSession")
-                        let refreshed: Bool = await withCheckedContinuation { continuation in
-                            PPProviderApplicationManager.shared().refreshActiveAuthSession { success in
-                                continuation.resume(returning: success)
-                            }
-                        }
-                        try mediaScope.check()
-                        if refreshed { continue }
-                    }
-                    if failure == .missing { localImages[index].transfer = .pending }
-                    failedPhotoTitle = String(format: marketText("MarketPhoto_NotSaved"), position, total)
-                    throw failure
-                }
+                urls.append(url)
+            } catch let failure as PPMarketPhotoFailure {
+                failedPhotoTitle = String(format: marketText("MarketPhoto_NotSaved"), position, total)
+                throw failure
             }
         }
         return urls

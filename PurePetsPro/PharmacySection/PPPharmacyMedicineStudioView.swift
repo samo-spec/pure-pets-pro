@@ -115,7 +115,7 @@ private enum PharmacyPanel: String, Identifiable {
 private struct PharmacyPhotoSnapshot {
     let image: UIImage?
     let url: String
-    let failed: Bool
+    let failureMessage: String?
 }
 
 @MainActor
@@ -123,7 +123,8 @@ private struct PharmacyPhotoSnapshot {
     @Published fileprivate var saving = false
     @Published fileprivate var error: String?
     @Published fileprivate var version = 0
-    @Published fileprivate var photoFailed = false
+    @Published fileprivate var photoFailureMessage: String?
+    fileprivate var photoFailed: Bool { photoFailureMessage != nil }
     @Published fileprivate var scopeLost = false
     @objc public var branchDisplayName = ""
     @objc public var variantsAfterSave = false
@@ -134,12 +135,15 @@ private struct PharmacyPhotoSnapshot {
         scopeLost = true
     }
     @objc public func photoUploadFailed() {
+        photoUploadFailed(rx("Rx_KeepDraft"))
+    }
+    @objc(photoUploadFailedWithMessage:) public func photoUploadFailed(_ message: String) {
+        photoFailureMessage = message.isEmpty ? rx("Rx_KeepDraft") : message
         saving = false
-        photoFailed = true
     }
     @objc public override init() { super.init() }
     @objc(failWithMessage:) public func fail(_ message: String) {
-        if saving { photoFailed = false }
+        if saving { photoFailureMessage = nil }
         saving = false
         error = message
     }
@@ -469,7 +473,7 @@ public struct PPPharmacyMedicineStudioView: View {
                 if failed {
                     proxy.scrollTo("photoIssue", anchor: .center)
                     photoMessageFocused = true
-                    UIAccessibility.post(notification: .announcement, argument: rx("Rx_UploadFailed"))
+                    UIAccessibility.post(notification: .announcement, argument: state.photoFailureMessage)
                 }
             }
         }
@@ -616,11 +620,11 @@ public struct PPPharmacyMedicineStudioView: View {
     // A photo change is local until the existing save callback confirms it.
     private func replacePhoto(_ image: UIImage?) {
         guard !state.saving, !state.scopeLost else { return }
-        previousPhoto = PharmacyPhotoSnapshot(image: selectedImage, url: existingImageUrl, failed: state.photoFailed)
+        previousPhoto = PharmacyPhotoSnapshot(image: selectedImage, url: existingImageUrl, failureMessage: state.photoFailureMessage)
         selectedImage = image
         imageUnavailable = false
         existingImageUrl = ""
-        state.photoFailed = false
+        state.photoFailureMessage = nil
         state.error = nil
     }
 
@@ -691,12 +695,12 @@ public struct PPPharmacyMedicineStudioView: View {
         if imageUnavailable && !existingImageUrl.isEmpty && selectedImage == nil {
             notice(rx("Rx_ImageError"))
         }
-        if state.photoFailed {
+        if let message = state.photoFailureMessage {
             layout {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(rx("Rx_PhotoFailed"), systemImage: "exclamationmark.icloud")
                         .font(PPFont.bold(17)).foregroundStyle(warning)
-                    Text(rx("Rx_KeepDraft")).font(PPFont.regular(16)).fixedSize(horizontal: false, vertical: true)
+                    Text(message).font(PPFont.regular(16)).fixedSize(horizontal: false, vertical: true)
                 }.accessibilityElement(children: .combine).accessibilityFocused($photoMessageFocused)
                 Spacer(minLength: 0)
                 Button { open(.photo) } label: {
@@ -710,7 +714,7 @@ public struct PPPharmacyMedicineStudioView: View {
             Button {
                 selectedImage = previousPhoto.image
                 existingImageUrl = previousPhoto.url
-                state.photoFailed = previousPhoto.failed
+                state.photoFailureMessage = previousPhoto.failureMessage
                 self.previousPhoto = nil
             } label: {
                 Label(rx("Rx_UndoPhoto"), systemImage: "arrow.uturn.backward")
@@ -1719,11 +1723,7 @@ public struct PPPharmacyMedicineStudioView: View {
         model.price = parsedPrice
         model.wholesalePrice = nil
         if existingImageUrl.isEmpty && selectedImage == nil && !item.imageUrl.isEmpty {
-            let remaining = item.imageURLsArray.filter { $0 != item.imageUrl }
-            model.imageUrl = remaining.first ?? ""
-            model.imageURLsArray = remaining
-            model.imageMeta = nil
-            model.blurHash = ""
+            model.replacePrimaryImage(with: nil)
         }
         if allowsQuantity { model.stockQuantity = stockQuantity }
         if targetingChanged || !editing {

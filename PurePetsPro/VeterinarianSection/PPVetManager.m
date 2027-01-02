@@ -14,6 +14,7 @@
 #import "PetAccessory.h"
 #import "PPProviderMarketplaceManager.h"
 #import "PPProviderMarketItem.h"
+#import "PurePetsPro-Swift.h"
 
 static NSString * const kColVets = @"veterinarians";
 static NSString * const kColPetAccessories = @"petAccessories";
@@ -111,10 +112,16 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"Vet operation failed"}];
 }
 
+static NSError *PPMedicinePhotoError(NSString *guidance) {
+    return [NSError errorWithDomain:@"pp.vet.manager" code:409 userInfo:@{
+        NSLocalizedDescriptionKey: kLang(@"Rx_UploadFailed"),
+        NSLocalizedRecoverySuggestionErrorKey: guidance.length ? guidance : kLang(@"Rx_KeepDraft")
+    }];
+}
+
 // Shared by the editor's working copy and its save attempts.
 @interface PPPharmacyPhotoUpload : NSObject
-@property (nonatomic, strong) UIImage *image;
-@property (nonatomic, copy) NSString *url;
+@property (nonatomic, strong) PPMarketCatalogPhoto *photo;
 @end
 
 @implementation PPPharmacyPhotoUpload
@@ -132,6 +139,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 
 @property (nonatomic, copy) NSString *creationCommandID;
 @property (nonatomic, strong) PPPharmacyPhotoUpload *photoUpload;
+@property (nonatomic) BOOL catalogMediaChanged;
 @end
 
 @implementation PPVetMedicineModel
@@ -413,6 +421,31 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     return model;
 }
 
+- (void)replacePrimaryImageWithURL:(NSString * _Nullable)url {
+    // Use the product model's legacy media normalization to exclude video and
+    // poster URLs, including older records that mixed them into imageURLsArray.
+    PPProviderMarketItem *gallery = [PPProviderMarketItem fromDictionary:@{
+        @"imageURLsArray": self.imageURLsArray ?: @[], @"imageMeta": self.imageMeta ?: @[]
+    } itemID:self.medicineID];
+    NSMutableArray<NSString *> *photos = gallery.imageURLsArray.mutableCopy;
+    if (self.imageUrl.length) [photos removeObject:self.imageUrl];
+    if (url.length) {
+        [photos removeObject:url];
+        [photos insertObject:url atIndex:0];
+    }
+    NSMutableArray *videos = [NSMutableArray array];
+    for (NSDictionary *entry in gallery.imageMeta) {
+        if ([entry[@"media_type"] isEqual:@"video"]) [videos addObject:entry];
+    }
+    PPMarketCatalogPhoto *upload = self.photoUpload.photo;
+    self.imageUrl = photos.firstObject ?: @"";
+    self.imageURLsArray = photos;
+    self.imageMeta = [PPMarketCatalogPhoto metadataForPhotos:photos originals:gallery.imageMeta
+                                                    videos:videos uploads:(url.length && upload ? @[upload] : @[])];
+    self.blurHash = @"";
+    self.catalogMediaChanged = YES;
+}
+
 - (id)copyWithZone:(NSZone *)zone {
     PPVetMedicineModel *copy = [[PPVetMedicineModel allocWithZone:zone] init];
     copy.medicineID = self.medicineID;
@@ -434,6 +467,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     copy.inventoryGeneration = self.inventoryGeneration;
     copy.creationCommandID = self.creationCommandID;
     copy.photoUpload = self.photoUpload ?: [PPPharmacyPhotoUpload new];
+    copy.catalogMediaChanged = self.catalogMediaChanged;
     copy.usesTrackedStock = self.usesTrackedStock;
     copy.stockPaused = self.stockPaused;
     copy.targetsAllSpecies = self.targetsAllSpecies;
@@ -986,76 +1020,38 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
 }
 
 - (void)uploadMedicineImage:(UIImage *)image forMedicine:(PPVetMedicineModel *)medicine
-                 completion:(void (^)(NSString *))completion {
+                 completion:(void (^)(NSString *, NSError *))completion {
     if (!medicine.pharmacyScopeIsCurrent) {
-        completion(@"");
+        completion(@"", PPVetError(409, kLang(@"Rx_ScopeChanged")));
         return;
     }
-
-    // Reuse a successful upload on retry so the create command's payload stays stable.
-    PPPharmacyPhotoUpload *upload = medicine.photoUpload;
-    if (upload.image == image && upload.url.length) {
-        completion(upload.url);
+    if (!image) {
+        completion(@"", nil);
         return;
     }
-    UIImage *uploadImage = image;
-    CGFloat maxDim = 2048.0;
-    CGSize size = image.size;
-    if (size.width > maxDim || size.height > maxDim) {
-        CGFloat scale = maxDim / MAX(size.width, size.height);
-        CGSize targetSize = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
-        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-        fmt.scale = 1.0;
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:fmt];
-        uploadImage = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull ctx) {
-            [image drawInRect:(CGRect){CGPointZero, targetSize}];
-        }];
+    // Working copies share this receipt. A link retry must reuse the original
+    // object and a catalog retry must reuse the same URL and command payload.
+    if (!medicine.photoUpload) medicine.photoUpload = [PPPharmacyPhotoUpload new];
+    PPPharmacyPhotoUpload *receipt = medicine.photoUpload;
+    if (receipt.photo.image != image) {
+        receipt.photo = [[PPMarketCatalogPhoto alloc] initWithImage:image];
     }
-    NSData *imageData = UIImageJPEGRepresentation(uploadImage, 0.85);
-    NSString *ext = @"jpg";
-    NSString *contentType = @"image/jpeg";
-    if (!imageData) {
-        imageData = UIImagePNGRepresentation(uploadImage);
-        ext = @"png";
-        contentType = @"image/png";
-    }
-    if (!imageData) {
-        if (completion) completion(@"");
+    PPMarketCatalogPhoto *photo = receipt.photo;
+    if (!photo) {
+        completion(@"", PPMedicinePhotoError(kLang(@"MarketPhoto_UploadFailed")));
         return;
     }
-    FIRStorage *storage = [PPProSessionCoordinator.shared activeStorage];
-    if (!storage) {
-        if (completion) completion(@"");
-        return;
-    }
-    // Stage a separate object so a failed revision check cannot replace the live photo.
-    NSString *path = [NSString stringWithFormat:@"petAccessories/%@.%@", NSUUID.UUID.UUIDString, ext];
-    FIRStorageReference *ref = [[storage reference] child:path];
-    FIRStorageMetadata *meta = [[FIRStorageMetadata alloc] init];
-    meta.contentType = contentType;
-    NSString *uploaderUID = [PPProSessionCoordinator.shared activeUID] ?: (medicine.userId ?: @"");
-    meta.customMetadata = @{
-        @"uploaded_by": uploaderUID,
-        @"entity_type": @"medicine",
-        @"entity_id": medicine.medicineID.length ? medicine.medicineID : medicine.creationCommandID
-    };
-
-    [ref putData:imageData metadata:meta completion:^(FIRStorageMetadata * _Nullable metadata, NSError * _Nullable error) {
-        if (error) {
-            DLog(@"[PPVetManager] medicine image upload error: %@", error.localizedDescription);
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(@""); });
-            return;
+    [photo uploadForOwner:medicine.inventoryOwner
+                   branch:medicine.inventoryBranch
+               generation:medicine.inventoryGeneration
+                   result:^(NSString *url, NSString *guidance) {
+        if (!medicine.pharmacyScopeIsCurrent || receipt.photo != photo || (!url.length && !guidance.length)) {
+            completion(@"", PPVetError(409, kLang(@"Rx_ScopeChanged")));
+        } else if (!url.length) {
+            completion(@"", PPMedicinePhotoError(guidance));
+        } else {
+            completion(url, nil);
         }
-        [ref downloadURLWithCompletion:^(NSURL * _Nullable URL, NSError * _Nullable error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NSString *url = !error && medicine.pharmacyScopeIsCurrent ? (URL.absoluteString ?: @"") : @"";
-                if (url.length) {
-                    upload.image = image;
-                    upload.url = url;
-                }
-                completion(url);
-            });
-        }];
     }];
 }
 
@@ -1171,16 +1167,12 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
         medicine.createdAt = medicine.updatedAt;
     }
 
-    void (^saveBlock)(NSString *) = ^(NSString *imageURL) {
-        // Uploads can outlive the editor's account or branch.
-        if (!medicine.pharmacyScopeIsCurrent || (image && !imageURL.length)) {
-            if (completion) completion(PPVetError(409, medicine.pharmacyScopeIsCurrent
-                ? kLang(@"Rx_UploadFailed") : kLang(@"Rx_ScopeChanged")));
+    [self uploadMedicineImage:image forMedicine:medicine completion:^(NSString *imageURL, NSError *photoError) {
+        if (photoError || !medicine.pharmacyScopeIsCurrent) {
+            if (completion) completion(photoError ?: PPVetError(409, kLang(@"Rx_ScopeChanged")));
             return;
         }
-        if (imageURL.length > 0) {
-            medicine.imageUrl = imageURL;
-        }
+        if (imageURL.length) [medicine replacePrimaryImageWithURL:imageURL];
         NSMutableDictionary *fields = [[self marketFieldsForMedicine:medicine] mutableCopy];
         fields[@"commandId"] = medicine.creationCommandID;
         fields[@"branchId"] = medicine.inventoryBranch;
@@ -1191,16 +1183,12 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
                 medicine.medicineID = itemID;
                 medicine.inventoryItemID = itemID;
                 medicine.revision = 1;
+                medicine.catalogMediaChanged = NO;
+                if (medicine.photoUpload.photo.image == image) medicine.photoUpload.photo = nil;
             }
             if (completion) completion(error ?: (success && itemID.length > 0 ? nil : PPVetError(500, kLang(@"ProInventory_SaveFailed"))));
         }];
-    };
-
-    if (image) {
-        [self uploadMedicineImage:image forMedicine:medicine completion:saveBlock];
-    } else {
-        saveBlock(@"");
-    }
+    }];
 }
 
 - (void)updateMedicine:(PPVetMedicineModel *)medicine image:(UIImage *)image completion:(PPVetVoidBlock)completion {
@@ -1215,23 +1203,17 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     medicine.isAvailable = medicine.isAvailable && medicine.isPublished && !medicine.isDisabled && medicine.stockQuantity > 0;
     medicine.updatedAt = [NSDate date];
 
-    void (^updateBlock)(NSString *) = ^(NSString *imageURL) {
-        // Uploads can outlive the editor's account or branch.
-        if (!medicine.pharmacyScopeIsCurrent || (image && !imageURL.length)) {
-            if (completion) completion(PPVetError(409, medicine.pharmacyScopeIsCurrent
-                ? kLang(@"Rx_UploadFailed") : kLang(@"Rx_ScopeChanged")));
+    [self uploadMedicineImage:image forMedicine:medicine completion:^(NSString *imageURL, NSError *photoError) {
+        if (photoError || !medicine.pharmacyScopeIsCurrent) {
+            if (completion) completion(photoError ?: PPVetError(409, kLang(@"Rx_ScopeChanged")));
             return;
         }
-        if (imageURL.length > 0) {
-            NSMutableArray *images = [medicine.imageURLsArray mutableCopy];
-            [images removeObject:medicine.imageUrl];
-            medicine.imageURLsArray = images.copy;
-            medicine.imageUrl = imageURL;
-            medicine.blurHash = @"";
-        }
+        if (imageURL.length) [medicine replacePrimaryImageWithURL:imageURL];
         [[PPProviderMarketplaceManager sharedManager] updateMarketItem:medicine.medicineID fields:[self marketFieldsForMedicine:medicine] completion:^(BOOL success, NSString *message, NSError *error) {
             if (success) {
                 medicine.revision += 1;
+                medicine.catalogMediaChanged = NO;
+                if (medicine.photoUpload.photo.image == image) medicine.photoUpload.photo = nil;
                 if (medicine.targetingChanged) {
                     medicine.targetsAllSpecies = NO;
                     medicine.targetingChanged = NO;
@@ -1239,13 +1221,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
             }
             if (completion) completion(error ?: (success ? nil : PPVetError(500, kLang(@"ProInventory_SaveFailed"))));
         }];
-    };
-
-    if (image) {
-        [self uploadMedicineImage:image forMedicine:medicine completion:updateBlock];
-    } else {
-        updateBlock(@"");
-    }
+    }];
 }
 
 - (void)deleteMedicine:(PPVetMedicineModel *)medicine completion:(PPVetVoidBlock)completion {
@@ -1268,6 +1244,7 @@ static NSError *PPVetError(NSInteger code, NSString *message) {
     for (NSString *key in @[@"name", @"nameEn", @"desc", @"descEn", @"price", @"quantity", @"imageURLsArray", @"barcode", @"sku", @"wholesalePrice", @"dosageForm", @"strength", @"packSize", @"volume", @"batchNumber", @"category", @"animalTypes", @"vetId", @"blurHash", @"isPublished", @"isAvailable", @"condition", @"isNew"]) {
         if (model[key]) fields[key] = model[key];
     }
+    if (medicine.catalogMediaChanged) fields[@"imageMeta"] = medicine.imageMeta ?: @[];
     // Pharmacy medicines and care products are always sold as new on both create and edit.
     fields[@"condition"] = @(AccessConditionsNew);
     fields[@"isNew"] = @YES;

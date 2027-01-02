@@ -268,6 +268,7 @@
 		F4B100110000000000000001 /* PPMarketplaceBranchLocationPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */; };
 		F4B100200000000000000001 /* PPItemEditorHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200200000000000000001 /* PPItemEditorHeroView.swift */; };
 		F4B100200000000000000002 /* PPMarketCatalogVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B200200000000000000002 /* PPMarketCatalogVideo.swift */; };
+		F4B1002000000000000000F3 /* PPMarketCatalogPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B2002000000000000000F3 /* PPMarketCatalogPhoto.swift */; };
 		F4B10020000000000000000A /* PPProviderMarketInventoryReinventionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */; };
 		AB717051A132BB2090240042 /* PPProviderInventoryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB717051A132BB2090240041 /* PPProviderInventoryCard.swift */; };
 		AB717051A132BB2090240044 /* PPProviderInventoryQuantityPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB717051A132BB2090240043 /* PPProviderInventoryQuantityPad.swift */; };
@@ -825,6 +826,7 @@
 		F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketplaceBranchLocationPicker.swift; sourceTree = "<group>"; };
 		F4B200200000000000000001 /* PPItemEditorHeroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPItemEditorHeroView.swift; sourceTree = "<group>"; };
 		F4B200200000000000000002 /* PPMarketCatalogVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketCatalogVideo.swift; sourceTree = "<group>"; };
+		F4B2002000000000000000F3 /* PPMarketCatalogPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPMarketCatalogPhoto.swift; sourceTree = "<group>"; };
 		F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderMarketInventoryReinventionView.swift; sourceTree = "<group>"; };
 		AB717051A132BB2090240041 /* PPProviderInventoryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderInventoryCard.swift; sourceTree = "<group>"; };
 		AB717051A132BB2090240043 /* PPProviderInventoryQuantityPad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPProviderInventoryQuantityPad.swift; sourceTree = "<group>"; };
@@ -1627,6 +1629,7 @@
 				F4B200110000000000000001 /* PPMarketplaceBranchLocationPicker.swift */,
 				F4B200200000000000000001 /* PPItemEditorHeroView.swift */,
 				F4B200200000000000000002 /* PPMarketCatalogVideo.swift */,
+				F4B2002000000000000000F3 /* PPMarketCatalogPhoto.swift */,
 				F4B20020000000000000000A /* PPProviderMarketInventoryReinventionView.swift */,
 				AB717051A132BB2090240041 /* PPProviderInventoryCard.swift */,
 				AB717051A132BB2090240043 /* PPProviderInventoryQuantityPad.swift */,
@@ -2217,6 +2220,7 @@
 				F4B100110000000000000001 /* PPMarketplaceBranchLocationPicker.swift in Sources */,
 				F4B100200000000000000001 /* PPItemEditorHeroView.swift in Sources */,
 				F4B100200000000000000002 /* PPMarketCatalogVideo.swift in Sources */,
+				F4B1002000000000000000F3 /* PPMarketCatalogPhoto.swift in Sources */,
 				F4B10020000000000000000A /* PPProviderMarketInventoryReinventionView.swift in Sources */,
 				AB717051A132BB2090240042 /* PPProviderInventoryCard.swift in Sources */,
 				AB717051A132BB2090240044 /* PPProviderInventoryQuantityPad.swift in Sources */,

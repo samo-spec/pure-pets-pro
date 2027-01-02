@@ -113,9 +113,10 @@
             if (error) {
                 // Only the manager's photo failure offers image recovery. Never classify an
                 // ambiguous write result or a changed account as a failed upload.
+                NSString *guidance = error.userInfo[NSLocalizedRecoverySuggestionErrorKey];
                 if (image && [error.domain isEqualToString:@"pp.vet.manager"] && error.code == 409 &&
-                    [error.localizedDescription isEqualToString:kLang(@"Rx_UploadFailed")]) {
-                    [self.editorState photoUploadFailed];
+                    [guidance isKindOfClass:NSString.class] && guidance.length) {
+                    [self.editorState photoUploadFailedWithMessage:guidance];
                 } else {
                     [self.editorState failWithMessage:error.localizedDescription ?: kLang(@"ProInventory_SaveFailed")];
                 }

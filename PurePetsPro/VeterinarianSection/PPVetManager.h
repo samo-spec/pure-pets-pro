@@ -87,6 +87,7 @@ typedef void(^PPVetCountBlock)(NSInteger count);
 + (instancetype)fromDictionary:(NSDictionary *)dict withID:(NSString *)medicineID;
 - (PetAccessory *)asPetAccessory;
 - (void)applyVariantAccessory:(PetAccessory *)accessory;
+- (void)replacePrimaryImageWithURL:(nullable NSString *)url NS_SWIFT_NAME(replacePrimaryImage(with:));
 - (NSString *)variantOptionDescription;
 @end
 
